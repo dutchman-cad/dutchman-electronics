@@ -1343,6 +1343,7 @@ fn profile_with_filter(
     // Cutouts first, as the file gives them.
     let mut openings: Vec<Vec<Edge2>> = Vec::new();
     let mut opening_polys: Vec<(Vec<Point>, (Point, Point))> = Vec::new();
+    let mut outside: Vec<usize> = Vec::new();
     for (index, cutout) in board.outline.cutouts.iter().enumerate() {
         let mut edges = match contour_edges(cutout) {
             Ok(edges) => edges,
@@ -1358,24 +1359,17 @@ fn profile_with_filter(
         let inside_outer = notch::internal(&outer, &edges);
         if !inside_outer {
             if let Some(notched) = notch::subtract(&outer, &edges) {
-                notes.push(Note {
-                    severity: if notched == outer {
-                        Severity::Dropped
-                    } else {
-                        Severity::Info
-                    },
-                    message: if notched == outer {
-                        format!(
-                            "cutout {} lies outside the board and was not cut",
-                            index.saturating_add(1)
-                        )
-                    } else {
-                        format!(
+                if notched == outer {
+                    outside.push(index.saturating_add(1));
+                } else {
+                    notes.push(Note {
+                        severity: Severity::Info,
+                        message: format!(
                             "cutout {} was subtracted from the board edge as an exact notch",
                             index.saturating_add(1)
-                        )
-                    },
-                });
+                        ),
+                    });
+                }
                 outer = notched;
                 outer_poly = polygon(&outer);
                 continue;
@@ -1396,6 +1390,20 @@ fn profile_with_filter(
         opening_polys.push((poly, b));
         openings.push(edges);
     }
+    match outside.as_slice() {
+        [] => {}
+        [index] => notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("cutout {index} lies outside the board and was not cut"),
+        }),
+        several => notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{} cutouts lie outside the board and were not cut",
+                several.len()
+            ),
+        }),
+    }
 
     // Then drilled holes, skipping any that would touch the edge or a cutout. Holes that overlap
     // are cut as one opening. Point contacts retain separate exact loops; overlaps of
@@ -1404,7 +1412,9 @@ fn profile_with_filter(
     holes.sort_by(|a, b| (a.at.x - a.radius).total_cmp(&(b.at.x - b.radius)));
     let mut index: RTree<DrillEntry> = RTree::new();
     let mut kept: Vec<Drill> = Vec::new();
-    let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
+    let (mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize);
+    // Holes beside the board, and the box around them.
+    let mut beside: Option<(usize, Point, Point)> = None;
     let mut crowded = 0usize;
     let mut edge_holes = Vec::new();
     for mut hole in holes {
@@ -1424,6 +1434,25 @@ fn profile_with_filter(
                 .all(|o| distance_to_edge(o, hole.at) > hole.radius + TOLERANCE))
             || (hole.shape.is_some() && shape_clear(hole, &outer, &outer_poly, true));
         if !clear_of_edge {
+            let far = !inside(&outer_poly, hole.at)
+                && outer
+                    .iter()
+                    .all(|o| distance_to_edge(o, hole.at) > hole.radius + TOLERANCE);
+            if far {
+                let (count, low, high) = beside.unwrap_or((0, hole.at, hole.at));
+                beside = Some((
+                    count.saturating_add(1),
+                    Point {
+                        x: low.x.min(hole.at.x),
+                        y: low.y.min(hole.at.y),
+                    },
+                    Point {
+                        x: high.x.max(hole.at.x),
+                        y: high.y.max(hole.at.y),
+                    },
+                ));
+                continue;
+            }
             let clear = opening_polys
                 .iter()
                 .zip(&openings)
@@ -1457,7 +1486,7 @@ fn profile_with_filter(
             } else if !clear {
                 "the edge drill interacts with a cutout or another drill, or exceeds the neighboring-hole limit"
             } else {
-                "the round edge drill does not form an isolated two-crossing notch (tangent, curved-wall, and wholly outside cases are not supported)"
+                "the round edge drill does not form an isolated two-crossing notch (tangent and curved-wall cases are not supported)"
             };
             notes.push(Note {
                 severity: Severity::Dropped,
@@ -1466,7 +1495,6 @@ fn profile_with_filter(
                     hole.at.x, hole.at.y
                 ),
             });
-            at_edge = at_edge.saturating_add(1);
             continue;
         }
         let clear_of_cutouts = opening_polys
@@ -1521,12 +1549,21 @@ fn profile_with_filter(
         ));
         kept.push(hole);
     }
+    if let Some((count, low, high)) = beside {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{count} drilled hole(s) lie wholly outside the board, between ({}, {}) and \
+                 ({}, {}), and were not cut",
+                low.x, low.y, high.x, high.y
+            ),
+        });
+    }
     for (count, why) in [
         (
             crowded,
             "exceed the bounded neighboring-hole comparison limit",
         ),
-        (at_edge, "touch or cross the board edge with unsupported geometry (non-round or partial-depth drill, tangency, curved wall, interacting opening, or other than two crossings)"),
         (in_cutout, "touch or fall inside a cutout"),
         (mixed, "overlap a hole with a different layer span"),
     ] {
@@ -2141,6 +2178,9 @@ fn write_within(board: &Board, name: &str, item_limit: usize) -> Result<BoardSte
             DEFAULT_THICKNESS
         }
     };
+    if !board.more_outlines.is_empty() {
+        return several(board, thickness, notes, name);
+    }
     let profile = profile(board, thickness, &mut notes)?;
     let mut stats = Stats {
         openings: profile.openings.len(),
@@ -2190,6 +2230,147 @@ fn write_within(board: &Board, name: &str, item_limit: usize) -> Result<BoardSte
         holes: profile.holes,
         merged: profile.merged,
         edge_holes: profile.edge_holes,
+    })
+}
+
+/// The lowest and highest corner of the box around an outline, or `None` for one that cannot be
+/// drawn.
+fn box_of(outline: &board_model::Outline) -> Option<(Point, Point)> {
+    let points = polygon(&contour_edges(&outline.outer).ok()?);
+    let mut low = Point {
+        x: f64::INFINITY,
+        y: f64::INFINITY,
+    };
+    let mut high = Point {
+        x: f64::NEG_INFINITY,
+        y: f64::NEG_INFINITY,
+    };
+    for q in points {
+        low = Point {
+            x: low.x.min(q.x),
+            y: low.y.min(q.y),
+        };
+        high = Point {
+            x: high.x.max(q.x),
+            y: high.y.max(q.y),
+        };
+    }
+    Some((low, high))
+}
+
+/// How far a point lies outside a box (0 inside it).
+fn off_box(corners: &Option<(Point, Point)>, p: Point) -> f64 {
+    let Some((low, high)) = corners else {
+        return f64::INFINITY;
+    };
+    let dx = (low.x - p.x).max(p.x - high.x).max(0.0);
+    let dy = (low.y - p.y).max(p.y - high.y).max(0.0);
+    dx.hypot(dy)
+}
+
+/// A file with more than one board: a solid for each, with the cutouts and drilled holes that
+/// lie on it. A hole belongs to the board whose box is nearest to its center.
+fn several(
+    board: &Board,
+    thickness: f64,
+    mut notes: Vec<Note>,
+    name: &str,
+) -> Result<BoardStep, StepError> {
+    let outlines: Vec<&board_model::Outline> = board.outlines().collect();
+    let mut parts: Vec<Board> = outlines
+        .iter()
+        .map(|outline| Board {
+            outline: (*outline).clone(),
+            layers: board.layers.clone(),
+            ..Board::default()
+        })
+        .collect();
+    let boxes: Vec<Option<(Point, Point)>> = outlines.iter().map(|o| box_of(o)).collect();
+    for item in &board.copper {
+        let at = match item {
+            CopperItem::Via { at, .. }
+            | CopperItem::Pad {
+                at, hole: Some(_), ..
+            }
+            | CopperItem::PolygonPad {
+                at, hole: Some(_), ..
+            } => *at,
+            _ => continue,
+        };
+        let nearest = boxes
+            .iter()
+            .enumerate()
+            .min_by(|a, b| off_box(a.1, at).total_cmp(&off_box(b.1, at)))
+            .map_or(0, |(i, _)| i);
+        if let Some(part) = parts.get_mut(nearest) {
+            part.copper.push(item.clone());
+        }
+    }
+    let mut stats = Stats::default();
+    let mut w = Writer::default();
+    let mut breps = Vec::new();
+    let (mut holes, mut merged, mut edge_holes) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, part) in parts.iter().enumerate() {
+        let number = i.saturating_add(1);
+        let mut own = Vec::new();
+        let profile = match profile(part, thickness, &mut own) {
+            Ok(profile) => profile,
+            Err(why) if i > 0 => {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!("board {number} of the file has no solid: {why}"),
+                });
+                continue;
+            }
+            Err(why) => return Err(why),
+        };
+        notes.extend(own.into_iter().map(|n| Note {
+            message: if i == 0 {
+                n.message
+            } else {
+                format!("board {number} of the file: {}", n.message)
+            },
+            ..n
+        }));
+        let solid_name = if i == 0 {
+            name.to_string()
+        } else {
+            format!("{name} {number}")
+        };
+        stats.openings = stats.openings.saturating_add(profile.openings.len());
+        breps.push(body(
+            &mut w,
+            profile.outer,
+            profile.openings,
+            profile.pockets,
+            (0.0, thickness),
+            &solid_name,
+            &mut stats,
+        ));
+        for mut island in profile.islands {
+            reverse(&mut island);
+            breps.push(body(
+                &mut w,
+                island,
+                vec![],
+                vec![],
+                (0.0, thickness),
+                &solid_name,
+                &mut stats,
+            ));
+        }
+        holes.extend(profile.holes);
+        merged.extend(profile.merged);
+        edge_holes.extend(profile.edge_holes);
+    }
+    Ok(BoardStep {
+        text: finish(w, &breps, name, "Board substrate"),
+        notes,
+        stats,
+        thickness,
+        holes,
+        merged,
+        edge_holes,
     })
 }
 

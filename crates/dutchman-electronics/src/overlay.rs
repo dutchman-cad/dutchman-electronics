@@ -53,7 +53,8 @@ use serde_json::{json, Value};
 
 use crate::colors::{
     hex, pad_look, Finish, BOARD_FINISH, COPPER_COLOR, COPPER_FINISH, LAMINATE_COLOR, MASK_COLOR,
-    MASK_FINISH, MASK_OPACITY, SILKSCREEN_COLOR, SILKSCREEN_FINISH, TSCIRCUIT_SUBSTRATE_COLOR,
+    MASK_FINISH, MASK_OPACITY, MATTE_MASK_FINISH, SILKSCREEN_COLOR, SILKSCREEN_FINISH,
+    TSCIRCUIT_SUBSTRATE_COLOR,
 };
 use crate::package::PLATING_THICKNESS;
 
@@ -1215,7 +1216,7 @@ struct Built {
 
 /// The board's outer contour as a polygon (`None` when it cannot be drawn), its drawable cutouts
 /// gathered (united when the mask is cut; at most [`MAX_ITEMS`]), how many cutouts could not be
-/// drawn, and how many were past the cap.
+/// drawn (a further board that cannot be drawn counts with them), and how many were past the cap.
 fn mask_outline(
     board: &Board,
     kicad: bool,
@@ -1237,11 +1238,22 @@ fn mask_outline(
     let outer = draw(&board.outline.outer);
     let mut bad = 0usize;
     let mut cuts = Pile::default();
-    for c in board.outline.cutouts.iter().take(MAX_ITEMS) {
+    let cutouts = || board.outlines().flat_map(|o| &o.cutouts);
+    for c in cutouts().take(MAX_ITEMS) {
         cuts.add(draw(c), &mut bad);
     }
-    let outline = outer.map(|p| MultiPolygon::new(vec![p]));
-    let over = board.outline.cutouts.len().saturating_sub(MAX_ITEMS);
+    // Further boards of the file, whose boxes touch neither each other nor the main one.
+    let outline = outer.map(|p| {
+        let mut faces = vec![p];
+        for o in &board.more_outlines {
+            match draw(&o.outer) {
+                Some(face) => faces.push(face),
+                None => bad = bad.saturating_add(1),
+            }
+        }
+        MultiPolygon::new(faces)
+    });
+    let over = cutouts().count().saturating_sub(MAX_ITEMS);
     (outline, cuts, bad, over)
 }
 
@@ -1918,8 +1930,12 @@ fn overlays_with_system_fonts_and_budget(
                                 };
                                 Some(if kicad && curved && by == 0.0 {
                                     let mut opening = spatial::union(&MultiPolygon::new(shapes));
-                                    if let Some(face) = geometry.contour(&board.outline.outer) {
-                                        opening = opening.intersection(&face);
+                                    let faces: Vec<Polygon> = board
+                                        .outlines()
+                                        .filter_map(|o| geometry.contour(&o.outer))
+                                        .collect();
+                                    if !faces.is_empty() {
+                                        opening = opening.intersection(&MultiPolygon::new(faces));
                                     }
                                     step_outline::mask_opening(&opening, &geometry).0
                                 } else {
@@ -2724,6 +2740,7 @@ fn overlays_with_system_fonts_and_budget(
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
             let mut slivers = Vec::new();
+            let mut past_edge = Vec::new();
             // The top side stacks up from the face at z = thickness, the bottom down from z = 0.
             let base = if sign > 0.0 { thickness } else { 0.0 };
             let at = |lift: f64| base + sign * lift;
@@ -2786,6 +2803,11 @@ fn overlays_with_system_fonts_and_budget(
                 )
             };
             let mask_color = mask_file.as_ref().map_or(MASK_COLOR.to_string(), hex);
+            let mask_finish = if board.appearance.matte_mask {
+                MATTE_MASK_FINISH
+            } else {
+                MASK_FINISH
+            };
             let mask_opacity = mask_file
                 .as_ref()
                 .and_then(|c| c.opacity)
@@ -2928,6 +2950,15 @@ fn overlays_with_system_fonts_and_budget(
                     .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
             } else {
                 silk.difference_fast(&drilled).difference_fast(&opening_all)
+            };
+            // A board is cut out after its ink is printed, so no ink is past its edge or over
+            // a cutout. Ink wholly on the board keeps its coordinates as drawn.
+            let silk = match face.as_ref().filter(|_| !kicad) {
+                Some(face) if silk.difference_fast(face).unsigned_area() > thin::MIN_AREA => {
+                    past_edge.push(format!("Silkscreen {side}"));
+                    silk.intersection_fast(face)
+                }
+                _ => silk,
             };
             let (silk, after) = thin_silk(
                 &silk,
@@ -3185,16 +3216,16 @@ fn overlays_with_system_fonts_and_budget(
                             flat_mask,
                             height,
                             shape,
-                            (color.clone(), MASK_FINISH),
+                            (color.clone(), mask_finish),
                         )
                     });
                 }
             }
-            (built, slivers)
+            (built, slivers, past_edge)
         };
         // The two faces read shared inputs and produce independent, ordered results.
         // Failure to start a worker uses the same serial calculation.
-        let ((mut built, mut slivers), (bottom_built, bottom_slivers)) =
+        let ((mut built, mut slivers, mut past_edge), (bottom_built, bottom_slivers, bottom_past)) =
             std::thread::scope(|scope| {
                 let worker = std::thread::Builder::new()
                     .stack_size(16 << 20)
@@ -3220,6 +3251,7 @@ fn overlays_with_system_fonts_and_budget(
             });
         built.extend(bottom_built);
         slivers.extend(bottom_slivers);
+        past_edge.extend(bottom_past);
         // Each inner layer at its height in the stack, drills and via holes cut out.
         for ((&i, pile), via_drills) in inner_layers.iter().zip(&inner_piles).zip(&inner_via_drills)
         {
@@ -3281,7 +3313,7 @@ fn overlays_with_system_fonts_and_budget(
                 slivers.push((b.name.clone(), n));
             }
         }
-        (built, slivers)
+        (built, slivers, past_edge)
     }));
     let (mut arc_sources, arc_limit) = arc_scope.finish();
     if altium {
@@ -3294,7 +3326,16 @@ fn overlays_with_system_fonts_and_budget(
         notes.push(json!({"severity": "Degraded", "message": "overlay arc annotations past the source circle budget are omitted; polygon geometry is retained"}));
     }
     match built {
-        Ok((mut built, slivers)) => {
+        Ok((mut built, slivers, past_edge)) => {
+            for name in past_edge {
+                notes.push(json!({
+                    "severity": "Info",
+                    "message": format!(
+                        "{name}: ink past the board edge or over a cutout is cut off, as on a \
+                         finished board"
+                    ),
+                }));
+            }
             for (name, n) in slivers {
                 notes.push(json!({
                     "severity": "Info",

@@ -1,6 +1,6 @@
 # GenCAD sources
 
-We plan a reader for GenCAD, an ASCII board-exchange format that many layout tools can write. This page records which descriptions and files we may learn from. See the [reader plan](plan.md) and the [test-board plan](test-boards.md).
+GenCAD is an ASCII board-exchange format that many layout tools can write. This page records which descriptions and files we may learn from. See the [reader plan](plan.md) and the [test-board plan](test-boards.md).
 
 ## Verification status: December 17, 2026
 

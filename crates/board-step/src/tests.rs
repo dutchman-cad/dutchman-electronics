@@ -304,7 +304,7 @@ fn holes_that_cannot_be_cut_are_reported() {
         .all(|n| n.severity == Severity::Dropped || n.severity == Severity::Info));
     assert!(messages
         .iter()
-        .any(|m| m.starts_with("1 drilled hole(s) touch or cross the board edge")));
+        .any(|m| m.starts_with("1 drilled hole(s) lie wholly outside the board")));
     assert!(messages
         .iter()
         .any(|m| m.starts_with("1 drilled hole(s) touch or fall inside a cutout")));
@@ -1024,10 +1024,9 @@ fn only_the_vias_actually_drilled_count_as_unplaced() {
         .notes
         .iter()
         .any(|n| n.message.starts_with("1 blind or buried via(s)")));
-    assert!(out
-        .notes
-        .iter()
-        .any(|n| n.message.contains("touch or cross the board edge")));
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .starts_with("the drilled hole at (0, 5) was not cut")));
 }
 
 /// The (min, max) of the vertices of a STEP file, per axis.
@@ -2029,11 +2028,82 @@ fn a_slot_is_kept_clear_of_the_edge_and_cutouts_by_its_own_outline() {
         messages,
         [
             "the drilled hole at (15, 0.3) was not cut: square and slotted edge drills are not supported",
-            "1 drilled hole(s) touch or cross the board edge with unsupported geometry (non-round or partial-depth drill, tangency, curved wall, interacting opening, or other than two crossings) and were not cut",
             "1 drilled hole(s) touch or fall inside a cutout and were not cut",
         ]
     );
     check_topology(&out.text);
+}
+
+#[test]
+fn holes_beside_the_board_have_one_note() {
+    // Twenty holes in a row 10 mm above the board, one slot across the edge, and one hole inside.
+    let mut copper: Vec<CopperItem> = (0..20)
+        .map(|i| hole(f64::from(i) * 2.0, 40.0, 1.0))
+        .collect();
+    copper.push(shaped(15.0, 0.3, 0.0, slot(0.0)));
+    copper.push(hole(25.0, 15.0, 1.0));
+    let cutouts = vec![rect(60.0, 0.0, 61.0, 1.0), rect(60.0, 5.0, 61.0, 6.0)];
+    let out = write(
+        &board(rect(0.0, 0.0, 50.0, 30.0), cutouts, copper),
+        "beside",
+    )
+    .unwrap();
+    assert_eq!(out.holes.len(), 1);
+    let messages: Vec<&str> = out.notes.iter().map(|n| n.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "2 cutouts lie outside the board and were not cut",
+            "the drilled hole at (15, 0.3) was not cut: square and slotted edge drills are not supported",
+            "20 drilled hole(s) lie wholly outside the board, between (0, 40) and (38, 40), and were not cut",
+        ]
+    );
+}
+
+#[test]
+fn each_board_of_a_file_is_a_solid_with_its_own_holes() {
+    // A 50 by 30 board with a cutout, and a 20 by 10 one beside it with a cutout of its own. The
+    // second board's hole at x 60 runs across its edge, and the one at x 57 lies between the two.
+    let mut b = board(
+        rect(0.0, 0.0, 50.0, 30.0),
+        vec![rect(5.0, 5.0, 10.0, 10.0)],
+        vec![
+            hole(20.0, 20.0, 1.0),
+            hole(70.0, 5.0, 1.0),
+            hole(60.0, 5.0, 1.0),
+            hole(57.0, 5.0, 1.0),
+        ],
+    );
+    let alone = write(&b, "pair").unwrap();
+    assert_eq!(alone.text.matches("MANIFOLD_SOLID_BREP").count(), 1);
+    b.more_outlines = vec![Outline {
+        outer: rect(60.0, 0.0, 80.0, 10.0),
+        cutouts: vec![rect(74.0, 4.0, 76.0, 6.0)],
+    }];
+    let out = write(&b, "pair").unwrap();
+    assert_eq!(out.text.matches("MANIFOLD_SOLID_BREP").count(), 2);
+    assert!(out.text.contains("'pair 2'"));
+    let cut: Vec<f64> = out.holes.iter().map(|h| h.at.x).collect();
+    assert_eq!(cut, [20.0, 70.0]);
+    assert_eq!(out.edge_holes.len(), 1);
+    let messages: Vec<&str> = out.notes.iter().map(|n| n.message.as_str()).collect();
+    assert!(
+        messages
+            .iter()
+            .all(|m| m.starts_with("board 2 of the file: ")),
+        "{messages:?}"
+    );
+    check_topology(&out.text);
+
+    // A further board that encloses nothing costs only itself.
+    b.more_outlines[0].outer = rect(60.0, 0.0, 80.0, 0.0);
+    b.more_outlines[0].cutouts.clear();
+    let out = write(&b, "pair").unwrap();
+    assert_eq!(out.text.matches("MANIFOLD_SOLID_BREP").count(), 1);
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("board 2 of the file has no solid")));
 }
 
 #[test]

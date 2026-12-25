@@ -2,7 +2,7 @@
 //! Module interface for Dutchman: `info --json`, `detect <file> --json` and
 //! `read <file> --out <dir> --json`. `read` also takes `--param NAME=VALUE` (repeatable) for
 //! the texts that refer to project parameters, `--board NAME` (or the link the project lists)
-//! to choose the board of an Altium project (`.PrjPcb`) that holds several, and
+//! to choose the board of an Altium project (`.PrjPcb`) or a LibrePCB project that holds several, and
 //! `--project FILE` to use a project's parameters (an Altium `.PrjPcb`, or a KiCad `.kicad_pro`
 //! for its text variables) for a board passed on its own, and
 //! `--models <dir>` (repeatable) for folders that hold linked model files, and `--copper all` to
@@ -17,7 +17,7 @@
 //! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
 //! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
 //! more than one candidate (several job files, or several boards' layer files).
-//! `layers <file> [--board NAME] [--json]` lists every layer an Altium or KiCad board defines:
+//! `layers <file> [--board NAME] [--json]` lists every layer an Altium, KiCad, or LibrePCB board defines:
 //! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
 //! pair, and how many lines, arcs, areas, texts and pads lie on it.
 //! `convert <file> --to kicad|tscircuit|neutral --out FILE` writes the board as another
@@ -50,10 +50,14 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--bodies file|standard|none] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
+                                [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
+                                [--model-map FILE.csv] [--fail-on-boxes]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
+                                [--model-map FILE.csv]
        dutchman-electronics convert --help
        dutchman-electronics --version
        dutchman-electronics formats
@@ -233,8 +237,9 @@ fn detect(path: &str, json: bool) -> ExitCode {
     }
     let extension = dutchman_electronics::extension_of(std::path::Path::new(path));
     // A ZIP keeps its list of files at its end: it is read whole to say whether it holds a
-    // Gerber set.
-    let reply = if dutchman_electronics::is_archive(&head) {
+    // Gerber set. A Fritzing sketch is a ZIP that its first file or its name tells apart.
+    let is_sketch = dutchman_electronics::is_fritzing_archive(&head, extension.as_deref());
+    let reply = if dutchman_electronics::is_archive(&head) && !is_sketch {
         match dutchman_electronics::package::read_file(std::path::Path::new(path)) {
             Ok(bytes) => module::detect_zip(&bytes),
             Err(message) => module::detect_zip_error(&message),
@@ -269,6 +274,12 @@ struct ReadArgs {
     board: Option<String>,
     project: Option<String>,
     variant: Option<String>,
+    /// The colors that win over the file's.
+    look: dutchman_electronics::look::Look,
+    /// The person's own table of the parts' 3D models.
+    model_map: Option<String>,
+    /// Refuse a board with a part that has no real 3D body.
+    fail_on_boxes: bool,
     tscircuit_mode: Option<dutchman_electronics::package::TscircuitMode>,
     /// Do not download the 3D models a tscircuit board links by URL (the cache is still read).
     no_downloads: bool,
@@ -318,6 +329,14 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
             "--variant" => {
                 args.variant = Some(rest.next().ok_or("--variant needs a name")?.to_string());
             }
+            "--model-map" => {
+                args.model_map = Some(
+                    rest.next()
+                        .ok_or("--model-map needs a CSV file")?
+                        .to_string(),
+                );
+            }
+            "--fail-on-boxes" => args.fail_on_boxes = true,
             "--entry" => {
                 let name = rest
                     .next()
@@ -389,6 +408,7 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.parameters
                     .push((name.trim().to_string(), value.to_string()));
             }
+            flag if args.look.option(flag, || rest.next().copied())? => {}
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if path.is_none() => path = Some(file.to_string()),
             extra => return Err(format!("unexpected {extra}")),
@@ -418,7 +438,13 @@ fn read(args: &ReadArgs) -> ExitCode {
     let downloader = dutchman_electronics::download::Downloader::system(
         !args.no_downloads && !dutchman_electronics::download::disabled_by_environment(),
     );
+    let mut without_model = Vec::new();
     let built = package::open(path, &with).and_then(|input| {
+        let model_map = args
+            .model_map
+            .as_deref()
+            .map(|file| dutchman_electronics::model_map::ModelMap::read(std::path::Path::new(file)))
+            .transpose()?;
         let opened = input.notes.clone();
         let mut built = package::build_selected(
             &input.path,
@@ -437,6 +463,8 @@ fn read(args: &ReadArgs) -> ExitCode {
                 entry: args.entry.as_deref(),
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
+                look: Some(&args.look),
+                model_map: model_map.as_ref(),
                 system_paths: system.as_ref(),
                 #[cfg(feature = "tscircuit")]
                 downloads: Some(&downloader),
@@ -448,6 +476,10 @@ fn read(args: &ReadArgs) -> ExitCode {
             map.insert("circuit_json_source".into(), source);
         }
         built.add_notes(opened);
+        if args.fail_on_boxes && !built.without_model.is_empty() {
+            without_model = std::mem::take(&mut built.without_model);
+            return Err(boxes_message(&without_model));
+        }
         Ok(built)
     });
     let written = built.and_then(|p| package::write(std::path::Path::new(out), &p).map(|()| p));
@@ -476,7 +508,11 @@ fn read(args: &ReadArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         (Err(e), true) => {
-            let _ = print_json(&package::error(&e));
+            let mut reply = package::error(&e);
+            if let (Some(map), false) = (reply.as_object_mut(), without_model.is_empty()) {
+                map.insert("without_model".into(), without_model.into());
+            }
+            let _ = print_json(&reply);
             ExitCode::FAILURE
         }
         (Err(e), false) => {
@@ -484,6 +520,29 @@ fn read(args: &ReadArgs) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Says which parts have no real 3D body, for `--fail-on-boxes`.
+fn boxes_message(parts: &[serde_json::Value]) -> String {
+    const MOST: usize = 20;
+    let mut names: Vec<String> = parts
+        .iter()
+        .take(MOST)
+        .map(|p| {
+            let (name, footprint) = (text(p, "designator", "?"), text(p, "footprint", "?"));
+            format!("{name} ({footprint})")
+        })
+        .collect();
+    if parts.len() > MOST {
+        names.push(format!("{} more", parts.len().saturating_sub(MOST)));
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    format!(
+        "{} part(s) have no 3D model, only a plain box or nothing; nothing was written \
+         (--fail-on-boxes): {}",
+        parts.len(),
+        board_model::english_list(&names, board_model::Conjunction::And)
+    )
 }
 
 /// What `layers` was asked for: the file, `--board` and `--json`.
@@ -827,6 +886,9 @@ mod tests {
                 board: Some("b2".into()),
                 project: Some("q.PrjPcb".into()),
                 variant: Some("Lite".into()),
+                look: dutchman_electronics::look::Look::default(),
+                model_map: None,
+                fail_on_boxes: false,
                 tscircuit_mode: None,
                 no_downloads: false,
                 models: vec!["lib".into(), "more".into()],

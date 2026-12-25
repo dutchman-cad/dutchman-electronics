@@ -8,6 +8,8 @@
     feature = "eagle",
     feature = "ipc2581",
     feature = "odbpp",
+    feature = "gencad",
+    feature = "fritzing",
     feature = "diptrace"
 ))]
 
@@ -257,6 +259,8 @@ fn every_test_board_survives_a_json_round_trip() -> Result<(), Failure> {
         "eagle_brd",
         "ipc2581",
         "odbpp",
+        "gencad",
+        "fritzing",
         "diptrace",
     ] {
         let count = per_format.get(format).copied().unwrap_or(0);

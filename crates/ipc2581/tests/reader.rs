@@ -155,7 +155,7 @@ fn rectangle_and_defaults() {
 fn references_units_and_entities() {
     let base = include_str!("boards/k10-empty-outline.xml");
     for xml in [
-        base.replace("MILLIMETER", "INCH"),
+        base.replace("MILLIMETER", "MICRON"),
         base.replace("http://webstds.ipc.org/2581\"", "urn:wrong\""),
         base.replace("layerOrGroupRef=\"F.Cu\"", "layerOrGroupRef=\"absent\""),
         base.replace("<Profile>", "<?instruction x?><Profile>"),
@@ -409,14 +409,14 @@ fn validates_references_outside_copper_and_forward_graphs() {
             .contains(missing));
     }
     for extra in [
-        "<DictionaryStandard><EntryStandard id='a'><StandardPrimitiveRef id='a'/></EntryStandard></DictionaryStandard>",
-        "<DictionaryUser><EntryUser id='a'><UserPrimitiveRef id='b'/></EntryUser><EntryUser id='b'><UserPrimitiveRef id='a'/></EntryUser></DictionaryUser>",
-        "<DictionaryStandard><EntryStandard id='a'/><EntryStandard id='a'/></DictionaryStandard>",
+        "<DictionaryStandard units='MILLIMETER'><EntryStandard id='a'><StandardPrimitiveRef id='a'/></EntryStandard></DictionaryStandard>",
+        "<DictionaryUser units='MILLIMETER'><EntryUser id='a'><UserPrimitiveRef id='b'/></EntryUser><EntryUser id='b'><UserPrimitiveRef id='a'/></EntryUser></DictionaryUser>",
+        "<DictionaryStandard units='MILLIMETER'><EntryStandard id='a'/><EntryStandard id='a'/></DictionaryStandard>",
     ] {
         let xml = base.replace("<CadData>", &format!("<CadData>{extra}"));
         assert!(Ipc2581.read(xml.as_bytes()).is_err());
     }
-    let extra = "<DictionaryStandard><EntryStandard id='forward'><StandardPrimitiveRef id='later'/></EntryStandard><EntryStandard id='later'><Circle diameter='1'/></EntryStandard></DictionaryStandard>";
+    let extra = "<DictionaryStandard units='MILLIMETER'><EntryStandard id='forward'><StandardPrimitiveRef id='later'/></EntryStandard><EntryStandard id='later'><Circle diameter='1'/></EntryStandard></DictionaryStandard>";
     assert!(Ipc2581
         .read(
             base.replace("<CadData>", &format!("<CadData>{extra}"))

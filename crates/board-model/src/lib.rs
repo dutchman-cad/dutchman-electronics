@@ -375,6 +375,9 @@ pub struct Appearance {
     /// JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub view_colors: bool,
+    /// True when the solder mask is matte. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub matte_mask: bool,
 }
 
 /// A line pattern that is not solid. The lengths of its dashes and gaps are the drawing
@@ -1391,6 +1394,9 @@ pub struct ZoneSettings {
     /// The messages of the [`Board::pour_notes`] about zones without copper, which hold only for
     /// an output that keeps zones.
     pub unfilled_kept_notes: std::collections::BTreeSet<String>,
+    /// Nets with a zone whose fill is not in the file, so that the copper that joins their parts
+    /// is missing here. A zone that was filled and stayed empty does not count.
+    pub unfilled_nets: std::collections::BTreeSet<String>,
     /// What the reader says about one pour, by index into [`Board::pours`]. As for
     /// [`Board::pour_notes`], only a conversion that keeps the pour as a zone reports these.
     pub notes: std::collections::BTreeMap<usize, Vec<Note>>,
@@ -1602,6 +1608,13 @@ pub struct Board {
     pub stack: Option<Stack>,
     pub layers: Vec<Layer>,
     pub outline: Outline,
+    /// The outlines of the further boards that the file holds beside the main one, each with its
+    /// own cutouts, largest first. Their boxes neither touch each other nor the main outline's.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub more_outlines: Vec<Outline>,
     pub copper: Vec<CopperItem>,
     /// Additional openings cut from this side's mask and silkscreen.
     pub mask_openings: Vec<MaskOpening>,
@@ -1727,6 +1740,13 @@ pub struct Board {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub via_rings: std::collections::BTreeMap<usize, Vec<(usize, f64)>>,
+}
+
+impl Board {
+    /// The main outline, then those of the further boards in the file.
+    pub fn outlines(&self) -> impl Iterator<Item = &Outline> {
+        std::iter::once(&self.outline).chain(&self.more_outlines)
+    }
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

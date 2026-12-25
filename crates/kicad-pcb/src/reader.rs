@@ -535,6 +535,8 @@ struct Reader {
     zones_left: zones::Left,
     /// Copper zones without copper, by what and where they are and whether they are kept.
     unfilled: BTreeMap<(String, bool, bool), usize>,
+    /// The nets of the zones whose fill is not in the file.
+    unfilled_nets: BTreeSet<String>,
     footprint_pours: usize,
 }
 
@@ -2916,11 +2918,16 @@ impl Reader {
         if filled == 0 && !copper.is_empty() {
             // KiCad 10.0.9 saves a zone it never filled as `(fill …)`, and a zone it filled as
             // `(fill yes …)`, also when nothing was left (`k10-zone-unfilled`).
+            let left_empty =
+                !lost_fill && !self.old && n.child("fill").is_some_and(|f| f.has_flag("yes"));
+            if !left_empty {
+                self.unfilled_nets.extend(net.clone());
+            }
             let why = if lost_fill {
                 ""
             } else if self.old {
                 ", saved without a fill"
-            } else if n.child("fill").is_some_and(|f| f.has_flag("yes")) {
+            } else if left_empty {
                 ", left empty by KiCad's fill, for lack of room or of anything of the net to reach"
             } else {
                 ", never filled"
@@ -5209,6 +5216,7 @@ pub(crate) fn read(
         pad_zones: BTreeMap::new(),
         zones_left: zones::Left::new(),
         unfilled: BTreeMap::new(),
+        unfilled_nets: BTreeSet::new(),
         footprint_pours: 0,
         part_fields: PartFields::default(),
         step,
@@ -5380,15 +5388,39 @@ pub(crate) fn read(
             joined.open_chains,
         );
     }
+    // A smaller gap is rounding, and says nothing about the drawing.
+    if joined.widest_gap > crate::geom::JOIN_TOLERANCE {
+        r.tally.add(
+            Severity::Warning,
+            format!(
+                "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up \
+                 to {:.3} mm, because nothing on that layer closes without that. Check the \
+                 outline in KiCad",
+                joined.widest_gap
+            ),
+        );
+    }
+    if !joined.more.is_empty() {
+        r.tally.counts.insert(
+            (
+                2,
+                "further board(s) with an outline of their own on Edge.Cuts were read beside the \
+                 biggest one"
+                    .into(),
+            ),
+            joined.more.len(),
+        );
+    }
     if joined.outside > 0 {
         let (x0, y0, x1, y1) = joined.outside_box.unwrap_or_default();
         // In KiCad's own coordinates, Y down, so that the shape can be found there.
         let message = format!(
             "closed Edge.Cuts shape(s) outside the outline were omitted, so this part of the \
-             drawing is missing from the board's outline. We read one board, the one with the \
-             biggest box; other boards of a panel are not separate results, and what is drawn on \
-             them is still read, off the board. The biggest one omitted is {:.3} by {:.3} mm, \
-             with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+             drawing is missing from the board's outline. A shape beside a board is a board of its \
+             own only when the boxes around the two do not touch, and we read at most {} boards. \
+             What is drawn on an omitted one is still read, off the board. The biggest one omitted \
+             is {:.3} by {:.3} mm, with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+            outline::MAX_MORE + 1,
             x1 - x0,
             y1 - y0,
             0.0 - y1,
@@ -5708,6 +5740,7 @@ pub(crate) fn read(
             stack: Some(stack),
             layers: r.layers,
             outline: joined.outline,
+            more_outlines: joined.more,
             copper: r.copper,
             keepouts: r.keepouts,
             unplaced_copper: Vec::new(),
@@ -5741,6 +5774,7 @@ pub(crate) fn read(
                 pads: r.pad_zones,
                 unfilled_read_notes: unfilled_read,
                 unfilled_kept_notes: unfilled_kept,
+                unfilled_nets: r.unfilled_nets,
                 notes: BTreeMap::new(),
             },
             shown_names,

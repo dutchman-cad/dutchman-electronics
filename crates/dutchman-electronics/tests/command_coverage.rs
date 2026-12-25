@@ -128,6 +128,9 @@ fn built_ids() -> Vec<&'static str> {
         ("ipc2581", cfg!(feature = "ipc2581")),
         ("odbpp", cfg!(feature = "odbpp")),
         ("easyeda_std", cfg!(feature = "easyeda")),
+        ("librepcb", cfg!(feature = "librepcb")),
+        ("gencad", cfg!(feature = "gencad")),
+        ("fritzing", cfg!(feature = "fritzing")),
         ("diptrace", cfg!(feature = "diptrace")),
         ("altium_prjpcb", cfg!(feature = "altium")),
     ]
@@ -151,8 +154,8 @@ fn info_json_lists_every_format() -> Result<()> {
     assert_eq!(ids, built_ids());
     for format in v["formats"].as_array().ok_or("no formats")? {
         let extensions = format["extensions"].as_array().ok_or("no extensions")?;
-        // An ODB++ job is a folder or ZIP, so it names no file extension.
-        if format["id"] == "odbpp" {
+        // An ODB++ job and a LibrePCB project are a folder or ZIP, so they name no file extension.
+        if format["id"] == "odbpp" || format["id"] == "librepcb" {
             assert!(extensions.is_empty(), "{format}");
             assert_eq!(format["extension"], "", "{format}");
         } else {

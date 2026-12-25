@@ -26,11 +26,20 @@ fn pin_name(pin: &str) -> Option<String> {
 fn index(words: &[&str], n: usize) -> Option<usize> {
     words.get(n)?.parse::<usize>().ok().filter(|v| *v < LIMIT)
 }
-fn number(words: &[&str], n: usize) -> Option<f64> {
+/// An angle, which has no unit.
+fn angle(words: &[&str], n: usize) -> Option<f64> {
     outline::number(words.get(n)?)
 }
+fn point(words: &[&str], n: usize, units: Units) -> Option<Point> {
+    units.point(words.get(n)?, words.get(n.checked_add(1)?)?)
+}
 /// One `CMP` record, or why it is left out.
-fn component(w: &[&str], side: Side, mirror: &str) -> Result<Placement, &'static str> {
+fn component(
+    w: &[&str],
+    side: Side,
+    mirror: &str,
+    units: Units,
+) -> Result<Placement, &'static str> {
     const UNREAD: &str = "component records that cannot be read";
     let _package = index(w, 1).ok_or(UNREAD)?;
     if *w.get(5).ok_or(UNREAD)? != mirror {
@@ -39,11 +48,8 @@ fn component(w: &[&str], side: Side, mirror: &str) -> Result<Placement, &'static
     Ok(Placement {
         designator: w.get(6).ok_or(UNREAD)?.to_string(),
         footprint: w.get(7).ok_or(UNREAD)?.to_string(),
-        at: Point {
-            x: number(w, 2).ok_or(UNREAD)?,
-            y: number(w, 3).ok_or(UNREAD)?,
-        },
-        rotation_deg: (-number(w, 4).ok_or(UNREAD)? + 180.0).rem_euclid(360.0) - 180.0,
+        at: point(w, 2, units).ok_or(UNREAD)?,
+        rotation_deg: (-angle(w, 4).ok_or(UNREAD)? + 180.0).rem_euclid(360.0) - 180.0,
         side,
         models: Vec::new(),
         models_hidden: false,
@@ -56,9 +62,9 @@ fn component(w: &[&str], side: Side, mirror: &str) -> Result<Placement, &'static
     })
 }
 /// One `TOP` record of a component: the pin's index and its name.
-fn pin_record(w: &[&str], mirror: &str) -> Option<(usize, Option<String>)> {
+fn pin_record(w: &[&str], mirror: &str, units: Units) -> Option<(usize, Option<String>)> {
     let pin = index(w, 1)?;
-    let _ = (number(w, 2)?, number(w, 3)?, number(w, 4)?);
+    let _ = (point(w, 2, units)?, angle(w, 4)?);
     if *w.get(5)? != mirror {
         return None;
     }
@@ -123,12 +129,12 @@ pub(super) fn read(
         let (side, code, mirror) = (*side, *code, *mirror);
         let mut current = None;
         let mut count = 0usize;
-        for line in text_lines(bytes, MAX_FEATURE_BYTES, "components")? {
+        let all = text_lines(bytes, MAX_FEATURE_BYTES, "components")?;
+        let units = Units::of_file(&all, job.info.units, "the components file")?;
+        for line in all {
             let w: Vec<_> = line.split_whitespace().collect();
             match w.first().copied() {
-                Some(s) if s.starts_with("UNITS=") => {
-                    outline::units(line.trim_start_matches("UNITS="), "the components file")?;
-                }
+                Some(s) if s.starts_with("UNITS=") => {}
                 Some("CMP") => {
                     if count >= LIMIT || board.components.len() >= LIMIT {
                         return Err(bad("component count limit"));
@@ -137,7 +143,7 @@ pub(super) fn read(
                     // that is left out keeps its place.
                     let place = count;
                     count = count.saturating_add(1);
-                    match component(&w, side, mirror) {
+                    match component(&w, side, mirror, units) {
                         Ok(mut part) => {
                             // KiCad keeps references apart within a side only (two sides of a
                             // board may both write `REF**`), and ownership goes by the reference.
@@ -221,7 +227,7 @@ pub(super) fn read(
                         continue;
                     };
                     let Some(i) = i else { continue };
-                    let Some((pin, number)) = pin_record(&w, mirror) else {
+                    let Some((pin, number)) = pin_record(&w, mirror, units) else {
                         lose(&mut lost, "pin records that cannot be read");
                         continue;
                     };
@@ -309,7 +315,8 @@ pub(super) fn read(
                 Some(s)
                     if s.starts_with('#')
                         || s.starts_with('@')
-                        || matches!(s, "HDR" | "UNITS=MM" | "NET" | "FID") => {}
+                        || s.starts_with("UNITS=")
+                        || matches!(s, "HDR" | "NET" | "FID") => {}
                 _ => dropped = dropped.saturating_add(1),
             }
         }

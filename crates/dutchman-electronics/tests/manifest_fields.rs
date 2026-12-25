@@ -123,6 +123,7 @@ fn every_manifest_field_is_documented() -> Result<()> {
         (cfg!(feature = "tscircuit"), "tscircuit-json", &["json"][..]),
         (cfg!(feature = "eagle"), "eagle-brd", &["brd"][..]),
         (cfg!(feature = "ipc2581"), "ipc2581", &["xml"][..]),
+        (cfg!(feature = "gencad"), "gencad", &["cad"][..]),
         (cfg!(feature = "odbpp"), "odbpp", &["matrix"][..]),
     ] {
         if !enabled {
