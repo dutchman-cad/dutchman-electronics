@@ -2206,7 +2206,12 @@ fn components_accepting(
                     .notes
                     .push(json!({"severity": "Degraded", "message": message}));
             }
-            if let Some(found) = recognizer.recognize(p) {
+            let found = if extruded_body {
+                recognizer.recognize_over_body(p)
+            } else {
+                recognizer.recognize(p)
+            };
+            if let Some(found) = found {
                 // Sized once, so that the extra bodies below sit on the body as written.
                 let (found, height_note) = sized(p, found);
                 match standard_parts(
@@ -5282,6 +5287,38 @@ mod tests {
             tented: [None, None],
             mask_expansion: [None, None],
         }
+    }
+
+    /// A family's typical body stands in for a box alone, never for the file's own body.
+    #[test]
+    fn a_family_body_does_not_replace_the_files_own_body() {
+        let own = part("SW1", 0.0, 0.0, 0.0, Side::Top);
+        let mut own = own;
+        own.footprint = "sw_tactile".into();
+        let board = Board {
+            components: vec![own.clone()],
+            copper: vec![smd_pad("SW1", -4.0, 0.0), smd_pad("SW1", 4.0, 0.0)],
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = |p: &Placement| {
+            components_with(
+                std::slice::from_ref(p),
+                &[],
+                1.6,
+                &[],
+                Some((&recognizer, Bodies::Standard)),
+            )
+        };
+        let kept = placed(&own);
+        assert_eq!(kept.parts.len(), 1, "{:?}", kept.parts);
+        assert_eq!(kept.parts[0]["model_source"], "board");
+        // Without a body of its own the part gets the family's.
+        let found = placed(&without_model(own));
+        assert!(found.parts.iter().all(|p| p["model_source"] == "standard"));
+        assert!(serde_json::Value::from(found.notes)
+            .to_string()
+            .contains("push button"),);
     }
 
     #[test]

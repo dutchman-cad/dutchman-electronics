@@ -509,8 +509,20 @@ impl<'a> Recognizer<'a> {
             .collect()
     }
 
-    /// The standard body of a part, when its pads are a package we know.
+    /// The standard body of a part that the file has no body for, when its pads or its name are
+    /// a package we know.
     pub fn recognize(&self, part: &Placement) -> Option<Standard> {
+        self.recognize_with(part, true)
+    }
+
+    /// The standard body that replaces a part's plain extruded body, when its pads are a package
+    /// we know. The families, which give typical bodies, stand in only for a box, never for a
+    /// body that the file has.
+    pub fn recognize_over_body(&self, part: &Placement) -> Option<Standard> {
+        self.recognize_with(part, false)
+    }
+
+    fn recognize_with(&self, part: &Placement, families: bool) -> Option<Standard> {
         // The tscircuit viewer does not infer bodies from pad spacing. Its supported
         // footprint bodies are handled by generic(); guessing here adds invisible parts.
         if self.tscircuit {
@@ -527,6 +539,9 @@ impl<'a> Recognizer<'a> {
         }
         let pads = self.pads_of(part);
         let family = || {
+            if !families {
+                return None;
+            }
             let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
             families::recognize(&families::Part::new(part, &pads, drawn))
         };
