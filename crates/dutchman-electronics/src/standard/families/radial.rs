@@ -67,7 +67,8 @@ pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
 fn radial(part: &Part<'_>, at: (f64, f64), gap: f64, span: f64) -> Option<Standard> {
     // A film or ceramic capacitor has the same two holes, but a long, thin drawing.
     let name = part.footprint.as_str();
-    let named = has(name, &["cp_", "cpol", "radial", "elko", "elec", "polar"])
+    let named = has(name, &["cpol", "radial", "elko", "polar"])
+        || electrolytic(part)
         || is_pitch_and_diameter(part, gap);
     if !named || has(name, &["disc", "rect", "axial"]) {
         return None;
@@ -115,24 +116,25 @@ fn is_pitch_and_diameter(part: &Part<'_>, gap: f64) -> bool {
             if (pitch - gap).abs() < 0.3 && diameter > pitch)
 }
 
+/// Whether the name says "electrolytic": "cp" or "elec" as a word. "scp_" and "select" have
+/// them inside.
+fn electrolytic(part: &Part<'_>) -> bool {
+    let name = part.footprint.as_str();
+    name.starts_with("cp_")
+        || name.contains("_cp_")
+        || part.word(&["elec"])
+        || part.starts_word(&["electrolytic"])
+}
+
 /// Two flat pads under a round can on a square base.
 fn mounted(part: &Part<'_>, at: (f64, f64), gap: f64, span: f64) -> Option<Standard> {
     let name = part.footprint.as_str();
-    if !has(
+    let named = has(
         name,
-        &[
-            "cp_elec",
-            "elec",
-            "panasonic",
-            "clv",
-            "cpol",
-            "smd_can",
-            "capae",
-            "nichicon",
-            "oscon",
-            "rvt",
-        ],
-    ) {
+        &["panasonic", "cpol", "smd_can", "capae", "nichicon", "oscon"],
+    ) || electrolytic(part)
+        || part.coded(&["clv", "rvt"]);
+    if !named {
         return None;
     }
     let size = nearest(&MOUNTED, &part.numbers(), span, |diameter| {
@@ -217,6 +219,20 @@ mod tests {
             pads,
             drawn: Some((-half, -half, half, half)),
         }
+    }
+
+    #[test]
+    fn electrolytic_is_a_word_of_the_name() {
+        let says = |footprint: &str| {
+            electrolytic(&Part {
+                letters: String::new(),
+                footprint: footprint.into(),
+                pads: &[],
+                drawn: None,
+            })
+        };
+        assert!(says("cp_radial_d8.0mm") && says("c_elec_6.3x5.4") && says("electrolytic"));
+        assert!(!says("scp_2") && !says("select_2") && !says("electret_mic"));
     }
 
     #[test]

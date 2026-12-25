@@ -368,6 +368,26 @@ impl Part<'_> {
             .any(|w| words.contains(&w))
     }
 
+    /// Whether a word of the footprint's name starts with one of these.
+    fn starts_word(&self, starts: &[&str]) -> bool {
+        self.footprint
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    }
+
+    /// Whether a word of the footprint's name is one of these codes, alone or with its number:
+    /// "sdr" and "sdr0604", but not "sdram".
+    fn coded(&self, codes: &[&str]) -> bool {
+        let numbered = |rest: &str| rest.chars().next().is_none_or(|c| c.is_ascii_digit());
+        self.footprint
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| {
+                codes
+                    .iter()
+                    .any(|c| w.strip_prefix(c).is_some_and(numbered))
+            })
+    }
+
     fn is_flat(&self) -> bool {
         !self.pads.is_empty() && self.pads.iter().all(|p| !p.through)
     }
@@ -492,6 +512,21 @@ fn check(found: &Standard) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_is_a_word_alone_or_with_its_number() {
+        let coded = |footprint: &str| {
+            Part {
+                letters: String::new(),
+                footprint: footprint.into(),
+                pads: &[],
+                drawn: None,
+            }
+            .coded(&["sdr", "do"])
+        };
+        assert!(coded("sdr0604") && coded("x_sdr") && coded("diode_do-41"));
+        assert!(!coded("sdram_tsop") && !coded("module_window"));
+    }
 
     #[test]
     fn a_place_turns_boxes_profiles_and_rods_alike() {
