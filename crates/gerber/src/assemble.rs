@@ -590,6 +590,35 @@ pub(crate) fn read_set(
             ),
         );
     }
+    // Old sets name their outline in many ways. When no file is known to be it, a drawing that runs
+    // around all copper of the board can be nothing else.
+    if !by_role.contains_key("profile") {
+        let copper = by_role
+            .values()
+            .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
+            .filter_map(|(_, _, file)| copper_box(file))
+            .reduce(Bounds::join);
+        let around: Vec<(&str, &LayerFile)> = read
+            .iter()
+            .filter(|r| no_role.contains(&r.name))
+            .filter_map(|r| match &r.kind {
+                Kind::Layer(file) => Some((r.name.as_str(), file.as_ref())),
+                Kind::Drill(_) => None,
+            })
+            .filter(|(_, file)| copper.is_some_and(|copper| runs_around(file, &copper)))
+            .collect();
+        if let [(name, file)] = around.as_slice() {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "we read {name} as the board outline: no file says that it is the outline, \
+                     and the lines of this one alone run around all of the copper"
+                ),
+            );
+            no_role.retain(|other| other.as_str() != *name);
+            by_role.insert("profile".into(), (Role::Profile, *name, *file));
+        }
+    }
     let has_copper = by_role
         .values()
         .any(|(role, _, _)| matches!(role, Role::Copper { .. }));
@@ -1620,6 +1649,34 @@ fn join_segments(segments: &[Segment], limit: usize) -> Joined {
         }
     }
     out
+}
+
+/// The box around everything a copper layer draws.
+fn copper_box(file: &LayerFile) -> Option<Bounds> {
+    file.objects
+        .iter()
+        .flat_map(|o| &o.areas)
+        .filter_map(shape::Area::bounds)
+        .reduce(Bounds::join)
+}
+
+/// Whether a file is drawn with lines and arcs alone, and the largest path they close runs around
+/// this copper closely enough to be the edge of its board, not the frame of a drawing sheet.
+fn runs_around(file: &LayerFile, copper: &Bounds) -> bool {
+    /// How far copper may reach over the edge, such as contacts and half holes, in mm.
+    const OVER: f64 = 1.0;
+    /// The most times larger than the copper's box that the edge's may be.
+    const LARGER: f64 = 4.0;
+    let lines = |o: &Object| matches!(o.path, Some(Path::Stroke(_)));
+    if file.objects.is_empty() || !file.objects.iter().all(lines) {
+        return false;
+    }
+    let size = |b: &Bounds| (b.max.x - b.min.x) * (b.max.y - b.min.y);
+    profile(file, "", &mut Notes::default())
+        .and_then(|outline| shape::contour_extent(&outline.outer))
+        .is_some_and(|edge| {
+            edge.contains(copper, OVER) && size(&edge) <= LARGER * size(copper).max(1.0)
+        })
 }
 
 /// The board outline from the profile: the closed paths its draws and regions trace, the
