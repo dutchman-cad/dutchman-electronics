@@ -216,6 +216,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay/fit.rs` | The letters of Circuit JSON are wider than the original's. To hold the length of these texts, we made their letters lower than on the original board, by up to {short:.3} mm. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the letter shapes of this text's font, so we kept the size we wrote before. Its letters in Circuit JSON can be lower than on the original board |
+| `crates/kicad-sch/src/design.rs` | {guessed} symbols do not say what they are called on their sheet; we took their first or their written reference |
+| `crates/kicad-sch/src/parts.rs` | {unnumbered} references have no number yet; the symbols that share one are listed as one part, and KiCad names their nets differently |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have two equally strong global names on different sheets; KiCad may show the other one |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have the name of another net and got a number behind it; KiCad may number them the other way around |
+| `crates/kicad-sch/src/file.rs` | the schematic has bytes that are not UTF-8 text; they were replaced |
 
 ## Unsupported records
 
@@ -302,6 +307,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs` | no component layer: {} part(s) were made from the .P attributes of the copper layers, each at the middle of its pads at rotation 0, with no footprint name or value |
 | `crates/kicad-pcb/src/reader.rs:1988` | footprint(s) marked out of the bill of materials, the position files, or the schematic (the marks are not retained) |
 | `crates/kicad-pcb/src/reader.rs` | footprint(s) marked to pass a design check without a courtyard or with bridged mask openings (the marks are not retained) |
+| `crates/kicad-sch/src/lib.rs` | {} text variables are not known and stay as they are written |
+| `crates/kicad-sch/src/nets.rs` | {count} sheet pins have no hierarchical label of their name on the sheet below; nothing is connected through them |
 
 ## Limits reached
 
@@ -318,6 +325,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:811` | silkscreen texts past the stroke budget |
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
+| `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 
 ## Retained information
 
@@ -602,3 +610,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/board-model/src/part_fields.rs` | {} part field(s) numbered: their part has the name already, with another value |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model checksum(s) were not checked |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model(s) with no checksum, which KiCad 10 reports as an error |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |

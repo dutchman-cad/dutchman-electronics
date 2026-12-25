@@ -8,6 +8,8 @@ This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDo
 - `crates/board-model/src/lib.rs`: the module boundary (`InputFormat`, `Board`).
 - `crates/altium-pcbdoc/src/lib.rs`: the Altium `.PcbDoc` reader, its own crate.
 - `crates/kicad-pcb/src/lib.rs`: the KiCad `.kicad_pcb` reader (compatibility notes in its `README.md`).
+- `crates/kicad-sch/src/lib.rs`: the KiCad `.kicad_sch` schematic reader, with its own model (`docs/support/kicad-schematic.md`).
+- `crates/kicad-sexpr/src/lib.rs`: the bounded text parser both KiCad readers share.
 - `crates/gerber/src/lib.rs`: the Gerber X2, Excellon drill, and job file reader.
 - `crates/tscircuit-json/src/lib.rs`: the tscircuit Circuit JSON reader.
 - `crates/eagle-brd/src/lib.rs`: the Eagle XML (`.brd`) reader, in progress (`docs/eagle/plan.md`).

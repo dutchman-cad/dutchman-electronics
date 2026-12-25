@@ -304,6 +304,7 @@ dependencies = [
  "image",
  "ipc2581",
  "kicad-pcb",
+ "kicad-sch",
  "miniz_oxide 0.9.1",
  "odbpp",
  "rstar",
@@ -704,10 +705,24 @@ version = "0.5.0"
 dependencies = [
  "board-model",
  "geo",
+ "kicad-sexpr",
  "qrcodegen",
  "ruzstd",
  "serde_json",
 ]
+
+[[package]]
+name = "kicad-sch"
+version = "0.4.0"
+dependencies = [
+ "board-model",
+ "kicad-sexpr",
+ "serde_json",
+]
+
+[[package]]
+name = "kicad-sexpr"
+version = "0.4.0"
 
 [[package]]
 name = "libc"
