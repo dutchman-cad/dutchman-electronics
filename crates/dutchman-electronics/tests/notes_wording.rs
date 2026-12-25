@@ -7,6 +7,7 @@
     feature = "eagle",
     feature = "ipc2581",
     feature = "odbpp",
+    feature = "librepcb",
     feature = "gencad"
 ))]
 #![allow(
@@ -264,6 +265,13 @@ impl odbpp::Tree for Folder {
     }
 }
 
+struct Project(PathBuf);
+impl librepcb::Tree for Project {
+    fn file(&self, name: &str, most: usize) -> std::result::Result<Option<Vec<u8>>, ReadError> {
+        odbpp::Tree::file(&Folder(self.0.clone()), name, most)
+    }
+}
+
 #[test]
 fn cc0_board_notes_follow_documented_wording() -> Result {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -381,6 +389,21 @@ fn cc0_board_notes_follow_documented_wording() -> Result {
         count += 1;
     }
     assert!(count > 0, "no CC0 ODB++ jobs checked");
+    let root = crates.join("librepcb/tests/boards");
+    let mut count = 0;
+    for entry in std::fs::read_dir(&root)? {
+        let dir = entry?.path();
+        if !cc0(&dir.join("project"), &root)? {
+            continue;
+        }
+        let project = Project(dir.clone());
+        for board in librepcb::board_paths(&project)? {
+            let out = librepcb::read_project(&project, Some(&board))?;
+            check(&dir, &out.notes, false, &mut failures);
+            count += 1;
+        }
+    }
+    assert!(count > 0, "no CC0 LibrePCB projects checked");
     assert!(
         failures.is_empty(),
         "notes matching no kind in docs/notes.md:\n{}",

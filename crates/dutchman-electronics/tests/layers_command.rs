@@ -267,6 +267,7 @@ fn info_advertises_the_layers_command() -> Result<()> {
             "gencad",
             "gerber_x2",
             "odbpp",
+            "librepcb",
             "altium_prjpcb"
         ])
     );

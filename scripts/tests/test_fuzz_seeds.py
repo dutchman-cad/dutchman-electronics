@@ -7,6 +7,7 @@ import struct
 import tempfile
 import unittest
 import tarfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("seed_readers", ROOT / "fuzz/seed_readers.py")
@@ -28,6 +29,8 @@ class FuzzSeeds(unittest.TestCase):
                 "odbpp/tests/boards/job/matrix/matrix": b"matrix",
                 "odbpp/tests/boards/job/steps/pcb/profile": b"profile",
                 "odbpp/tests/boards/archive.tgz": b"archive bytes",
+                "librepcb/tests/boards/one/.librepcb-project": b"2",
+                "librepcb/tests/boards/one/boards/a/board.lp": b"(librepcb_board)",
             }
             for name, data in fixtures.items():
                 path = root / "crates" / name
@@ -57,6 +60,12 @@ class FuzzSeeds(unittest.TestCase):
             self.assertEqual(gzip.decompress((out / "odbpp/boards_job.tar.gz").read_bytes()), tar)
             with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
                 self.assertEqual({entry.name: archive.extractfile(entry).read() for entry in archive}, files)
+            frame_of_project = (out / "librepcb/one.files").read_bytes()
+            self.assertEqual(struct.unpack_from("<H", frame_of_project), (2,))
+            self.assertTrue(frame_of_project.endswith(b"(librepcb_board)"))
+            with zipfile.ZipFile(out / "librepcb/one.lppz") as packed:
+                self.assertEqual({name: packed.read(name) for name in packed.namelist()},
+                                 {".librepcb-project": b"2", "boards/a/board.lp": b"(librepcb_board)"})
             # The framing overhead counts toward the cap; skip a whole job,
             # rather than silently omitting files or truncating their bytes.
             small = root / "small"

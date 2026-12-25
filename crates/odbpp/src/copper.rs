@@ -20,8 +20,8 @@ const MAX_NET_FEATURES: usize = 2_000_000;
 /// The most island edges tested while the surface holes of one layer look for their islands: a
 /// plane of 100,000 edges with 10,000 holes.
 const MAX_HOLE_TESTS: usize = 1_000_000_000;
-/// The largest symbol size we accept, in micrometers: 100 mm.
-const MAX_SIZE_UM: f64 = 100_000.0;
+/// The largest symbol size we accept, in mm.
+const MAX_SIZE: f64 = 100.0;
 /// Points closer than this, in mm, are the same point; a circle's two ends this close are
 /// equally far from its center.
 const TOLERANCE: f64 = 0.001;
@@ -47,15 +47,9 @@ enum Symbol {
     Donut(f64, f64),
 }
 
-fn size(text: &str) -> Option<f64> {
-    text.parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v > 0.0 && *v <= MAX_SIZE_UM)
-        .map(|um| um / 1000.0)
-}
-
-/// The meaning of a symbol name, with its numbers in micrometers; `None` for any other name.
-fn symbol(name: &str) -> Option<Symbol> {
+/// The meaning of a symbol name in a file of these units; `None` for any other name.
+fn symbol(name: &str, units: Units) -> Option<Symbol> {
+    let size = |text: &str| symbol_size(text, units);
     let pair = |rest: &str| -> Option<(f64, f64)> {
         let (w, h) = rest.split_once('x')?;
         Some((size(w)?, size(h)?))
@@ -74,9 +68,18 @@ fn symbol(name: &str) -> Option<Symbol> {
     }
 }
 
-/// The meaning of a ring symbol, `donut_r<outer>x<inner>`, with its diameters in micrometers; `None`
-/// for any other name or an inner diameter that is not smaller than the outer one.
-fn ring_symbol(name: &str) -> Option<Symbol> {
+/// One size in a symbol's name, in mm.
+pub(super) fn symbol_size(text: &str, units: Units) -> Option<f64> {
+    text.parse::<f64>()
+        .ok()
+        .map(|v| units.symbol(v))
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= MAX_SIZE)
+}
+
+/// The meaning of a ring symbol, `donut_r<outer>x<inner>`; `None` for any other name or an inner
+/// diameter that is not smaller than the outer one.
+fn ring_symbol(name: &str, units: Units) -> Option<Symbol> {
+    let size = |text: &str| symbol_size(text, units);
     let (outer, inner) = name.strip_prefix("donut_r")?.split_once('x')?;
     let (outer, inner) = (size(outer)?, size(inner)?);
     (inner < outer).then_some(Symbol::Donut(outer, inner))
@@ -163,13 +166,6 @@ const USAGE: &str = "a pad of a usage other than part and via";
 const SURFACE: &str = "a surface that is open, has an arc, or an unknown record";
 const HOLE: &str = "a surface hole inside no island";
 
-fn point(x: Option<&&str>, y: Option<&&str>) -> Option<Point> {
-    Some(Point {
-        x: number(x?)?,
-        y: number(y?)?,
-    })
-}
-
 fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).hypot(a.y - b.y) < TOLERANCE
 }
@@ -251,16 +247,23 @@ fn turned(orient: &str, angle: f64) -> Option<f64> {
     })
 }
 
-/// Reads one copper layer's features file.
-pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
-    parse_as(bytes, false, false)
+/// Reads one copper layer's features file, in a job whose unit is `job`.
+pub(super) fn parse(bytes: &[u8], job: Units) -> Result<Layer, ReadError> {
+    parse_as(bytes, job, false, false)
 }
 
-/// Reads one layer's features file. With `rings`, a `donut_r<outer>x<inner>` pad is a ring. With
-/// `mask` a pad marked as a via's is an ordinary pad (a solder mask opens over a via like over any
+/// Reads one layer's features file. Its unit is its own, or the job's when it states none. With
+/// `rings`, a `donut_r<outer>x<inner>` pad is a ring. With `mask` a pad marked as a via's is an ordinary pad (a solder mask opens over a via like over any
 /// pad) instead of being handed to the drill layers.
-pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, ReadError> {
-    let all = text_lines(bytes, MAX_FEATURE_BYTES, "a copper layer")?;
+pub(super) fn parse_as(
+    bytes: &[u8],
+    job: Units,
+    rings: bool,
+    mask: bool,
+) -> Result<Layer, ReadError> {
+    let all = text_lines(bytes, MAX_FEATURE_BYTES, "a layer")?;
+    let units = Units::of_file(&all, job, "a layer's features file")?;
+    let point = |x: Option<&&str>, y: Option<&&str>| units.point(x?, y?);
     let mut out = Layer::default();
     let mut symbols: BTreeMap<usize, Option<Symbol>> = BTreeMap::new();
     let (mut usage_at, mut smd_at, mut string_at) = (None, None, None);
@@ -271,16 +274,7 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
         "a copper layer has too many surface holes for the size of its surfaces",
     );
     for line in all {
-        if line.starts_with('#') {
-            continue;
-        }
-        if let Some(value) = line.strip_prefix("UNITS=") {
-            if value.trim() != "MM" {
-                return Err(ReadError::NotYet(format!(
-                    "a copper layer is in {} units; only MM is read",
-                    value.trim().chars().take(16).collect::<String>()
-                )));
-            }
+        if line.starts_with('#') || line.starts_with("UNITS=") {
             continue;
         }
         let mut words = line.split_whitespace();
@@ -291,7 +285,8 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
                 if symbols.len() >= MAX_SYMBOLS {
                     return Err(bad("a copper layer has too many symbols"));
                 }
-                let meaning = symbol(name).or_else(|| rings.then(|| ring_symbol(name)).flatten());
+                let meaning = symbol(name, units)
+                    .or_else(|| rings.then(|| ring_symbol(name, units)).flatten());
                 if meaning.is_none() && out.symbols.len() < MAX_SYMBOLS {
                     out.symbols.insert((*name).chars().take(40).collect());
                 }
@@ -703,12 +698,13 @@ pub(super) fn counts(
     tree: &dyn Tree,
     step: &str,
     name: &str,
+    job: Units,
     rings: bool,
     mask: bool,
 ) -> Option<LayerCounts> {
     let path = layer_path(step, name, "features")?;
     let bytes = tree.file(&path, MAX_FEATURE_BYTES).ok()??;
-    parse_as(&bytes, rings, mask).ok().map(|l| l.counts)
+    parse_as(&bytes, job, rings, mask).ok().map(|l| l.counts)
 }
 
 /// Reads the copper of every signal layer into `board` and says what it left out.
@@ -756,7 +752,7 @@ pub(super) fn read(
             missing = missing.saturating_add(1);
             continue;
         };
-        let layer = parse(&bytes).map_err(|e| match e {
+        let layer = parse(&bytes, job.info.units).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", signal.name)),
             other => other,
         })?;

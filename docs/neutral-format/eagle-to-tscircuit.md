@@ -26,22 +26,22 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 
 | Element and fields | Read | Neutral document | Circuit JSON | Left out, and the note |
 |---|---|---|---|---|
-| `signal` `name` | C | Net | `source_net`, `source_trace`, W | A signal with no copper and no connected pad gets no net. No note |
+| `signal` `name` | C | Net | `source_net`, `source_trace`, W | A signal with no copper and no connected pad gets no net: reader note |
 | `signal` `class` | L, R | Net class, NC | - | Class note of the writer |
 | `signal` `airwireshidden` | - | - | - | Editor setting. No note |
 | `wire` `x1`, `y1`, `x2`, `y2`, `width`, `layer` | C | Route | `pcb_trace` wire points, W | Unstacked layer: reader note. Zero length: written as a filled circle of the width, with a note |
 | `wire` `curve` | C | Route arc | Chords within 0.0001 mm, W | `geometry.approximated` |
-| `wire` `cap` | - | - | - | Ends are round; Circuit JSON has no field. No note |
+| `wire` `cap` | - | - | - | Ends are round; Circuit JSON has no field: reader note |
 | `contactref` `element`, `pad` | C | Pad net | `source_port`, `pcb_port`, W | A pad in two signals has no net: reader warning |
 | `via` `x`, `y`, `drill`, `diameter` | C | Via | `pcb_via`, W | Ring rules and sizes that differ on inner layers: reader notes |
 | `via` `extent` | C | Via span | `topmost_drill_layer`, `bottommost_drill_layer`, WS | Span outside the stack: reader note |
 | `via` `shape` | C | Round | Round | Reader warning |
-| `via` `alwaysstop` | - | - | - | Not read; `mlViaStopLimit` alone decides the mask. No note. The CAM files of our board f13 show no opening for such vias |
+| `via` `alwaysstop` | C | Tenting: always open | - | The tenting note of the writer |
 | `smd` `x`, `y`, `dx`, `dy`, `roundness`, `rot`, `layer`, `name` | C | Pad | `pcb_smtpad` `rotated_rect` with `corner_radius`, WSU | Unstacked layer: reader note |
 | `pad` `x`, `y`, `drill`, `diameter`, `name`, `rot`, `shape` `round`, `square`, `long` | C | Plated pad on all copper | `pcb_plated_hole`, WPL | A missing diameter is approximated: reader note |
 | `pad` `shape="octagon"` | C | Polygon pad | `hole_with_polygon_pad`, WPL | - |
 | `pad` `shape="offset"` | C | - | - | "unsupported pad shape" |
-| `pad` `first`, and `thermals` of `pad` and `smd` | - | - | - | No note; pour connections are solid and noted at the pour |
+| `pad` `first`, and `thermals` of `pad` and `smd` | - | - | - | Reader note; pour connections are solid and noted at the pour |
 | `smd` `stop`, `pad` `stop` | C | Tenting | `is_covered_with_solder_mask`, WSU | A tented plated hole has no field: writer note |
 | `smd` `cream` | C | No paste | No `pcb_solder_paste` | - |
 
@@ -82,7 +82,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 |---|---|---|---|---|
 | `text` `x`, `y`, `size`, `rot`, `align`, content, on silkscreen or copper | S | Text | `pcb_silkscreen_text`, `pcb_copper_text`, W | Inner copper has no side: writer note |
 | `text` `ratio`, `font` | S | Stroke font and width | Circuit JSON's own font | Reader substitution note and writer field notes. `fixed` font: reader note |
-| `text` `distance` | - | - | - | Line spacing. No note |
+| `text` `distance` | - | - | - | Line spacing: reader note |
 | `wire`, `rectangle`, `polygon`, `circle` on 21, 22, 25 to 28 | S | Silkscreen drawing | `pcb_silkscreen_*`, WSI | A turned rectangle: reader note |
 | Drawings and texts on 51, 52 | S, LA | Assembly drawing | `pcb_fabrication_note_*`, WD | What no element holds: counted writer notes |
 | Shapes on 29, 30 | S | Mask opening | Only a pour's `covered_with_solder_mask` | Other openings: writer note |

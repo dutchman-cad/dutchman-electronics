@@ -32,6 +32,10 @@ The planned Eagle XML reader (`.brd`) is derived only from openly licensed open-
 
 The planned ODB++ reader is derived only from ODB++ exports we make ourselves from our own CC0 test boards, with KiCad used as a program. The ODB++ specification is offered by Siemens under terms that limit its use, so we do not use it; [docs/odbpp/sources.md](docs/odbpp/sources.md) records what we checked. Never from KiCad's ODB++ exporter source or any other ODB++ reader's or writer's code.
 
+### LibrePCB
+
+The LibrePCB reader (`crates/librepcb`) is derived only from projects that their makers publish under CC0 1.0, CC BY 4.0, or CC BY-SA 4.0, with the Gerber and drill files published beside them, including the sample projects that LibrePCB publishes separately under CC0 1.0 (`librepcb-test-data`), and from the Layers page of the LibrePCB user manual (CC0 1.0). [docs/librepcb/sources.md](docs/librepcb/sources.md) lists each board with its license, commit, and SHA-256; we commit none of them. Never from LibrePCB's source code, which is GPL, nor from the developer documentation generated from it, nor from another reader of the format.
+
 ### GenCAD
 
 The GenCAD reader (`crates/gencad`) is derived only from GenCAD exports we make ourselves from our own CC0 test boards, with KiCad used as a program. We found no published specification with terms that allow its use ([docs/gencad/sources.md](docs/gencad/sources.md)), so we use none. Never from KiCad's GenCAD exporter source or any other GenCAD reader's or writer's code.

@@ -1,0 +1,19 @@
+UNITS=INCH
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 1 4.921260 -4.803150 210.0 M U2 test_Slots ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value ''
+TOP 0 5.057642 -4.881890 210.0 M 0 6 1
+TOP 1 4.784878 -4.724409 210.0 M 0 7 2
+TOP 2 4.822835 -4.973627 210.0 M 0 8 3
+#

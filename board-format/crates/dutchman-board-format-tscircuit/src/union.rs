@@ -3,14 +3,14 @@ use dutchman_board_core::{BudgetExceeded, WorkMeter};
 use dutchman_board_model::{Bounds, BoxIndex, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Millimeters: corners this close are one corner. Far less than the sagitta of our chords.
-const SNAP: f64 = 1e-6;
-/// Millimeters: how far beside an edge we look whether there is copper.
-const BESIDE: f64 = 1e-5;
-/// [`SNAP`] and [`BESIDE`] for a second try when the edge does not close: many short chords of
-/// nearly the same circle, as the round ends of a stroked curve have, leave slivers thinner than
-/// the first pair can tell apart.
-const FINE: (f64, f64) = (1e-8, 1e-7);
+/// Millimeters: corners this close are one corner. Far less than the sagitta of our chords. The
+/// second value is for a second try, when the edge does not close with the first.
+const SNAPS: [f64; 2] = [1e-6, 1e-8];
+/// How far beside an edge we look whether there is copper, as a share of the distance above.
+const BESIDE: f64 = 0.01;
+/// How often we cut the edges. Moving a cut to its corner can make a new crossing, but
+/// hardly ever more than once.
+const ROUNDS: usize = 8;
 /// A pad with more edges than this is not joined into one outline.
 const MOST_EDGES: usize = 20_000;
 
@@ -145,79 +145,136 @@ pub(super) fn loops(
     steps: &[Step],
     work: &mut WorkMeter,
 ) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
-    match loops_at(steps, (SNAP, BESIDE), work)? {
-        Some(found) => Ok(Some(found)),
-        None => loops_at(steps, FINE, work),
+    for snap in SNAPS {
+        let Some(edges) = cut_apart(edges(steps), snap, work)? else {
+            continue;
+        };
+        if let Some(found) = around(&edges, steps, snap * BESIDE, work)? {
+            return Ok(Some(found));
+        }
     }
+    Ok(None)
 }
 
-fn loops_at(
-    steps: &[Step],
-    (snap, beside_by): (f64, f64),
-    work: &mut WorkMeter,
-) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
+/// The edges of all contours.
+fn edges(steps: &[Step]) -> Vec<Edge> {
     let mut edges = Vec::new();
     let contours = steps.iter().flat_map(|step| &step.contours);
     for (contour, points) in contours.enumerate() {
         let ends = points.iter().cycle().skip(1);
         for (a, b) in points.iter().zip(ends) {
-            if a.distance(*b) > snap {
-                edges.push(Edge {
-                    a: *a,
-                    b: *b,
-                    contour,
-                });
-            }
+            edges.push(Edge {
+                a: *a,
+                b: *b,
+                contour,
+            });
         }
     }
-    if edges.len() > MOST_EDGES {
-        return Ok(None);
-    }
-    work.spend(edges.len() as u64)?;
-    let index = BoxIndex::new(edges.iter().map(Edge::bounds));
+    edges
+}
+
+/// The same edges between corners, cut where they meet, until none crosses another. A cut moves to
+/// its corner, and that can make two edges cross that did not cross before: circles that are
+/// nearly the same have chords that cross at almost no angle. `None` when they do not come apart.
+fn cut_apart(
+    mut edges: Vec<Edge>,
+    snap: f64,
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Edge>>, BudgetExceeded> {
     let mut corners = Corners {
         snap,
         ..Corners::default()
     };
-    let mut kept: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for (i, edge) in edges.iter().enumerate() {
-        let mut cuts = vec![0.0, 1.0];
-        for j in index.near(&edge.bounds().grown(snap), work)? {
-            if let Some(other) = edges.get(j).filter(|_| j != i) {
-                cuts.extend(edge.meetings(other, snap));
+    for edge in &mut edges {
+        let (a, b) = (corners.number(edge.a), corners.number(edge.b));
+        (edge.a, edge.b) = (corners.place(a), corners.place(b));
+    }
+    edges.retain(|e| e.a != e.b);
+    for _ in 0..ROUNDS {
+        if edges.len() > MOST_EDGES {
+            return Ok(None);
+        }
+        work.spend(edges.len() as u64)?;
+        let index = BoxIndex::new(edges.iter().map(Edge::bounds));
+        let mut pieces = Vec::with_capacity(edges.len());
+        let mut whole = true;
+        for (i, edge) in edges.iter().enumerate() {
+            let mut cuts = Vec::new();
+            for j in index.near(&edge.bounds().grown(snap), work)? {
+                if let Some(other) = edges.get(j).filter(|_| j != i) {
+                    cuts.extend(edge.meetings(other, snap));
+                }
+            }
+            cuts.sort_by(f64::total_cmp);
+            let mut a = edge.a;
+            for t in cuts {
+                let number = corners.number(edge.at(t));
+                let b = corners.place(number);
+                if b != a && b != edge.b {
+                    pieces.push(Edge { a, b, ..*edge });
+                    a = b;
+                    whole = false;
+                }
+            }
+            if a != edge.b {
+                pieces.push(Edge { a, ..*edge });
             }
         }
-        cuts.sort_by(f64::total_cmp);
-        let numbers: Vec<usize> = cuts.iter().map(|t| corners.number(edge.at(*t))).collect();
-        for (from, to) in numbers.iter().zip(numbers.iter().skip(1)) {
-            let (a, b) = (corners.place(*from), corners.place(*to));
-            let length = a.distance(b);
-            if from == to || length == 0.0 {
-                continue;
-            }
-            // A point beside the middle of the piece, to its left or to its right.
-            let away = beside_by.min(length / 4.0) / length;
-            let beside = |way: f64| {
-                Point::new(
-                    (a.x + b.x) / 2.0 - (b.y - a.y) * away * way,
-                    (a.y + b.y) / 2.0 + (b.x - a.x) * away * way,
-                )
-            };
-            let left = covered(beside(1.0), &edges, &index, steps, work)?;
-            let right = covered(beside(-1.0), &edges, &index, steps, work)?;
-            // Copper lies to the left of every piece we keep.
-            if left && !right {
-                kept.insert((*from, *to));
-            } else if right && !left {
-                kept.insert((*to, *from));
-            }
+        edges = pieces;
+        if whole {
+            return Ok(Some(edges));
         }
     }
-    Ok(chain(kept, &corners))
+    Ok(None)
+}
+
+/// The loops of the edges that have copper on one side only. No edge may cross another.
+fn around(
+    edges: &[Edge],
+    steps: &[Step],
+    beside_by: f64,
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
+    work.spend(edges.len() as u64)?;
+    let index = BoxIndex::new(edges.iter().map(Edge::bounds));
+    // Equal corners are equal to the last bit here, so none may join another.
+    let mut numbers: BTreeMap<(u64, u64), usize> = BTreeMap::new();
+    let mut points = Vec::new();
+    let mut number = |p: Point| {
+        *numbers
+            .entry((p.x.to_bits(), p.y.to_bits()))
+            .or_insert_with(|| {
+                points.push(p);
+                points.len().saturating_sub(1)
+            })
+    };
+    let mut kept: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for Edge { a, b, .. } in edges.iter().copied() {
+        let (from, to) = (number(a), number(b));
+        let length = a.distance(b);
+        // A point beside the middle of the edge, to its left or to its right.
+        let away = beside_by.min(length / 4.0) / length;
+        let beside = |way: f64| {
+            Point::new(
+                (a.x + b.x) / 2.0 - (b.y - a.y) * away * way,
+                (a.y + b.y) / 2.0 + (b.x - a.x) * away * way,
+            )
+        };
+        let left = covered(beside(1.0), edges, &index, steps, work)?;
+        let right = covered(beside(-1.0), edges, &index, steps, work)?;
+        // Copper lies to the left of every edge we keep.
+        if left && !right {
+            kept.insert((from, to));
+        } else if right && !left {
+            kept.insert((to, from));
+        }
+    }
+    Ok(chain(kept, &points))
 }
 
 /// The pieces joined end to end, each in one loop.
-fn chain(kept: BTreeSet<(usize, usize)>, corners: &Corners) -> Option<Vec<Vec<Point>>> {
+fn chain(kept: BTreeSet<(usize, usize)>, points: &[Point]) -> Option<Vec<Vec<Point>>> {
+    let place = |number: usize| points.get(number).copied().unwrap_or_default();
     let mut next: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (from, to) in kept {
         next.entry(from).or_default().push(to);
@@ -230,10 +287,10 @@ fn chain(kept: BTreeSet<(usize, usize)>, corners: &Corners) -> Option<Vec<Vec<Po
             let ways = next.get_mut(&at)?;
             // Where loops touch, the way farthest to the left stays on this one.
             let turn = |to: usize| {
-                let (Some(before), here) = (before, corners.place(at)) else {
+                let (Some(before), here) = (before, place(at)) else {
                     return 0.0;
                 };
-                let (from, to) = (corners.place(before), corners.place(to));
+                let (from, to) = (place(before), place(to));
                 let (ax, ay) = (here.x - from.x, here.y - from.y);
                 let (bx, by) = (to.x - here.x, to.y - here.y);
                 (ax * by - ay * bx).atan2(ax * bx + ay * by)
@@ -253,7 +310,7 @@ fn chain(kept: BTreeSet<(usize, usize)>, corners: &Corners) -> Option<Vec<Vec<Po
             before = Some(at);
             at = to;
         }
-        loops.push(numbers.into_iter().map(|n| corners.place(n)).collect());
+        loops.push(numbers.into_iter().map(place).collect());
     }
     Some(loops)
 }
@@ -341,6 +398,25 @@ mod tests {
         let left: Vec<Point> = left.iter().map(|(x, y)| Point::new(*x, *y)).collect();
         let right = left.iter().map(|p| Point::new(3.0 - p.x, p.y)).collect();
         same(&areas(&[left, right]), &[-2.0, 12.0]);
+    }
+
+    /// Circles that are almost the same, as KiCad's rounded coordinates leave them where a circle
+    /// lies on the round end of a stroke. Their chords cross again and again at almost no angle.
+    #[test]
+    fn circles_that_are_nearly_the_same_have_one_edge() {
+        let circle = |x: f64, y: f64, turn: f64| -> Vec<Point> {
+            let at = |k: u32| (turn + 5.0 * f64::from(k)).to_radians().sin_cos();
+            let on = |(sin, cos): (f64, f64)| Point::new(x + 0.1 * cos, y + 0.1 * sin);
+            (0..72).map(|k| on(at(k))).collect()
+        };
+        for shift in [1e-7, 3e-7, 1e-6, 2e-6, 3e-6, 5e-6, 1e-5] {
+            for turn in [0.0, 1e-4, 1e-3, 0.01, 0.1, 0.5] {
+                let mut circles = vec![circle(0.0, 0.0, 0.0), circle(shift, 0.0, turn)];
+                same(&areas(&circles), &[0.031376]);
+                circles.push(circle(0.0, shift, -turn));
+                same(&areas(&circles), &[0.031376]);
+            }
+        }
     }
 
     #[test]

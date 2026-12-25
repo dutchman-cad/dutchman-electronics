@@ -2030,6 +2030,23 @@ fn refill_check(drawn: &mut [Drawn], board: &Board, edge: f64) {
     }
 }
 
+/// The piece that a wide part lies in. What is left of a fill at a smaller width holds everything
+/// left at a larger one, so a wide part lies wholly in one piece, and a corner of it tells which.
+/// Comparing whole boundaries, each with thousands of edges, took minutes on a dense board.
+fn holder(part: &Polygon<f64>, left: &Area, bounds: &[Option<Rect<f64>>]) -> Option<usize> {
+    let near = |corner: &Coord<f64>| {
+        left.0.iter().zip(bounds).position(|(piece, bounds)| {
+            bounds.is_some_and(|b| b.intersects(corner)) && piece.intersects(corner)
+        })
+    };
+    // A corner can lie outside by a rounding error, so a few are tried before the slow way.
+    let corners = part.exterior().0.iter().take(8);
+    corners
+        .into_iter()
+        .find_map(near)
+        .or_else(|| left.0.iter().position(|piece| piece.intersects(part)))
+}
+
 /// The narrowest width that a zone may have: the design rule `msWidth`, which we assume from its
 /// name to be the board's smallest copper width, or else the narrowest track. Infinite when the
 /// board states neither. A rule in a form that we cannot read is not used. True with a width from
@@ -2077,9 +2094,10 @@ fn zone_width(fill: &Area, width: f64, floor: f64, work: &Work) -> Result<f64, R
     let pieces = |least: f64| -> Result<usize, ReadError> {
         let left = checked(fill.buffer(-least / 2.0))?;
         work.spend(wide.len().saturating_mul(left.0.len()))?;
+        let bounds: Vec<_> = left.0.iter().map(BoundingRect::bounding_rect).collect();
         Ok(wide
             .iter()
-            .map(|part| left.0.iter().position(|piece| piece.intersects(*part)))
+            .map(|part| holder(part, &left, &bounds))
             .collect::<BTreeSet<_>>()
             .len())
     };
