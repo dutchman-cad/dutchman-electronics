@@ -551,7 +551,8 @@ fn steps_shorter_than_a_hair_leave_an_outline_that_crosses_itself() {
     };
     let a = 0.0008;
     // The arc's own end, `a` before its lowest point, and there the outline goes to the lowest
-    // point and back. At the right it runs `a` back along the line that comes next.
+    // point and back. At the right it steps back under the line that it came along, so the line
+    // that comes next crosses that one.
     let stop = 270.0 - f64::to_degrees(a);
     let low = p(1.0 - f64::sin(a), 1.0 - f64::cos(a));
     let mut source = board(vec![track(0, 0.2)]);
@@ -562,8 +563,8 @@ fn steps_shorter_than_a_hair_leave_an_outline_that_crosses_itself() {
             line(p(1.0, 0.0), low),
             arc(stop, 270.0),
             line(p(1.0, 0.0), p(9.0, 0.0)),
-            line(p(9.0, 0.0), p(9.0 - 0.6 * a, -0.8 * a)),
-            line(p(9.0 - 0.6 * a, -0.8 * a), p(12.0, 4.0 - a)),
+            line(p(9.0, 0.0), p(9.0 - 0.9 * a, -0.8 * a)),
+            line(p(9.0 - 0.9 * a, -0.8 * a), p(12.0, 4.0 - a)),
             line(p(12.0, 4.0 - a), p(12.0, 8.0)),
             line(p(12.0, 8.0), p(0.0, 8.0)),
             line(p(0.0, 8.0), p(0.0, 1.0)),
