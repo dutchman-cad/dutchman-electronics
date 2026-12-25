@@ -1162,7 +1162,13 @@ pub fn build_selected(
         .flat_map(|v| &v.values)
         .cloned()
         .collect();
-    let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
+    let mut package = build_outcome_selected(
+        outcome,
+        format.as_ref(),
+        &name,
+        selection,
+        Some((path, bytes)),
+    )?;
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         let (source, saved) = crate::tsx::source(path, selection.tscircuit_mode)?;
@@ -1226,15 +1232,18 @@ pub fn build_outcome(
             accept,
             ..Selection::default()
         },
+        None,
     )
 }
 
-/// Builds the already read board using the selected rendering policies.
+/// Builds the already read board using the selected rendering policies. `source` is the board
+/// file and its bytes, when we have them, for the board data file.
 fn build_outcome_selected(
     mut outcome: board_model::ReadOutcome,
     format: &dyn board_model::InputFormat,
     name: &str,
     selection: &Selection<'_>,
+    source: Option<(&Path, &[u8])>,
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1390,6 +1399,37 @@ fn build_outcome_selected(
         if placed.missing_more > 0 {
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
+        let board_data = source.and_then(|(path, bytes)| {
+            let planes = board
+                .stack
+                .as_ref()
+                .map_or([step.thickness, 0.0], |s| s.part_plane);
+            let planes = Some(planes);
+            let drawn: std::collections::BTreeSet<&str> = placed
+                .parts
+                .iter()
+                .filter_map(|p| p.get("name").and_then(Value::as_str))
+                .collect();
+            let bodies_by_index: std::collections::BTreeMap<usize, &str> = placed
+                .names
+                .iter()
+                .filter(|(_, name)| drawn.contains(name.as_str()))
+                .map(|(index, name)| (*index, name.as_str()))
+                .collect();
+            crate::board_data::build(
+                &crate::board_data::Request {
+                    board: &board,
+                    embedded: &outcome.models,
+                    format: format.id(),
+                    name,
+                    path,
+                    bytes,
+                    bodies: (bodies, selection.accept_models),
+                    planes,
+                },
+                &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
+            )
+        });
         let missing_models = placed.missing_models;
         let kicad_version = placed.kicad_version;
         parts.extend(placed.parts);
@@ -1419,6 +1459,18 @@ fn build_outcome_selected(
             negotiate_down(&mut overlays, mask);
         }
         notes.extend(overlay_notes);
+        let board_data = board_data.map(|built| {
+            notes.extend(
+                built
+                    .notes
+                    .iter()
+                    .map(|message| json!({"severity": "Info", "message": message})),
+            );
+            let mut bytes = built.data.to_json().to_string().into_bytes();
+            bytes.push(b'\n');
+            files.push((crate::board_data::FILE.to_string(), bytes));
+            json!({"schema": crate::board_data::SCHEMA, "file": crate::board_data::FILE})
+        });
         let mut manifest = json!({
             "model_sources": model_sources,
             "missing_models": missing_models,
@@ -1458,6 +1510,9 @@ fn build_outcome_selected(
             map.insert("parts".into(), Value::Array(parts));
             map.insert("overlays".into(), Value::Array(overlays));
             map.insert("notes".into(), Value::Array(notes));
+            if let Some(board_data) = board_data {
+                map.insert("board_data".into(), board_data);
+            }
         }
         Ok(Package {
             manifest,
@@ -1999,6 +2054,8 @@ struct Placed {
     missing_more: usize,
     kicad_version: Option<String>,
     without_model: Vec<Value>,
+    /// Each component's index and the name of its body, whether or not it got one.
+    names: Vec<(usize, String)>,
 }
 
 fn saved_version(head: &[u8]) -> Option<String> {
@@ -2144,6 +2201,7 @@ fn components_accepting(
             d => d.to_string(),
         };
         let name = unique_name(&mut used, &base);
+        placed.names.push((index, name.clone()));
         // A part has no usable model at all when it names none, or only links to files that
         // were not found; a plain extruded body is replaced when `--bodies standard` asks.
         let all_external = p.models.iter().all(|m| match &m.source {
@@ -2690,7 +2748,7 @@ fn retained_body(
 
 /// A recognized package sized to the part's height, when its file gives one (a Gerber set's
 /// `.CHgt`), with the note for the body saying so, or why the standard height stays.
-fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
+pub(crate) fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     let Some(height) = p.height else {
         return (found, None);
     };
@@ -2901,8 +2959,13 @@ mod tests {
             bodies: Bodies::File,
             ..Selection::default()
         };
-        let reference =
-            build_outcome_selected(outcome.clone(), &altium_pcbdoc::Altium, "test", &selection)?;
+        let reference = build_outcome_selected(
+            outcome.clone(),
+            &altium_pcbdoc::Altium,
+            "test",
+            &selection,
+            None,
+        )?;
         // Synthetic signatures test only the package contract, not new Altium layouts.
         let mut iges = vec![b' '; 80];
         iges[72..80].copy_from_slice(b"S      1");
@@ -2936,8 +2999,13 @@ mod tests {
                 bodies: Bodies::File,
                 ..Selection::default()
             };
-            let pkg =
-                build_outcome_selected(modified, &altium_pcbdoc::Altium, "test", &negotiated)?;
+            let pkg = build_outcome_selected(
+                modified,
+                &altium_pcbdoc::Altium,
+                "test",
+                &negotiated,
+                None,
+            )?;
             assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
             let entry = pkg.manifest["models"]
                 .as_array()

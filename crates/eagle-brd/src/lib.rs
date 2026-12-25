@@ -2,6 +2,7 @@
 use board_model::*;
 mod copper;
 mod dimensions;
+mod facts;
 mod layers;
 mod mapping;
 mod mask;
@@ -10,6 +11,11 @@ mod rules;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The library of each part of a board, which the board model does not hold.
+pub fn circuit_facts(bytes: &[u8]) -> Result<circuit::CircuitFacts, ReadError> {
+    facts::board(bytes)
+}
 
 #[derive(Debug, Default)]
 pub struct Eagle;
