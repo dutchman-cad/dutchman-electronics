@@ -209,8 +209,8 @@ their nets. A connection of one pin to several pads is left out with a note. Bot
 schematic of our own that has them.
 
 From a KiCad schematic (`.kicad_sch`, with its sheets, read as in
-[the schematic reader](support/kicad-schematic.md)) we read each part's value, library and symbol
-names, color fields, and the name and number of each pin that is on a net. The nets are the
+[the schematic reader](support/kicad-schematic.md)) we read each part's value, its library and symbol
+names, its color fields, and the name and number of each pin that is on a net. The nets are the
 board's. A part whose `Footprint` field names another footprint than the board's is taken to be
 another part. A power symbol makes the net of its value a supply: on every sheet for a global
 symbol, and on its own sheet for a local one. The name rules for ground and for negative supplies
