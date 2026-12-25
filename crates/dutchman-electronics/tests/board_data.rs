@@ -1,6 +1,6 @@
 //! The board data file of our CC0 boards in `tests/boards/board-data`, whose README.txt lists
 //! the answers.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::path::{Path, PathBuf};
 

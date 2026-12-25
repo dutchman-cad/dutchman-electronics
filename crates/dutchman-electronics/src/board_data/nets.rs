@@ -455,6 +455,31 @@ pub(super) fn combine(anode: &Walk, cathode: &Walk) -> Lighting {
     out
 }
 
+impl<'a> Graph<'a> {
+    /// The first of `inputs` that data sent on `start` reaches, directly or through series
+    /// resistors.
+    pub fn reaches(&self, start: &str, inputs: &BTreeSet<String>) -> Option<String> {
+        let mut net: &str = start;
+        let mut used = BTreeSet::new();
+        for _ in 0..=MAX_STEPS {
+            if inputs.contains(net) {
+                return Some(net.to_string());
+            }
+            let here = self.nets.get(net)?;
+            if here.drivers || here.blocking || here.resistors.len() > MAX_NET_RESISTORS {
+                return None;
+            }
+            let mut onward = here.resistors.iter().filter(|r| !used.contains(*r));
+            let (Some(&resistor), None) = (onward.next(), onward.next()) else {
+                return None;
+            };
+            used.insert(resistor);
+            net = self.across(resistor, net)?;
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -530,30 +555,5 @@ mod tests {
         let walk = graph.walk(Some("N0"), true);
         assert_eq!(walk.end, End::Open);
         assert!(walk.through.len() <= MAX_STEPS + 1);
-    }
-}
-
-impl<'a> Graph<'a> {
-    /// The first of `inputs` that data sent on `start` reaches, directly or through series
-    /// resistors.
-    pub fn reaches(&self, start: &str, inputs: &BTreeSet<String>) -> Option<String> {
-        let mut net: &str = start;
-        let mut used = BTreeSet::new();
-        for _ in 0..=MAX_STEPS {
-            if inputs.contains(net) {
-                return Some(net.to_string());
-            }
-            let here = self.nets.get(net)?;
-            if here.drivers || here.blocking || here.resistors.len() > MAX_NET_RESISTORS {
-                return None;
-            }
-            let mut onward = here.resistors.iter().filter(|r| !used.contains(*r));
-            let (Some(&resistor), None) = (onward.next(), onward.next()) else {
-                return None;
-            };
-            used.insert(resistor);
-            net = self.across(resistor, net)?;
-        }
-        None
     }
 }
