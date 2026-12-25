@@ -2284,6 +2284,20 @@ fn only_the_edge_is_taken_from_a_drawing_without_a_role() {
     ));
 }
 
+/// A file that cannot be read could be the outline as well as the other one.
+#[test]
+fn no_outline_is_chosen_beside_a_file_that_cannot_be_read() {
+    // A macro that is none is found only when the file is read in full.
+    let out = unnamed(&[("board.xyz", EDGE), ("other.xyz", "%AMBAD*nonsense*%\n")]);
+    assert!(out.board.outline.outer.segments.is_empty());
+    assert!(has_note(&out, Severity::Warning, "other.xyz was omitted"));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "board.xyz was not taken for the board outline"
+    ));
+}
+
 #[test]
 fn an_outline_that_is_not_certain_stays_unread() {
     let frame = "X0Y0D02*\nX990000Y0D01*\nX990000Y990000D01*\nX0Y990000D01*\nX0Y0D01*\n";

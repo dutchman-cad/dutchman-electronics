@@ -435,7 +435,10 @@ pub(crate) fn read_set(
     }
     kinds.sort_by_key(|(at, _, _)| *at);
     let mut read: Vec<Read> = Vec::new();
-    for (_, name, kind) in kinds {
+    // Layer files that could not be read and whose names do not tell their role: each could be
+    // the outline.
+    let mut unread: Vec<String> = Vec::new();
+    for (at, name, kind) in kinds {
         match kind {
             Ok(kind) => read.push(Read {
                 name: name.to_string(),
@@ -444,7 +447,18 @@ pub(crate) fn read_set(
             Err(e) if name == entry => {
                 return Err(ReadError::Invalid(format!("{name}: {e}")));
             }
-            Err(e) => notes.add(Severity::Warning, format!("{name} was omitted: {e}")),
+            Err(e) => {
+                let layer = files.get(at).is_some_and(|f| {
+                    matches!(
+                        looks(f.bytes.get(..65536).unwrap_or(&f.bytes)),
+                        Looks::Layer
+                    )
+                });
+                if layer && filename_function(name).is_none() && job_function(name).is_none() {
+                    unread.push(name.to_string());
+                }
+                notes.add(Severity::Warning, format!("{name} was omitted: {e}"));
+            }
         }
     }
 
@@ -608,8 +622,13 @@ pub(crate) fn read_set(
             .iter()
             .filter(|f| copper.is_some() && no_role.contains(&f.name))
         {
-            let Ok(file) = layer::read_in_set(&f.bytes, &mut set_budget) else {
-                continue;
+            let file = match layer::read_in_set(&f.bytes, &mut set_budget) {
+                Ok(file) => file,
+                Err(e) => {
+                    notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name));
+                    unread.push(f.name.clone());
+                    continue;
+                }
             };
             let inside = copper.and_then(|copper| runs_around(&file, &copper));
             if let Some(inside) = inside {
@@ -618,6 +637,19 @@ pub(crate) fn read_set(
         }
         let mut around = around.into_iter();
         found = match (around.next(), around.next()) {
+            // A file that we could not read could have the same right to it.
+            (Some((name, ..)), None) if !unread.is_empty() => {
+                notes.add(
+                    Severity::Warning,
+                    format!(
+                        "{name} was not taken for the board outline, although its lines run \
+                         around all of the copper: we could not read {}, which could be the \
+                         outline too",
+                        names(&unread)
+                    ),
+                );
+                None
+            }
             (Some(one), None) => Some(one),
             _ => None,
         };

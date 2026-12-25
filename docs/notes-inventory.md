@@ -207,6 +207,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
 | `crates/gerber/src/assemble.rs` | we read {name} as the board outline: no file says that it is the outline, and the lines of this one alone run around all of the copper |
 | `crates/gerber/src/assemble.rs` | ; {inside} closed path(s) inside it were not read as cutouts |
+| `crates/gerber/src/assemble.rs` | {name} was not taken for the board outline, although its lines run around all of the copper: we could not read {files}, which could be the outline too |
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
 | `crates/gerber/src/assemble.rs` | {name} states no polarity (.FilePolarity): it was read as positive, so what it draws is solder mask and the rest of the board is open |
 | `crates/gerber/src/lib.rs` | {name} states no polarity (.FilePolarity): what it draws was read as the openings of the solder mask |
