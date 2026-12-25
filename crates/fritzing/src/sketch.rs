@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{
-    Board, Contour, CopperItem, Graphic, Hole, Layer, LayerKind, Outline, PadShape, Placement,
-    Point, ReadError, ReadOutcome, Segment, Severity, Side, StackPosition, StrokeFont, Text,
-    TextAnchor, TextFont, VerticalAnchor, ViaProtection,
+    Board, Contour, CopperItem, Graphic, Hole, Keepout, Layer, LayerKind, Outline, PadShape,
+    Placement, Point, ReadError, ReadOutcome, Segment, Severity, Side, StackPosition, StrokeFont,
+    Text, TextAnchor, TextFont, VerticalAnchor, ViaProtection,
 };
 
 use crate::geom::{self, Budget, Matrix};
@@ -60,6 +60,7 @@ const SHAPE: Kind = ("shape of a picture", "shapes of pictures");
 const PART_SHAPE: Kind = ("silkscreen shape of a part", "silkscreen shapes of parts");
 const LABEL: Kind = ("text", "texts");
 const FIELD: Kind = ("data field", "data fields");
+const BLOCKER: Kind = ("area that keeps copper out", "areas that keep copper out");
 const EDGE: Kind = ("piece of the outline", "pieces of the outline");
 const OTHER: Kind = ("item", "items");
 
@@ -198,6 +199,21 @@ impl<'t> Item<'t> {
         };
         let all = Matrix::shift(place(geometry, "x")?, place(geometry, "y")?).after(&turn);
         all.is_usable().then_some(all)
+    }
+
+    /// The corners of a thing that has its size in millimeters in the properties `width` and
+    /// `height`, counter-clockwise as seen on the board (plan.md, "The outline" and "Areas that
+    /// keep copper out"). `matrix` leads from its upper left corner to the wanted axes.
+    fn rectangle(&self, tree: &'t Tree, matrix: &Matrix) -> Option<[Point; 4]> {
+        let size = |name: &str| {
+            self.property(tree, name)
+                .and_then(geom::number)
+                .filter(|mm| *mm > 0.0 && *mm <= 10_000.0)
+                .map(|mm| mm / MM_PER_UNIT)
+        };
+        let (w, h) = (size("width")?, size("height")?);
+        let corners = [(0.0, h), (w, h), (w, 0.0), (0.0, 0.0)];
+        Some(corners.map(|(x, y)| matrix.apply(Point { x, y })))
     }
 
     /// The copper side of a part. Things on other layers are not on the board as parts.
@@ -496,17 +512,9 @@ impl<'t> Reader<'t> {
             .matrix(self.tree)
             .ok_or("the board's place is unreadable");
         if item.module == "TwoLayerRectanglePCBModuleID" {
-            let size = |name: &str| {
-                item.property(self.tree, name)
-                    .and_then(geom::number)
-                    .filter(|mm| *mm > 0.0 && *mm <= 10_000.0)
-                    .map(|mm| mm / MM_PER_UNIT)
-                    .ok_or("the board's size is unreadable")
-            };
-            let (w, h) = (size("width")?, size("height")?);
-            let matrix = matrix?;
-            let corners = [(0.0, h), (w, h), (w, 0.0), (0.0, 0.0)];
-            let edge = corners.map(|(x, y)| matrix.apply(Point { x, y }));
+            let edge = item
+                .rectangle(self.tree, &matrix?)
+                .ok_or("the board's size is unreadable")?;
             return Ok(Some(vec![edge.to_vec()]));
         }
         let Some(drawing) = item.property(self.tree, "shape") else {
@@ -1266,10 +1274,11 @@ impl<'t> Reader<'t> {
                         .omit(FILL, "the sketch holds no finished copper for it"),
                 }
             }
-            "Copper0BlockerModuleID" | "Copper1BlockerModuleID" => self.notes.omit(
-                ("area that keeps copper out", "areas that keep copper out"),
-                "they are not read yet",
-            ),
+            "Copper0BlockerModuleID" | "Copper1BlockerModuleID" => {
+                if let Err(why) = self.blocker(item) {
+                    self.notes.omit(BLOCKER, why);
+                }
+            }
             _ if item.layer == "board" && item.index == edge => {}
             _ => match (drawn_layer(item.layer), shape) {
                 (Some(_), Some(svg)) if is_drawing(shape) => self.drawing(item, svg, SHAPE),
@@ -1282,6 +1291,26 @@ impl<'t> Reader<'t> {
                     .omit(OTHER, "nothing shows what it is on the board"),
             },
         }
+    }
+
+    /// Reads an area that keeps copper fills out (plan.md, "Areas that keep copper out").
+    fn blocker(&mut self, item: &Item<'t>) -> Result<(), &'static str> {
+        let layer = match (item.module, item.layer) {
+            ("Copper1BlockerModuleID", "copper1") => TOP,
+            ("Copper0BlockerModuleID", "copper0") => BOTTOM,
+            _ => return Err("its layer is unknown"),
+        };
+        let matrix = item.matrix(self.tree).ok_or(NO_PLACE)?;
+        let corners = item
+            .rectangle(self.tree, &self.to_board.after(&matrix))
+            .ok_or("its size is unreadable")?;
+        self.board.keepouts.push(Keepout {
+            contour: contour(&corners),
+            layers: vec![layer],
+            pours: Some(true),
+            ..Keepout::default()
+        });
+        Ok(())
     }
 
     /// Reads a fill, a text, or a picture. The kind is that of its shapes.
@@ -1472,6 +1501,16 @@ impl<'t> Reader<'t> {
                     "{} on the top, though the sketch says that the board has copper on the bottom \
                      only: read as drawn",
                     counted(on_top, ("piece of copper lies", "pieces of copper lie"))
+                ),
+            );
+        }
+        if !self.board.keepouts.is_empty() {
+            self.notes.add(
+                Severity::Info,
+                format!(
+                    "{} copper fills out: no sketch shows whether traces, vias, or parts may be \
+                     there",
+                    counted(self.board.keepouts.len(), ("area keeps", "areas keep"))
                 ),
             );
         }

@@ -145,6 +145,25 @@ fn a_drawing_that_is_no_drawing_costs_only_the_pads() {
 }
 
 #[test]
+fn a_part_with_many_joined_pins_used_often_runs_into_the_limit() {
+    let member = "<nodeMember connectorId=\"x\"/>";
+    let part = PART.replacen(
+        "<bus id=\"internal1\">",
+        &format!("<bus id=\"internal1\">{}", member.repeat(100_000)),
+        1,
+    );
+    assert_ne!(part, PART);
+    let one = "<instance moduleIdRef=\"demo-part\" modelIndex=\"900\"><title>X</title><views>\
+               <pcbView layer=\"copper0\"><geometry x=\"20\" y=\"20\"/></pcbView></views></instance>";
+    let sketch = SKETCH.replacen(
+        "  </instances>",
+        &format!("{}</instances>", one.repeat(100)),
+        1,
+    );
+    assert!(error(&packed(&sketch, &part, DRAWING)).contains("too much detail"));
+}
+
+#[test]
 fn a_part_used_very_often_runs_into_the_limit() {
     // 8000 parts, each with a pad of about 600 points: more than the 4 million points that a sketch may have.
     let path = format!("M120 20{}V60z", "h0.1".repeat(600));

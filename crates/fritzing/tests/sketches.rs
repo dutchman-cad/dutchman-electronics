@@ -7,7 +7,7 @@ use board_model::{
     CopperItem, Detection, Graphic, Hole, HorizontalAnchor, InputFormat, PadShape, Point,
     ReadOutcome, Segment, Severity, Side,
 };
-use common::{note, packed, read, DRAWING, PART, SHAPED, SKETCH};
+use common::{deflated, note, packed, read, zip, DRAWING, PART, SHAPED, SKETCH};
 use fritzing::Fritzing;
 
 const TOP: usize = 0;
@@ -331,6 +331,119 @@ fn a_board_with_one_layer_has_copper_on_the_bottom() {
     let one = pad(&out, "U1", "1").unwrap();
     assert!(one.layer == BOTTOM && !one.plated && one.hole.is_some());
     note(&out, "because the board has one copper layer");
+    // The trace on the top and pin 3 of U1 and U3 stay where the sketch has them.
+    note(
+        &out,
+        "3 pieces of copper lie on the top, though the sketch says",
+    );
+}
+
+#[test]
+fn an_area_that_keeps_copper_out_has_its_place_and_side() {
+    // 18 x 9 units, with the upper left corner at 80, 50.
+    let sketch = SKETCH.replacen(
+        "<title>Blocker1</title>",
+        "<property name=\"width\" value=\"5.08\"/><property name=\"height\" value=\"2.54\"/>\
+         <title>Blocker1</title>",
+        1,
+    );
+    let out = read(&packed(&sketch, PART, DRAWING));
+    let [area] = &out.board.keepouts[..] else {
+        panic!("{:?}", out.board.keepouts)
+    };
+    assert_eq!((&area.layers[..], area.pours), (&[BOTTOM][..], Some(true)));
+    assert_eq!(
+        (area.tracks, area.vias, area.pads, area.parts),
+        (None, None, None, None)
+    );
+    let edge = corners(&area.contour.segments);
+    assert_eq!(edge.len(), 4);
+    assert!(
+        is_at(edge[0], 20.0378, 1.1289) && is_at(edge[2], 25.1178, 3.6689),
+        "{edge:?}"
+    );
+    note(&out, "1 area keeps copper fills out");
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("omitted 1 area")));
+
+    // A top area on a bottom layer is on neither.
+    let mixed = sketch.replacen("Copper0BlockerModuleID", "Copper1BlockerModuleID", 1);
+    let out = read(mixed.as_bytes());
+    assert!(out.board.keepouts.is_empty());
+    note(
+        &out,
+        "omitted 1 area that keeps copper out: its layer is unknown",
+    );
+}
+
+#[test]
+fn a_pad_may_be_square_on_the_top_and_round_on_the_bottom() {
+    let ring = "cx=\"250\" cy=\"100\" r=\"27.5\" fill=\"none\" stroke=\"#f\" stroke-width=\"20\"";
+    let drawing = format!(
+        "<svg width=\"0.3in\" height=\"0.2in\" viewBox=\"0 0 300 200\"><g id=\"copper1\">\
+         <g id=\"connector1pin\"><rect x=\"222.5\" y=\"72.5\" width=\"55\" height=\"55\" \
+         fill=\"none\" stroke=\"#f\" stroke-width=\"20\"/><circle {ring}/></g></g>\
+         <g id=\"copper0\"><circle id=\"connector1pin\" {ring}/></g></svg>"
+    );
+    let out = read(&packed(SKETCH, PART, &drawing));
+    let two = pad(&out, "U1", "2").unwrap();
+    assert!(is_at(two.at, 11.43, 7.62) && two.plated);
+    assert_eq!((two.layer, two.shape), (BOTH, PadShape::Rectangle));
+    let bottom = out.board.copper.iter().find_map(|item| match item {
+        CopperItem::Pad { bottom, owner, .. } if owner.as_deref() == Some("U1") => *bottom,
+        _ => None,
+    });
+    let (shape, x, y) = bottom.unwrap();
+    assert!(shape == PadShape::Round && near(x, 1.905) && near(y, 1.905));
+    // Which side is which is not known for a part on the bottom.
+    assert!(pad(&out, "U2", "2").is_none());
+}
+
+#[test]
+fn a_picture_on_copper_is_copper_without_a_net() {
+    let sketch = SKETCH.replacen(
+        "<pcbView layer=\"silkscreen\"><geometry z=\"4\" x=\"81\"",
+        "<pcbView layer=\"copper0\"><geometry z=\"4\" x=\"81\"",
+        1,
+    );
+    let out = read(sketch.as_bytes());
+    let regions = out.board.copper.iter().filter(|item| {
+        matches!(
+            item,
+            CopperItem::Region {
+                layer: BOTTOM,
+                net: None,
+                ..
+            }
+        )
+    });
+    assert_eq!(regions.count(), 2, "the fill and the picture");
+    assert_eq!(out.board.components.len(), 4);
+    assert!(out.board.graphics.is_empty());
+}
+
+#[test]
+fn a_second_file_for_a_part_and_a_long_field_are_counted() {
+    let sketch = SKETCH.replacen(
+        "value=\"10k\"",
+        &format!("value=\"{}\"", "9".repeat(201)),
+        1,
+    );
+    let out = read(&zip(&[
+        deflated("a.fz", sketch.as_bytes()),
+        deflated("part.demo.fzp", PART.as_bytes()),
+        deflated("part.other.fzp", PART.as_bytes()),
+        deflated("svg.pcb.demo.svg", DRAWING.as_bytes()),
+    ]));
+    note(
+        &out,
+        "omitted 1 part file: another one is for the same kind of part",
+    );
+    note(&out, "omitted the end of 1 data field of parts");
+    let kept = out.board.components[3].properties.get("resistance");
+    assert_eq!(kept.map(String::len), Some(200));
 }
 
 #[test]
@@ -409,6 +522,9 @@ fn a_shaped_board_has_its_curves_and_cutouts() {
             if is_at(from, 5.08, 7.46) && is_at(to, 7.62, 4.92)
     ));
     note(&out, "read as cut out of the board");
+    note(&out, "omitted 1 shape in a board's drawing");
+    // Nothing on this board is on a net that the sketch does not tell.
+    assert!(out.board.nets_stated);
     note(&out, "curves in the outline");
 }
 
