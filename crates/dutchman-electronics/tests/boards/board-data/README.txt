@@ -44,3 +44,9 @@ eagle-sch.brd with eagle-sch.sch (every pad is a number; the schematic names the
 |-----|-------|-----------|----------|
 | D1  | red   | 10, 10    | high on CTRL, rail +3V3, 330 ohm, through R1, Q1, R2; from the schematic |
 | D2  | green (the schematic's device set LED-GREEN) | 10, 14 | high on LED2, no resistor |
+
+kicad-sch.kicad_pcb with kicad-sch.kicad_sch (the board has no pin names and no value for R1)
+
+| Ref | Color | At (x, y)  | Expected |
+|-----|-------|------------|----------|
+| D1  | green (the schematic's Color field) | 110, -110 | low on /SIG, rail MAIN (a power symbol), 330 ohm through R1; from the schematic |

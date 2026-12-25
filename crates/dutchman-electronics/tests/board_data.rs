@@ -205,6 +205,24 @@ fn an_eagle_schematic_beside_the_board_names_the_pins() {
     assert_eq!(led(&alone, "D1")["channels"][0]["lit_when"], "unknown");
 }
 
+#[test]
+fn a_kicad_schematic_beside_the_board_fills_in_what_the_board_leaves_out() {
+    let data = of("kicad-sch.kicad_pcb");
+    assert_eq!(
+        data["source"]["files"],
+        json!(["kicad-sch.kicad_pcb", "kicad-sch.kicad_sch"])
+    );
+    let d1 = led(&data, "D1");
+    assert_eq!(
+        channel(d1, 0),
+        json!(["green", "low", "/SIG", "MAIN", 330.0, ["R1"]])
+    );
+    assert_eq!(
+        d1["channels"][0]["from"],
+        json!({"color": "schematic", "circuit": "schematic", "series_ohm": "schematic"})
+    );
+}
+
 fn data_of_alone(bytes: &[u8]) -> Value {
     data(&read(Path::new("alone.brd"), bytes, Bodies::default())).unwrap()
 }

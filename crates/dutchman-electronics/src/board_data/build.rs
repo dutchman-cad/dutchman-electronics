@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use board_model::circuit::{CircuitFacts, PartFacts};
 use board_model::{
-    english_list, Board, Conjunction, CopperItem, EmbeddedModel, LayerKind, Placement, Text,
+    english_list, Board, Conjunction, CopperItem, EmbeddedModel, LayerKind, Placement, Severity,
+    Text,
 };
 
 use super::detect::{self, Colors, Words};
@@ -151,20 +152,27 @@ fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
 fn schematic_path(request: &Request<'_>) -> Option<PathBuf> {
     let ending = match request.format {
         "eagle_brd" => "sch",
+        "kicad_pcb" => "kicad_sch",
         _ => return None,
     };
     let path = request.path.with_extension(ending);
     path.is_file().then_some(path)
 }
 
-fn schematic_facts(format: &str, path: &Path) -> Result<CircuitFacts, String> {
+/// The facts of the schematic, and the names of the files that were read.
+fn schematic_facts(format: &str, path: &Path) -> Result<(CircuitFacts, Vec<String>), String> {
+    #[cfg(feature = "kicad")]
+    if format == "kicad_pcb" {
+        return super::kicad::read(path);
+    }
     #[cfg(feature = "eagle")]
     if format == "eagle_brd" {
         let bytes = crate::package::read_file(path)?;
-        return eagle_brd::schematic_facts(&bytes).map_err(|e| e.to_string());
+        let facts = eagle_brd::schematic_facts(&bytes).map_err(|e| e.to_string())?;
+        return Ok((facts, vec![file_name(path)]));
     }
     let _ = (format, path);
-    Ok(CircuitFacts::default())
+    Ok((CircuitFacts::default(), Vec::new()))
 }
 
 fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
@@ -180,7 +188,7 @@ fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
     }
     if let Some(path) = schematic_path(request) {
         match schematic_facts(request.format, &path) {
-            Ok(mut found) => {
+            Ok((mut found, files)) => {
                 // A part whose package differs is not the part on the board.
                 let mut changed = Vec::new();
                 for part in &request.board.components {
@@ -200,13 +208,17 @@ fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
                         changed.len()
                     ));
                 }
+                // The schematic's own remarks: the first few that say something was lost.
+                let lost = found.notes.iter().filter(|n| n.severity != Severity::Info);
+                let more = lost.clone().count().saturating_sub(MAX_NOTED);
                 notes.extend(
-                    found
-                        .notes
-                        .iter()
-                        .map(|n| format!("Board data: {}", n.message)),
+                    lost.take(MAX_NOTED)
+                        .map(|n| format!("Board data: schematic: {}", n.message)),
                 );
-                out.files.push(file_name(&path));
+                if more > 0 {
+                    notes.push(format!("Board data: schematic: {more} more notes"));
+                }
+                out.files.extend(files);
                 out.schematic = found;
             }
             Err(why) => notes.push(format!(
@@ -245,6 +257,10 @@ fn words<'a>(part: &'a Placement, facts: &'a Facts) -> Words<'a> {
         })
         .map(|(_, value)| value.as_str())
         .collect();
+    for (found, _) in part_facts(facts, &part.designator) {
+        let colors = found.into_iter().flat_map(|f| &f.colors);
+        words.colors.extend(colors.map(String::as_str));
+    }
     words
 }
 
