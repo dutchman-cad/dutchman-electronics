@@ -833,6 +833,7 @@ mod tests {
                 board: Some("b2".into()),
                 project: Some("q.PrjPcb".into()),
                 variant: Some("Lite".into()),
+                look: dutchman_electronics::look::Look::default(),
                 tscircuit_mode: None,
                 no_downloads: false,
                 models: vec!["lib".into(), "more".into()],
