@@ -1834,11 +1834,14 @@ fn build(
                     );
                     doc.notes.push(letters::drawn_note(i, t, tolerance));
                     if t.component.is_some() {
-                        dropped(
-                            &mut doc,
-                            &path_of(i),
-                            "This copper text was part of a footprint. Its letters are copper of \
-                             the board now, so moving the part does not move them.",
+                        // The letters are all there. Only their part is not.
+                        let message = "This copper text was part of a footprint. Its letters are \
+                                       copper of the board now, so moving the part does not move \
+                                       them.";
+                        doc.notes.push(
+                            Note::new("target.intent_flattened", Stage::Encode, message).with_path(
+                                format!("/boards/board/copper_regions/copper-text-{i}/owner"),
+                            ),
                         );
                     }
                     limits.check(1, &doc)?;
@@ -1872,9 +1875,8 @@ fn build(
             .component
             .filter(|c| *c < board.components.len())
             .map(drawings::part);
-        if let Some(message) = drawings::text_losses(t, copper.is_some()) {
-            dropped(&mut doc, &path_of(i), message);
-        }
+        doc.notes
+            .extend(drawings::text_losses(i, t, copper.is_some()));
         out.texts.insert(format!("text-{i}"), text);
         // The font of each text is looked for among all fonts of the board.
         limits.check(fonts.len().saturating_add(1), &doc)?;

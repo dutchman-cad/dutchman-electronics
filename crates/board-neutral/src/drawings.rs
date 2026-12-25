@@ -228,55 +228,71 @@ fn keeps_baseline(text: &b::Text) -> bool {
 /// The adapter's sentence on a text that it cannot place by its baseline.
 pub const PLACED_BY_BASELINE: &str =
     "The original places this text by the line its letters stand on. The new file places it by \
-     its bottom edge, so it can sit a little higher or lower.";
+     its bottom edge instead, so it can sit a little higher or lower.";
 
-/// What the document does not hold of a text; `None` when nothing is lost.
-pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
-    let mut lost: Vec<String> = Vec::new();
+/// The path of a text in the document, by its place in [`b::Board::texts`]. A note on a text that is
+/// in the document names the detail that changed, below this path.
+pub(crate) fn text_path(index: usize) -> String {
+    format!("/boards/board/texts/text-{index}")
+}
+
+/// One note for each detail of a text that the document holds in another way, or not at all. The
+/// text itself is there, so none of these calls it lost.
+pub(crate) fn text_losses(index: usize, text: &b::Text, copper: bool) -> Vec<Note> {
+    let mut lost: Vec<(&str, String)> = Vec::new();
     if text.anchor.vertical == b::VerticalAnchor::Baseline && !keeps_baseline(text) {
-        lost.push(PLACED_BY_BASELINE.into());
+        lost.push(("position", PLACED_BY_BASELINE.into()));
     }
     if let b::TextFont::TrueType { name, .. } = &text.font {
-        if name.trim().is_empty() {
-            lost.push(
-                "Its TrueType font has no name, so a program draws its letters in another one."
-                    .into(),
-            );
+        let message = if name.trim().is_empty() {
+            "The TrueType font of this text has no name, so the new file does not name it, and a \
+             program draws the letters in another font."
+                .into()
         } else {
             let name: String = name.chars().take(MAX_NAME).collect();
-            lost.push(format!(
+            format!(
                 "The new file names the font {name:?} but does not include it. Install that \
                  font, or the letters can look different."
-            ));
-        }
+            )
+        };
+        lost.push(("font", message));
         // KiCad puts the first letter's side bearing after the anchor; other programs start the
         // ink at it.
         if text.line_pitch.is_none() && text.anchor.horizontal == b::HorizontalAnchor::Left {
-            lost.push(
-                "It can start a little farther along its line than on the original board, by \
-                 the empty space beside its first letter."
+            lost.push((
+                "position",
+                "This text can start a little farther along its line than on the original board: \
+                 the new file does not take off the empty space beside its first letter."
                     .into(),
-            );
+            ));
         }
     }
     let own_box = text.knockout_margin.is_some()
         || text.knockout_shape.is_some()
         || text.knockout_frame.is_some();
     if text.knockout && own_box {
-        lost.push(
-            "The box behind these cut-out letters can have another size. Compare it with the \
-         original board."
+        lost.push((
+            "knockout",
+            "The new file does not state the size of the box behind these cut-out letters, so it \
+             can be different. Compare it with the original board."
                 .into(),
-        );
+        ));
     }
     if copper {
-        lost.push(
-            "It is on copper in KiCad's own stroke font: a program that draws other letters may \
-             let them touch other copper."
+        lost.push((
+            "font",
+            "This text is on copper in KiCad's own stroke font. A program that does not have that \
+             font draws other letters, and they may touch other copper."
                 .into(),
-        );
+        ));
     }
-    (!lost.is_empty()).then(|| lost.join(" "))
+    let path = text_path(index);
+    lost.into_iter()
+        .map(|(field, message)| {
+            Note::new("target.intent_flattened", Stage::Encode, message)
+                .with_path(format!("{path}/{field}"))
+        })
+        .collect()
 }
 
 /// The most characters of a font name that a note repeats.
