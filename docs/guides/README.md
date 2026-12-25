@@ -3,6 +3,9 @@
 For people who want to open a board in another program. You need no knowledge of the code, and the first
 guide explains the terminal.
 
+We wrote these guides on Linux. If something looks different on Windows or a Mac, please
+[tell us](https://github.com/dutchman-cad/dutchman-electronics/issues).
+
 | You have | You want | Read |
 |---|---|---|
 | An Altium board | KiCad | [From an Altium board to KiCad](altium-to-kicad.md) |

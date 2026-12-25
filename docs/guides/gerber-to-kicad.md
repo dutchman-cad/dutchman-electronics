@@ -107,7 +107,7 @@ Some things aren't in Gerber files at all, so no program can read them from ther
 - **Part names and pad numbers,** when the files don't carry them.
 
 One thing that is in the files also stays behind: a square plated hole is left out, with a note. The
-files we tested don't say whether vias are filled, capped, or plugged, so the new board doesn't
+files don't say whether vias are filled, capped, or plugged, so the new board doesn't
 either.
 
 ## Check the result
