@@ -40,7 +40,7 @@ pub(super) fn read(
             continue;
         };
         // A pad marked as a via's is an ordinary opening here, as on the solder mask.
-        let parsed = parse_as(&bytes, true, true).map_err(|e| match e {
+        let parsed = parse_as(&bytes, job.info.units, true, true).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", matrix_layer.name)),
             other => other,
         })?;

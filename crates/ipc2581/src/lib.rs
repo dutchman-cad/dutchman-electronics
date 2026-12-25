@@ -65,7 +65,73 @@ impl Budget {
         text.map(|t| self.copy(t)).transpose()
     }
 }
-type Attrs = BTreeMap<String, String>;
+/// The attributes of one element, and the millimeters in one unit of its lengths.
+#[derive(Clone, Default)]
+struct Attrs {
+    values: BTreeMap<String, String>,
+    /// [`Units::open`] sets it. `None` until the file has stated a unit for this element.
+    mm: Option<f64>,
+}
+impl std::ops::Deref for Attrs {
+    type Target = BTreeMap<String, String>;
+    fn deref(&self) -> &Self::Target {
+        &self.values
+    }
+}
+/// The millimeters in one unit. KiCad 10.0.9 writes `MILLIMETER` for `--units mm` and `INCH` for
+/// `--units in` (`tests/twins`). Another unit has no proof and is refused.
+fn mm_in(unit: &str) -> Result<f64, ReadError> {
+    match unit {
+        "MILLIMETER" => Ok(1.0),
+        "INCH" => Ok(25.4),
+        _ => Err(bad(format!(
+            "unsupported units {unit} (MILLIMETER and INCH are read)"
+        ))),
+    }
+}
+/// Follows which unit the file states where. Each dictionary of sizes states its own, and
+/// `CadHeader` states the one of the layers, the stack, and the board after it.
+#[derive(Default)]
+struct Units {
+    cad: Option<f64>,
+    /// The open elements that state a unit of their own, with their depth.
+    own: Vec<(usize, f64)>,
+    depth: usize,
+}
+impl Units {
+    /// Takes note of a start tag and gives its attributes their unit.
+    fn open(&mut self, name: &str, a: &mut Attrs, empty: bool) -> Result<(), ReadError> {
+        let stated = a.get("units").map(|unit| mm_in(unit)).transpose()?;
+        match (name, stated) {
+            ("CadHeader", None) => return Err(bad("CadHeader states no units")),
+            ("CadHeader", Some(mm)) => {
+                // A second header with another unit leaves open which one the board uses.
+                if self.cad.is_some_and(|cad| cad.to_bits() != mm.to_bits()) {
+                    return Err(bad("CadHeader states two different units"));
+                }
+                self.cad = Some(mm);
+            }
+            (_, Some(mm)) if !empty => self.own.push((self.depth, mm)),
+            // Its sizes would have a unit that we can only guess.
+            ("DictionaryStandard" | "DictionaryUser" | "DictionaryLineDesc", None) if !empty => {
+                return Err(bad(format!("{name} states no units")));
+            }
+            _ => (),
+        }
+        a.mm = stated.or(self.own.last().map(|(_, mm)| *mm)).or(self.cad);
+        if !empty {
+            self.depth = self.depth.saturating_add(1);
+        }
+        Ok(())
+    }
+    /// Takes note of an end tag.
+    fn close(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+        if self.own.last().is_some_and(|(at, _)| *at == self.depth) {
+            self.own.pop();
+        }
+    }
+}
 fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
     a.get(k)
         .map(String::as_str)
@@ -78,17 +144,28 @@ fn num(s: &str) -> Result<f64, ReadError> {
     }
     Ok(n)
 }
+/// A length or a coordinate, in millimeters: the one place where a unit of the file is converted.
+fn length(a: &Attrs, k: &str) -> Result<f64, ReadError> {
+    let stated = num(get(a, k)?)?;
+    let mm =
+        a.mm.ok_or_else(|| bad(format!("{k} comes before any units")))?;
+    let value = stated * mm;
+    if value.abs() > 100_000.0 {
+        return Err(bad("number outside limits"));
+    }
+    Ok(value)
+}
 fn point(a: &Attrs, x: &str, y: &str) -> Result<Point, ReadError> {
     Ok(Point {
-        x: num(get(a, x)?)?,
-        y: num(get(a, y)?)?,
+        x: length(a, x)?,
+        y: length(a, y)?,
     })
 }
 fn attrs(
     e: &quick_xml::events::BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<Attrs, ReadError> {
-    let mut a = Attrs::new();
+    let mut a = BTreeMap::new();
     for item in e.attributes() {
         let item = item.map_err(bad)?;
         if a.len() >= 64 || item.value.len() > 1_048_576 {
@@ -105,7 +182,10 @@ fn attrs(
                 .into_owned(),
         );
     }
-    Ok(a)
+    Ok(Attrs {
+        values: a,
+        mm: None,
+    })
 }
 fn root(a: &Attrs) -> Result<(), ReadError> {
     if get(a, "xmlns")? != "http://webstds.ipc.org/2581" {
@@ -304,6 +384,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     let mut profiles = 0usize;
     let mut points = 0usize;
     let mut units_seen = false;
+    let mut units = Units::default();
     let mut steps = 0usize;
     let mut loops: Vec<Vec<Point>> = Vec::new();
     let mut layers = BTreeMap::<String, (String, Option<Side>)>::new();
@@ -333,7 +414,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 let name = std::str::from_utf8(e.name().as_ref())
                     .map_err(bad)?
                     .to_string();
-                let a = attrs(e, r.decoder())?;
+                let mut a = attrs(e, r.decoder())?;
+                units.open(&name, &mut a, empty)?;
                 if path.is_empty() {
                     if seen || name != "IPC-2581" {
                         return Err(bad("expected one IPC-2581 root"));
@@ -341,21 +423,11 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     root(&a)?;
                     seen = true;
                 }
-                if let Some(unit) = a.get("units") {
-                    if unit != "MILLIMETER" {
-                        return Err(bad(format!("unsupported units {unit}")));
-                    }
-                }
                 let parent = path.last().map(String::as_str);
                 let in_profile = path.iter().any(|s| s == "Profile");
                 let mut used = false;
                 match name.as_str() {
-                    "CadHeader" => {
-                        units_seen = true;
-                        if get(&a, "units")? != "MILLIMETER" {
-                            return Err(bad("units"));
-                        }
-                    }
+                    "CadHeader" => units_seen = true,
                     "Step" => {
                         steps += 1;
                         if steps > 1 || get(&a, "type")? != "BOARD" {
@@ -415,7 +487,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         if out.board.thickness.is_some() {
                             return Err(bad("multiple stacks"));
                         }
-                        let thickness = num(get(&a, "overallThickness")?)?;
+                        let thickness = length(&a, "overallThickness")?;
                         if thickness <= 0.0 {
                             return Err(bad("nonpositive overall thickness"));
                         }
@@ -429,7 +501,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         stack.push((
                             get(&a, "sequence")?.parse().map_err(bad)?,
                             get(&a, "layerOrGroupRef")?.into(),
-                            num(get(&a, "thickness")?)?,
+                            length(&a, "thickness")?,
                         ));
                         used = true;
                     }
@@ -445,9 +517,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     }
                     "Circle" if path.iter().any(|s| s == "EntryUser") => {
                         // An unusable size is counted with the dictionary shapes, in `copper`.
-                        let radius = a
-                            .get("diameter")
-                            .and_then(|d| num(d).ok())
+                        let radius = length(&a, "diameter")
+                            .ok()
                             .map(|d| d / 2.0)
                             .filter(|r| *r > 0.0);
                         if let Some(radius) = radius {
@@ -725,6 +796,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 }
             }
             Event::End(_) => {
+                units.close();
                 if path.pop().as_deref() == Some("LayerFeature") {
                     edge_layer = false;
                 }

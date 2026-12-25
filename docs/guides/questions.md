@@ -19,8 +19,8 @@ No. Your file is only read. The program also refuses to write over the board tha
 | Eagle 6 to 9, and Fusion Electronics | `.brd` |
 | KiCad 4 to 10 | `.kicad_pcb` |
 | Gerber | The folder or a ZIP file, by the name of one file |
-| IPC-2581 | `.xml`, version C, in millimeters |
-| ODB++ | The folder, or a ZIP or TGZ file, in millimeters |
+| IPC-2581 | `.xml`, version C |
+| ODB++ | The folder, or a ZIP or TGZ file |
 | tscircuit | `.circuit.json`, or `.tsx` |
 | EasyEDA Standard | `.json`, but only the board's outline and cutouts so far |
 
