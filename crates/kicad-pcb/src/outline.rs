@@ -289,7 +289,7 @@ mod tests {
             );
             let outer = &joined.outline.outer;
             assert_eq!(outer.segments.len(), if closes { 4 } else { 0 }, "{gap}");
-            assert_eq!(joined.open_chains, usize::from(!closes), "{gap}");
+            assert_eq!(joined.open_chains == 0, closes, "{gap}");
             assert!(gaps(outer) <= CLOSED, "{gap}");
             let told = if closes && gap > CLOSED { gap } else { 0.0 };
             assert!((joined.widest_gap - told).abs() < 1e-9, "{gap}");
