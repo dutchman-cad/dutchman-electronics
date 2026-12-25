@@ -72,11 +72,11 @@ fn areas(board: &Board, wanted: impl Fn(&board_model::Layer) -> bool) -> Vec<f64
     out
 }
 
+/// The two ends of a line, and its width.
+type Drawn = ((f64, f64), (f64, f64), f64);
+
 /// The two ends and the width of each line on the layers `wanted` picks, which hold nothing else.
-fn lines(
-    board: &Board,
-    wanted: impl Fn(&board_model::Layer) -> bool,
-) -> Vec<((f64, f64), (f64, f64), f64)> {
+fn lines(board: &Board, wanted: impl Fn(&board_model::Layer) -> bool) -> Vec<Drawn> {
     assert!(areas(board, &wanted).is_empty());
     let mut out = Vec::new();
     for g in &board.graphics {
