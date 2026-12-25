@@ -32,6 +32,16 @@ pub(super) fn is_ground(net: &str) -> bool {
     ) || name.strip_prefix("GND").is_some_and(numbered)
 }
 
+/// Whether a net's name rules out a positive supply, whatever a file says about it: a negative
+/// supply, or a ground whose name is not in our list.
+pub(super) fn never_supply(net: &str) -> bool {
+    let name = last_name(net).to_ascii_uppercase();
+    name.starts_with('-')
+        || ["GND", "VSS", "VEE", "EARTH"]
+            .iter()
+            .any(|word| name.contains(word))
+}
+
 fn last_name(net: &str) -> String {
     net.rsplit('/')
         .next()
@@ -245,7 +255,8 @@ impl<'a> Graph<'a> {
     }
 
     fn rail(&self, net: &str) -> bool {
-        !is_ground(net) && (is_rail_name(net) || self.supplies.contains_key(net))
+        !is_ground(net)
+            && (is_rail_name(net) || (self.supplies.contains_key(net) && !never_supply(net)))
     }
 
     /// The nets of a resistor's other side, when it is between `net` and one other net.
