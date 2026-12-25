@@ -517,18 +517,28 @@ fn channel(light: &Light, pads: &Pads, graph: &Graph<'_>) -> Channel {
     out
 }
 
-/// The net of the one pad whose pin has one of these names.
-fn net_named(names: &[PadNames], pads: &Pads, wanted: &[&str]) -> Option<String> {
-    let mut found = names.iter().filter(|pad| {
-        pad.names
+/// The net of the one pad whose pin has one of these names, and the file that names the pin:
+/// the board when it does.
+fn net_named(names: &[PadNames], pads: &Pads, wanted: &[&str]) -> Option<(String, Source)> {
+    let named = |pad: &PadNames| {
+        let mut sources = pad
+            .names
             .iter()
-            .any(|(n, _)| wanted.iter().any(|w| n.eq_ignore_ascii_case(w)))
-    });
-    let pad = found.next()?;
+            .filter(|(n, _)| wanted.iter().any(|w| n.eq_ignore_ascii_case(w)))
+            .map(|(_, source)| *source);
+        let first = sources.next()?;
+        let board = first == Source::Layout || sources.any(|s| s == Source::Layout);
+        Some(if board { Source::Layout } else { first })
+    };
+    let mut found = names
+        .iter()
+        .filter_map(|pad| named(pad).map(|source| (pad, source)));
+    let (pad, source) = found.next()?;
     if found.next().is_some() {
         return None;
     }
-    pads.get(&pad.number).cloned().flatten()
+    let net = pads.get(&pad.number).cloned().flatten()?;
+    Some((net, source))
 }
 
 /// The channels, chain, and supply of an addressable LED.
@@ -539,8 +549,18 @@ fn addressable(
     words: &Words<'_>,
 ) -> (Vec<Channel>, Option<Chain>) {
     let names = pad_names(part, pads, facts);
-    let rail =
-        net_named(&names, pads, &["VDD", "VCC", "5V", "+5V"]).filter(|net| !nets::is_ground(net));
+    let rail = net_named(&names, pads, &["VDD", "VCC", "5V", "+5V"])
+        .filter(|(net, _)| !nets::is_ground(net));
+    // The colors come with the protocol, from the file whose texts name it.
+    let none = Facts::default();
+    let mut alone = self::words(part, &none);
+    if let Some(found) = facts.layout.parts.get(&part.designator) {
+        alone.names.extend(found.names.iter().map(String::as_str));
+    }
+    let color_from = match detect::protocol(&alone) {
+        Some(_) => Source::Layout,
+        None => Source::Schematic,
+    };
     let mut colors = vec![LedColor::Red, LedColor::Green, LedColor::Blue];
     if matches!(detect::colors(words), Colors::Named(c) if c.contains(&LedColor::White)) {
         colors.push(LedColor::White);
@@ -549,14 +569,14 @@ fn addressable(
         .into_iter()
         .map(|color| Channel {
             color: Some(color),
-            color_from: Some(Source::Layout),
-            circuit_from: rail.as_ref().map(|_| Source::Layout),
-            rail: rail.clone(),
+            color_from: Some(color_from),
+            circuit_from: rail.as_ref().map(|(_, source)| *source),
+            rail: rail.as_ref().map(|(net, _)| net.clone()),
             ..Channel::default()
         })
         .collect();
-    let data_in_net = net_named(&names, pads, &["DIN", "DI", "IN"]);
-    let data_out_net = net_named(&names, pads, &["DOUT", "DO", "OUT"]);
+    let data_in_net = net_named(&names, pads, &["DIN", "DI", "IN"]).map(|n| n.0);
+    let data_out_net = net_named(&names, pads, &["DOUT", "DO", "OUT"]).map(|n| n.0);
     let chain = (data_in_net.is_some() || data_out_net.is_some()).then_some(Chain {
         data_in_net,
         data_out_net,
