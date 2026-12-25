@@ -1,0 +1,353 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">
+<Library Type="DipTrace-ComponentLibrary" Version="5.3.5.1" Units="mm">
+<Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+<PadStyles>
+<PadStyle Name="PadT0" Type="Through" HoleType="Round" Hole="0.16667">
+<MainStack Shape="Ellipse" Width="-0.33333" Height="-0.33333" XOff="0" YOff="0" />
+</PadStyle>
+<PadStyle Name="PadT1" Type="Through" HoleType="Round" Hole="1">
+<MainStack Shape="Ellipse" Width="1.8" Height="1.8" XOff="0" YOff="0" />
+</PadStyle>
+<PadStyle Name="PadT2" Type="Surface">
+<MainStack Shape="Rectangle" Width="1.2" Height="1.4" Corner="0" />
+</PadStyle>
+</PadStyles>
+<Patterns>
+<Pattern PatternStyle="PatType0" Id="0" RefDes="J" Mounting="Through" Width="4.34" Height="1.8" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>TWO_THT</Name>
+<Value>HDR</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT1" DefStyle="N" X="-1.27" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT1" DefStyle="N" X="1.27" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType1" Id="1" RefDes="R" Mounting="SMD" Width="4" Height="2.4" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>TWO_SMD</Name>
+<Value>10k</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT2" DefStyle="N" X="-1" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT2" DefStyle="N" X="1" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Shapes>
+<Shape Id="1" Type="Line" Locked="N" Layer="Top Silk" LineWidth="0.15" AllLayers="N">
+<Points>
+<Point X="-2" Y="1.2" />
+<Point X="2" Y="1.2" />
+</Points>
+</Shape>
+<Shape Id="2" Type="Line" Locked="N" Layer="Top Silk" LineWidth="0.15" AllLayers="N">
+<Points>
+<Point X="-2" Y="-1.2" />
+<Point X="-2" Y="0.5" />
+</Points>
+</Shape>
+</Shapes>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+</Patterns>
+</Library>
+<Components />
+</Library>
+<Board>
+<BoardOutline>
+<Points>
+<Point X="0" Y="0" Arc="N" />
+<Point X="50" Y="0" Arc="N" />
+<Point X="50" Y="30" Arc="N" />
+<Point X="0" Y="30" Arc="N" />
+</Points>
+</BoardOutline>
+<Panel Type="V-Scoring" Columns="1" Rows="1" ColumnSpacing="2.4" RowSpacing="2.4" PanelizeSingle="N" RailShow="N" RailLeft="0" RailRight="0" RailTop="0" RailBottom="0" LeftGap="2.4" RightGap="2.4" TopGap="2.4" BottomGap="2.4" TabWidth="4.5" TabRadius="1.2" TabStep="75" HoleDiam="0.8" HoleStep="1.2" HoleInset="0.01" HoleKeepout="1" TabsDone="N" CombinedRadius="1.2" KeepMaterial="N" BorderTabs="0" />
+<SheetSettings>
+<DisplayTitles>N</DisplayTitles>
+<DisplaySheet>N</DisplaySheet>
+<Xpos>0</Xpos>
+<Ypos>0</Ypos>
+<Scale>200</Scale>
+<SheetWidth>297</SheetWidth>
+<SheetHeight>210</SheetHeight>
+<LeftMargin>20</LeftMargin>
+<TopMargin>5</TopMargin>
+<RightMargin>5</RightMargin>
+<BottomMargin>5</BottomMargin>
+<BorderZones>
+<Visible>N</Visible>
+<HorzZones>4</HorzZones>
+<VertZones>4</VertZones>
+<Standard>0</Standard>
+<FontName>Tahoma</FontName>
+<FontSize>10</FontSize>
+<FontLineWidth>-2</FontLineWidth>
+<Border>N</Border>
+<HorzBorderSize>5</HorzBorderSize>
+<VertBorderSize>5</VertBorderSize>
+</BorderZones>
+</SheetSettings>
+<Settings>
+<Markings>
+<CompRotate>N</CompRotate>
+<FontVector>Y</FontVector>
+<FontMono>N</FontMono>
+<FontName>Tahoma</FontName>
+<FontSize>5</FontSize>
+<FontSizeFloat>5</FontSizeFloat>
+<FontWidth>-2</FontWidth>
+<FontScale>1</FontScale>
+<RefDesGlobal SilkShow="Show" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<NameGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<ValueGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<PatternGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<ManufacturerGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<DatasheetGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<AddFieldsGlobal />
+</Markings>
+<Grid>
+<Visible>N</Visible>
+<Snap>Y</Snap>
+<Size>0.635</Size>
+<YSize>0.635</YSize>
+<YIdentical>Y</YIdentical>
+</Grid>
+<Origin>
+<Visible>N</Visible>
+<AxisColor>16711680</AxisColor>
+<X>0</X>
+<Y>0</Y>
+</Origin>
+<Assembly>
+<Pads>N</Pads>
+<Silk>N</Silk>
+<CompBorders>N</CompBorders>
+<BoardOutline>N</BoardOutline>
+</Assembly>
+<LayerDisplayMode>Contrast</LayerDisplayMode>
+<EditInactiveLayer>N</EditInactiveLayer>
+<LineWidth>
+<Silk>0.127</Silk>
+<Table>0.25</Table>
+<Titles>0.25</Titles>
+<BoardOutline>0.127</BoardOutline>
+<Assembly>0.127</Assembly>
+<CompOutline>0.05</CompOutline>
+<Courtyard>0.05</Courtyard>
+</LineWidth>
+<Routing>
+<Router>Shape</Router>
+<TraceWidth>0.3</TraceWidth>
+<TraceClearance>0.2</TraceClearance>
+<BoardClearance>0.762</BoardClearance>
+<ViaSize>1</ViaSize>
+<ViaHole>0.5</ViaHole>
+<FanoutLength>0.33867</FanoutLength>
+</Routing>
+<StackLength>N</StackLength>
+<SignalDelayLength>N</SignalDelayLength>
+<SolderMaskSwell>0.05</SolderMaskSwell>
+<PasteMaskShrink>0.05</PasteMaskShrink>
+<ShowCompFiducials>N</ShowCompFiducials>
+<LayerPanel TopAssy="Y" TopMask="N" TopPaste="N" BotAssy="Y" BotMask="N" BotPaste="N" TopTerminals="N" BotTerminals="N" TopCourtyard="N" BotCourtyard="N" TopOutline="N" BotOutline="N" TopDimensions="Y" BotDimensions="Y" />
+<RelatedSchem>
+<Path/>
+<Var/>
+</RelatedSchem>
+<SchemNetClasses>N</SchemNetClasses>
+<TopComponentLock>N</TopComponentLock>
+<BottomComponentLock>N</BottomComponentLock>
+<LockNetStructure>N</LockNetStructure>
+<FlipTextAuto>Y</FlipTextAuto>
+<JumperLayer>Silk</JumperLayer>
+<ProjectDir>C:\DipTraceWork\out\b4</ProjectDir>
+</Settings>
+<ProjectLibs Sorted="N" />
+<CopperLayers>
+<Lay Id="0" Type="Signal" PlanePad="By Pads" PlaneRing="0.2" Color="11206655">
+<Name>Top</Name>
+</Lay>
+<Lay Id="1" Type="Signal" PlanePad="By Pads" PlaneRing="0.2" Color="11206655">
+<Name>Bottom</Name>
+</Lay>
+</CopperLayers>
+<LayerStackName>2 Layers Default Stackup</LayerStackName>
+<LayerStackItems>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="0.01" Constant="3.5" TraceWidth="0">
+<Name>Solder Resist</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="0">
+<Material Type="Conductor" VariableThickness="N" Thickness="0.0348" Constant="0" TraceWidth="0.2">
+<Name>Copper 1 Oz</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="1.5" Constant="4.6" TraceWidth="0">
+<Name>FR-4</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="1">
+<Material Type="Conductor" VariableThickness="N" Thickness="0.0348" Constant="0" TraceWidth="0.2">
+<Name>Copper 1 Oz</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="0.01" Constant="3.5" TraceWidth="0">
+<Name>Solder Resist</Name>
+</Material>
+</LayerStackItem>
+</LayerStackItems>
+<ViaStyles>
+<ViaStyle Id="0" Size="1" HoleSize="0.5">
+<Name>Default</Name>
+</ViaStyle>
+</ViaStyles>
+<NetClasses>
+<NetClass Id="0" UpdateId="0" Type="Normal" AllLayers="Y" CheckLength="N" AllVias="Y" PerformDRC="Y" Phase="0" Phase_ErrorLength="0" LengthDelta="0" MaxUncoupledLength="0" Tolerance="0">
+<Name>Default</Name>
+<LayProperties>
+<LayProperty Width="0.3" MinWidth="0.1" MaxWidth="5" Clearance="0.2">
+<ClearanceDetails />
+</LayProperty>
+</LayProperties>
+<AllowedVias>
+<ViaStyle>0</ViaStyle>
+</AllowedVias>
+<Autorouting RoutePriority="N" PriorityValue="1" RouteMaxVias="N" MaxViasValue="10000" RouteMaxIncorrectWay="N" MaxIncorrectWayValue="30000" RouteAllLayers="Y" />
+</NetClass>
+</NetClasses>
+<ClassToClass Enabled="N" />
+<DRC Name="" AllLayers="Y" CheckClearance="Y" CheckSize="N" CheckJumpers="N" CheckCopperPours="Y" CheckClassToClass="Y" CheckSilk="N" CheckLength="Y" CheckKeepouts="N" CheckSameNet="N" CheckSameComponentPads="Y" CheckCourtyard="N" SilkClearance="0.127">
+<ShowList>Y</ShowList>
+<RealTimeMode>1</RealTimeMode>
+<DRCDone>N</DRCDone>
+<LayClearances>
+<LayClearance Lay="0" SameTraceToTrace="0" SameSmdToVia="0" SameSmdToPad="0" SameSmdToSmd="0">
+<ClearanceDetails TraceToTrace="0.15233" TraceToVia="0.15233" TraceToPad="0.15233" TraceToSmd="0.15233" TraceToCopper="0.15233" TraceToDrill="0.15233" TraceToBoard="0.635" ViaToVia="0.15233" ViaToPad="0.15233" ViaToSmd="0.15233" ViaToCopper="0.15233" ViaToDrill="0.15233" ViaToBoard="0.635" PadToPad="0.15233" PadToSmd="0.15233" PadToCopper="0.15233" PadToDrill="0.15233" PadToBoard="0.635" SmdToSmd="0.15233" SmdToCopper="0.15233" SmdToDrill="0.15233" SmdToBoard="0.635" CopperToCopper="0.15233" CopperToDrill="0.15233" CopperToBoard="0.635" DrillToDrill="0.15233" DrillToBoard="0.635" />
+</LayClearance>
+</LayClearances>
+<LaySizes>
+<LaySize Lay="0" MinTrace="0.203" MinDrill="0.30467" MinRing="0.127" MaxRing="50.83333" MaxPlatedHole="5.08" MaxNonPlatedHole="5.08" />
+</LaySizes>
+</DRC>
+<LastDRC Name="" AllLayers="N" CheckClearance="N" CheckSize="N" CheckJumpers="N" CheckCopperPours="N" CheckClassToClass="N" CheckSilk="N" CheckLength="N" CheckKeepouts="N" CheckSameNet="N" CheckSameComponentPads="N" CheckCourtyard="N" SilkClearance="0" />
+<ConnectivityCheck Traces="Y" Shapes="Y" CopperPours="Y" />
+<MainLengthRule Type="By User" Delta="0" AnyError="N" NetClass="-1">
+<Name/>
+</MainLengthRule>
+<Components>
+<Component Id="0" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType0" X="35" Y="20" Angle="0.64577" Side="Bottom" Flip="Y" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>J1</RefDes>
+<Name>TWO_THT</Name>
+<Value>HDR</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="0" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="1" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType1" X="15" Y="10" Angle="1.5708" Side="Bottom" Flip="Y" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>R1</RefDes>
+<Name>TWO_SMD</Name>
+<Value>10k</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="0" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+</Components>
+<Nets>
+<Net Id="0" HiddenId="0" NetClass="0">
+<Name>NET1</Name>
+<Pads>
+<Item Comp="1" Pad="2" />
+<Item Comp="0" Pad="1" />
+</Pads>
+<Traces>
+<Trace Id="0" Connected1="Pad" Object1="1" SubObject1="2" Point1="-1" Connected2="Pad" Object2="0" SubObject2="1" Point2="-1" PairSeparateTrace="-1">
+<Points>
+<Point Id="0" X="15" Y="9" Lay="1" Width="0.5" ShieldGroup="-1" PairPoint="-1" PairSubPoint="-1" />
+<Point Id="1" X="24" Y="10" Lay="1" Width="0.5" ShieldGroup="-1" PairPoint="-1" PairSubPoint="-1" />
+<Point Id="2" X="36.01427" Y="20.76431" Lay="1" Width="0.5" ShieldGroup="-1" PairPoint="-1" PairSubPoint="-1" />
+</Points>
+</Trace>
+</Traces>
+</Net>
+</Nets>
+</Board>
+</Source>

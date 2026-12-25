@@ -1,0 +1,771 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">
+<Library Type="DipTrace-ComponentLibrary" Version="5.3.5.1" Units="mm">
+<Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+<PadStyles>
+<PadStyle Name="PadT0" Type="Through" HoleType="Round" Hole="0.16667">
+<MainStack Shape="Ellipse" Width="-0.33333" Height="-0.33333" XOff="0" YOff="0" />
+</PadStyle>
+<PadStyle Name="PadT1" Type="Surface">
+<MainStack Shape="Rectangle" Width="0.6" Height="0.5" Corner="0" />
+</PadStyle>
+<PadStyle Name="PadT2" Type="Surface">
+<MainStack Shape="Rectangle" Width="1.2" Height="1.4" Corner="0" />
+</PadStyle>
+<PadStyle Name="PadT3" Type="Surface">
+<MainStack Shape="Rectangle" Width="1.2" Height="1.4" Corner="0" />
+</PadStyle>
+<PadStyle Name="PadT4" Type="Surface">
+<MainStack Shape="Ellipse" Width="3" Height="2" />
+</PadStyle>
+<PadStyle Name="PadT5" Type="Surface">
+<MainStack Shape="Rectangle" Width="2" Height="1" Corner="25" />
+</PadStyle>
+<PadStyle Name="PadT6" Type="Surface">
+<MainStack Shape="D-shape" Width="1.2" Height="2" />
+</PadStyle>
+<PadStyle Name="PadT7" Type="Surface" Hole="2">
+<MainStack Shape="Fiducial" Width="1" />
+</PadStyle>
+<PadStyle Name="PadT8" Type="Surface">
+<MainStack Shape="Ellipse" Width="1.6" Height="1.6" />
+</PadStyle>
+<PadStyle Name="PadT9" Type="Surface">
+<MainStack Shape="Rectangle" Width="1.6" Height="0.6" Corner="0" />
+</PadStyle>
+<PadStyle Name="PadT10" Type="Through" HoleType="Round" Hole="0.8">
+<MainStack Shape="Rectangle" Width="2" Height="1.8" XOff="0" YOff="0" Corner="0" />
+<Terminals>
+<Terminal Shape="Ellipse" X="1.6" Y="0" Angle="0" Width="0.8" Height="0.8" />
+<Terminal Shape="Rectangle" X="-1.6" Y="0.4" Angle="0.5236" Width="1" Height="0.5" Corner="0" />
+</Terminals>
+</PadStyle>
+</PadStyles>
+<Patterns>
+<Pattern PatternStyle="PatType0" Id="0" RefDes="C" Mounting="SMD" Width="1.6" Height="0.5" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>CHIP0402</Name>
+<Value>1n</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT1" DefStyle="N" X="-0.5" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT1" DefStyle="N" X="0.5" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType1" Id="1" RefDes="D" Mounting="SMD" Width="4" Height="1.4" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>SIDES</Name>
+<Value>
+</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT2" DefStyle="N" X="-1.4" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT3" DefStyle="N" X="1.4" Y="0" Angle="0" Locked="N" Side="Bottom">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType2" Id="2" RefDes="E" Mounting="SMD" Width="11" Height="2" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>SHAPES</Name>
+<Value>
+</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT4" DefStyle="N" X="-4" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT5" DefStyle="N" X="0" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+<Pad Id="3" Style="PadT6" DefStyle="N" X="4.9" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>3</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType3" Id="3" RefDes="FM" Mounting="SMD" Width="2" Height="2" Orientation="0" LockTypeChange="Y" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>FIDUCIAL</Name>
+<Value>
+</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT7" DefStyle="N" X="0" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType4" Id="4" RefDes="P" Mounting="SMD" Width="1.6" Height="1.6" Orientation="0" LockTypeChange="Y" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>FREEPAD</Name>
+<Value>
+</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT8" DefStyle="N" X="0" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType5" Id="5" RefDes="Q" Mounting="SMD" Width="4.60001" Height="1.6" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>ROT90</Name>
+<Value>
+</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT9" DefStyle="N" X="-2" Y="0" Angle="1.5708" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT9" DefStyle="N" X="2" Y="0" Angle="1.5708" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType6" Id="6" RefDes="S" Mounting="SMD" Width="8" Height="6" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>SILKY</Name>
+<Value>
+</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT2" DefStyle="N" X="-1" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT2" DefStyle="N" X="1" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Shapes>
+<Shape Id="1" Type="Rectangle" Locked="N" Layer="Top Courtyard" LineWidth="0.1" AllLayers="N">
+<Points>
+<Point X="-4" Y="-3" />
+<Point X="4" Y="3" />
+</Points>
+</Shape>
+<Shape Id="2" Type="FillRect" Locked="N" Layer="Top Silk" AllLayers="N">
+<Points>
+<Point X="-3" Y="-2" />
+<Point X="-2" Y="-1" />
+</Points>
+</Shape>
+<Shape Id="3" Type="Obround" Locked="N" Layer="Top Silk" LineWidth="0.15" AllLayers="N">
+<Points>
+<Point X="1.4" Y="2" />
+<Point X="3" Y="1" />
+</Points>
+</Shape>
+<Shape Id="4" Type="Arc" Locked="N" Layer="Top Silk" LineWidth="0.15" AllLayers="N">
+<Points>
+<Point X="-3" Y="2" />
+<Point X="-2" Y="1" />
+<Point X="-1" Y="2" />
+</Points>
+</Shape>
+<Shape Id="5" Type="Text" Locked="N" Layer="Top Silk" FontVector="Y" FontMono="N" FontName="Tahoma" FontSize="6" FontSizeFloat="6" FontScale="1" FontWidth="-2" TextShow="Any Text" HorzAlign="Center" VertAlign="Center" TextAlign="Left" LineSpacing="1.2" TextWidth="4.38566" TextHeight="2.961" Angle="0" AllLayers="N">
+<TextLines>
+<TextLine>PAT</TextLine>
+</TextLines>
+<Points>
+<Point X="0" Y="-2" />
+</Points>
+</Shape>
+</Shapes>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType7" Id="7" RefDes="T" Mounting="Through" Width="2" Height="1.8" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>TERM</Name>
+<Value>
+</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT10" DefStyle="N" X="0" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+</Patterns>
+</Library>
+<Components />
+</Library>
+<Board>
+<BoardOutline>
+<Points>
+<Point X="0" Y="0" Arc="N" />
+<Point X="50" Y="0" Arc="N" />
+<Point X="50" Y="30" Arc="N" />
+<Point X="0" Y="30" Arc="N" />
+</Points>
+</BoardOutline>
+<Panel Type="V-Scoring" Columns="1" Rows="1" ColumnSpacing="2.4" RowSpacing="2.4" PanelizeSingle="N" RailShow="N" RailLeft="0" RailRight="0" RailTop="0" RailBottom="0" LeftGap="2.4" RightGap="2.4" TopGap="2.4" BottomGap="2.4" TabWidth="4.5" TabRadius="1.2" TabStep="75" HoleDiam="0.8" HoleStep="1.2" HoleInset="0.01" HoleKeepout="1" TabsDone="N" CombinedRadius="1.2" KeepMaterial="N" BorderTabs="0" />
+<SheetSettings>
+<DisplayTitles>N</DisplayTitles>
+<DisplaySheet>N</DisplaySheet>
+<Xpos>0</Xpos>
+<Ypos>0</Ypos>
+<Scale>200</Scale>
+<SheetWidth>297</SheetWidth>
+<SheetHeight>210</SheetHeight>
+<LeftMargin>20</LeftMargin>
+<TopMargin>5</TopMargin>
+<RightMargin>5</RightMargin>
+<BottomMargin>5</BottomMargin>
+<BorderZones>
+<Visible>N</Visible>
+<HorzZones>4</HorzZones>
+<VertZones>4</VertZones>
+<Standard>0</Standard>
+<FontName>Tahoma</FontName>
+<FontSize>10</FontSize>
+<FontLineWidth>-2</FontLineWidth>
+<Border>N</Border>
+<HorzBorderSize>5</HorzBorderSize>
+<VertBorderSize>5</VertBorderSize>
+</BorderZones>
+</SheetSettings>
+<Settings>
+<Markings>
+<CompRotate>N</CompRotate>
+<FontVector>Y</FontVector>
+<FontMono>N</FontMono>
+<FontName>Tahoma</FontName>
+<FontSize>5</FontSize>
+<FontSizeFloat>5</FontSizeFloat>
+<FontWidth>-2</FontWidth>
+<FontScale>1</FontScale>
+<RefDesGlobal SilkShow="Show" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<NameGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<ValueGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<PatternGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<ManufacturerGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<DatasheetGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<AddFieldsGlobal />
+</Markings>
+<Grid>
+<Visible>N</Visible>
+<Snap>Y</Snap>
+<Size>0.635</Size>
+<YSize>0.635</YSize>
+<YIdentical>Y</YIdentical>
+</Grid>
+<Origin>
+<Visible>N</Visible>
+<AxisColor>16711680</AxisColor>
+<X>0</X>
+<Y>0</Y>
+</Origin>
+<Assembly>
+<Pads>N</Pads>
+<Silk>N</Silk>
+<CompBorders>N</CompBorders>
+<BoardOutline>N</BoardOutline>
+</Assembly>
+<LayerDisplayMode>Contrast</LayerDisplayMode>
+<EditInactiveLayer>N</EditInactiveLayer>
+<LineWidth>
+<Silk>0.127</Silk>
+<Table>0.25</Table>
+<Titles>0.25</Titles>
+<BoardOutline>0.127</BoardOutline>
+<Assembly>0.127</Assembly>
+<CompOutline>0.05</CompOutline>
+<Courtyard>0.05</Courtyard>
+</LineWidth>
+<Routing>
+<Router>Shape</Router>
+<TraceWidth>0.3</TraceWidth>
+<TraceClearance>0.2</TraceClearance>
+<BoardClearance>0.762</BoardClearance>
+<ViaSize>1</ViaSize>
+<ViaHole>0.5</ViaHole>
+<FanoutLength>0.33867</FanoutLength>
+</Routing>
+<StackLength>N</StackLength>
+<SignalDelayLength>N</SignalDelayLength>
+<SolderMaskSwell>0.05</SolderMaskSwell>
+<PasteMaskShrink>0.05</PasteMaskShrink>
+<ShowCompFiducials>N</ShowCompFiducials>
+<LayerPanel TopAssy="Y" TopMask="N" TopPaste="N" BotAssy="Y" BotMask="N" BotPaste="N" TopTerminals="N" BotTerminals="N" TopCourtyard="N" BotCourtyard="N" TopOutline="N" BotOutline="N" TopDimensions="Y" BotDimensions="Y" />
+<RelatedSchem>
+<Path/>
+<Var/>
+</RelatedSchem>
+<SchemNetClasses>N</SchemNetClasses>
+<TopComponentLock>N</TopComponentLock>
+<BottomComponentLock>N</BottomComponentLock>
+<LockNetStructure>N</LockNetStructure>
+<FlipTextAuto>Y</FlipTextAuto>
+<JumperLayer>Silk</JumperLayer>
+<ProjectDir>C:\DipTraceWork\out\b11</ProjectDir>
+</Settings>
+<ProjectLibs Sorted="N" />
+<CopperLayers>
+<Lay Id="0" Type="Signal" PlanePad="By Pads" PlaneRing="0.2" Color="11206655">
+<Name>Top</Name>
+</Lay>
+<Lay Id="1" Type="Signal" PlanePad="By Pads" PlaneRing="0.2" Color="11206655">
+<Name>Bottom</Name>
+</Lay>
+</CopperLayers>
+<LayerStackName>2 Layers Default Stackup</LayerStackName>
+<LayerStackItems>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="0.01" Constant="3.5" TraceWidth="0">
+<Name>Solder Resist</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="0">
+<Material Type="Conductor" VariableThickness="N" Thickness="0.0348" Constant="0" TraceWidth="0.2">
+<Name>Copper 1 Oz</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="1.5" Constant="4.6" TraceWidth="0">
+<Name>FR-4</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="1">
+<Material Type="Conductor" VariableThickness="N" Thickness="0.0348" Constant="0" TraceWidth="0.2">
+<Name>Copper 1 Oz</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="0.01" Constant="3.5" TraceWidth="0">
+<Name>Solder Resist</Name>
+</Material>
+</LayerStackItem>
+</LayerStackItems>
+<ViaStyles>
+<ViaStyle Id="0" Size="1" HoleSize="0.5">
+<Name>Default</Name>
+</ViaStyle>
+</ViaStyles>
+<NetClasses>
+<NetClass Id="0" UpdateId="0" Type="Normal" AllLayers="Y" CheckLength="N" AllVias="Y" PerformDRC="Y" Phase="0" Phase_ErrorLength="0" LengthDelta="0" MaxUncoupledLength="0" Tolerance="0">
+<Name>Default</Name>
+<LayProperties>
+<LayProperty Width="0.3" MinWidth="0.1" MaxWidth="5" Clearance="0.2">
+<ClearanceDetails />
+</LayProperty>
+</LayProperties>
+<AllowedVias>
+<ViaStyle>0</ViaStyle>
+</AllowedVias>
+<Autorouting RoutePriority="N" PriorityValue="1" RouteMaxVias="N" MaxViasValue="10000" RouteMaxIncorrectWay="N" MaxIncorrectWayValue="30000" RouteAllLayers="Y" />
+</NetClass>
+</NetClasses>
+<ClassToClass Enabled="N" />
+<DRC Name="" AllLayers="Y" CheckClearance="Y" CheckSize="N" CheckJumpers="N" CheckCopperPours="Y" CheckClassToClass="Y" CheckSilk="N" CheckLength="Y" CheckKeepouts="N" CheckSameNet="N" CheckSameComponentPads="Y" CheckCourtyard="N" SilkClearance="0.127">
+<ShowList>Y</ShowList>
+<RealTimeMode>1</RealTimeMode>
+<DRCDone>N</DRCDone>
+<LayClearances>
+<LayClearance Lay="0" SameTraceToTrace="0" SameSmdToVia="0" SameSmdToPad="0" SameSmdToSmd="0">
+<ClearanceDetails TraceToTrace="0.15233" TraceToVia="0.15233" TraceToPad="0.15233" TraceToSmd="0.15233" TraceToCopper="0.15233" TraceToDrill="0.15233" TraceToBoard="0.635" ViaToVia="0.15233" ViaToPad="0.15233" ViaToSmd="0.15233" ViaToCopper="0.15233" ViaToDrill="0.15233" ViaToBoard="0.635" PadToPad="0.15233" PadToSmd="0.15233" PadToCopper="0.15233" PadToDrill="0.15233" PadToBoard="0.635" SmdToSmd="0.15233" SmdToCopper="0.15233" SmdToDrill="0.15233" SmdToBoard="0.635" CopperToCopper="0.15233" CopperToDrill="0.15233" CopperToBoard="0.635" DrillToDrill="0.15233" DrillToBoard="0.635" />
+</LayClearance>
+</LayClearances>
+<LaySizes>
+<LaySize Lay="0" MinTrace="0.203" MinDrill="0.30467" MinRing="0.127" MaxRing="50.83333" MaxPlatedHole="5.08" MaxNonPlatedHole="5.08" />
+</LaySizes>
+</DRC>
+<LastDRC Name="" AllLayers="N" CheckClearance="N" CheckSize="N" CheckJumpers="N" CheckCopperPours="N" CheckClassToClass="N" CheckSilk="N" CheckLength="N" CheckKeepouts="N" CheckSameNet="N" CheckSameComponentPads="N" CheckCourtyard="N" SilkClearance="0" />
+<ConnectivityCheck Traces="Y" Shapes="Y" CopperPours="Y" />
+<MainLengthRule Type="By User" Delta="0" AnyError="N" NetClass="-1">
+<Name/>
+</MainLengthRule>
+<Components>
+<Component Id="0" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType0" X="10" Y="8" Angle="0.7854" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>C1</RefDes>
+<Name>CHIP0402</Name>
+<Value>1n</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="0" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="1" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType0" X="22" Y="8" Angle="0.7854" Side="Bottom" Flip="Y" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>C2</RefDes>
+<Name>CHIP0402</Name>
+<Value>1n</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="2" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType1" X="10" Y="20" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>D1</RefDes>
+<Name>SIDES</Name>
+<Value>
+</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="3" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType2" X="14" Y="26" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>E1</RefDes>
+<Name>SHAPES</Name>
+<Value>
+</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="3" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="4" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" Type="Fiducial" PatternStyle="PatType3" X="44" Y="22" Side="Top" ShowFiducials="Show" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>FM1</RefDes>
+<Name>FIDUCIAL</Name>
+<Value>
+</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="5" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" Type="Pad" PatternStyle="PatType4" X="44" Y="8" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>P1</RefDes>
+<Name>FREEPAD</Name>
+<Value>
+</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="0" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="6" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType5" X="34" Y="8" Angle="0.5236" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>Q1</RefDes>
+<Name>ROT90</Name>
+<Value>
+</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="7" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType6" X="24" Y="20" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>S1</RefDes>
+<Name>SILKY</Name>
+<Value>
+</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Show" Align="Top" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="8" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType7" X="36" Y="20" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>T1</RefDes>
+<Name>TERM</Name>
+<Value>
+</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+</Components>
+<Ratlines>
+<Ratline Id="0" Hidden="N" X1="9.64645" Y1="7.64645" X2="44" Y2="8" Comp1="0" Pad1="1" Comp2="5" Pad2="1" />
+</Ratlines>
+<Nets>
+<Net Id="0" HiddenId="0" NetClass="0">
+<Name>NET1</Name>
+</Net>
+</Nets>
+</Board>
+</Source>

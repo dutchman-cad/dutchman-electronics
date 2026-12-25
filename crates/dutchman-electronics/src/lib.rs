@@ -112,6 +112,14 @@ fn easyeda() -> Option<Box<dyn InputFormat>> {
     None
 }
 
+/// The DipTrace XML format, when this build includes it.
+fn diptrace() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "diptrace")]
+    return Some(Box::new(::diptrace::DipTrace));
+    #[cfg(not(feature = "diptrace"))]
+    None
+}
+
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
     [
         altium(),
@@ -122,6 +130,7 @@ pub fn formats() -> Vec<Box<dyn InputFormat>> {
         ipc2581(),
         odbpp(),
         easyeda(),
+        diptrace(),
     ]
     .into_iter()
     .flatten()
@@ -218,7 +227,8 @@ mod tests {
         feature = "eagle",
         feature = "ipc2581",
         feature = "odbpp",
-        feature = "easyeda"
+        feature = "easyeda",
+        feature = "diptrace"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -233,7 +243,8 @@ mod tests {
                 "eagle_brd",
                 "ipc2581",
                 "odbpp",
-                "easyeda_std"
+                "easyeda_std",
+                "diptrace"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());

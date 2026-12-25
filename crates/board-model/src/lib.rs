@@ -23,6 +23,7 @@ mod mask_opening;
 mod pad_mapping;
 mod part_fields;
 pub mod source_shorts;
+pub mod widen;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use marks::{ItemGroup, MarkedItem, Marks, PartMarks};

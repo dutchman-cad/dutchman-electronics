@@ -16,6 +16,7 @@ altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
 gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
 eagle-brd = { path = "../crates/eagle-brd" }
+diptrace = { path = "../crates/diptrace" }
 tscircuit-json = { path = "../crates/tscircuit-json" }
 dutchman-electronics = { path = "../crates/dutchman-electronics" }
 
@@ -42,6 +43,13 @@ bench = false
 [[bin]]
 name = "eagle_brd"
 path = "fuzz_targets/eagle_brd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diptrace"
+path = "fuzz_targets/diptrace.rs"
 test = false
 doc = false
 bench = false
