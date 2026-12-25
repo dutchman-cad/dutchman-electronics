@@ -3,7 +3,8 @@
 //! The first line names the columns, in any order: `board`, `reference`, `footprint`, `value`,
 //! `model`, `dx`, `dy`, `dz`, `rx`, `ry`, and `rz`. An empty cell in the first four matches every
 //! part; `*` stands for any text, and case does not count. The first row that matches a part
-//! gives its model, whatever the board file says. `model` is a STEP file, looked up from the
+//! gives its model, whatever the board file says. Rows right after it with the same first four
+//! cells add further models to the same part. `model` is a STEP file, looked up from the
 //! table's own folder; `none`, or an empty cell, is for a part that has no body, such as a logo. The model is turned
 //! about its X, then Y, then Z axis (degrees, counter-clockwise), and then moved (mm), in the
 //! part's own frame: Z points away from the board.
@@ -20,6 +21,8 @@ const MOST_ROWS: usize = 20_000;
 const MOST_PATTERN: usize = 200;
 /// The most names a note lists.
 const MOST_NAMES: usize = 20;
+/// The most models one part gets.
+const MOST_MODELS: usize = 64;
 /// Moves farther than this (mm) are taken for a mistake.
 const MOST_MOVE: f64 = 1000.0;
 
@@ -79,6 +82,23 @@ struct Row {
     model: Option<PathBuf>,
     offset: [f64; 3],
     turn: [f64; 3],
+}
+
+impl Row {
+    /// Whether another row names the same part in the same words.
+    fn same_part(&self, other: &Row) -> bool {
+        let key = |r: &Row| {
+            let Row {
+                board,
+                reference,
+                footprint,
+                value,
+                ..
+            } = r;
+            [board, reference, footprint, value].map(|p| p.0.clone())
+        };
+        key(self) == key(other)
+    }
 }
 
 /// The rows of a table.
@@ -200,6 +220,14 @@ impl ModelMap {
             let row = row(line, &header, &cells, folder);
             rows.push(row.map_err(|e| format!("line {line}: {e}"))?);
         }
+        for same in rows.chunk_by(Row::same_part) {
+            if let Some(row) = same.get(MOST_MODELS) {
+                return Err(format!(
+                    "line {}: more than {MOST_MODELS} models for the same part",
+                    row.line
+                ));
+            }
+        }
         Ok(ModelMap { rows, unused })
     }
 
@@ -220,54 +248,69 @@ impl ModelMap {
         for part in &mut outcome.board.components {
             let [reference, footprint, value] =
                 [&part.designator, &part.footprint, &part.comment].map(|t| t.trim().to_lowercase());
-            let found = rows.iter().find(|r| {
+            let found = rows.iter().position(|r| {
                 r.reference.matches(&reference)
                     && r.footprint.matches(&footprint)
                     && r.value.matches(&value)
             });
-            let Some(row) = found else {
+            let Some(rows) = found.and_then(|i| rows.get(i..)) else {
                 continue;
             };
+            let same = rows
+                .chunk_by(|a, b| a.same_part(b))
+                .next()
+                .unwrap_or_default();
             part.hidden_models.clear();
-            let Some(path) = row.model.as_deref() else {
-                part.models.clear();
-                part.models_hidden = true;
-                bare.push(part.designator.clone());
-                continue;
-            };
-            let (id, name) = match files.get(path) {
-                Some(known) => known.clone(),
-                None => {
-                    let (name, step) = crate::linked::step_at(path, &mut budget)
-                        .filter(|(_, step)| crate::linked::is_step(step))
-                        .ok_or_else(|| {
-                            format!(
-                                "model map line {}: {} is not a STEP file that can be read",
-                                row.line,
-                                path.display()
-                            )
-                        })?;
-                    let id = crate::linked::user_model_id(files.len(), &name);
-                    outcome.models.push(EmbeddedModel {
-                        id: id.clone(),
-                        name: name.clone(),
-                        step,
-                    });
-                    files.insert(path, (id.clone(), name.clone()));
-                    (id, name)
+            part.models.clear();
+            for (i, row) in same.iter().enumerate() {
+                let Some(path) = row.model.as_deref() else {
+                    continue;
+                };
+                // Two parts may share a reference, and each have its row: the same model at the
+                // same place is there once.
+                let again =
+                    |r: &&Row| (&r.model, r.offset, r.turn) == (&row.model, row.offset, row.turn);
+                if same.iter().take(i).any(again) {
+                    continue;
                 }
-            };
-            part.models_hidden = false;
-            part.models = vec![ModelRef {
-                scale: [1.0; 3],
-                name,
-                source: ModelSource::Embedded { id },
-                offset: row.offset,
-                rotation_deg: row.turn,
-                color: None,
-                opacity: None,
-            }];
-            given.push(part.designator.clone());
+                let (id, name) = match files.get(path) {
+                    Some(known) => known.clone(),
+                    None => {
+                        let (name, step) = crate::linked::step_at(path, &mut budget)
+                            .filter(|(_, step)| crate::linked::is_step(step))
+                            .ok_or_else(|| {
+                                format!(
+                                    "model map line {}: {} is not a STEP file that can be read",
+                                    row.line,
+                                    path.display()
+                                )
+                            })?;
+                        let id = crate::linked::user_model_id(files.len(), &name);
+                        outcome.models.push(EmbeddedModel {
+                            id: id.clone(),
+                            name: name.clone(),
+                            step,
+                        });
+                        files.insert(path, (id.clone(), name.clone()));
+                        (id, name)
+                    }
+                };
+                part.models.push(ModelRef {
+                    scale: [1.0; 3],
+                    name,
+                    source: ModelSource::Embedded { id },
+                    offset: row.offset,
+                    rotation_deg: row.turn,
+                    color: None,
+                    opacity: None,
+                });
+            }
+            part.models_hidden = part.models.is_empty();
+            if part.models_hidden {
+                bare.push(part.designator.clone());
+            } else {
+                given.push(part.designator.clone());
+            }
         }
         let mut say = |message: String| {
             outcome.notes.push(Note {
@@ -416,6 +459,14 @@ mod tests {
     }
 
     #[test]
+    fn one_part_gets_only_so_many_models() {
+        let table = |rows: usize| format!("model,value\n{}", "a.step,x\n".repeat(rows));
+        assert_eq!(map(&table(64)).unwrap().rows.len(), 64);
+        let error = map(&table(65)).unwrap_err();
+        assert!(error.starts_with("line 66: more than 64"), "{error}");
+    }
+
+    #[test]
     fn a_wrong_table_is_refused_with_its_line() {
         for (text, wanted) in [
             ("", "it is empty"),
@@ -461,7 +512,10 @@ mod tests {
         let table = "board,reference,footprint,value,model,dx,rz\n\
                      other.brd,,,*,missing.step,,\n\
                      ,J1,,,none,,\n\
-                     mine.*,,1X04*,,plug.step,1.5,90\n";
+                     mine.*,,1X04*,,plug.step,1.5,90\n\
+                     mine.*,,1x04*,,plug.step,9,90\n\
+                     mine.*,,1x04*,,plug.step,1.5,90\n\
+                     mine.*,,1X04*,extra,plug.step,20,\n";
         std::fs::write(folder.join("parts.csv"), table).unwrap();
         let map = ModelMap::read(&folder.join("parts.csv")).unwrap();
         let mut outcome = ReadOutcome::default();
@@ -476,7 +530,11 @@ mod tests {
             panic!("four parts")
         };
         assert!(j1.models_hidden && j1.models.is_empty());
+        // The next row names the same part, the one after repeats the first, and the last one
+        // names other parts.
         assert_eq!(j2.models, j3.models);
+        assert_eq!(j2.models.len(), 2);
+        assert_eq!(j2.models[1].offset, [9.0, 0.0, 0.0]);
         assert_eq!(j2.models[0].offset, [1.5, 0.0, 0.0]);
         assert_eq!(j2.models[0].rotation_deg, [0.0, 0.0, 90.0]);
         assert_eq!(crate::linked::model_source(&j2.models[0]), "user");
