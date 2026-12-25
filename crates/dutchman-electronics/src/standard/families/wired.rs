@@ -85,7 +85,7 @@ fn axial(part: &Part<'_>, view: &View) -> Option<Standard> {
     };
     let radius = wire(view, 0.3)?;
     let diode =
-        part.letters.starts_with('D') || part.letters.starts_with('Z') || has(&key, &["do"]);
+        part.letters.starts_with('D') || part.letters.starts_with('Z') || part.coded(&["do"]);
     let (what, look) = if diode {
         ("axial diode", MOLD)
     } else if part.letters.starts_with('L') {

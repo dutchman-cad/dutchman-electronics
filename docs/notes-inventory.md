@@ -141,6 +141,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/diptrace/src/read.rs` | DipTrace: the filled copper of {without_copper} copper pour(s) is omitted: it is not in the file. Fill the pours in DipTrace and save the board again |
 | `crates/diptrace/src/read.rs` | DipTrace: the saved copper of the pours is not in the form we read |
 | `crates/diptrace/src/read.rs` | DipTrace: the saved copper of a pour is too large or too tangled to read |
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) have no body drawn: each footprint has one pad or none and its  name does not tell what it is: {parts} |
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) are named as bare copper or print, such as a test point, a solder  jumper, or a logo, and have no 3D body: {parts} |
 
 ## Assumed values
 
@@ -212,6 +214,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs:505` | vias saved with a ring smaller than their hole, drawn without a ring |
 | `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
 | `crates/gerber/src/assemble.rs` | we read {name} as the board outline: no file says that it is the outline, and the lines of this one alone run around all of the copper |
+| `crates/gerber/src/assemble.rs` | ; {inside} closed path(s) inside it were not read as cutouts |
+| `crates/gerber/src/assemble.rs` | {name} was not taken for the board outline, although its lines run around all of the copper: we could not read {files}, which could be the outline too |
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
 | `crates/gerber/src/assemble.rs` | {name} states no polarity (.FilePolarity): it was read as positive, so what it draws is solder mask and the rest of the board is open |
 | `crates/gerber/src/lib.rs` | {name} states no polarity (.FilePolarity): what it draws was read as the openings of the solder mask |
@@ -225,6 +229,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/diptrace/src/read.rs` | DipTrace: the file's layer stack does not name each copper layer once, from top to bottom: a board 1.6 mm thick with evenly spaced copper is assumed |
 | `crates/diptrace/src/read.rs` | DipTrace: a part has DipTrace's HorzFlip mark, which we do not know: it is placed as if it had none |
 | `crates/diptrace/src/read.rs` | DipTrace: texts in DipTrace's own line font are drawn in ours: their height and pen are the file's, the letters' widths are close to it |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at  line(s) {lines} |
 
 ## Unsupported records
 
@@ -466,7 +471,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2856` | board variant(s) listed twice (read once) |
 | `crates/kicad-pcb/src/reader.rs:2869` | footprint variant entr(ies) for {}, a variant the board does not list (not  read) |
 | `crates/kicad-pcb/src/reader.rs:3057` | board(s) with no closed outline on Edge.Cuts |
-| `crates/kicad-pcb/src/reader.rs:5388` | board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to {gap} mm, because nothing on that layer closes without that |
+| `crates/kicad-pcb/src/reader.rs:5388` | board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to {gap} mm, because the outline does not close without that |
 | `crates/kicad-pcb/src/reader.rs:3092` | embedded font(s) ({}) that no text uses were not handed over |
 | `crates/kicad-pcb/src/stackup.rs:30` | stack-up field(s) not used by the geometry model |
 | `crates/kicad-pcb/src/stackup.rs:34` | stack-up field(s) with invalid numeric value; not used: {detail} |

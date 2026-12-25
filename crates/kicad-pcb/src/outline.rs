@@ -34,7 +34,8 @@ pub struct Joined {
 pub const MAX_MORE: usize = 63;
 
 /// The widest gap between the ends of two pieces that still counts as a slip of the pen, in mm:
-/// when nothing on `Edge.Cuts` closes otherwise, we join across it, and say so.
+/// when nothing on `Edge.Cuts` closes otherwise, or only what lies inside the joined pieces, we
+/// join across it, and say so.
 const SLIP: f64 = 0.1;
 
 /// The widest gap that later steps take as no gap at all, in mm.
@@ -44,17 +45,88 @@ const CLOSED: f64 = 0.001;
 /// and takes the biggest contour as the outer one and the rest as cutouts. Each piece and closed
 /// contour comes with its line width, which follows its segments.
 pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>) -> Joined {
-    let exact = join_within(open.clone(), closed, JOIN_TOLERANCE);
-    if exact.open_chains == 0 || !exact.outline.outer.segments.is_empty() {
-        return exact;
+    let exact = chains(open, closed, JOIN_TOLERANCE);
+    if exact.open_chains == 0 {
+        return sorted(exact);
     }
-    // Nothing closes, so the board has no shape at all.
-    let loose = join_within(open, Vec::new(), SLIP);
-    if loose.outline.outer.segments.is_empty() {
-        exact
+    let loose = chains(exact.open.clone(), Vec::new(), SLIP);
+    // With nothing closed, the board has no shape at all without the join. With something
+    // closed, such as a round hole beside an edge with a gap, the joined pieces are the outline
+    // only when they go around all of it.
+    let rescues = if exact.contours.is_empty() {
+        !loose.contours.is_empty()
     } else {
-        loose
+        biggest(&loose.contours)
+            .and_then(|i| loose.contours.get(i))
+            .is_some_and(|(outer, _)| encloses(outer, &exact.contours))
+    };
+    if !rescues {
+        return sorted(exact);
     }
+    let mut contours = loose.contours;
+    contours.extend(exact.contours);
+    sorted(Chains {
+        contours,
+        open: loose.open,
+        open_chains: loose.open_chains,
+        points: exact.points.saturating_add(loose.points),
+        over_limit: exact.over_limit,
+        widest_gap: exact.widest_gap.max(loose.widest_gap),
+    })
+}
+
+/// The most comparisons of points to tell whether one contour goes around others.
+const MOST_AROUND: usize = 20_000_000;
+
+/// Points along a contour: the start of each line, and eight on each arc.
+fn along(c: &Contour) -> Vec<Point> {
+    let mut out = Vec::new();
+    for segment in &c.segments {
+        match segment {
+            Segment::Line { from, .. } => out.push(*from),
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                clockwise,
+            } => {
+                let mut sweep = end_deg - start_deg;
+                // The same angle twice is a full circle.
+                if sweep == 0.0 {
+                    sweep = 360.0;
+                } else if *clockwise && sweep > 0.0 {
+                    sweep -= 360.0;
+                } else if !*clockwise && sweep < 0.0 {
+                    sweep += 360.0;
+                }
+                out.extend((0..8).map(|k| {
+                    let a = (start_deg + sweep * f64::from(k) / 8.0).to_radians();
+                    Point {
+                        x: center.x + radius * a.cos(),
+                        y: center.y + radius * a.sin(),
+                    }
+                }));
+            }
+        }
+    }
+    out
+}
+
+/// Whether every contour of `inner` lies inside `outer`. False when that takes too long to tell.
+fn encloses(outer: &Contour, inner: &[(Contour, Vec<f64>)]) -> bool {
+    let ring = along(outer);
+    let points: Vec<Point> = inner.iter().flat_map(|(c, _)| along(c)).collect();
+    if ring.len().saturating_mul(points.len()) > MOST_AROUND {
+        return false;
+    }
+    points.iter().all(|p| {
+        let next = ring.iter().cycle().skip(1);
+        let crossed = ring.iter().zip(next).filter(|(a, b)| {
+            (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+        });
+        crossed.count() % 2 == 1
+    })
 }
 
 /// Moves the ends of a closed chain together where they are farther apart than [`CLOSED`]: the
@@ -94,9 +166,22 @@ fn meet(chain: &mut Vec<Segment>, widths: &mut Vec<f64>) -> f64 {
     widest
 }
 
-/// [`join`], with ends that are at most `tolerance` apart taken as one point.
-fn join_within(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance: f64) -> Joined {
-    let mut out = Joined::default();
+/// The closed contours that pieces make, before we tell which one is the board's edge.
+#[derive(Default)]
+struct Chains {
+    /// Each closed contour with the line width of each of its segments.
+    contours: Vec<(Contour, Vec<f64>)>,
+    /// The pieces of the chains that never came back to their start.
+    open: Vec<(Segment, f64)>,
+    open_chains: usize,
+    points: usize,
+    over_limit: usize,
+    widest_gap: f64,
+}
+
+/// Joins pieces end to end, with ends that are at most `tolerance` apart taken as one point.
+fn chains(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance: f64) -> Chains {
+    let mut out = Chains::default();
     let mut contours: Vec<(Contour, Vec<f64>)> = closed
         .into_iter()
         .map(|(c, width)| {
@@ -174,16 +259,35 @@ fn join_within(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance
             out.widest_gap = out.widest_gap.max(gap);
         } else {
             out.open_chains += 1;
+            out.open.extend(chain.into_iter().zip(widths));
         }
     }
+    out.contours = contours;
+    out
+}
+
+/// The contour with the biggest box.
+fn biggest(contours: &[(Contour, Vec<f64>)]) -> Option<usize> {
     let area =
         |c: &Contour| contour_bounds(c).map_or(0.0, |(x0, y0, x1, y1)| (x1 - x0) * (y1 - y0));
-    let Some(biggest) = contours
+    contours
         .iter()
         .enumerate()
         .max_by(|a, b| area(&a.1 .0).total_cmp(&area(&b.1 .0)))
         .map(|(i, _)| i)
-    else {
+}
+
+/// Takes the biggest contour as the outer one and the others inside its box as cutouts.
+fn sorted(joined: Chains) -> Joined {
+    let mut out = Joined {
+        open_chains: joined.open_chains,
+        points: joined.points,
+        over_limit: joined.over_limit,
+        widest_gap: joined.widest_gap,
+        ..Joined::default()
+    };
+    let mut contours = joined.contours;
+    let Some(biggest) = biggest(&contours) else {
         return out;
     };
     let (outer, outer_widths) = contours.swap_remove(biggest);
@@ -293,6 +397,36 @@ mod tests {
             assert!(gaps(outer) <= CLOSED, "{gap}");
             let told = if closes && gap > CLOSED { gap } else { 0.0 };
             assert!((joined.widest_gap - told).abs() < 1e-9, "{gap}");
+        }
+    }
+
+    #[test]
+    fn a_gap_in_the_edge_around_a_hole_is_closed() {
+        let edge = |gap: f64| {
+            vec![
+                line(0.0, 0.0, 10.0, 0.0),
+                line(10.0, gap, 10.0, 8.0),
+                line(10.0, 8.0, 0.0, 8.0),
+                line(0.0, 8.0, 0.0, 0.0),
+            ]
+        };
+        let hole = |x: f64| {
+            let circle = Contour {
+                segments: vec![crate::geom::circle_segment(Point { x, y: 4.0 }, 1.0)],
+            };
+            (circle, 0.1)
+        };
+        let joined = join(edge(0.02), vec![hole(5.0)]);
+        assert_eq!(joined.outline.outer.segments.len(), 4);
+        assert_eq!(joined.outline.cutouts.len(), 1);
+        assert_eq!((joined.open_chains, joined.outside), (0, 0));
+        assert!((joined.widest_gap - 0.02).abs() < 1e-9);
+        // A wider gap stays, and so does a join that does not go around all that closes.
+        for (gap, at) in [(0.2, 5.0), (0.02, 20.0), (0.02, 10.0)] {
+            let joined = join(edge(gap), vec![hole(at)]);
+            assert_eq!(joined.outline.outer.segments.len(), 1, "{gap} {at}");
+            assert!(joined.open_chains > 0, "{gap} {at}");
+            assert!(joined.widest_gap == 0.0, "{gap} {at}");
         }
     }
 

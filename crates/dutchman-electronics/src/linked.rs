@@ -1369,7 +1369,7 @@ fn is_known_variable(name: &str) -> bool {
 }
 
 /// The stem of a mesh file name (`.wrl` or `.wrz`, any case), or `None`.
-fn stem_of_mesh(name: &str) -> Option<&str> {
+pub(crate) fn stem_of_mesh(name: &str) -> Option<&str> {
     let (stem, ext) = name.rsplit_once('.')?;
     (ext.eq_ignore_ascii_case("wrl")
         || ext.eq_ignore_ascii_case("wrz")
