@@ -370,11 +370,11 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
                 break;
             }
             if matcher.matches(net) {
-                matched = matched.saturating_sub(1);
-                if matched == 0 {
+                let Some(left) = matched.checked_sub(1) else {
                     work = None;
                     break;
-                }
+                };
+                matched = left;
                 match class.and_then(|i| rules.classes.get_mut(i)) {
                     Some(class) => {
                         class.nets.insert((*net).to_string());
@@ -391,8 +391,8 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
     }
     if work.is_none() {
         rules.problems.push(
-            "The net class patterns take too long to match; some nets may be missing from their \
-             classes"
+            "The net class patterns take too long to match or put too many nets in classes; some nets \
+             may be missing from their classes"
                 .to_string(),
         );
     }

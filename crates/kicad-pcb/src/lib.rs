@@ -77,7 +77,7 @@ const MAX_LAYER_NAME_BYTES: usize = 1_024;
 /// Whether a name in the layer table, or the name or type of a layer of the stack-up, is longer
 /// than [`MAX_LAYER_NAME_BYTES`].
 fn has_long_layer_name(root: &sexpr::Node) -> bool {
-    let table = root.child("layers").map_or(&[][..], sexpr::Node::args);
+    let table = root.child("layers").map(sexpr::Node::args).unwrap_or(&[]);
     let named = table.iter().flat_map(|entry| match entry {
         sexpr::Node::List(items) => items.as_slice(),
         _ => &[],
