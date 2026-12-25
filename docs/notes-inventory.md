@@ -142,6 +142,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
+| `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
 | `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) drawn as chords, with copper at most 0.002 mm outside the curve's |
 | `crates/kicad-pcb/src/reader.rs` | curve(s) past the 4,000,000 straight pieces we draw for one board (omitted) |
 | `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) past the 500,000 straight pieces we draw in the pads of one board (omitted) |
@@ -328,6 +330,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
+| `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take the polygon's edge width, {width} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take {least} mm as minimum width, less than the polygon's edge width of {width} mm, so that a refill keeps wide copper that only narrower copper joins{, and no narrower than the design rule msWidth, which we assume from its name is the board's smallest copper width}; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |

@@ -17,7 +17,13 @@ hits counted as pads) and the `EDGE.CUTS` outline. Counted but not drawn (`left-
 counts): solder paste (read as openings; a conversion keeps them, a package does not draw them), documents (`F.FAB`, `USER.1` and the like) and other layers; component
 layers are read as parts and dielectrics into the stack. `--json` gives the same fields as for the
 other formats, with `role_source` carrying the matrix row, context, polarity, and what the reader
-does. We read millimeter exports only; other units are refused as not yet supported.
+does.
+
+We read jobs in millimeters and in inches, with the same result: nine of our boards, exported in both
+units, give the same objects, names, and nets, with every length within 0.001 mm
+([regressions](../../crates/odbpp/tests/inches.rs)). A file of the job that states its own unit is read in
+that one, a file that states none in the job's. Any other unit is refused with an error that names it, and so is a
+file that states two. [What scales and what does not](../odbpp/format-notes.md#units).
 
 `read` writes the board's body: its outline with exact arcs and circles, its cutouts, its
 thickness and its physical stack (copper layer count and order, each layer's thickness). The

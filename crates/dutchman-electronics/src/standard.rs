@@ -23,6 +23,11 @@ mod tall;
 
 pub(crate) use families::Bare;
 
+/// The box (x0, y0, x1, y1) that the solids of a standard body cover on the board.
+pub(crate) fn seen_from_above(solids: &[Solid]) -> (f64, f64, f64, f64) {
+    families::footprint(solids)
+}
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{Board, Contour, CopperItem, Placement, Point, Segment, Side};
@@ -516,8 +521,8 @@ impl<'a> Recognizer<'a> {
     }
 
     /// The standard body that replaces a part's plain extruded body, when its pads are a package
-    /// we know. The families, which give typical bodies, stand in only for a box, never for a
-    /// body that the file has.
+    /// we know. The families, which give typical bodies, are not among these: where this finds
+    /// none, the package writer weighs a family's body against the file's.
     pub fn recognize_over_body(&self, part: &Placement) -> Option<Standard> {
         self.recognize_with(part, false)
     }
@@ -872,6 +877,17 @@ fn has(name: &str, words: &[&str]) -> bool {
     words.iter().any(|w| name.contains(w))
 }
 
+/// Whether a name says that its part is a light-emitting diode: a word of it starts with "led",
+/// as "led3" and "ledchip" do, or with a usual compound such as "chipled". The letters inside a
+/// word say nothing: "filled", "sealed", "controlled", "pulled", and "oled" name no LED.
+pub(crate) fn names_led(name: &str) -> bool {
+    const STARTS: [&str; 6] = ["led", "chipled", "smdled", "smtled", "smartled", "rgbled"];
+    let lower = name.to_ascii_lowercase();
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| STARTS.iter().any(|start| word.starts_with(start)))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Recognition
 // ---------------------------------------------------------------------------------------------
@@ -955,7 +971,7 @@ fn kind_of(designator: &str, name: &str) -> Option<Kind> {
         .filter(|w| !w.is_empty())
         .collect();
     let word = |prefix: &str| words.iter().any(|w| w.starts_with(prefix));
-    let led = word("led") || letters == "LED";
+    let led = names_led(&lower) || letters == "LED";
     if numbered {
         match letters.as_str() {
             "CN" | "CON" | "J" | "P" | "SW" | "TP" | "Y" | "X" | "U" | "Q" | "T" => return None,
@@ -1705,7 +1721,8 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
         .any(|p| d.starts_with(p));
     let by_name = has(name, &["header", "hdr", "pin", "conn", "socket"]);
     if !(by_designator || by_name)
-        || has(name, &["dip", "led", "cap", "res", "xtal"])
+        || has(name, &["dip", "cap", "res", "xtal"])
+        || names_led(name)
         || HEADER_LOOKALIKES.iter().any(|family| name.contains(family))
     {
         return None;
@@ -2412,6 +2429,32 @@ pub(crate) mod tests {
         // A letter prefix needs its digit: "RN" and "CAL" are not R and C.
         assert!(recognize("RN", "", &pads).is_none());
         // "led" counts as a word's start, not inside a word.
+        for name in [
+            "led",
+            "LED3",
+            "ledchip",
+            "D_LED_0603",
+            "Package:led-0805",
+            "chipled_1206",
+            "SMDLED",
+            "smtled0603",
+            "x_smartled",
+            "RGBLED-5050",
+        ] {
+            assert!(names_led(name), "{name}");
+        }
+        for name in [
+            "D_0603_Filled",
+            "sealed",
+            "controlled",
+            "pulled_up",
+            "OLED_128x64",
+            "SOLEDAD",
+            "angled",
+            "",
+        ] {
+            assert!(!names_led(name), "{name}");
+        }
         assert_eq!(
             recognize("D1", "LED_0603", &pads).unwrap().package,
             "0603 chip LED"

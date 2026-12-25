@@ -1,7 +1,9 @@
 //! Parts that lie on flat pads: diodes, large chips, small transistors, power packages with a
 //! metal tab, and packages without leads.
 
-use super::super::{gull, has, middle, round_half, Dir, Gull, Look, Standard, MOLD, TIN};
+use super::super::{
+    gull, has, middle, names_led, round_half, Dir, Gull, Look, Standard, MOLD, TIN,
+};
 use super::{made, Part, Place, View};
 
 const CERAMIC: Look = Look {
@@ -96,9 +98,9 @@ fn chip(part: &Part<'_>) -> Option<Standard> {
         ("molded tantalum capacitor", high, TANTALUM)
     } else if letters.starts_with('C') || name.starts_with('c') && !has(name, &["chipled"]) {
         ("chip capacitor", high, CERAMIC)
-    } else if letters == "L" || letters == "FB" || name.starts_with('l') && !has(name, &["led"]) {
+    } else if letters == "L" || letters == "FB" || name.starts_with('l') && !names_led(name) {
         ("chip inductor", high, FERRITE)
-    } else if letters == "LED" || has(name, &["led"]) {
+    } else if letters == "LED" || names_led(name) {
         ("chip LED", low.max(0.6), super::LIGHT)
     } else if letters.starts_with('D') || name.starts_with('d') {
         ("chip diode", low.max(0.6), MOLD)
@@ -717,6 +719,7 @@ mod tests {
             ("C", "cap2917", 6.2, "2917 molded tantalum capacitor"),
             ("D", "chipled_1206", 3.5, "1206 chip LED"),
             ("D", "dio_0805", 1.8, "0805 chip diode"),
+            ("D", "d_0603_filled", 1.6, "0603 chip diode"),
             ("D", "sma", 4.0, "SMA diode"),
             ("D", "smadiode", 4.0, "SMA diode"),
             ("D", "d_smb", 4.3, "SMB diode"),

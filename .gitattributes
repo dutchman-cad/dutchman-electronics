@@ -22,6 +22,8 @@ crates/ipc2581/tests/boards/** -text
 crates/ipc2581/tests/twins/** -text
 # ODB++ test exports: kept byte for byte.
 crates/odbpp/tests/boards/** -text
+crates/odbpp/tests/cases/** -text
+crates/odbpp/tests/inches/** -text
 *.tgz binary
 # Markdown docs: the support-table audits read them line by line, so check them out with LF on
 # every platform.

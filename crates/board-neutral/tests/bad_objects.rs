@@ -631,6 +631,12 @@ fn steps_shorter_than_a_hair_are_taken_out_of_a_cutout() {
     assert_eq!(holes.len(), 1);
     let wanted = 96.0 - 6.0 - (1.0 - std::f64::consts::FRAC_PI_4);
     assert!((holes[0].abs() - wanted).abs() < 0.02, "{holes:?}");
+    says(
+        &doc,
+        "/boards/board/boundary/0/holes/0",
+        "target.setting_derived",
+        &["A cutout of the board outline", "moved by more than"],
+    );
 }
 
 #[test]

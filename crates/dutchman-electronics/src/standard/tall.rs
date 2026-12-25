@@ -13,7 +13,7 @@
 
 use board_step::{Axis, Solid};
 
-use super::{boxed, has, kind_of, rect, Kind, Look, Standard, StdPad, GOLD, MOLD, TIN};
+use super::{boxed, has, kind_of, names_led, rect, Kind, Look, Standard, StdPad, GOLD, MOLD, TIN};
 
 /// How far the pin tails of a through-hole part stand below the board face, mm.
 const TAIL: f64 = 3.0;
@@ -329,10 +329,8 @@ const TERMINALS: [Terminal; 2] = [
 fn screw_terminal(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
     if !(2..=3).contains(&pads.len())
         || refused_designator(designator)
-        || has(
-            name,
-            &["cap", "cp_", "radial", "led", "res", "fuse", "relay"],
-        )
+        || has(name, &["cap", "cp_", "radial", "res", "fuse", "relay"])
+        || names_led(name)
     {
         return None;
     }
