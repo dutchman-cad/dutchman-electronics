@@ -24,6 +24,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/parts.rs` | ODB++: {n} pin links to a side without a components file are omitted |
 | `crates/kicad-pcb/src/reader.rs` | net number(s) that the board does not list: the nets of that copper were omitted |
 | `crates/kicad-pcb/src/reader.rs` | footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them |
+| `crates/board-neutral/src/classes.rs` | A component class without a name is omitted, so its {} part(s) are in no such class in the new file. Give the class a name there if you need it. |
 | `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of  the board now, so moving the part does not move them. |
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
@@ -104,6 +105,10 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
 | `crates/eagle-brd/src/copper.rs` | {} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted. The design asks for a grid of copper lines there, and the new board has copper in its gaps too. We do not know at what angle the lines run or where the grid starts. Compare these places with the original: {}{more} |
+| `crates/eagle-brd/src/copper.rs` | {count} pad(s) saved with a first mark: the mark was omitted |
+| `crates/eagle-brd/src/copper.rs` | {count} pad(s) with a thermal setting of their own: the setting was omitted |
+| `crates/eagle-brd/src/copper.rs` | {count} text(s) with a saved line distance: the distance was omitted |
+| `crates/eagle-brd/src/copper.rs` | {} signal(s) omitted, because no copper that we read is on them: {}{more} |
 | `crates/eagle-brd/src/silk.rs` | {n} {tag} on {place} omitted: {reason} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |

@@ -14,7 +14,7 @@ const MAX_SYMBOLS: usize = 4096;
 /// circles in 10,000 cutouts need at most half of it.
 const MAX_MATCH_TESTS: usize = 200_000_000;
 /// The largest coordinate we accept, in mm: ten times a large panel.
-const MAX_COORD: f64 = 100_000.0;
+pub(super) const MAX_COORD: f64 = 100_000.0;
 /// Points closer than this, in mm, are the same point.
 const TOLERANCE: f64 = 0.001;
 /// How far a profile vertex of a circle may lie from the exact circle, in mm. KiCad writes
@@ -39,52 +39,32 @@ pub(super) struct Edges {
     pub dropped: usize,
 }
 
+/// A number without a unit, such as an angle. A length goes through [`Units::number`].
 pub(super) fn number(t: &str) -> Option<f64> {
     t.parse::<f64>()
         .ok()
         .filter(|v| v.is_finite() && v.abs() <= MAX_COORD)
 }
 
-fn point(x: &str, y: &str) -> Option<Point> {
-    Some(Point {
-        x: number(x)?,
-        y: number(y)?,
-    })
-}
-
 fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).hypot(a.y - b.y) < TOLERANCE
-}
-
-/// Checks a `UNITS=` line of a features-style file: only millimeters are read.
-pub(super) fn units(value: &str, what: &str) -> Result<(), ReadError> {
-    if value.trim() == "MM" {
-        Ok(())
-    } else {
-        Err(ReadError::NotYet(format!(
-            "{what} is in {} units; only MM is read",
-            value.trim().chars().take(16).collect::<String>()
-        )))
-    }
 }
 
 fn shown(tag: &str) -> String {
     tag.chars().take(16).collect()
 }
 
-pub(super) fn parse_profile(bytes: &[u8]) -> Result<Profile, ReadError> {
+/// Reads the profile of a job whose unit is `job`.
+pub(super) fn parse_profile(bytes: &[u8], job: Units) -> Result<Profile, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "profile")?;
+    let units = Units::of_file(&all, job, "the profile")?;
     let (mut surfaces, mut in_surface) = (0usize, false);
     let mut current: Option<(bool, Vec<Point>)> = None;
     let mut islands: Vec<Vec<Point>> = Vec::new();
     let mut holes: Vec<Vec<Point>> = Vec::new();
     let mut points = 0usize;
     for line in all {
-        if line.starts_with('#') {
-            continue;
-        }
-        if let Some(value) = line.strip_prefix("UNITS=") {
-            units(value, "the profile")?;
+        if line.starts_with('#') || line.starts_with("UNITS=") {
             continue;
         }
         let mut words = line.split_whitespace();
@@ -112,7 +92,7 @@ pub(super) fn parse_profile(bytes: &[u8]) -> Result<Profile, ReadError> {
                 let start = rest
                     .first()
                     .zip(rest.get(1))
-                    .and_then(|(x, y)| point(x, y))
+                    .and_then(|(x, y)| units.point(x, y))
                     .ok_or_else(|| bad("profile: a contour start is not two numbers"))?;
                 let island = match rest.get(2).copied() {
                     Some("I") => true,
@@ -132,7 +112,7 @@ pub(super) fn parse_profile(bytes: &[u8]) -> Result<Profile, ReadError> {
                 pts.push(
                     rest.first()
                         .zip(rest.get(1))
-                        .and_then(|(x, y)| point(x, y))
+                        .and_then(|(x, y)| units.point(x, y))
                         .ok_or_else(|| bad("profile: a point is not two numbers"))?,
                 );
             }
@@ -189,29 +169,27 @@ pub(super) fn parse_profile(bytes: &[u8]) -> Result<Profile, ReadError> {
 }
 
 /// The radius of a circle drawn as a donut symbol `donut_r<outer>x<inner>`, in mm: the middle of
-/// its ring, with the symbol's sizes in micrometers.
-fn donut_radius(name: &str) -> Option<f64> {
+/// its ring.
+fn donut_radius(name: &str, units: Units) -> Option<f64> {
     let (outer, inner) = name.strip_prefix("donut_r")?.split_once('x')?;
     let (outer, inner) = (number(outer)?, number(inner)?);
-    (outer > inner && inner >= 0.0).then_some((outer + inner) / 4000.0)
+    (outer > inner && inner >= 0.0).then_some(units.symbol(outer + inner) / 4.0)
 }
 
-pub(super) fn parse_edges(bytes: &[u8]) -> Result<Edges, ReadError> {
+/// Reads the outline layer of a job whose unit is `job`.
+pub(super) fn parse_edges(bytes: &[u8], job: Units) -> Result<Edges, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "the outline layer")?;
+    let units = Units::of_file(&all, job, "the outline layer")?;
     let mut out = Edges::default();
     let mut symbols: BTreeMap<usize, String> = BTreeMap::new();
     for line in all {
-        if line.starts_with('#') {
-            continue;
-        }
-        if let Some(value) = line.strip_prefix("UNITS=") {
-            units(value, "the outline layer")?;
+        if line.starts_with('#') || line.starts_with("UNITS=") {
             continue;
         }
         let mut words = line.split_whitespace();
         let Some(tag) = words.next() else { continue };
         let rest: Vec<&str> = words.collect();
-        let num = |i: usize| rest.get(i).copied().and_then(number);
+        let num = |i: usize| rest.get(i).copied().and_then(|t| units.number(t));
         if let Some(index) = tag.strip_prefix('$') {
             if let (Ok(index), Some(name)) = (index.parse::<usize>(), rest.first()) {
                 if symbols.len() >= MAX_SYMBOLS {
@@ -276,7 +254,7 @@ pub(super) fn parse_edges(bytes: &[u8]) -> Result<Edges, ReadError> {
                     .get(2)
                     .and_then(|s| s.parse::<usize>().ok())
                     .and_then(|i| symbols.get(&i))
-                    .and_then(|name| donut_radius(name));
+                    .and_then(|name| donut_radius(name, units));
                 num(0)
                     .zip(num(1))
                     .zip(radius)

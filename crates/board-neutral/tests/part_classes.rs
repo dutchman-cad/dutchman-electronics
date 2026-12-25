@@ -143,3 +143,22 @@ fn circuit_json_names_the_classes_it_leaves_out() {
         assert!(notes[0].message.contains(name), "{}", notes[0].message);
     }
 }
+
+#[test]
+fn a_class_without_a_name_is_left_out_with_a_note() {
+    let mut read = kicad_pcb::KiCad.read(KICAD).unwrap();
+    // README.txt: R1 and R2 are in "power".
+    let power = (read.board.part_classes.iter_mut())
+        .find(|class| class.name == "power")
+        .unwrap();
+    power.name.clear();
+    let doc = board_neutral::convert_read(&read).unwrap();
+    let said: Vec<&Note> = (doc.notes.iter())
+        .filter(|n| n.message.contains("class without a name is omitted"))
+        .collect();
+    assert_eq!(said.len(), 1, "{:?}", doc.notes);
+    assert_eq!(said[0].code, "target.feature_dropped");
+    assert!(said[0].message.contains("its 2 part(s)"), "{said:?}");
+    let (again, _) = write_and_read(&doc);
+    assert_eq!(classes(&again), expected(&[("front panel", &["R1"])]));
+}
