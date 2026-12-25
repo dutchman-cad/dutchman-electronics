@@ -420,7 +420,7 @@ old-board.brd,X1,,,usb-b.step,1.5,0,0,,,
 ```
 
 - `board` (the board file's name), `reference`, `footprint`, and `value` say which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three.
-- `model` is a STEP file, looked up from the table's own folder, or `none` for a part that has no body, such as a logo.
+- `model` is a STEP file, looked up from the table's own folder, or `none` (or nothing) for a part that has no body, such as a logo.
 - We turn the model about its X, then Y, then Z axis by `rx`, `ry`, and `rz` (degrees, counter-clockwise), and then move it by `dx`, `dy`, and `dz` (mm). All of them are in the part's own frame, with Z pointing away from the board, and may be left empty for 0.
 - The first line that matches a part wins, also over a model that the board file names. A file that is missing or is no STEP file stops the command. We name other columns in a note and do not use them, so you can keep a license or a source there. A line that starts with `#` is a comment.
 

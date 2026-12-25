@@ -4,7 +4,7 @@
 //! `model`, `dx`, `dy`, `dz`, `rx`, `ry`, and `rz`. An empty cell in the first four matches every
 //! part; `*` stands for any text, and case does not count. The first row that matches a part
 //! gives its model, whatever the board file says. `model` is a STEP file, looked up from the
-//! table's own folder, or `none` for a part that has no body, such as a logo. The model is turned
+//! table's own folder; `none`, or an empty cell, is for a part that has no body, such as a logo. The model is turned
 //! about its X, then Y, then Z axis (degrees, counter-clockwise), and then moved (mm), in the
 //! part's own frame: Z points away from the board.
 
@@ -353,8 +353,7 @@ fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Resul
         return Err("it names no reference, footprint, or value".into());
     }
     let model = match cell("model") {
-        "" => return Err("it names no model; write none for a part without a body".into()),
-        none if none.eq_ignore_ascii_case("none") => None,
+        none if none.is_empty() || none.eq_ignore_ascii_case("none") => None,
         file => Some(folder.join(file)),
     };
     let [dx, dy, dz, rx, ry, rz] = PLACES;
@@ -402,16 +401,18 @@ mod tests {
                     # my parts\r\n\
                     \r\n\
                     \"a, b.step\",\"say \"\"hi\"\"\",,90\r\n\
-                    none,LOGO*\r\n";
+                    none,LOGO*\r\n\
+                    ,TP-*\r\n";
         let map = map(text).unwrap();
         assert_eq!(map.unused, ["maker"]);
-        let [first, second] = map.rows.as_slice() else {
+        let [first, second, third] = map.rows.as_slice() else {
             panic!("{map:?}")
         };
         assert_eq!(first.model, Some(Path::new("lib").join("a, b.step")));
         assert!(first.footprint.matches("say \"hi\""));
         assert_eq!((first.turn, first.offset), ([0.0, 0.0, 90.0], [0.0; 3]));
         assert_eq!((second.model.as_ref(), second.line), (None, 5));
+        assert_eq!((third.model.as_ref(), third.line), (None, 6));
     }
 
     #[test]
@@ -422,7 +423,6 @@ mod tests {
             ("model,dx\n", "names none of the columns"),
             ("model,value,value\n", "two columns named \"value\""),
             ("model,value\na.step\n", "line 2: it names no reference"),
-            ("model,value\n,10k\n", "line 2: it names no model"),
             ("model,value,dx\na.step,x,far\n", "line 2: dx is \"far\""),
             ("model,value,dx\na.step,x,NaN\n", "line 2: dx is"),
             ("model,value,dx\na.step,x,1e9\n", "line 2: dx is"),
