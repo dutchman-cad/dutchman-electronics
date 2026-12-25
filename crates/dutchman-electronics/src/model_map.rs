@@ -588,7 +588,9 @@ mod tests {
         assert_eq!(crate::linked::model_source(&j2.models[0]), "user");
         assert!(r1.models.is_empty() && !r1.models_hidden);
         assert_eq!(outcome.models.len(), 1);
-        assert_eq!(outcome.notes.len(), 2);
+        // Two notes on the parts, and one on line 7, which no part used.
+        assert_eq!(outcome.notes.len(), 3);
+        assert!(outcome.notes[2].message.ends_with("at line(s) 7"));
         // For the other board, the file is asked for by name and is not there.
         let error = map.apply("other.brd", &mut outcome).unwrap_err();
         assert!(error.contains("line 2"), "{error}");
