@@ -365,7 +365,7 @@ fn padstack(hole: &Held, stack: &[&str]) -> Option<(String, Option<String>, Opti
             if stack.iter().any(ringless) && !*micro {
                 narrowed = Some(steps(drill_size));
             }
-            let front = stack.first().is_some_and(&ringless);
+            let front = stack.first().is_some_and(ringless);
             ("", front.then_some(drill))
         }
         Ring::Pad { entry, drill } => {

@@ -2465,6 +2465,33 @@ class PartTests(unittest.TestCase):
         self.assertEqual(cell.wrong, ['part R1 on top at (0, 0) is missing'])
 
 
+class SilkWidthTests(unittest.TestCase):
+    """A drawing without a width is drawn as wide as the note on it says, and no other way."""
+
+    def compare(self, kind, drawn, source_width=0, *notes):
+        circle = kind == 'circle'
+        source = [{'key': '/graphics/0', 'side': 'top', 'width': source_width, 'part': '', 'group': 1,
+                   'circle': (5.0, 5.0, 0.2) if circle else None, 'area': None,
+                   'lines': [{'points': [(1, 1), (3, 1)], 'fields': ['/geometry/path/0']}]}]
+        element = ({'type': 'pcb_silkscreen_circle', 'layer': 'top', 'radius': 0.2,
+                    'center': {'x': 5, 'y': 5}, 'is_filled': False, 'stroke_width': drawn}
+                   if circle else
+                   {'type': 'pcb_silkscreen_line', 'layer': 'top', 'x1': 1, 'y1': 1, 'x2': 3,
+                    'y2': 1, 'stroke_width': drawn})
+        return check.compare_silk(source, [], [element], check.Notes(notes, False)).result()
+
+    def test_a_note_gives_the_width(self):
+        note = ('geometry.approximated', '/graphics/0', 0.1)
+        for kind in ('circle', 'line'):
+            with self.subTest(kind):
+                self.assertEqual(self.compare(kind, 0.1, 0, note)['result'], 'noted')
+                self.assertEqual(self.compare(kind, 0.1)['result'], 'wrong')
+                self.assertEqual(self.compare(kind, 0.3, 0, note)['result'], 'wrong')
+                self.assertEqual(self.compare(kind, 0.1, 0.2, note)['result'], 'wrong')
+                other = ('geometry.approximated', '/graphics/1', 0.1)
+                self.assertEqual(self.compare(kind, 0.1, 0, other)['result'], 'wrong')
+
+
 class SilkPartTests(unittest.TestCase):
     def compare(self, part):
         source = [{'key': '/graphics/0', 'side': 'top', 'width': 0.15,

@@ -276,6 +276,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-font-overbar.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-footprint-margins.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -409,6 +415,12 @@
     "notes": [
       "Copper connectivity was not checked: a drill partly crosses its land boundary"
     ],
+    "shorts": []
+  },
+  "k10-pad-layers.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
     "shorts": []
   },
   "k10-pad-shapes-turned.kicad_pcb": {

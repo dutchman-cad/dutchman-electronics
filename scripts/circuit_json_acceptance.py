@@ -2494,7 +2494,8 @@ def compare_strokes(cell, item, edges, label, notes):
         cell.wrong += [f'{label}: named {name!r}, expected {item["name"]!r}'
                        for name in sorted({edge[6] for edge in edges} - {item['name']}, key=str)]
     if item.get('widened'):
-        cell.differ(notes.on(item['key'], ''),
+        bound = notes.bounds.get(item['key'])
+        cell.differ(bound is not None and near(bound, item['width']),
                     f'{label}: {wide(item["width"])}, and the source states a width of zero')
 
 
@@ -2838,6 +2839,10 @@ def compare_silk(source, texts, elements, notes):
     that it is left out: such a note is as wrong as a missing one."""
     edges, circles, areas, written_texts = written_silk(elements)
     cell = Cell(len(source) + len(texts))
+    # A drawing without a width gets one, and the note on that drawing says how wide it is.
+    source = [{**item, 'width': notes.bounds[item['key']], 'widened': True}
+              if (item.get('width') == 0 or item.get('widened')) and not item['area']
+              and item['key'] in notes.bounds else item for item in source]
 
     def label_of(item):
         kind, at = (('area', center(item['area'][:1])) if item['area'] else

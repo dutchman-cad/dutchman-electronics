@@ -159,6 +159,7 @@ fn layers(name: &str) -> u64 {
         "*.Cu" => u64::MAX,
         "F.Cu" => 1,
         "B.Cu" => 1 << BACK,
+        "F&B.Cu" => 1 | (1 << BACK),
         _ => inner(name).and_then(|n| 1u64.checked_shl(n)).unwrap_or(0),
     }
 }
@@ -719,7 +720,7 @@ impl<'t> Parts<'t> {
             footprint: self.footprints,
             number: word(form, 1)?,
         };
-        let all = find(form, "layers")?
+        let mut all = find(form, "layers")?
             .iter()
             .filter_map(|l| match l {
                 Node::Word(name) => Some(layers(name)),
@@ -732,6 +733,11 @@ impl<'t> Parts<'t> {
         };
         let (width, height) = size(form)?;
         let plated = word(form, 2)? != "np_thru_hole";
+        // KiCad 10.0.9 plots a plated pad on every copper layer, whichever it names
+        // (`k10-pad-layers`).
+        if all != 0 && word(form, 2)? == "thru_hole" {
+            all = u64::MAX;
+        }
         let mut offset = Point::default();
         let mut hole = None;
         if let Some(drill) = find(form, "drill") {

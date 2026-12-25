@@ -52,6 +52,18 @@ pub(crate) struct Tally {
     details: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
+/// The most things one note names one by one.
+const MAX_NAMED: usize = 20;
+
+/// The start of a name from the file, for a note.
+fn short(name: &str) -> String {
+    let mut out: String = name.chars().take(40).collect();
+    if out.len() < name.len() {
+        out.push_str("...");
+    }
+    out
+}
+
 impl Tally {
     pub(crate) fn add(&mut self, severity: Severity, what: impl Into<String>) {
         let rank = match severity {
@@ -69,6 +81,18 @@ impl Tally {
             .entry(category.into())
             .or_default()
             .insert(detail);
+    }
+
+    /// Counts one of `category` and names it in the note. The note names the first few, and says
+    /// when there are more.
+    fn named(&mut self, severity: Severity, category: &str, name: String) {
+        self.add(severity, category);
+        let names = self.details.entry(category.into()).or_default();
+        if names.len() < MAX_NAMED {
+            names.insert(name);
+        } else if !names.contains(&name) {
+            names.insert("still more".into());
+        }
     }
 
     fn into_notes(self) -> Vec<Note> {
@@ -498,6 +522,8 @@ struct Reader {
     footprint_paste: BTreeSet<usize>,
     /// See [`Board::further_layers`].
     further_layers: BTreeSet<usize>,
+    /// See [`Board::outer_pads`].
+    outer_pads: BTreeSet<usize>,
     /// The zones kept whole, and their settings by index into `pours`.
     pours: Vec<Pour>,
     pour_settings: BTreeMap<usize, PourSettings>,
@@ -4056,6 +4082,8 @@ impl Reader {
         // The copper layers the pad has copper on.
         let mut targets: Vec<usize> = Vec::new();
         let mut wildcard = false;
+        // Whether the pad names its front, its back, and an inner copper layer by name.
+        let (mut front_named, mut back_named, mut inner_named) = (false, false, false);
         for l in pad
             .child("layers")
             .map(Node::args)
@@ -4066,6 +4094,7 @@ impl Reader {
             match l {
                 "*.Cu" => wildcard = true,
                 "F&B.Cu" => {
+                    (front_named, back_named) = (true, true);
                     for n in ["F.Cu", "B.Cu"] {
                         if let Some(i) = self.layer_index(n) {
                             targets.push(i);
@@ -4073,6 +4102,11 @@ impl Reader {
                     }
                 }
                 other if other.ends_with(".Cu") => {
+                    match other {
+                        "F.Cu" => front_named = true,
+                        "B.Cu" => back_named = true,
+                        _ => inner_named = true,
+                    }
                     if let Some(i) = self.layer_index(other) {
                         targets.push(i);
                     }
@@ -4085,6 +4119,20 @@ impl Reader {
                         targets.push(i);
                     }
                 }
+            }
+        }
+        let outer = front_named && back_named && !inner_named && !wildcard;
+        // A plated pad has copper on every layer, whatever copper layers it names. We asked
+        // KiCad 10.0.9 with a four-layer board of our own: plated pads on `F&B.Cu`, on `F.Cu` and
+        // `B.Cu`, on `F.Cu` alone, and on three of the four layers were each plotted on all four,
+        // and each was saved as `*.Cu` (`k10-pad-layers`).
+        if plated && !wildcard && (front_named || back_named || inner_named) {
+            wildcard = true;
+            if !outer {
+                self.tally.add(
+                    Severity::Info,
+                    "plated pad(s) that name only some copper layers were read with copper on every one, as KiCad 10 draws and saves them; the list of layers is omitted",
+                );
             }
         }
         if wildcard {
@@ -4176,6 +4224,8 @@ impl Reader {
         for (nth, &layer) in targets.iter().enumerate() {
             if nth > 0 {
                 self.further_layers.insert(self.copper.len());
+            } else if outer {
+                self.outer_pads.insert(self.copper.len());
             }
             let side = self.layers.get(layer).and_then(|l| l.side);
             let through = drill.is_some() || Some(layer) == all;
@@ -4344,8 +4394,20 @@ impl Reader {
         if whole {
             self.tally.add(
                 Severity::Info,
-                "pad(s) with no copper and no hole were read as openings in the paste and mask layers they name; a number they have is not kept",
+                "pad(s) with no copper and no hole were read as openings in the paste and mask layers they name",
             );
+            // An opening has no place for a number. KiCad 10.0.9 saves such a pad with an empty
+            // number too (`k10-pad-layers`).
+            if let Some(number) = pad.str_at(0).filter(|n| !n.is_empty()) {
+                let of = owner
+                    .filter(|o| !o.is_empty())
+                    .unwrap_or("a part without a name");
+                self.tally.named(
+                    Severity::Dropped,
+                    "pad number(s) omitted: the pads are only openings in the paste or mask, which have no number, and KiCad 10 leaves the number out when it saves the board",
+                    format!("pad {} of {}", short(number), short(of)),
+                );
+            }
         }
         whole
     }
@@ -5207,6 +5269,7 @@ pub(crate) fn read(
         footprint_mask: Default::default(),
         footprint_paste: Default::default(),
         further_layers: Default::default(),
+        outer_pads: Default::default(),
     };
     audit_metadata(root, &mut r.tally);
     let mut net_classes = Vec::new();
@@ -5454,6 +5517,7 @@ pub(crate) fn read(
         rekey_set(&mut r.footprint_mask, &kept);
         rekey_set(&mut r.footprint_paste, &kept);
         rekey_set(&mut r.further_layers, &kept);
+        rekey_set(&mut r.outer_pads, &kept);
         rekey(&mut r.via_rings, &kept);
     }
     if !mapping.0.is_empty() {
@@ -5481,6 +5545,7 @@ pub(crate) fn read(
         rekey_set(&mut r.footprint_mask, &stayed);
         rekey_set(&mut r.footprint_paste, &kept);
         rekey_set(&mut r.further_layers, &stayed);
+        rekey_set(&mut r.outer_pads, &stayed);
         let lost = rekey(&mut r.pad_paste, &kept) + rekey(&mut r.hole_paste, &kept);
         for _ in 0..lost {
             r.tally.add(
@@ -5668,6 +5733,7 @@ pub(crate) fn read(
             footprint_mask: r.footprint_mask,
             footprint_paste: r.footprint_paste,
             further_layers: r.further_layers,
+            outer_pads: r.outer_pads,
             pours: r.pours,
             pour_notes,
             zone_settings: ZoneSettings {

@@ -133,7 +133,7 @@ read a note narrowly:
 | A silkscreen drawing or text, or one piece of a drawing, is missing | One at that drawing, text, or piece that says it is left out |
 | A courtyard has no pen in the file | One at the `stroke` of the drawing |
 | A line is solid in the file and dashed or dotted in the source | One at the `stroke/style` of the drawing |
-| A drawing whose source states a width of zero has a width | One at the drawing |
+| A drawing whose source states a width of zero has a width | A `geometry.approximated` note at the drawing, whose `error_bound` is that width |
 | A drawing or text on a layer for which there is no element | One that names or counts it |
 | The paste of a pad is missing | One at the `paste` of that pad, or at the pad |
 | A drawing on a paste layer is missing | One that names or counts it |
@@ -395,6 +395,10 @@ lines. A filled area that the file gives only as an edge is therefore missing, a
 When a `geometry.approximated` note at a silkscreen area states an `error_bound`, its filled shapes
 may reach that far past the edge of the area, and may differ from it by at most that bound times the
 length of the edge. Without the note, the shapes must draw the area itself.
+
+A line or circle whose width is zero in the source needs a `geometry.approximated` note at that drawing.
+It must then be exactly as wide as the note's `error_bound`, and the cell is noted. The same holds for
+the [other drawings](#other-drawings).
 
 Notes are checked in both directions. A missing drawing needs a note that says it is left out. A drawing
 that is in the file must not have such a note, or the cell is wrong: a reader of the notes would look for

@@ -1682,6 +1682,11 @@ pub struct Board {
     /// layer an item before them holds. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub further_layers: std::collections::BTreeSet<usize>,
+    /// The pads, by index into `copper`, whose file names the two outer copper layers and no
+    /// other one. Of a pad that is one item for each layer, this has the first. The copper of
+    /// each item is in `copper`. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub outer_pads: std::collections::BTreeSet<usize>,
     /// The designed pours whose saved copper is all in `copper`. A reader that does not know a
     /// pour whole leaves it out, so this may hold some pours of a board and not others. It is not
     /// written to JSON.

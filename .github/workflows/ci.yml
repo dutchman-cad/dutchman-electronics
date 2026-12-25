@@ -39,7 +39,9 @@ jobs:
         with:
           # The merge commit and its parents, to see what a pull request changes.
           fetch-depth: 2
-      - uses: dtolnay/rust-toolchain@stable
+      # Our own runner keeps the Rust it carries: a named version would change it for other jobs.
+      - uses: dtolnay/rust-toolchain@1.100.1
+        if: runner.environment == 'github-hosted'
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
@@ -52,6 +54,7 @@ jobs:
       - run: python3 -m unittest discover -s scripts/tests -p test_serial_comma.py -v
       - run: python3 -m unittest discover -s scripts/tests -p test_kicad_step_sizes.py -v
       - run: python3 -m unittest discover -s scripts/tests -p test_release.py -v
+      - run: python3 -m unittest discover -s scripts/tests -p test_rust_version.py -v
       - run: python3 -m unittest discover -s tools/altium-diff -p 'test_*.py' -v
       - run: cargo fmt --all --check
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
@@ -183,7 +186,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p dutchman-board-core -p dutchman-board-model -p dutchman-board-format-neutral -p dutchman-board-cli --no-fail-fast
 
@@ -194,7 +197,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - run: python3 -m pip install -r tools/manifest-schema/requirements.txt
       - run: python3 -m unittest discover -s tools/manifest-schema -p 'test_*.py' -v
@@ -209,7 +212,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
@@ -225,7 +228,7 @@ jobs:
       ALTIUM_DUMP_DIR: ${{ github.workspace }}/altium-manifests
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
@@ -250,7 +253,9 @@ jobs:
       CADMPEG_VERSION: "0.6.12"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Our own runner keeps the Rust it carries: a named version would change it for other jobs.
+      - uses: dtolnay/rust-toolchain@1.100.1
+        if: runner.environment == 'github-hosted'
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p dutchman-electronics
       - name: Cache the readers
