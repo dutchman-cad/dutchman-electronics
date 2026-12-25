@@ -16,7 +16,7 @@ We record large-board conversion time and peak memory in [the performance measur
 | IPC-2581 | In progress: measured revision C millimeter exports: outline and cutouts; physical layer stack; copper tracks, pads, and saved fills; round drills and via spans ([support](docs/support/ipc2581.md)) |
 | ODB++ (folder or ZIP of an uncompressed export) | We detect a job by `matrix/matrix` and `misc/info`, list its layers and read its outline, stack, copper, drills, parts, silkscreen, and mask ([support](docs/support/odbpp.md), [plan](docs/odbpp/plan.md)) |
 | Fusion Electronics / Eagle XML (`.brd`) | Eagle XML steps 1–9: board outline, cutouts, copper stack, signal tracks; placed parts and package copper; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets); plated drills, spanned vias, and unplated holes from Eagle 6–9 XML boards ([what we read](docs/support/eagle.md), [plan](docs/eagle/plan.md)) |
-| EasyEDA Standard (`.json`) | EasyEDA step 1: board outline and cutouts (lines and arcs on layer 10), from three openly licensed boards ([sources](docs/easyeda/sources.md), [plan](docs/easyeda/plan.md)) |
+| EasyEDA Standard (`.json`) | EasyEDA step 1: board outline and cutouts (lines and arcs on layer 10) ([sources](docs/easyeda/sources.md), [plan](docs/easyeda/plan.md)) |
 | Fritzing (`.fzz`, `.fz`) | Board view: outline, traces, vias, holes, saved copper fills, areas that keep fills out, silkscreen text, silkscreen pictures, parts, and nets; pads only for parts whose drawing is in the file ([support](docs/support/fritzing.md), [sources](docs/fritzing/sources.md), [plan](docs/fritzing/plan.md)) |
 
 KiCad headers `20211014` through `20260206` (KiCad 6–10) are supported, and the KiCad 4 and 5
@@ -170,6 +170,8 @@ Dropped note. Content signatures are required; a filename alone is insufficient.
 See [recognition limits and test-board request](docs/model-formats.md).
 
 ## Convert a board to another program's file
+
+New to this? The [guides](docs/guides/README.md) go step by step from your file to the opened board.
 
 `convert` reads any board that `read` takes and writes it as a KiCad 10 board, a tscircuit
 Circuit JSON file, or our own [neutral design document](docs/neutral-format/README.md). To open

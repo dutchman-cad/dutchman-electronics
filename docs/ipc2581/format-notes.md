@@ -154,8 +154,8 @@ in the board frame and optional Xform rotation. Package names are R_0603_1
 and Part_1; we retain those exported names, rather than reconstructing the
 original library identifier. Package Pin Locations are local coordinates.
 F11 pins are (-2,-0.5) and (1,1.5). Top rotation is counterclockwise.
-Bottom mirror=true together with the same exported rotation matches the
-model's local Y flip followed by board rotation. F6 uses 90 degrees; F11 uses
+A bottom part has mirror=true, and its rotation is not the model's: see
+[back parts](#back-parts). F6 uses 90 degrees; F11 uses
 90 and 270 degrees on bottom, 0 and 90 on top. We normalize 270 to -90.
 A part with another mirror/scale combination is left out with a note. No body records were observed.
 
@@ -287,3 +287,17 @@ boards agree for the first three.
   `HOLLOW` fill there is read as it is in the dictionaries: the outline is not filled.
 - A via's center inside the box of an area or line drawn on a mask layer may be open there, so
   that side is not said to be tented.
+
+## Back parts
+
+`crates/ipc2581/tests/twins/k10-drawings.C.mm.xml` has three back parts at the turns 0, 30, and 90 of
+the source, exported as `Xform rotation` 180, 150, and 90 with `mirror="true"`. We placed every
+`Package` `Pin` of this board and of our other boards with parts and compared it with the copper pad of
+the same `PinRef`:
+
+- a front pin meets its pad when it is turned counter-clockwise by the rotation and moved to `Location`;
+- a back pin meets its pad when it is turned by the rotation, **then** mirrored left to right, and then
+  moved. Our model mirrors a back part top to bottom before it turns it, which is the same place for a
+  turn of 180 degrees less the rotation. The first back parts we measured were at 90 and 270 degrees,
+  where both numbers agree, so this was read wrong for every other turn.
+- Two pads of `k10-oval-drills` meet no pin by either rule. We have no explanation, and read no pad from a pin.

@@ -30,7 +30,7 @@ The planned Eagle XML reader (`.brd`) is derived only from openly licensed open-
 
 ### Fritzing
 
-The Fritzing reader (`.fzz`, `.fz`) is derived only from published sketches with an open license (CC0 1.0, CC BY 4.0, or CC BY-SA 4.0), pinned by commit and SHA-256 in [docs/fritzing/sources.md](docs/fritzing/sources.md), and from the W3C's SVG 1.1 Recommendation. We commit none of those sketches. Never from Fritzing's program code (GPL), and never from another program that reads the format. Its parts library (CC BY-SA 3.0) is not used, and no part of it is committed.
+The Fritzing reader (`.fzz`, `.fz`) is derived only from published sketches with an open license (CC0 1.0, CC BY 4.0, or CC BY-SA 4.0), pinned by commit and SHA-256 in [docs/fritzing/sources.md](docs/fritzing/sources.md), and from the W3C's SVG 1.1 and CSS 2.1 Recommendations. We commit none of those sketches. Never from Fritzing's program code (GPL), and never from another program that reads the format. Its parts library (CC BY-SA 3.0) is not used, and no part of it is committed.
 
 ### ODB++
 

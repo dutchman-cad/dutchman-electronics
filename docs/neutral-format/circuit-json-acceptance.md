@@ -307,6 +307,9 @@ When a `geometry.approximated` note at a silkscreen area states an `error_bound`
 may reach that far past the edge of the area, and may differ from it by at most that bound times the
 length of the edge. Without the note, the shapes must draw the area itself.
 
+A line or circle whose width is zero in the source needs a `geometry.approximated` note at that drawing.
+It must then be exactly as wide as the note's `error_bound`, and the cell is noted.
+
 Notes are checked in both directions. A missing drawing needs a note that says it is left out. A drawing
 that is in the file must not have such a note, or the cell is wrong: a reader of the notes would look for
 a loss that is not there. A note at one field, such as the owner of a drawing, explains only that field.

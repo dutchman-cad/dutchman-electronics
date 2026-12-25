@@ -2471,6 +2471,11 @@ def compare_silk(source, texts, elements, notes):
     that it is left out: such a note is as wrong as a missing one."""
     edges, circles, areas, written_texts = written_silk(elements)
     cell = Cell(len(source) + len(texts))
+    # A drawing without a width gets one, and the note on that drawing says how wide it is.
+    widened = {item['key']: notes.bounds[item['key']] for item in source
+               if item.get('width') == 0 and not item['area'] and item['key'] in notes.bounds}
+    source = [{**item, 'width': widened[item['key']]} if item['key'] in widened else item
+              for item in source]
 
     def label_of(item):
         kind, at = (('area', center(item['area'][:1])) if item['area'] else
@@ -2568,6 +2573,9 @@ def compare_silk(source, texts, elements, notes):
                    f'{describe(a["shape"])}' for a in left_over.rest()]
     for item in whole:
         there(item, label_of(item))
+        if item['key'] in widened:
+            cell.noted.append(f'{label_of(item)} has no width, and is drawn '
+                              f'{widened[item["key"]]:g} mm wide')
 
     pairs, missing, extra = pair(
         texts, written_texts, lambda t: t['at'], TOLERANCE,
