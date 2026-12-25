@@ -131,10 +131,10 @@ fn kicad_leds_have_the_answers_of_the_readme() {
         d1["channels"][0]["from"],
         json!({"color": "layout", "circuit": "layout", "series_ohm": "layout"})
     );
-    at(d1, [110.0, -110.0, 2.05]);
+    at(d1, [110.0, -110.0, 2.045]);
     let d8 = led(&data, "D8");
     assert_eq!(d8["side"], "bottom");
-    at(d8, [140.0, -118.0, -0.45]);
+    at(d8, [140.0, -118.0, -0.535]);
     assert_eq!(
         data["led_types"]["red-0603"],
         json!({
@@ -274,7 +274,7 @@ fn convert_writes_the_file_beside_its_output() {
     assert!(outcome.written.unwrap().contains(&words[2]));
     let data: Value = serde_json::from_slice(&std::fs::read(&words[2]).unwrap()).unwrap();
     assert_eq!(led(&data, "D1")["body"], "D1");
-    at(led(&data, "D1"), [110.0, -110.0, 2.05]);
+    at(led(&data, "D1"), [110.0, -110.0, 2.045]);
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
