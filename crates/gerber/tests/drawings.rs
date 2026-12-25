@@ -4,7 +4,9 @@
 //! and pins of the component layers. `fab-set/README.txt` gives the numbers.
 #![allow(clippy::panic)]
 
-use board_model::{Board, Graphic, LayerKind, Point, ReadOutcome, Segment, Severity, Side};
+use board_model::{
+    Board, Graphic, LayerKind, LayerPurpose, Point, ReadOutcome, Segment, Severity, Side,
+};
 use gerber::{read_set, read_set_for_design, SetFile};
 use std::path::Path;
 
