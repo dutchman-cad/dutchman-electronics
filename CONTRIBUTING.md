@@ -128,6 +128,7 @@ Every reader keeps its test boards in its own crate. Each folder's README says h
 | KiCad | `crates/kicad-pcb/tests/boards/`, [the KiCad section below](#kicad-test-boards), and [the reader's README](crates/kicad-pcb/README.md) |
 | Gerber | `crates/gerber/tests/boards/`, one folder per set with its own `README.txt` (the fab outputs of our KiCad and Altium boards) |
 | tscircuit | `crates/tscircuit-json/tests/boards/` and its [README.txt](crates/tscircuit-json/tests/boards/README.txt): our `.tsx` sources and the Circuit JSON compiled from them |
+| The board data file | `crates/dutchman-electronics/tests/boards/board-data/`: hand-shaped KiCad and Eagle boards, with the answers in its `README.txt`; `python3 fixtures/board-data/build.py` writes them |
 | Eagle XML | no boards of our own: [docs/eagle/fixtures.md](docs/eagle/fixtures.md) and `fixtures/eagle/` (pinned downloads of openly licensed boards, attribution in `fixtures/eagle/ATTRIBUTION.md`) |
 
 Original boards of every format carry the same CC0 line at the top of their README.
