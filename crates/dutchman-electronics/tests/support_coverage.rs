@@ -22,6 +22,10 @@ const READERS: &[(&str, &str)] = &[
     ("Eagle", "eagle"),
     ("IPC-2581", "ipc2581"),
     ("ODB++", "odbpp"),
+    ("LibrePCB", "librepcb"),
+    ("GenCAD", "gencad"),
+    ("Fritzing", "fritzing"),
+    ("DipTrace", "diptrace"),
 ];
 
 fn table(document: &str) -> Result<Table> {
@@ -130,7 +134,7 @@ fn coverage_guard_rejects_disagreement_and_incomplete_tables() {
         coverage.replace("| Outline |", "| Unknown item |"),
         coverage.replace("| read |", "| unknown |"),
         coverage.replace("[Altium](altium.md)", "Altium"),
-        format!("{coverage}| Outline | read | read | read | read | read | read | read |\n"),
+        format!("{coverage}| Outline{} |\n", " | read".repeat(READERS.len())),
     ] {
         assert!(compare(&broken, &pages).is_err());
     }

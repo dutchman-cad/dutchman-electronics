@@ -24,6 +24,7 @@ mod mask_opening;
 mod pad_mapping;
 mod part_fields;
 pub mod source_shorts;
+pub mod widen;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use marks::{ItemGroup, MarkedItem, Marks, PartMarks};
@@ -1608,6 +1609,13 @@ pub struct Board {
     pub stack: Option<Stack>,
     pub layers: Vec<Layer>,
     pub outline: Outline,
+    /// The outlines of the further boards that the file holds beside the main one, each with its
+    /// own cutouts, largest first. Their boxes neither touch each other nor the main outline's.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub more_outlines: Vec<Outline>,
     pub copper: Vec<CopperItem>,
     /// Additional openings cut from this side's mask and silkscreen.
     pub mask_openings: Vec<MaskOpening>,
@@ -1733,6 +1741,13 @@ pub struct Board {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub via_rings: std::collections::BTreeMap<usize, Vec<(usize, f64)>>,
+}
+
+impl Board {
+    /// The main outline, then those of the further boards in the file.
+    pub fn outlines(&self) -> impl Iterator<Item = &Outline> {
+        std::iter::once(&self.outline).chain(&self.more_outlines)
+    }
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

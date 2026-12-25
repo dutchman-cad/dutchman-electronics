@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Released under CC0 1.0. See README.txt. -->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="0.3in" height="0.2in" viewBox="0 0 300 200">
+  <g id="silkscreen"><rect x="5" y="5" width="290" height="190" fill="none" stroke="#ffffff" stroke-width="8"/></g>
+  <g id="copper1">
+    <g id="copper0">
+      <g id="connector0pin">
+        <rect x="22.5" y="72.5" width="55" height="55" fill="none" stroke="#f7bd13" stroke-width="20"/>
+        <circle cx="50" cy="100" r="27.5" fill="none" stroke="#f7bd13" stroke-width="20"/>
+      </g>
+      <circle id="connector1pin" cx="250" cy="100" r="27.5" fill="none" stroke="#f7bd13" stroke-width="20"/>
+    </g>
+    <rect id="connector2pin" x="120" y="20" width="60" height="40" fill="#f7bd13"/>
+  </g>
+</svg>
