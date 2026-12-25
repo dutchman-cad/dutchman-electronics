@@ -5386,7 +5386,7 @@ pub(crate) fn read(
             Severity::Warning,
             format!(
                 "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up \
-                 to {:.3} mm, because the outline does not close without that. Check the \
+                 to {:.3} mm, because nothing on that layer closes without that. Check the \
                  outline in KiCad",
                 joined.widest_gap
             ),
