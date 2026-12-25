@@ -11,6 +11,7 @@ import struct
 import tempfile
 import unittest
 import tarfile
+from xml.etree import ElementTree
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -125,6 +126,26 @@ class FuzzSeeds(unittest.TestCase):
             self.assertEqual(found["/Board6/Data"], streams["/Board6/Data"])
             # The seeds reach the fuzzer: the default cap keeps them.
             self.assertLessEqual(len(frame), 200000)
+
+    def test_the_ipc2581_and_gerber_seeds_hold_the_records_no_board_has(self):
+        boards = ROOT / "crates/ipc2581/tests/boards"
+        extras = SEEDS.ipc2581_extras(boards)
+        for name, tags in (("vendor-list", {"AvlVmpn": 2, "AvlMpn": 2, "AvlVendor": 2}),
+                           ("curved-steps", {"PolyStepCurve": 2, "Polyline": 1})):
+            found = [node.tag.rpartition("}")[2] for node in ElementTree.fromstring(extras[name].encode()).iter()]
+            for tag, count in tags.items():
+                self.assertEqual(found.count(tag), count, f"{tag} in {name}")
+                self.assertLessEqual(len(extras[name]), 200000)
+        frame = SEEDS.gerber_step_and_repeat()
+        # The last file of a set: its name after the length at byte 5, then all bytes left.
+        self.assertEqual(frame[:5], b"\0\x09\0\0\0")
+        self.assertEqual(frame[6:6 + frame[5]], b"x-F_Cu.gtl")
+        self.assertTrue(frame[6 + frame[5]:].startswith(b"%FSLAX24Y24*%\n"))
+        self.assertIn(b"%SRX3Y2I5J4*%", frame)
+        # `gerber_set` counts its own names from 0, so 9 stands for a name in the input.
+        target = (ROOT / "fuzz/fuzz_targets/gerber_set.rs").read_text()
+        names = target.split("const NAMES", 1)[1].split("];", 1)[0]
+        self.assertEqual(len(re.findall(r'"[^"]+"', names)), 9)
 
     def test_neutral_seeds(self):
         seeded = {}

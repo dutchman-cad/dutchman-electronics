@@ -32,17 +32,18 @@ ODB++ have one read for both.
 | Eagle | pours, blind vias, and buried vias | `eagle_brd` | `f06-polygon`, `f09-blind-buried` |
 | Gerber | part data fields, paste, fabrication drawings, and assembly drawings | `gerber_set`, `design_archive` | `design-set` |
 | Gerber | whole sets with a job file, drills, slots, and nets | `design_archive` | `kicad-all-features`, `altium-all-features`, `kicad-oval-drills` |
+| Gerber | step and repeat | `gerber_set` | `step-and-repeat`, made by `seed_readers.py`: no board of ours holds one |
 | ODB++ | parts, drills, slots, drawings on every layer | `odbpp` | `k10-fab-cases` |
 | ODB++ | via protection, blind vias, and buried vias | `odbpp` | `k10-via-fill`, `k10-via-tenting-spans` |
 | IPC-2581 | part fields, slots, paste, drawings | `ipc2581` | `k10-fab-cases` |
 | IPC-2581 | via protection, cutouts | `ipc2581` | `k10-via-fill`, `k10-outline-shapes` |
+| IPC-2581 | an approved vendor list, curved steps of outlines and lines | `ipc2581` | `vendor-list`, `curved-steps`, made by `seed_readers.py`: no board of ours holds one |
 | Circuit JSON | courtyards, fabrication notes, paste, cutouts, pours | `tscircuit_json` | `feature-sweep` |
 | Circuit JSON | part numbers and linked 3D models | `tscircuit_json` | `components` |
 | Circuit JSON | a panel of boards | `tscircuit_json` | `panel` |
 | Circuit JSON | keepouts, notes, copper text | `tscircuit_json` | made by `seed_readers.py`: no board of ours holds one |
 
-No seed holds an approved vendor list of IPC-2581, a curved step of its outlines, or a step and
-repeat of Gerber. Tests in those readers build them.
+When a reader learns a new kind of record, add a seed that holds it and a row here.
 
 ## Two targets that reach deeper
 

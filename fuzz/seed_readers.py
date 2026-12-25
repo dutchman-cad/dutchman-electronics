@@ -150,6 +150,44 @@ def circuit_json_extras():
     ]
 
 
+def ipc2581_extras(boards):
+    """Two of our exports, changed to hold what none of them does, by name. The entries are those
+    that crates/ipc2581/tests/part_data.rs and reader.rs build."""
+    def put_in(text, mark, new):
+        if mark not in text:
+            raise ValueError(f"the export no longer holds {mark}")
+        return text.replace(mark, new, 1)
+
+    parts = (boards / "k10-one-resistor.xml").read_text(encoding="utf-8")
+    parts = put_in(parts, "<Person ",
+                   '<Enterprise id="VENDOR_0" name="Maker A" code="NONE"/>'
+                   '<Enterprise id="VENDOR_1" name="DistName" code="NONE"/><Person ')
+    listed = "".join(
+        f'<AvlVmpn qualified="false" chosen="false"><AvlMpn name="{number}"/>'
+        f'<AvlVendor enterpriseRef="{company}"/></AvlVmpn>'
+        for number, company in (("RC0603-10K", "VENDOR_0"), ("DIST-10K", "VENDOR_1")))
+    parts = put_in(parts, '<AvlItem OEMDesignNumber="test_R_0603_10k"/>',
+                   f'<AvlItem OEMDesignNumber="test_R_0603_10k">{listed}</AvlItem>')
+    # One curved step on the edge of the pour, and one in a drawn line.
+    layer = '<LayerFeature layerRef="F.Cu">'
+    head, found, tail = (boards / "k10-one-zone.xml").read_text(encoding="utf-8").partition(layer)
+    tail = put_in(tail, "<PolyStepSegment", "<PolyStepCurve")
+    line = ('<Set><Features><Polyline><PolyBegin x="110" y="-110"/>'
+            '<PolyStepCurve x="112" y="-112" centerX="110" centerY="-112" clockwise="true"/>'
+            '<LineDesc lineWidth="0.2" lineEnd="ROUND"/></Polyline></Features></Set>')
+    return {"vendor-list": parts, "curved-steps": head + found + line + tail}
+
+
+def gerber_step_and_repeat():
+    """A set of one copper file that repeats a square, in the form that `gerber_set` takes it. The
+    commands are those of crates/gerber/tests/conformance.rs."""
+    name = b"x-F_Cu.gtl"
+    commands = (b"%FSLAX24Y24*%\n%MOMM*%\n%TF.FileFunction,Copper,L1,Top*%\n%ADD10R,1X1*%\nD10*\n"
+                b"%SRX3Y2I5J4*%\nX10000Y10000D03*\n%SR*%\nX200000Y200000D03*\nM02*\n")
+    # One file, a name of its own, no role, and no size: the last file takes what is left.
+    return bytes((0, 9, 0, 0, 0, len(name))) + name + commands
+
+
 def edit(document, ops):
     """Apply the add, replace, and remove edits of one invalid example, by JSON pointer."""
     for op in ops:
@@ -230,6 +268,11 @@ def seed(root, corpus, cap):
                     out.writestr(zipfile.ZipInfo(path.name), path.read_bytes())
         put("fritzing", sketch.parent.name + ".fzz", archive.getvalue())
     seed_neutral(root, put, cap)
+    boards = root / "crates/ipc2581/tests/boards"
+    if (boards / "k10-one-resistor.xml").is_file():
+        for name, text in ipc2581_extras(boards).items():
+            put("ipc2581", name + ".xml", text.encode())
+    put("gerber_set", "step-and-repeat", gerber_step_and_repeat())
 
     base = root / "crates/odbpp/tests"
     for path in sorted(base.rglob("*")):
