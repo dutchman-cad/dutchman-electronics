@@ -709,3 +709,29 @@ fn a_signal_without_copper_is_named() {
     );
     assert_eq!(named[0].severity, board_model::Severity::Dropped);
 }
+
+/// The copper of a pour is copper of its signal, and a long list of unused signals is cut short.
+#[test]
+fn a_signal_with_a_pour_is_used_and_ten_unused_ones_are_named() {
+    let signals = |count: usize| -> String {
+        (1..=count)
+            .map(|i| format!(r#"<signal name="S{i:02}"/>"#))
+            .collect()
+    };
+    let said = |count: usize| -> Vec<String> {
+        let r = Eagle
+            .read(pour_board("thermals=\"no\"", &signals(count)).as_bytes())
+            .unwrap();
+        assert!(pour_area(&r) > 100.0);
+        r.notes
+            .into_iter()
+            .map(|n| n.message)
+            .filter(|m| m.contains("signal(s) omitted"))
+            .collect()
+    };
+    assert_eq!(said(0), Vec::<String>::new());
+    let ten = "S01, S02, S03, S04, S05, S06, S07, S08, S09, S10";
+    let why = "signal(s) omitted, because no copper that we read is on them";
+    assert_eq!(said(10), [format!("10 {why}: {ten}")]);
+    assert_eq!(said(12), [format!("12 {why}: {ten}, and 2 more")]);
+}

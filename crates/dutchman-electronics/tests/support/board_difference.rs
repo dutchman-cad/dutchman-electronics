@@ -85,6 +85,10 @@ impl Fact {
     /// A closed contour in any winding, start, and splitting: its area, the length of its edge,
     /// and the box around it.
     fn contour(self, contour: &Contour) -> Fact {
+        // Nothing has no box, and two of them are the same.
+        if contour.segments.is_empty() {
+            return self.word("nothing");
+        }
         let (area, edge) = area_and_edge(contour);
         let mut fact = self.number(area).number(edge);
         for value in extent(contour) {
