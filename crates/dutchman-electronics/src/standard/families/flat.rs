@@ -1,9 +1,7 @@
 //! Parts that lie on flat pads: diodes, large chips, small transistors, power packages with a
 //! metal tab, and packages without leads.
 
-use super::super::{
-    gull, has, middle, names_led, round_half, Dir, Gull, Look, Standard, MOLD, TIN,
-};
+use super::super::{gull, has, middle, round_half, Dir, Gull, Look, Standard, MOLD, TIN};
 use super::{made, Part, Place, View};
 
 const CERAMIC: Look = Look {
@@ -98,9 +96,9 @@ fn chip(part: &Part<'_>) -> Option<Standard> {
         ("molded tantalum capacitor", high, TANTALUM)
     } else if letters.starts_with('C') || name.starts_with('c') && !has(name, &["chipled"]) {
         ("chip capacitor", high, CERAMIC)
-    } else if letters == "L" || letters == "FB" || name.starts_with('l') && !names_led(name) {
+    } else if letters == "L" || letters == "FB" || name.starts_with('l') && !part.led {
         ("chip inductor", high, FERRITE)
-    } else if letters == "LED" || names_led(name) {
+    } else if letters == "LED" || part.led {
         ("chip LED", low.max(0.6), super::LIGHT)
     } else if letters.starts_with('D') || name.starts_with('d') {
         ("chip diode", low.max(0.6), MOLD)
