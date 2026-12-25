@@ -540,3 +540,35 @@ fn step_omits_only_footprint_owned_zone_copper() {
         );
     }
 }
+
+/// The shapes as KiCad 10.0.9 saved them on a board we made with its scripting: a square and a
+/// circle on GND, and a square without a net. The stroke on the last square is our own change.
+#[test]
+fn a_shape_on_copper_keeps_its_net() {
+    let text = r#"(kicad_pcb (version 20260206) (generator "pcbnew") (generator_version "10.0")
+        (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 70 40) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts"))
+        (gr_poly (pts (xy 10 10) (xy 30 10) (xy 30 30) (xy 10 30))
+            (stroke (width 0) (type default)) (fill yes) (layer "F.Cu") (net "GND"))
+        (gr_poly (pts (xy 40 10) (xy 50 10) (xy 50 20) (xy 40 20))
+            (stroke (width 0) (type default)) (fill yes) (layer "F.Cu"))
+        (gr_circle (center 60 15) (end 63 15)
+            (stroke (width 0) (type default)) (fill yes) (layer "B.Cu") (net "GND"))
+        (gr_poly (pts (xy 40 25) (xy 50 25) (xy 50 35) (xy 40 35))
+            (stroke (width 0.2) (type default)) (fill yes) (layer "F.Cu") (net "VCC")))"#;
+    let o = KiCad.read(text.as_bytes()).unwrap();
+    let nets = |region: bool| -> Vec<Option<&str>> {
+        o.board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }) == region)
+            .map(CopperItem::net)
+            .collect()
+    };
+    let mut areas = nets(true);
+    areas.sort();
+    assert_eq!(areas, [None, Some("GND"), Some("GND"), Some("VCC")]);
+    // The stroke round the last square is copper of the same net.
+    assert_eq!(nets(false), [Some("VCC"); 4]);
+}

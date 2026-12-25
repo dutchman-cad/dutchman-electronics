@@ -1,0 +1,6 @@
+H optimize n staggered n
+$1 GND
+#
+#Netlist points
+#
+1 0.015748 5.511811 -4.724409 B e c staggered 0 0 0 v

@@ -47,6 +47,13 @@ pub struct Trip {
     generated: BTreeSet<String>,
     /// Every note of the reader, the adapter, and the writer.
     pub notes: Vec<Note>,
+    /// Whether the dimensions of the source are only lines and texts in the written file, as a
+    /// note of its reader says.
+    #[allow(dead_code)]
+    pub dimensions_are_drawings: bool,
+    /// The written file.
+    #[allow(dead_code)]
+    bytes: Vec<u8>,
     /// The copper items that are the saved fill of a pour, by index. The document holds them in
     /// a zone.
     poured: BTreeSet<usize>,
@@ -189,7 +196,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
     let mut notes = doc.notes.clone();
     let mut written_texts = BTreeSet::new();
     let mut in_file = BTreeSet::new();
-    let (back, nets) = match target {
+    let (back, nets, bytes) = match target {
         Target::Kicad => {
             let written = dutchman_board_format_kicad::encode(&doc, &budget, false)
                 .unwrap_or_else(|e| panic!("{label}: write: {e}"));
@@ -200,7 +207,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             net_names(&tree, &mut nets);
             let back = kicad_pcb::read_with(&written.bytes, &Default::default())
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
-            (back.board, nets)
+            (back.board, nets, written.bytes)
         }
         Target::Circuit => {
             let written = dutchman_board_format_tscircuit::encode(&doc, &budget, false)
@@ -230,7 +237,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             let back = tscircuit_json::CircuitJson
                 .read(&written.bytes)
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
-            (back.board, nets)
+            (back.board, nets, written.bytes)
         }
     };
     let unlisted = match target {
@@ -244,6 +251,12 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             .flat_map(|n| n.field_paths.iter().cloned())
             .collect::<BTreeSet<_>>()
     };
+    let dimensions_are_drawings = doc.notes.iter().any(|note| {
+        let said = "dimension(s) are drawn as lines, arrows, and text that do not follow";
+        note.message.contains(said)
+            && (target == Target::Circuit
+                || !dutchman_board_format_kicad::keeps_shared_setting(&doc, note))
+    });
     let poured: BTreeSet<usize> = read
         .board
         .pours
@@ -279,6 +292,8 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             .collect(),
         poured,
         joined: BTreeSet::new(),
+        dimensions_are_drawings,
+        bytes,
         source: read.board,
         back,
         label,
@@ -775,6 +790,30 @@ fn drawn_as(wanted: &[Contour], drawn: &[Contour]) -> bool {
 }
 
 impl Trip {
+    /// Reads the written file as the `convert` command reads a board that it converts again: with
+    /// all that the design says, also what a finished board does not show.
+    #[allow(dead_code)]
+    pub fn reread(&self) -> ReadOutcome {
+        match self.target {
+            Target::Kicad => kicad_pcb::read_for_design(&self.bytes, &Default::default()),
+            Target::Circuit => tscircuit_json::CircuitJson.read_design(&self.bytes, None),
+        }
+        .unwrap_or_else(|e| panic!("{}: read again: {e}", self.label))
+    }
+
+    #[allow(dead_code)]
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    /// Converts the written file to another target, or to the same one a second time.
+    #[allow(dead_code)]
+    pub fn onward(&self, target: Target) -> Trip {
+        let mut read = self.reread();
+        read.keep_zone_notes(target == Target::Kicad);
+        trip(&self.label, read, target)
+    }
+
     pub fn is_lost(&self, path: &str) -> bool {
         self.lost.contains(path)
     }
@@ -1083,7 +1122,7 @@ impl Trip {
                 CopperItem::Region { .. } => self.region(i, item, &mut left),
             }
         }
-        self.copper_curves(&mut left);
+        self.copper_drawings(&mut left);
         assert!(
             left.is_empty(),
             "{}: copper that is not in the source: {left:?}",
@@ -1091,24 +1130,35 @@ impl Trip {
         );
     }
 
-    /// A curve drawn on copper is a graphic of the source. KiCad gets its pieces as lines, and
-    /// our reader gives a line on copper as a track without a net.
-    fn copper_curves(&self, left: &mut Vec<CopperItem>) {
+    /// A curve drawn on copper is a graphic of the source, and so is a stroke of a Circuit JSON
+    /// text on copper. KiCad gets them as lines, and our reader gives a line on copper as a track
+    /// without a net, or as a filled circle where the pen does not move.
+    fn copper_drawings(&self, left: &mut Vec<CopperItem>) {
         for (i, graphic) in self.source.graphics.iter().enumerate() {
-            let Graphic::Path {
-                layer,
-                contour,
-                width,
-                ..
-            } = graphic
-            else {
-                continue;
+            let (layer, width, segments) = match graphic {
+                Graphic::Path {
+                    layer,
+                    contour,
+                    width,
+                    ..
+                } => (*layer, *width, contour.segments.clone()),
+                Graphic::Line {
+                    layer,
+                    from,
+                    to,
+                    width,
+                    ..
+                } => {
+                    let (from, to) = (*from, *to);
+                    (*layer, *width, vec![Segment::Line { from, to }])
+                }
+                _ => continue,
             };
             let path = format!("/boards/board/graphics/graphic-{i}");
-            if self.source.layers[*layer].kind != LayerKind::Copper || self.is_lost(&path) {
+            if self.source.layers[layer].kind != LayerKind::Copper || self.is_lost(&path) {
                 continue;
             }
-            for (k, segment) in contour.segments.iter().enumerate() {
+            for (k, segment) in segments.iter().enumerate() {
                 let found = take(left, |b| match (segment, b) {
                     (
                         Segment::Line { from, to },
@@ -1120,10 +1170,23 @@ impl Trip {
                             net: None,
                         },
                     ) => {
-                        self.on_layer(*layer, *l)
+                        self.on_layer(layer, *l)
                             && ((close(*a, *from) && close(*z, *to))
                                 || (close(*a, *to) && close(*z, *from)))
-                            && near(*w, *width)
+                            && near(*w, width)
+                    }
+                    (
+                        Segment::Line { from, to },
+                        CopperItem::Region {
+                            layer: l,
+                            contour,
+                            net: None,
+                            ..
+                        },
+                    ) => {
+                        from == to
+                            && self.on_layer(layer, *l)
+                            && same_contour(&dot(*from, width), contour)
                     }
                     _ => false,
                 });
@@ -1937,6 +2000,7 @@ impl Trip {
             if only.segments.iter().all(|s| matches!(s, Segment::Line { .. })));
         let in_envelope = match (self.target, hole) {
             _ if !inner.is_empty() || bottom.is_some() => false,
+            (Target::Kicad, None) if !all => on.side.is_some(),
             (Target::Kicad, _) => Self::kicad_drills(*hole),
             (Target::Circuit, None) => on.side.is_some(),
             (Target::Circuit, Some(Hole::Square { .. })) => false,
@@ -2159,13 +2223,15 @@ impl Trip {
                     return false;
                 };
                 let got = outline_of(*s, *x, *y);
+                // A padstack names its back shape also where it is the front one.
+                let other = other.filter(|o| *o != (*s, *x, *y));
                 (self.same_number(name, number) || (circuit && number.is_none() && net.is_some()))
                     && n == net
                     && (more.is_empty() || behind.is_some() || !inner.is_empty())
                     && match (behind, other) {
                         (None, None) => true,
                         (Some((s, x, y)), Some((t, w, h))) => {
-                            let (a, b) = (outline_of(s, x, y), outline_of(*t, *w, *h));
+                            let (a, b) = (outline_of(s, x, y), outline_of(t, w, h));
                             a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3)
                         }
                         _ => false,
@@ -2185,6 +2251,8 @@ impl Trip {
         let path = self.pad_path(i, item);
         let in_envelope = match (self.target, all, hole) {
             _ if !uniform => false,
+            // KiCad has surface pads on the two sides of the board only.
+            (Target::Kicad, false, None) => on.side.is_some(),
             (Target::Kicad, ..) => Self::kicad_drills(*hole),
             (Target::Circuit, false, None) => on.side.is_some(),
             (Target::Circuit, true, Some(Hole::Round { .. } | Hole::Slot { .. })) => *plated,
@@ -2380,7 +2448,11 @@ impl Trip {
                 contour: c,
                 holes: h,
                 ..
-            } if self.on_layer(layer, *l) && h.is_empty() => {
+            } if self.on_layer(layer, *l)
+                && h.is_empty()
+                // The writer makes the pieces of straight edges.
+                && c.segments.iter().all(|s| matches!(s, Segment::Line { .. })) =>
+            {
                 // A cut runs along an axis, so every other edge is an edge of the area. This
                 // leaves out other copper that overlaps it.
                 let cut = midpoints(c).zip(&c.segments).all(|(p, own)| {
