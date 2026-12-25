@@ -2371,7 +2371,8 @@ fn inner_rings_are_only_on_the_layers_in_the_span() {
 fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
     // Four copper layers (top, In1 at depth 0.5, In2 at 1.0, bottom) and a blind via from the top
     // to In1 at (5, 5), drill 0.5. A copper pour covers In2 (a 10 x 10 square, 100 mm2) and a
-    // silkscreen line along y = 5 runs on both faces (layers 4 and 5). The drill must not
+    // silkscreen line along y = 5 runs on both faces (layers 4 and 5), with its round ends on
+    // the 20 x 10 board, where the outline cuts nothing from it. The drill must not
     // punch In2 (area stays 100) or cut bottom ink. A tented top keeps its ink too; an open top
     // cuts it. Expansion -0.4 is clamped to the drill radius (0.25), isolating the drill cut.
     let layer = |name: &str, kind, side, depth: Option<f64>| Layer {
@@ -2397,8 +2398,8 @@ fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
     ];
     let line = |layer| Graphic::Line {
         layer,
-        from: p(0.0, 5.0),
-        to: p(10.0, 5.0),
+        from: p(2.0, 5.0),
+        to: p(12.0, 5.0),
         width: 0.2,
         owner: None,
     };
