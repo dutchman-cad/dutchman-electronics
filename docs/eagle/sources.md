@@ -27,6 +27,10 @@ layer numbers are in each file. We learn the format only from:
 
 Each claim the reader relies on names the board (or boards) it was observed on.
 
+That we close an open board edge with a package's Dimension wires is a rule of our own, tested
+with boards that we wrote by hand
+([format notes](format-notes.md#board-edge-drawn-in-a-part)).
+
 ## Parser dependency and forbidden sources
 
 We propose [quick-xml](https://crates.io/crates/quick-xml), published by the
