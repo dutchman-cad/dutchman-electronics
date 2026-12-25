@@ -77,6 +77,7 @@ These are faults of the file, so no reader can undo them. A note says so for the
 - **`TEXT` puts texts on the silkscreen that are not there.** On `k10-one-resistor` the value `10k` is on `F.Fab`; the export says `SILKSCREEN_TOP` for it, as for the name. So we do not draw `TEXT`, and count it in a note.
 - **A slot has only one size**, along the pad's own X axis (`k10-oval-drills`), so it reads as a round hole.
 - **A pad has one shape for all layers**, the front one (`k10-padstack`). In the same file the pad of U2, a rectangle of 3 x 1.5 mm on the front, uses the drawing of U1's pad 4, a rounded rectangle of 2 x 1.6 mm.
+- **A pad can lose its copper.** In `k10-bare-openings`, pad A of J1 is copper of 1.25 x 0.6 mm. The file gives it `PAD3`, the padstack of pads of 2 x 1 mm that only open the mask or the paste, and that padstack has no `PAD` line. We don't know when KiCad does this. A note counts such numbered pads apart from openings without a number.
 - Copper pours, copper graphics, silkscreen, solder mask, paste, plating, the thickness, and the stack are not in the file.
 
 ## Unsourced

@@ -416,6 +416,17 @@ impl Writer<'_> {
                 );
                 &bare
             }
+            // `k10-bare-openings`: a real pad with the drawing of one that only opens the paste.
+            None if self.kicad && !is_no_number(&pin.name) => {
+                self.tally.add(
+                    Severity::Dropped,
+                    "pad(s) with a number but no copper and no hole in the file omitted: KiCad's \
+                     export can give a pad the drawing of an opening in the mask or the paste, so \
+                     copper can be missing here, and a net can be open",
+                    1,
+                );
+                return Ok(());
+            }
             None => {
                 self.tally.add(
                     Severity::Dropped,

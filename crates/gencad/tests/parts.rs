@@ -7,8 +7,12 @@ use support::{near, pads, read, read_kicad, same_box, Pad, PAIRS};
 const RESISTOR: &str = include_str!("boards/k10-one-resistor.cad");
 const BOTTOM: &str = include_str!("boards/k10-one-bottom-resistor.cad");
 
-/// Every part of a board is one of the other board, with its place, turn, side, and names. The
-/// export names a footprint with its library, and our KiCad reader without it.
+/// The name of a footprint without its library, which an export has and our KiCad reader has not.
+fn plain(footprint: &str) -> Option<&str> {
+    footprint.rsplit(':').next()
+}
+
+/// Every part of a board is one of the other board, with its place, turn, side, and names.
 fn same_parts(name: &str, ours: &Board, theirs: &Board) {
     assert_eq!(ours.components.len(), theirs.components.len(), "{name}");
     let mut left: Vec<&Placement> = theirs.components.iter().collect();
@@ -16,7 +20,7 @@ fn same_parts(name: &str, ours: &Board, theirs: &Board) {
         let at = left.iter().position(|other| {
             let turn = (part.rotation_deg - other.rotation_deg).rem_euclid(360.0);
             part.designator == other.designator
-                && part.footprint.rsplit(':').next() == Some(other.footprint.as_str())
+                && plain(&part.footprint) == plain(&other.footprint)
                 && part.comment == other.comment
                 && part.side == other.side
                 && near(part.at, other.at)
@@ -42,6 +46,12 @@ fn wrong_in_the_file(name: &str, pad: &Pad) -> bool {
             // The drawing of another pad.
             | ("k10-padstack", "U2", "1")
     )
+}
+
+/// The pads whose copper the export leaves out: KiCad gives this one the drawing of a
+/// pad that only opens the mask or the paste. A note says so.
+fn missing_in_the_file(name: &str, pad: &Pad) -> bool {
+    (name, pad.owner.as_str(), pad.number.as_str()) == ("k10-bare-openings", "J1", "A")
 }
 
 /// Every pad of an export is a pad of the board, on the same faces, with the same hole and copper.
@@ -71,6 +81,7 @@ fn same_pads(name: &str, ours: &Board, theirs: &Board) {
         };
         left.remove(at);
     }
+    left.retain(|pad| !missing_in_the_file(name, pad));
     assert!(left.is_empty(), "{name}: not in the export: {left:?}");
 }
 
@@ -213,9 +224,16 @@ fn a_hole_without_copper_is_kept_and_an_opening_is_said() {
     ));
 
     let out = read(include_str!("boards/k10-bare-openings.cad"));
-    assert!(out.notes.iter().any(|n| n
-        .message
-        .starts_with("6 pin(s) of parts with no copper and no hole omitted")));
+    for note in [
+        "5 pin(s) of parts with no copper and no hole omitted",
+        "1 pad(s) with a number but no copper and no hole in the file omitted",
+    ] {
+        assert!(
+            out.notes.iter().any(|n| n.message.starts_with(note)),
+            "{note}: {:?}",
+            out.notes
+        );
+    }
 }
 
 #[test]
