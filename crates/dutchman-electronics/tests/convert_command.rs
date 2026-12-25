@@ -943,3 +943,37 @@ fn a_second_forced_run_replaces_our_own_output() {
         }
     }
 }
+
+#[test]
+fn the_writer_has_the_same_work_limit_as_the_reading() {
+    // An outline that is a comb of long, thin teeth, as scripts/work-limit-board.py writes it.
+    // Telling that it does not cross itself takes about 7 units of work for each tooth squared:
+    // for 4,200 teeth more than the default limit of 100,000,000, which the writer had.
+    let mut points = vec![(0.0, 0.0)];
+    for tooth in 0..4200 {
+        let low = f64::from(2 * tooth) * 0.01;
+        let (high, next) = (low + 0.01, low + 0.02);
+        points.extend([(100.0, low), (100.0, high), (1.0, high), (1.0, next)]);
+    }
+    points.push((0.0, 84.0));
+    let corners: String = points
+        .iter()
+        .map(|(x, y)| format!("(xy {x} {y:.2})\n"))
+        .collect();
+    let board = format!(
+        "(kicad_pcb (version 20241229) (generator \"pcbnew\") (general (thickness 1.6))\n\
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n\
+         (gr_poly (pts\n{corners})\n\
+         (stroke (width 0.05) (type solid)) (fill no) (layer \"Edge.Cuts\")))\n"
+    );
+    let scratch = Scratch::new("work-limit");
+    let input = scratch.0.join("comb.kicad_pcb");
+    std::fs::write(&input, board).unwrap();
+    let out = scratch.0.join("out.kicad_pcb");
+    let output = convert(&input, "kicad", &out, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

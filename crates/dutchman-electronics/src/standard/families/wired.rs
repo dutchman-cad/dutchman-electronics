@@ -4,7 +4,7 @@
 use board_model::{Contour, Point, Segment};
 use board_step::{Axis, Solid};
 
-use super::super::{has, Look, Standard, MOLD};
+use super::super::{has, names_led, Look, Standard, MOLD};
 use super::{made, Part, Place, View, DARK, METAL};
 
 const RESISTOR: Look = Look {
@@ -125,7 +125,7 @@ fn axial(part: &Part<'_>, view: &View) -> Option<Standard> {
 /// LEDs of 3 and 5 mm: diameter, the flange's diameter, and the height.
 fn led(part: &Part<'_>, view: &View) -> Option<Standard> {
     let name = part.footprint.as_str();
-    if !has(name, &["led"]) {
+    if !names_led(name) {
         return None;
     }
     let numbers = part.numbers();
