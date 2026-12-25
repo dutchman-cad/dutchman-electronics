@@ -138,12 +138,31 @@ pub(super) fn details(
     {
         loss(notes, &format!("{path}/span"));
     }
-    let mut held = vec!["net", "position", "via_type", "padstack", "drills", "span"];
-    // The board element says it.
+    let mut held = vec![
+        "net",
+        "position",
+        "via_type",
+        "padstack",
+        "drills",
+        "span",
+        "protection",
+    ];
+    // The board element says that every via is plugged. No element says that one via is, or that it
+    // is filled, capped, or covered, or that it is not: each of these gets a note of its own.
+    let mut protection = Vec::new();
     if copper.plugged {
-        held.push("fill");
+        protection.push("plugged");
+        if via.fill == Some(ViaFill::Plugged) {
+            held.push("fill");
+        }
     }
     extras(&serialized(via), &held, path, notes);
+    extras(
+        &serialized(&via.protection),
+        &protection,
+        &format!("{path}/protection"),
+        notes,
+    );
     extras(
         &serialized(&via.padstack),
         &["layers", "margins", "tenting"],
