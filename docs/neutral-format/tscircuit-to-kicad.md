@@ -166,7 +166,7 @@ Tests: `crates/dutchman-electronics/tests/circuit_json_pours.rs`.
 | Fields | Read | Neutral document | KiCad | Noted or not read |
 |---|---|---|---|---|
 | `text`, `anchor_position`, `anchor_alignment`, `font_size`, `ccw_rotation`, `is_mirrored`, `layer` | R | N | Pen strokes on silkscreen, A | A character without a glyph is noted |
-| `is_knockout` | D | N | A text with `knockout`, A | Design read only. The text stays a text, so KiCad draws it in its own letters, with a note. A plain read draws the letters as plain ink, with a note, R |
+| `is_knockout` | D | N | A text with `knockout`, A | Design read only. The text stays a text, so KiCad draws it in its own letters, with a note. Its height is that of its capitals, 0.677974 of `font_size`. The lines of a text of several lines stand as far apart as KiCad puts them, with a note. A plain read draws the letters as plain ink, with a note, R |
 | `knockout_padding` | - | - | - | Noted as omitted: the board model has no padding for each side, and KiCad makes the box itself |
 
 Tests, with the lines, paths, rectangles, and circles above:

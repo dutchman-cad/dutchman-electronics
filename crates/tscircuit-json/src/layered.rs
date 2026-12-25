@@ -202,7 +202,9 @@ fn openings(item: &CopperItem) -> [Option<f64>; 2] {
 }
 
 /// The number, the net, and the part of a pad.
-fn label(item: &CopperItem) -> Option<(Option<&str>, Option<&str>, Option<&str>)> {
+type Label<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
+
+fn label(item: &CopperItem) -> Option<Label<'_>> {
     match item {
         CopperItem::Pad {
             number, net, owner, ..

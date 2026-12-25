@@ -15,14 +15,15 @@ const TEXT_SIZE: f64 = 1.0;
 const SAME: f64 = 1e-6;
 
 /// The note for each text of [`knockout`].
-pub(super) const KNOCKOUT: &str = "knockout silkscreen text(s) kept as texts: another program draws them in its own letters, which can be larger, and their knockout_padding is omitted";
+pub(super) const KNOCKOUT: &str = "knockout silkscreen text(s) kept as texts: another program draws them in its own letters, which can be wider or narrower, and their knockout_padding is omitted";
 
 /// A silkscreen text cut out of a filled box, from a `pcb_silkscreen_text` that [`silk_text`] can
 /// read: `is_knockout`, `font_size`, `anchor_position`, `anchor_alignment`, `ccw_rotation`, and
 /// `is_mirrored` of `pcb_silkscreen_text.ts`. The board model has no box with a padding of its own
-/// on each side.
+/// on each side. A height there is the capitals' height, and `font_size` is not: our letters have
+/// capitals of [`SILK_CAPITAL`] of it, and lines [`SILK_LINE`] of it apart.
 pub(super) fn knockout(e: &Value, layer: usize, bottom: bool) -> Text {
-    let height = length(e, "font_size").unwrap_or(0.2);
+    let size = length(e, "font_size").unwrap_or(0.2);
     let align = text(e, "anchor_alignment")
         .filter(|a| ANCHORS.contains(a))
         .unwrap_or("center");
@@ -49,7 +50,7 @@ pub(super) fn knockout(e: &Value, layer: usize, bottom: bool) -> Text {
         layer,
         at: point(e, "anchor_position").unwrap_or_default(),
         content: content.replace("\\n", "\n").replace("\r\n", "\n"),
-        height,
+        height: size * SILK_CAPITAL,
         width: None,
         rotation_deg: angle(e, "ccw_rotation").unwrap_or(0.0),
         mirrored: e
@@ -60,10 +61,10 @@ pub(super) fn knockout(e: &Value, layer: usize, bottom: bool) -> Text {
             horizontal,
             vertical,
         },
-        line_pitch: None,
+        line_pitch: Some(SILK_LINE / SILK_CAPITAL),
         wrap_width: None,
         font: TextFont::Stroke {
-            width: height * alphabet::STROKE_WIDTH_RATIO,
+            width: size * SILK_PEN,
             font: StrokeFont::Default,
         },
         component: None,

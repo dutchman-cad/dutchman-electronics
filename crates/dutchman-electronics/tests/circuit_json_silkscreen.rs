@@ -126,15 +126,19 @@ fn a_knockout_text_stays_a_text_cut_out_of_its_box() {
     assert!(first.knockout && second.knockout);
     assert_eq!(first.content, "OUT\nPUT");
     assert!(all_near(
+        // Capitals are 0.677974 of the font size high.
         &[first.at.x, first.at.y, first.height, first.rotation_deg],
-        &[2.0, 3.0, 1.5, 90.0]
+        &[2.0, 3.0, 1.016961, 90.0]
     ));
     assert_eq!(first.anchor.horizontal, HorizontalAnchor::Left);
     assert_eq!(first.anchor.vertical, VerticalAnchor::Top);
     assert_eq!((first.component, first.mirrored), (Some(0), false));
     assert!(matches!(first.font, TextFont::Stroke { width, .. } if near(width, 0.135)));
-    // The defaults of the definitions: 0.2 mm high and centered; the bottom is mirrored.
-    assert!(near(second.height, 0.2) && second.mirrored);
+    // Lines 1.152 of the font size apart.
+    assert!(near(first.line_pitch.unwrap() * first.height, 1.728));
+    // The defaults of the definitions: a font size of 0.2 mm, centered. Ours: the bottom is
+    // mirrored.
+    assert!((second.height - 0.135595).abs() < 1e-6 && second.mirrored);
     assert_eq!(second.anchor.vertical, VerticalAnchor::Center);
     assert_eq!(second.component, None);
     assert!(out.noted("2 knockout silkscreen text(s) kept as texts"));
@@ -179,9 +183,58 @@ fn a_knockout_text_of_kicad_survives_circuit_json() {
     assert_eq!((before.len(), after.len()), (2, 2));
     for (a, b) in before.iter().zip(&after) {
         assert_eq!((&a.0, a.3), (&b.0, b.3));
-        assert!(all_near(&[a.1.x, a.1.y, a.2], &[b.1.x, b.1.y, b.2]));
+        // A document with no source board writes the height as the font size, so the capitals are
+        // lower. `convert` picks the size: see the next test.
+        let height = a.2 * tscircuit_json::SILK_CAPITAL;
+        assert!(all_near(&[a.1.x, a.1.y, height], &[b.1.x, b.1.y, b.2]));
     }
     // A plain read still draws the letters, for the picture of the board.
     let plain = tscircuit_json::CircuitJson.read(&written.bytes).unwrap();
     assert!(plain.board.texts.is_empty() && !plain.board.graphics.is_empty());
+}
+
+/// `convert --to tscircuit` picks the font size at which the letters are as high as KiCad's, or as
+/// long. An "H" 1 mm high is 0.5714 mm wide in KiCad (docs/kicad-text-metrics.md) and 0.468262 of
+/// the font size in Circuit JSON, and it may be 9.5 percent longer (docs/neutral-format/adapters.md),
+/// so the length sets the size: 1.33618 of the height, with capitals 0.905896 of it.
+#[test]
+fn a_knockout_text_does_not_grow_on_the_way_through_convert() {
+    let first = through(
+        2,
+        json!([
+            {"type":"pcb_silkscreen_text","layer":"top","text":"H","anchor_position":{"x":2,"y":3},"font_size":3,"is_knockout":true}
+        ]),
+    );
+    let folder = std::env::temp_dir().join(format!("de-knockout-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (input, out) = (
+        folder.join("board.kicad_pcb"),
+        folder.join("board.circuit.json"),
+    );
+    let kicad =
+        dutchman_board_format_kicad::encode(&first.doc, &Budget::default(), false).unwrap();
+    std::fs::write(&input, &kicad.bytes).unwrap();
+    let done = std::process::Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .arg("convert")
+        .arg(&input)
+        .args(["--to", "tscircuit", "--force", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{error}");
+    let written = std::fs::read(&out).unwrap();
+    std::fs::remove_dir_all(&folder).ok();
+    let again = tscircuit_json::CircuitJson
+        .read_design(&written, None)
+        .unwrap();
+    let [text] = again.board.texts.as_slice() else {
+        panic!("{:?}", again.board.texts)
+    };
+    let [source] = first.back.texts.as_slice() else {
+        panic!("{:?}", first.back.texts)
+    };
+    assert!(near(source.height, 2.033922));
+    assert!((text.height - 1.842522).abs() < 0.005, "{}", text.height);
+    assert!(text.knockout && near(text.at.x, 2.0) && near(text.at.y, 3.0));
 }

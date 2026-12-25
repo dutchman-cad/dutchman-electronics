@@ -1104,7 +1104,8 @@ impl<'a> Writer<'a> {
             ),
             _ => {}
         }
-        if spacing.is_some() && stated.is_none() {
+        // The spacing of a text of one line changes nothing.
+        if spacing.is_some() && stated.is_none() && content.contains('\n') {
             outside(notes, &format!("{path}/line_spacing"));
         }
         if text.wrap_width.is_some() {

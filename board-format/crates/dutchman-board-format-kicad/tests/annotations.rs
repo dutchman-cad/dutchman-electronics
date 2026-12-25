@@ -321,6 +321,7 @@ fn text_outside_the_envelope_has_notes() {
     let mut lost = text("silk");
     lost.as_object_mut().unwrap().remove("pen_width");
     lost["font"] = json!({"type": "stroke", "name": "original"});
+    lost["text"] = json!("A\nB");
     lost["line_spacing"] = json!(1.2);
     lost["wrap_width"] = json!(20);
     lost["name"] = json!("title");
@@ -336,6 +337,8 @@ fn text_outside_the_envelope_has_notes() {
         json!({"expression": ".Comment", "scope": "component", "resolved": "10k"});
     let mut literal = text("silk");
     literal["text"] = json!("${X}");
+    // One line has no spacing to lose.
+    literal["line_spacing"] = json!(1.2);
     value["boards"]["b1"]["texts"] = json!({"lost": lost, "hidden": hidden,
         "variable": variable, "special": special, "literal": literal});
     let (text, encoded) = write(&value);
@@ -351,6 +354,7 @@ fn text_outside_the_envelope_has_notes() {
     ] {
         assert!(dropped(&encoded, &format!("texts/{path}")), "{path}");
     }
+    assert!(!dropped(&encoded, "texts/literal/line_spacing"));
     assert!(flattened(&encoded, "texts/special/expression"));
     assert!(text.contains("\"Rev ${REVISION}\"") && text.contains("\"Part 10k\""));
     assert!(!text.contains("HIDDEN"));
