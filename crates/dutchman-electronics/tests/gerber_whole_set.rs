@@ -248,6 +248,7 @@ fn the_lines_of_the_drawings_are_the_lines_of_the_board_in_kicad() {
         ("k10-fab-set-B_Courtyard.gbr", "B.CrtYd", 8),
         ("k10-fab-set-User_1.gbr", "User.1", 4),
         ("k10-fab-set-User_Comments.gbr", "Cmts.User", 1),
+        ("F.SilkS", "F.SilkS", 1),
     ] {
         let found = strokes(&back, mine);
         let mut wanted = strokes(&source, theirs);
@@ -310,6 +311,19 @@ fn circuit_json_keeps_the_drawings_it_can_or_names_the_layer() {
     };
     assert_eq!(glue("k10-fab-set-F_Adhesive.gta", "top"), 8);
     assert_eq!(glue("k10-fab-set-B_Adhesive.gba", "bottom"), 4);
+    // The silkscreen: one line from (102, 126) to (112, 126), 0.2 wide.
+    let silk = of("pcb_silkscreen_line");
+    assert_eq!(silk.len(), 1, "{silk:#?}");
+    for (name, value) in [
+        ("x1", 102.0),
+        ("y1", -126.0),
+        ("x2", 112.0),
+        ("y2", -126.0),
+        ("stroke_width", 0.2),
+    ] {
+        let is = silk[0].get(name).and_then(serde_json::Value::as_f64);
+        assert!((is.unwrap() - value).abs() < 1e-9, "{name}: {is:?}");
+    }
     for (list, pen) in [(&assembly, 0.05), (&dots, 0.2)] {
         for e in list {
             assert!((width(e).unwrap() - pen).abs() < 1e-9, "{e}");

@@ -1155,6 +1155,7 @@ pub(crate) fn read_set(
     let none_taken = BTreeSet::new();
     let mut region_checks_left = MAX_REGION_NET_CHECKS;
     let mut unnamed_areas = 0usize;
+    let mut legends = design::Legends::default();
 
     for (key, (role, name, file)) in &by_role {
         let negative = is_negative(role, name, file);
@@ -1258,7 +1259,14 @@ pub(crate) fn read_set(
                 .collect();
             rest.as_slice()
         };
-        let areas = match areas_of(objects, want_image, board_area.as_ref()) {
+        // A design file has the lines of a silkscreen, which are drawn once the parts are known.
+        let areas = if design && want_image && matches!(role, Role::Legend(_)) {
+            let read = legends.read(board.layers.len(), objects);
+            read.map(|()| Some(Vec::new()))
+        } else {
+            areas_of(objects, want_image, board_area.as_ref())
+        };
+        let areas = match areas {
             Ok(Some(a)) => a,
             Ok(None) => {
                 notes.add(
@@ -1564,7 +1572,13 @@ pub(crate) fn read_set(
         .chain(placements.iter().map(|(n, _)| n.to_string()))
         .chain(extras.iter().map(|e| e.name.to_string()))
         .collect();
-    design::add(&mut board, &extras, board_area.as_ref(), &mut notes);
+    design::add(
+        &mut board,
+        legends,
+        &extras,
+        board_area.as_ref(),
+        &mut notes,
+    );
     if design {
         design::add_components(&mut board, &component_files, &mut notes);
     }

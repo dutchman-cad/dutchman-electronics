@@ -115,6 +115,7 @@ fn every_line_of_the_drawings_is_the_boards_own_line() {
             ("B_Courtyard.gbr", "B.CrtYd", 8),
             ("User_1.gbr", "User.1", 4),
             ("User_Comments.gbr", "Cmts.User", 1),
+            ("F_Silkscreen.gto", "F.SilkS", 1),
         ] {
             let mut wanted = strokes(&board, layer);
             let found = strokes(&set, &format!("k10-fab-set-{file}"));
@@ -579,7 +580,7 @@ fn a_negative_drawing_and_a_pen_of_no_width() {
     assert!(has(
         &out,
         Severity::Info,
-        "1 draw(s) on the drawing layers with a round aperture of size zero"
+        "1 draw(s) on the silkscreen and drawing layers with a round aperture of size zero"
     ));
 }
 
@@ -617,6 +618,44 @@ fn lines_join_while_they_go_on_with_one_width_and_part() {
         "1 drawing(s) name a part that the board does not have, or has more than once, so their \
          tie to it was omitted: R9"
     ));
+}
+
+#[test]
+fn a_silkscreen_has_lines_in_a_design_and_areas_in_a_package() {
+    // A line of R1, one that a clear dot cuts, and a dot.
+    let text = format!(
+        "%TF.FileFunction,Legend,Top*%\n{HEAD}%ADD10C,0.2*%\nD10*\n%TO.C,R1*%\nX0Y0D02*\n\
+         X5000000Y0D01*\nX5000000Y3000000D01*\n%TD*%\nX0Y8000000D02*\nX5000000Y8000000D01*\n\
+         X9000000Y5000000D03*\n%LPC*%\nX0Y8150000D03*\nM02*\n"
+    );
+    let design = with("silk.gbr", text.clone());
+    let own = |out: &ReadOutcome| {
+        let index = out.board.layers.iter().position(|l| l.name == "silk.gbr");
+        let index = index.unwrap();
+        assert_eq!(out.board.layers[index].kind, LayerKind::Silkscreen);
+        let graphics = out.board.graphics.iter();
+        let own: Vec<Graphic> = graphics.filter(|g| layer_of(g) == index).cloned().collect();
+        own
+    };
+    let found = own(&design);
+    assert_eq!((lines(&found), found.len()), (1, 3), "{found:#?}");
+    let Graphic::Path { contour, owner, .. } = &found[0] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(contour.segments.len(), 2);
+    assert_eq!(owner.as_deref(), Some("R1"));
+    assert!(has(
+        &design,
+        Severity::Info,
+        "not as lines: 1 where a clear object can cut them"
+    ));
+    let mut files = folder("design-set");
+    files.push(SetFile {
+        name: "silk.gbr".into(),
+        bytes: text.into_bytes(),
+    });
+    let package = own(&read_set("design-F_Cu.gbr", &files).unwrap());
+    assert_eq!((lines(&package), package.len()), (0, 4), "{package:#?}");
 }
 
 #[test]

@@ -40,7 +40,7 @@ so much of what a design file holds is not there to be kept.
 | Surface pads of parts | Kept with number, net, and outline | Kept with number, net, and outline. The arcs of a drawn pad become chords, with a note |
 | Parts | Designator, footprint name, value, place, turn, and side | The same. A footprint name of more than 256 bytes gets a note |
 | Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
-| Silkscreen | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
+| Silkscreen, as a package reads it | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 
 `convert` also keeps the solder paste (on the pads whose own shape an opening is, else as filled
@@ -50,6 +50,7 @@ shapes) and the part data fields of the component layers
 
 | In the set | In KiCad | In Circuit JSON |
 |---|---|---|
+| Silkscreen: lines and arcs with their width, and filled shapes for the rest | `F.SilkS` or `B.SilkS`; in the footprint of the part, when the drawing names one | Silkscreen lines and paths, and the filled shapes as in the table above |
 | Glue of a side | `F.Adhes` or `B.Adhes` | Note lines and paths with the name of the file; a note for filled shapes |
 | Assembly drawing of a side, and the bodies of its parts in a component layer | `F.Fab` or `B.Fab`, in the footprint of the part it names | Fabrication paths |
 | Courtyards of a component layer | `F.CrtYd` or `B.CrtYd`, in the footprint of the part | Courtyard outlines of the part |

@@ -7,7 +7,7 @@
 //! opening is not drawn a second time; the other pads of a side with a paste file say they have
 //! none, and every opening that is not a pad's shape stays a filled area of its own.
 //!
-//! On the other layers, a draw with a round aperture is a line or an arc as wide as the aperture,
+//! On the silkscreen and the other layers, a draw with a round aperture is a line or an arc as wide as the aperture,
 //! and draws that go on where the last one ended are one path. Our board `tests/fab-set` shows it:
 //! KiCad 10.0.9 plots each of its lines as such a draw, with the line's own ends and width. What
 //! would look different as a line stays a filled area.
@@ -217,7 +217,7 @@ enum Piece {
     },
 }
 
-/// The draws of the drawing layers that did not become lines, by the reason, and the drawings
+/// The draws of the silkscreen and drawing layers that did not become lines, by the reason, and the drawings
 /// that lost their part with it.
 #[derive(Clone, Copy, Debug, Default)]
 struct Kept {
@@ -265,7 +265,7 @@ impl Kept {
             notes.add(
                 Severity::Info,
                 format!(
-                    "draws on the drawing layers that are kept as filled areas, not as lines: {}",
+                    "draws on the silkscreen and drawing layers that are kept as filled areas, not as lines: {}",
                     board_model::english_list(&said, board_model::Conjunction::And)
                 ),
             );
@@ -274,8 +274,8 @@ impl Kept {
             notes.add(
                 Severity::Info,
                 format!(
-                    "{} draw(s) on the drawing layers with a round aperture of size zero leave no \
-                     ink and were omitted",
+                    "{} draw(s) on the silkscreen and drawing layers with a round aperture of size \
+                     zero leave no ink and were omitted",
                     self.nothing
                 ),
             );
@@ -330,25 +330,58 @@ fn piece(object: &Object, kept: &mut Kept) -> Option<Piece> {
     })
 }
 
-/// What a drawing layer holds. The objects that a clear one can cut become one picture, as a
-/// negative layer does; the others stay apart. `None` when a negative layer has no board area.
+/// The silkscreens of a set with what each holds, by their index in [`Board::layers`]. They are
+/// read with the layers of the board and drawn when all parts are known.
+#[derive(Default)]
+pub(crate) struct Legends {
+    layers: Vec<(usize, Vec<Piece>)>,
+    kept: Kept,
+}
+
+impl Legends {
+    /// Reads a silkscreen that draws its ink.
+    pub(crate) fn read(
+        &mut self,
+        layer: usize,
+        objects: &[Object],
+    ) -> Result<(), shape::BooleanFailed> {
+        let found = apart(objects, &mut self.kept)?;
+        self.layers.push((layer, found));
+        Ok(())
+    }
+}
+
+/// What a drawing layer holds; a negative one is one picture. `None` when a negative layer has no
+/// board area.
 fn pieces(
     extra: &Extra<'_>,
     board_area: Option<&Area>,
     kept: &mut Kept,
 ) -> Result<Option<Vec<Piece>>, shape::BooleanFailed> {
-    let fill = |areas: Vec<Area>| Piece::Fill { areas, part: None };
     let objects = &extra.file.objects;
-    let mut counts = Kept::default();
-    if extra.negative {
-        let Some(groups) = groups(extra, board_area)? else {
-            return Ok(None);
-        };
-        counts.negative = objects.iter().filter(|o| is_draw(o)).count();
-        counts.untied = objects.iter().filter(|o| o.part.is_some()).count();
-        kept.add(counts);
-        return Ok(Some(groups.into_iter().map(fill).collect()));
+    if !extra.negative {
+        return apart(objects, kept).map(Some);
     }
+    let Some(groups) = groups(extra, board_area)? else {
+        return Ok(None);
+    };
+    kept.add(Kept {
+        negative: objects.iter().filter(|o| is_draw(o)).count(),
+        untied: objects.iter().filter(|o| o.part.is_some()).count(),
+        ..Kept::default()
+    });
+    Ok(Some(groups.into_iter().map(fill).collect()))
+}
+
+/// Areas of no part.
+fn fill(areas: Vec<Area>) -> Piece {
+    Piece::Fill { areas, part: None }
+}
+
+/// What the objects of a layer draw. Those that a clear one can cut become one picture; the others
+/// stay apart.
+fn apart(objects: &[Object], kept: &mut Kept) -> Result<Vec<Piece>, shape::BooleanFailed> {
+    let mut counts = Kept::default();
     let mut out = Vec::new();
     let mut others: Vec<Object> = Vec::new();
     for (object, whole) in objects.iter().zip(uncut(objects)) {
@@ -368,7 +401,7 @@ fn pieces(
         out.extend(image(&others)?.into_iter().map(|area| fill(vec![area])));
     }
     kept.add(counts);
-    Ok(Some(out))
+    Ok(out)
 }
 
 /// Whether a run of draws ends where it starts.
@@ -574,15 +607,16 @@ fn same(pad: &[Contour], opening: &[Area], compared: &mut usize) -> bool {
     .all(|left| left.is_ok_and(|left| size(&left) <= slack))
 }
 
-/// Adds the extra layers to the board.
+/// Draws the silkscreens, and adds the extra layers to the board.
 pub(crate) fn add(
     board: &mut Board,
+    legends: Legends,
     extras: &[Extra<'_>],
     board_area: Option<&Area>,
     notes: &mut Notes,
 ) {
     let parts = parts_by_name(board);
-    let mut kept = Kept::default();
+    let mut kept = legends.kept;
     // The drawings whose part is not there, or there more than once, and the names of those parts.
     let mut strays = 0usize;
     let mut strange: BTreeSet<String> = BTreeSet::new();
@@ -597,6 +631,29 @@ pub(crate) fn add(
         }
         None
     };
+    // The limits of the file and the set bound the silkscreens, as they do in a package.
+    for (layer, found) in legends.layers {
+        for piece in found {
+            match piece {
+                Piece::Line {
+                    segment,
+                    width,
+                    part,
+                } => draw(&mut board.graphics, layer, segment, width, tie(part)),
+                Piece::Fill { areas, part } => {
+                    let owner = tie(part);
+                    board
+                        .graphics
+                        .extend(areas.into_iter().map(|a| Graphic::Area {
+                            layer,
+                            contour: a.outer,
+                            holes: a.holes,
+                            owner: owner.clone(),
+                        }));
+                }
+            }
+        }
+    }
     let mut pads = Pads::new(&board.copper, &board.layers);
     // The sides, top first, that have a paste file, and those whose openings are not all read.
     let mut pasted = [false; 2];
@@ -609,10 +666,8 @@ pub(crate) fn add(
         let top = extra.meaning.side == Some(Side::Top);
         let at = usize::from(!top);
         let found = if paste {
-            groups(extra, board_area).map(|groups| {
-                let fill = |areas| Piece::Fill { areas, part: None };
-                groups.map(|g| g.into_iter().map(fill).collect::<Vec<_>>())
-            })
+            groups(extra, board_area)
+                .map(|groups| groups.map(|g| g.into_iter().map(fill).collect::<Vec<_>>()))
         } else {
             pieces(extra, board_area, &mut kept)
         };
