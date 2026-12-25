@@ -1936,7 +1936,8 @@ pub(super) fn read(
         losses.insert("unmatched via protection pads".into(), protections.len());
     }
     for (layer, count) in thin {
-        losses.insert(no_width(&out.board, layer), count);
+        let n = losses.entry(no_width(&out.board, layer)).or_default();
+        *n = n.saturating_add(count);
     }
     for (kind, count) in losses {
         out.notes.push(Note {
