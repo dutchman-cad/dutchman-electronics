@@ -5,9 +5,9 @@
 //! Recommendation (docs/fritzing/sources.md). docs/fritzing/plan.md lists every fact with the
 //! sketch that shows it. Fritzing's own program is GPL and was not used.
 //!
-//! It reads the outline, traces, vias, holes, copper fills as saved, texts and pictures, the
-//! place of each part, the pads of the parts that the file carries, and the nets that its
-//! connections state. Pads of library parts are not in the file and are never guessed. Whatever
+//! It reads the outline, traces, vias, holes, copper fills as saved, the areas that keep fills
+//! out, texts and pictures, the place of each part, the pads and silkscreen of the parts that the
+//! file carries, and the nets that its connections state. Pads of library parts are not in the file and are never guessed. Whatever
 //! is left out is counted in a [`board_model::Note`].
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};

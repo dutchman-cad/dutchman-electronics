@@ -119,7 +119,7 @@ A picture on copper states no net.
 
 ## Nets
 
-A `connector` of an instance lists `connect` entries with the `modelIndex` and `connectorId` of what it touches. We join all of them, the two ends of each wire, and the pins of each carried `<bus>`. Net labels (`NetLabelModuleID`, property `label`) name the net. Observed: in `controller-small` each label is on one net. Power and ground symbols (`PowerLabelModuleID`, `GroundModuleID`) state a `voltage`, `5` and `0` in the sketches, and we call their nets `5V` and `0V` when no label names them. The other names are ours. A single pin with a label or a voltage is a net too.
+A `connector` of an instance lists `connect` entries with the `modelIndex` and `connectorId` of what it touches. We join all of them, the two ends of each wire, and the pins of each carried `<bus>`. Net labels (`NetLabelModuleID`, property `label`) name the net. Observed: in `controller-small` each label is on one net. Power and ground symbols (`PowerLabelModuleID`, `GroundModuleID`) state a `voltage` (`5` or `0` in the sketches), and we call their nets `5V` and `0V` when no label names them. The other names are ours. A single pin with a label or a voltage is a net too.
 
 We don't join two nets that have the same label. To confirm: whether Fritzing does.
 
