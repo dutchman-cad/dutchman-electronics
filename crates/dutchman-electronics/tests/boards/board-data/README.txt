@@ -37,3 +37,10 @@ eagle-leds.brd (Y up, pads named A and C where a package names them)
 | D4  | red     | 10, 22    | unknown (pads 1 and 2), rail +3V3, 220 ohm through R4 |
 
 The library names no LED; the package names (CHIPLED_0603, LED0603) do.
+
+eagle-sch.brd with eagle-sch.sch (every pad is a number; the schematic names the pins)
+
+| Ref | Color | At (x, y) | Expected |
+|-----|-------|-----------|----------|
+| D1  | red   | 10, 10    | high on CTRL, rail +3V3, 330 ohm, through R1, Q1, R2; from the schematic |
+| D2  | green (the schematic's device set LED-GREEN) | 10, 14 | high on LED2, no resistor |

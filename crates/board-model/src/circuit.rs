@@ -27,6 +27,8 @@ pub struct PartFacts {
     pub names: Vec<String>,
     /// The part's value, when this file is not the board itself.
     pub value: Option<String>,
+    /// The part's package or footprint, when this file is not the board itself.
+    pub package: Option<String>,
     /// The pins, by pad number.
     pub pins: BTreeMap<String, PinFact>,
 }

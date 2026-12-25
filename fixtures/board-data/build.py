@@ -142,7 +142,7 @@ EAGLE_NETS = {
 }
 
 
-def eagle_board():
+def eagle_board(parts, nets):
     out = ['<?xml version="1.0" encoding="utf-8"?>', '<!DOCTYPE eagle SYSTEM "eagle.dtd">',
            '<eagle version="9.7.0">', '<drawing>', '<layers>']
     for number, name in [(1, 'Top'), (16, 'Bottom'), (20, 'Dimension'), (21, 'tPlace')]:
@@ -159,11 +159,11 @@ def eagle_board():
                 for pad, x in pads]
         out.append('</package>')
     out += ['</packages>', '</library>', '</libraries>', '<elements>']
-    for name, package, value, x, y, rot in EAGLE_PARTS:
+    for name, package, value, x, y, rot in parts:
         out.append(f'<element name="{name}" library="parts" package="{package}" value="{value}"'
                    f' x="{x}" y="{y}" rot="{rot}"/>')
     out += ['</elements>', '<signals>']
-    for net, pads in EAGLE_NETS.items():
+    for net, pads in nets.items():
         out.append(f'<signal name="{net}">')
         out += [f'<contactref element="{element}" pad="{pad}"/>' for element, pad in pads]
         out.append('</signal>')
@@ -171,8 +171,70 @@ def eagle_board():
     return '\n'.join(out) + '\n'
 
 
+# A board whose pads are numbers, with the schematic that names them. The values and the
+# resistors' places are on the board; the pin names and D2's color only in the schematic.
+SCH_PARTS = [
+    ('D1', 'LED0603', 'RED', 10, 10, 'R0'),
+    ('D2', 'LED0603', '', 10, 14, 'R0'),
+    ('R1', 'R0603', '330', 14, 10, 'R0'),
+    ('R2', 'R0603', '1k', 14, 14, 'R0'),
+    ('Q1', 'SOT23', 'NPN', 20, 10, 'R0'),
+    ('J1', 'CONN4', '', 30, 10, 'R0'),
+]
+SCH_NETS = {
+    '+3V3': [('R1', '1')],
+    'GND': [('Q1', '2'), ('D2', '1')],
+    'CTRL': [('J1', '1')],
+    'LED2': [('J1', '2'), ('D2', '2')],
+    'N1': [('R1', '2'), ('D1', '2')],
+    'N2': [('D1', '1'), ('Q1', '3')],
+    'BASE': [('Q1', '1'), ('R2', '1')],
+    'J': [('J1', '3')],
+}
+SCH_NETS['CTRL'].append(('R2', '2'))
+# Device set: (symbol, package, [(pin, pad)]).
+DEVICES = {
+    'LED': ('LED', 'LED0603', [('A', '2'), ('C', '1')]),
+    'LED-GREEN': ('LED', 'LED0603', [('A', '2'), ('C', '1')]),
+    'RES': ('R', 'R0603', [('1', '1'), ('2', '2')]),
+    'NPN': ('NPN', 'SOT23', [('B', '1'), ('E', '2'), ('C', '3')]),
+    'CONN': ('CONN4', 'CONN4', [('1', '1'), ('2', '2'), ('3', '3'), ('4', '4')]),
+}
+SCH_DEVICES = {'D1': 'LED', 'D2': 'LED-GREEN', 'R1': 'RES', 'R2': 'RES', 'Q1': 'NPN',
+               'J1': 'CONN'}
+
+
+def eagle_schematic():
+    out = ['<?xml version="1.0" encoding="utf-8"?>', '<!DOCTYPE eagle SYSTEM "eagle.dtd">',
+           '<eagle version="9.7.0">', '<drawing>', '<schematic>', '<libraries>',
+           '<library name="parts">', '<symbols>']
+    symbols = {symbol: [pin for pin, _ in connects]
+               for symbol, _, connects in DEVICES.values()}
+    for name, pins in symbols.items():
+        out.append(f'<symbol name="{name}">')
+        out += [f'<pin name="{pin}" x="0" y="{2.54 * i}" length="short" direction="pas"/>'
+                for i, pin in enumerate(pins)]
+        out.append('</symbol>')
+    out += ['</symbols>', '<devicesets>']
+    for name, (symbol, package, connects) in DEVICES.items():
+        out += [f'<deviceset name="{name}">', '<gates>',
+                f'<gate name="G$1" symbol="{symbol}" x="0" y="0"/>', '</gates>', '<devices>',
+                f'<device name="" package="{package}">', '<connects>']
+        out += [f'<connect gate="G$1" pin="{pin}" pad="{pad}"/>' for pin, pad in connects]
+        out += ['</connects>', '</device>', '</devices>', '</deviceset>']
+    out += ['</devicesets>', '</library>', '</libraries>', '<parts>']
+    for name, _, value, _, _, _ in SCH_PARTS:
+        out.append(f'<part name="{name}" library="parts" deviceset="{SCH_DEVICES[name]}"'
+                   f' device="" value="{value}"/>')
+    out += ['</parts>', '<sheets>', '<sheet>', '</sheet>', '</sheets>', '</schematic>',
+            '</drawing>', '</eagle>']
+    return '\n'.join(out) + '\n'
+
+
 if __name__ == '__main__':
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'leds.kicad_pcb').write_text(kicad(LIT), encoding='utf-8')
     (OUT / 'no-leds.kicad_pcb').write_text(kicad(NO_LEDS), encoding='utf-8')
-    (OUT / 'eagle-leds.brd').write_text(eagle_board(), encoding='utf-8')
+    (OUT / 'eagle-leds.brd').write_text(eagle_board(EAGLE_PARTS, EAGLE_NETS), encoding='utf-8')
+    (OUT / 'eagle-sch.brd').write_text(eagle_board(SCH_PARTS, SCH_NETS), encoding='utf-8')
+    (OUT / 'eagle-sch.sch').write_text(eagle_schematic(), encoding='utf-8')

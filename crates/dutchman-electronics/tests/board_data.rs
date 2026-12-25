@@ -178,6 +178,38 @@ fn eagle_leds_have_the_answers_of_the_readme() {
 }
 
 #[test]
+fn an_eagle_schematic_beside_the_board_names_the_pins() {
+    let data = of("eagle-sch.brd");
+    assert_eq!(
+        data["source"]["files"],
+        json!(["eagle-sch.brd", "eagle-sch.sch"])
+    );
+    let d1 = led(&data, "D1");
+    assert_eq!(
+        channel(d1, 0),
+        json!(["red", "high", "CTRL", "+3V3", 330.0, ["R1", "Q1", "R2"]])
+    );
+    assert_eq!(d1["channels"][0]["from"]["circuit"], "schematic");
+    assert_eq!(d1["channels"][0]["from"]["color"], "layout");
+    let d2 = led(&data, "D2");
+    assert_eq!(
+        channel(d2, 0),
+        json!(["green", "high", "LED2", null, null, []])
+    );
+    assert_eq!(d2["channels"][0]["from"]["color"], "schematic");
+
+    // Without the schematic, the numbers of the pads prove nothing.
+    let path = board("eagle-sch.brd");
+    let bytes = std::fs::read(&path).unwrap();
+    let alone = data_of_alone(&bytes);
+    assert_eq!(led(&alone, "D1")["channels"][0]["lit_when"], "unknown");
+}
+
+fn data_of_alone(bytes: &[u8]) -> Value {
+    data(&read(Path::new("alone.brd"), bytes, Bodies::default())).unwrap()
+}
+
+#[test]
 fn a_board_without_leds_gets_nothing() {
     let path = board("no-leds.kicad_pcb");
     let package = read(&path, &std::fs::read(&path).unwrap(), Bodies::default());

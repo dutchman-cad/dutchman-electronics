@@ -195,4 +195,16 @@ it.
 
 ## Schematics
 
-This version reads the board file only, and no schematic.
+The schematic of a board is the file of the same name beside it (`board.sch` for `board.brd`).
+When it is there, `source.files` names it. Without it, we answer from the board alone.
+
+From an Eagle or Fusion schematic (`.sch`) we read which pad of each part is which pin of its
+symbol, and each part's value and its library, device set, and device names. The nets are the
+board's. A part whose package differs from the board's is taken to be another part, and the
+schematic is not used for it.
+
+We do not read supply symbols from an Eagle schematic: supplies and ground go by the names of
+their nets. A connection of one pin to several pads is left out with a note. Both wait for a
+schematic of our own that has them.
+
+We do not read KiCad schematics yet.
