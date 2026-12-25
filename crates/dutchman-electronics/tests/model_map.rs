@@ -14,9 +14,10 @@ const BOARD: &str = r#"(kicad_pcb (version 20241229) (general (thickness 1.6))
     (pad "1" smd rect (at -4 0) (size 1 3) (layers "F.Cu"))
     (pad "2" smd rect (at 0 3) (size 2 1) (layers "F.Cu"))
     (pad "3" smd rect (at 5 -1) (size 1 1) (layers "F.Cu")))
-  (footprint "test:LOGO_A" (layer "F.Cu") (at 30 10) (property "Reference" "G1")
+  (footprint "test:SHAPE_A" (layer "F.Cu") (at 30 10) (property "Reference" "G1")
     (property "Value" "")
-    (pad "1" smd rect (at 0 0) (size 7 5) (layers "F.Cu"))))
+    (pad "1" smd rect (at 0 0) (size 7 5) (layers "F.Cu"))
+    (pad "2" smd rect (at 6 4) (size 1 1) (layers "F.Cu"))))
 "#;
 
 fn run(words: &[&str], paths: &[&Path]) -> Output {
@@ -56,7 +57,7 @@ fn folder(name: &str) -> PathBuf {
     std::fs::write(folder.join("plug.step"), step.text).unwrap();
     std::fs::write(
         folder.join("parts.csv"),
-        "footprint,model,dx,rz,source\n*ODD_PLUG,plug.step,2,90,our own\n*LOGO*,none,,,\n",
+        "footprint,model,dx,rz,source\n*ODD_PLUG,plug.step,2,90,our own\n*SHAPE*,,,,\n",
     )
     .unwrap();
     folder
