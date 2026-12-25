@@ -600,3 +600,4 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/board-model/src/part_fields.rs` | {} part field(s) numbered: their part has the name already, with another value |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model checksum(s) were not checked |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model(s) with no checksum, which KiCad 10 reports as an error |
+| `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |

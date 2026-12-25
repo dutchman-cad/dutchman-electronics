@@ -536,6 +536,57 @@ fn silkscreen_lines_and_arcs_are_drawn_and_other_layers_are_noted() {
 }
 
 #[test]
+fn ink_ends_at_the_board_edge_and_at_a_cutout() {
+    let square = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let corners = [p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
+        Contour {
+            segments: (0..4)
+                .map(|i| Segment::Line {
+                    from: corners[i],
+                    to: corners[(i + 1) % 4],
+                })
+                .collect(),
+        }
+    };
+    let line = |x: f64| Graphic::Line {
+        layer: 3,
+        from: p(2.0, 5.0),
+        to: p(x, 5.0),
+        width: 0.2,
+        owner: None,
+    };
+    let mut b = board(vec![], vec![line(15.0)]);
+    b.outline = board_model::Outline {
+        outer: square(0.0, 0.0, 10.0, 10.0),
+        cutouts: vec![square(4.0, 4.0, 6.0, 6.0)],
+    };
+    let cut = |notes: &[Value]| {
+        let past = |n: &&Value| {
+            n["message"]
+                .as_str()
+                .unwrap()
+                .contains("past the board edge")
+        };
+        notes.iter().filter(past).count()
+    };
+    let (list, notes) = overlays(&b, 1.6, "Board");
+    let ink = whole(&list, "Silkscreen top");
+    for (x, there) in [
+        (3.0, true),
+        (5.0, false),
+        (8.0, true),
+        (9.9, true),
+        (10.1, false),
+    ] {
+        assert_eq!(covers(&ink, x, 5.0), there, "x={x}");
+    }
+    assert_eq!(cut(&notes), 1, "{notes:?}");
+    // Ink that stays on the board is left as drawn, with nothing to say.
+    b.graphics = vec![line(3.5)];
+    assert_eq!(cut(&overlays(&b, 1.6, "Board").1), 0);
+}
+
+#[test]
 fn inner_layer_copper_and_bad_sizes_are_noted() {
     let (list, notes) = overlays(
         &board(
