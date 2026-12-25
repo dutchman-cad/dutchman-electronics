@@ -37,6 +37,7 @@ fn areas(parts: &[Part]) -> impl Iterator<Item = &Contour> {
 const DRAWN_NET: &str = "nets of drawn outlines and polylines on copper";
 const UNREAD_SLOT: &str =
     "slot cavities that cannot be read (a slot is missing, which can open a net)";
+const UNREAD_PROTECTION: &str = "via protection records that cannot be read";
 /// Whether a shape has a stroke beside its filled area, which [`areas`] leaves out.
 fn stroke_left(parts: &[Part]) -> bool {
     parts.iter().any(|p| !p.hollow) && parts.iter().any(|p| p.hollow && p.width > 0.0)
@@ -324,6 +325,8 @@ pub(super) fn read(
     let mut protection_layers = BTreeMap::<String, (String, String)>::new();
     let mut protection_role = None;
     let mut protection_stack = String::new();
+    // Whether the protection pad that is being read has given no place yet.
+    let mut protection_unplaced = false;
     let mut protections = BTreeMap::<(String, u64, u64), ViaProtection>::new();
     let mut net = None;
     let mut geometry = String::new();
@@ -576,19 +579,20 @@ pub(super) fn read(
                     }
                     "Pad" if protection_role.is_some() => {
                         protection_stack = a.get("padstackDefRef").cloned().unwrap_or_default();
+                        protection_unplaced = !empty;
+                        if empty {
+                            lose(&mut losses, false, UNREAD_PROTECTION);
+                        }
                     }
                     "Location"
                         if protection_role.is_some() && path.last().is_some_and(|p| p == "Pad") =>
                     {
+                        protection_unplaced = false;
                         let Some(at) = point(&a, "x", "y")
                             .ok()
                             .filter(|_| !protection_stack.is_empty())
                         else {
-                            lose(
-                                &mut losses,
-                                false,
-                                "via protection records that cannot be read",
-                            );
+                            lose(&mut losses, false, UNREAD_PROTECTION);
                             if !empty {
                                 path.push(name);
                             }
@@ -1380,6 +1384,9 @@ pub(super) fn read(
                         lose(&mut losses, is_copper(out, layer), "features with no width");
                     }
                     b"Pad" => {
+                        if std::mem::take(&mut protection_unplaced) {
+                            lose(&mut losses, false, UNREAD_PROTECTION);
+                        }
                         if let Some(p) = pad.take() {
                             if pads.len() >= MAX_PADS {
                                 return Err(bad("pad matching limit"));

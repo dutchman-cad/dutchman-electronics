@@ -782,7 +782,7 @@ fn mask_and_paste_pads_count_with_their_layer() {
     assert!(
         f4.notes
             .iter()
-            .any(|n| n.message.starts_with("4 mask and coating features")),
+            .any(|n| n.message.starts_with("4 pads that cover or tent a via")),
         "{:?}",
         f4.notes
     );
