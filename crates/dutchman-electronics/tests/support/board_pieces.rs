@@ -280,8 +280,9 @@ fn bow(center: Point, radius: f64, start: f64, end: f64, width: f64) -> Vec<Size
     let mut sizes = Vec::from(place(center));
     let sweep = (end - start).rem_euclid(360.0);
     sizes.extend([length(radius), length(width)]);
-    // A whole circle is the same wherever it starts.
-    if sweep > 0.0 {
+    // A whole circle is the same wherever it starts. Turning it may round its angles, so ends as
+    // near as this are one, as in `Segment::sweep_deg`.
+    if sweep.min(360.0 - sweep) >= 1e-9 {
         sizes.extend(place(on_circle(center, radius, start)));
         sizes.extend(place(on_circle(center, radius, end)));
     }
@@ -324,12 +325,14 @@ fn path(contour: &Contour, width: f64) -> Vec<Size> {
 /// differently, and a turned board shows its layers in another order. Only a layer without a
 /// side and without a place in the stack is known by its name.
 pub fn layer_label(board: &Board, index: usize) -> String {
-    if board.is_all_copper(index) {
-        return "all copper".into();
-    }
     let Some(layer) = board.layers.get(index) else {
         return format!("no layer {index}");
     };
+    // The board model asks only for a missing side and place, and a drawn layer may miss both.
+    let copper = matches!(layer.kind, LayerKind::Copper | LayerKind::Plane);
+    if copper && board.is_all_copper(index) {
+        return "all copper".into();
+    }
     if let Some(number) = copper_number(&board.layers, index) {
         return format!("copper {number}");
     }
@@ -515,9 +518,11 @@ impl Pad<'_> {
             let bottom = self.bottom.as_ref().unwrap_or(&self.top);
             face("the bottom".into(), bottom, &self.mask[1..]);
             // The board model: an inner layer that a pad says nothing of has the top's shape.
-            let said = |layer: &usize| self.inner.iter().any(|(own, _)| own == layer);
-            for layer in inner_layers.iter().filter(|layer| !said(layer)) {
-                face(layer_label(board, *layer), &self.top, &[]);
+            for &layer in inner_layers {
+                let said = self.inner.iter().any(|(own, _)| *own == layer);
+                if !said && !has_no_ring(board, layer, self.hole.is_some()) {
+                    face(layer_label(board, layer), &self.top, &[]);
+                }
             }
         } else {
             let layer = layer_label(board, self.layer);
@@ -715,6 +720,13 @@ pub fn inner_layers(board: &Board) -> Vec<usize> {
     (0..board.layers.len())
         .filter(|&i| copper_number(&board.layers, i).is_some() && board.layers[i].side.is_none())
         .collect()
+}
+
+/// Whether a pad has no copper of its own on a layer that it says nothing of: the board model says
+/// that a pad with a hole has none on an internal plane.
+pub fn has_no_ring(board: &Board, layer: usize, drilled: bool) -> bool {
+    let layer = board.layers.get(layer);
+    drilled && layer.is_some_and(|layer| layer.kind == LayerKind::Plane)
 }
 
 /// How many copper layers a board has, by their places in the stack.

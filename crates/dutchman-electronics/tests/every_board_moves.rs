@@ -16,7 +16,7 @@
 ))]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use board_model::ReadOutcome;
+use board_model::{Board, ReadOutcome};
 use dutchman_electronics::convert::Target;
 use every_board::{every_format, write, New, Source};
 use std::collections::BTreeMap;
@@ -41,6 +41,21 @@ fn noted(new: &New) -> BTreeMap<&str, u64> {
     counts
 }
 
+/// The added parts that hold what belongs to no part are at the origin and not turned, wherever
+/// the board is; what they hold moves. The part of 3D shapes is always on the top.
+fn stand_ins_stay(before: &Board, after: &mut Board) {
+    for (old, new) in before.components.iter().zip(&mut after.components) {
+        let bodies = old.designator.starts_with("free-bodies-");
+        if bodies || old.designator.starts_with("loose-pad-") {
+            new.at = old.at;
+            new.rotation_deg = old.rotation_deg;
+        }
+        if bodies {
+            new.side = old.side;
+        }
+    }
+}
+
 fn compare(source: &Source, read: &ReadOutcome, change: Change, target: Target) -> Vec<String> {
     let from_kicad = source.format.is_kicad();
     let other = ReadOutcome {
@@ -58,10 +73,11 @@ fn compare(source: &Source, read: &ReadOutcome, change: Change, target: Target) 
             return vec![format!("it is refused, but {change:?} it is not: {why}")];
         }
     };
-    let expected = ReadOutcome {
+    let mut expected = ReadOutcome {
         board: changed(&new.back.board, change),
         ..ReadOutcome::default()
     };
+    stand_ins_stay(&new.back.board, &mut expected.board);
     let mut wrong = differences(&pieces(&expected), &pieces(&other.back));
     let (before, after) = (noted(&new), noted(&other));
     if before != after {

@@ -9,7 +9,7 @@ use board_model::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::board_pieces::{inner_layers, other, side_name};
+use crate::board_pieces::{has_no_ring, inner_layers, other, side_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -36,7 +36,14 @@ pub fn changed(board: &Board, change: Change) -> Board {
     } else {
         (0..board.layers.len()).collect()
     };
-    let to = Turn { change, mates };
+    // The layer that stands for all copper keeps its row.
+    let through = (0..board.layers.len()).filter(|&layer| board.is_all_copper(layer));
+    let through = through.collect();
+    let to = Turn {
+        change,
+        mates,
+        through,
+    };
     to.shapes(&mut board);
     to.objects(&mut board);
     if over {
@@ -49,6 +56,9 @@ struct Turn {
     change: Change,
     /// The layer that takes the place of each layer.
     mates: Vec<usize>,
+    /// The layers that stand for all copper. Only a pad on one has a bottom; on any other layer
+    /// the board model ignores what it says of it.
+    through: BTreeSet<usize>,
 }
 
 impl Turn {
@@ -263,7 +273,9 @@ impl Turn {
                 self.hole(hole, false);
                 self.inner(inner);
                 if over {
-                    if let Some((other, x, y)) = bottom {
+                    if let Some((other, x, y)) =
+                        bottom.as_mut().filter(|_| self.through.contains(layer))
+                    {
                         std::mem::swap(shape, other);
                         std::mem::swap(size_x, x);
                         std::mem::swap(size_y, y);
@@ -290,7 +302,7 @@ impl Turn {
                 self.contours(shapes.iter_mut());
                 self.contours(bottom.iter_mut().flatten());
                 if over {
-                    if let Some(bottom) = bottom {
+                    if let Some(bottom) = bottom.as_mut().filter(|_| self.through.contains(layer)) {
                         std::mem::swap(shapes, bottom);
                     }
                     tented.reverse();
@@ -373,12 +385,23 @@ impl Turn {
     }
 }
 
-/// Gives each pad with two different faces its shape on every inner layer it says nothing of.
+/// Gives each pad with two different faces its shape on every inner layer it says nothing of and
+/// has copper on.
 fn say_inner_shapes(board: &mut Board) {
-    let inner_layers = inner_layers(board);
+    let through: Vec<bool> = (0..board.layers.len())
+        .map(|layer| board.is_all_copper(layer))
+        .collect();
+    // For a pad without a hole, and for one with a hole.
+    let on = [false, true].map(|drilled| {
+        let mut on = inner_layers(board);
+        on.retain(|&layer| !has_no_ring(board, layer, drilled));
+        on
+    });
     for item in &mut board.copper {
-        let (inner, shapes) = match item {
+        let (layer, hole, inner, shapes) = match item {
             CopperItem::Pad {
+                layer,
+                hole,
                 inner,
                 at,
                 shape,
@@ -389,17 +412,22 @@ fn say_inner_shapes(board: &mut Board) {
                 ..
             } => {
                 let shape = pad_outline(*shape, *size_x, *size_y, *at, *rotation_deg);
-                (inner, vec![shape])
+                (*layer, hole.is_some(), inner, vec![shape])
             }
             CopperItem::PolygonPad {
+                layer,
+                hole,
                 inner,
                 shapes,
                 bottom: Some(_),
                 ..
-            } => (inner, shapes.clone()),
+            } => (*layer, hole.is_some(), inner, shapes.clone()),
             _ => continue,
         };
-        for layer in &inner_layers {
+        if through.get(layer) != Some(&true) {
+            continue;
+        }
+        for layer in &on[usize::from(hole)] {
             if !inner.iter().any(|(said, _)| said == layer) {
                 inner.push((*layer, shapes.clone()));
             }
