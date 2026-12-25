@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import tarfile
+import zipfile
 
 
 def seed(root, corpus, cap):

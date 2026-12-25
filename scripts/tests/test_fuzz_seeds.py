@@ -7,6 +7,7 @@ import struct
 import tempfile
 import unittest
 import tarfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("seed_readers", ROOT / "fuzz/seed_readers.py")
