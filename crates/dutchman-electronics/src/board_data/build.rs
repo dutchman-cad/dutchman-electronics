@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use board_model::circuit::{CircuitFacts, PartFacts};
 use board_model::{
@@ -147,6 +147,26 @@ fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
     Ok(CircuitFacts::default())
 }
 
+/// The schematic of the board: the file of the same name beside it.
+fn schematic_path(request: &Request<'_>) -> Option<PathBuf> {
+    let ending = match request.format {
+        "eagle_brd" => "sch",
+        _ => return None,
+    };
+    let path = request.path.with_extension(ending);
+    path.is_file().then_some(path)
+}
+
+fn schematic_facts(format: &str, path: &Path) -> Result<CircuitFacts, String> {
+    #[cfg(feature = "eagle")]
+    if format == "eagle_brd" {
+        let bytes = crate::package::read_file(path)?;
+        return eagle_brd::schematic_facts(&bytes).map_err(|e| e.to_string());
+    }
+    let _ = (format, path);
+    Ok(CircuitFacts::default())
+}
+
 fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
     let mut out = Facts {
         files: vec![file_name(request.path)],
@@ -157,6 +177,42 @@ fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
         Err(why) => notes.push(format!(
             "Board data: the board's pin and library names are not read ({why})"
         )),
+    }
+    if let Some(path) = schematic_path(request) {
+        match schematic_facts(request.format, &path) {
+            Ok(mut found) => {
+                // A part whose package differs is not the part on the board.
+                let mut changed = Vec::new();
+                for part in &request.board.components {
+                    let package = found
+                        .parts
+                        .get(&part.designator)
+                        .and_then(|p| p.package.as_deref());
+                    if package.is_some_and(|p| p != part.footprint) {
+                        found.parts.remove(&part.designator);
+                        changed.push(part.designator.as_str());
+                    }
+                }
+                if !changed.is_empty() {
+                    notes.push(format!(
+                        "Board data: {} parts of the schematic have another package than on the \
+                         board, so the schematic is not used for them",
+                        changed.len()
+                    ));
+                }
+                notes.extend(
+                    found
+                        .notes
+                        .iter()
+                        .map(|n| format!("Board data: {}", n.message)),
+                );
+                out.files.push(file_name(&path));
+                out.schematic = found;
+            }
+            Err(why) => notes.push(format!(
+                "Board data: the schematic beside the board is not read ({why})"
+            )),
+        }
     }
     out
 }
@@ -612,7 +668,10 @@ pub(crate) fn build(
     };
     let mut lines = Vec::new();
     let none = Facts::default();
-    if !may_name_leds(request.bytes) && !board.components.iter().any(|p| is_led(p, &none)) {
+    if !may_name_leds(request.bytes)
+        && schematic_path(request).is_none()
+        && !board.components.iter().any(|p| is_led(p, &none))
+    {
         return None;
     }
     let facts = facts(request, &mut lines);
