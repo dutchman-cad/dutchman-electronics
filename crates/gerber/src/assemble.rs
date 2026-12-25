@@ -467,6 +467,8 @@ pub(crate) fn read_set(
         .unwrap_or(1)
         .saturating_add(1);
     let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // A drawing without a role that turns out to be the outline.
+    let found: Option<(String, LayerFile)>;
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
     let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
@@ -598,16 +600,21 @@ pub(crate) fn read_set(
             .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
             .filter_map(|(_, _, file)| copper_box(file))
             .reduce(Bounds::join);
-        let around: Vec<(&str, &LayerFile)> = read
+        // Of a file without a role we have read the attributes alone, so draw it now.
+        let mut around = files
             .iter()
-            .filter(|r| no_role.contains(&r.name))
-            .filter_map(|r| match &r.kind {
-                Kind::Layer(file) => Some((r.name.as_str(), file.as_ref())),
-                Kind::Drill(_) => None,
-            })
-            .filter(|(_, file)| copper.is_some_and(|copper| runs_around(file, &copper)))
-            .collect();
-        if let [(name, file)] = around.as_slice() {
+            .filter(|f| copper.is_some() && no_role.contains(&f.name))
+            .filter_map(|f| {
+                let file = layer::read_in_set(&f.bytes, &mut set_budget).ok()?;
+                copper
+                    .is_some_and(|copper| runs_around(&file, &copper))
+                    .then(|| (f.name.clone(), file))
+            });
+        found = match (around.next(), around.next()) {
+            (Some(one), None) => Some(one),
+            _ => None,
+        };
+        if let Some((name, file)) = &found {
             notes.add(
                 Severity::Warning,
                 format!(
@@ -615,8 +622,8 @@ pub(crate) fn read_set(
                      and the lines of this one alone run around all of the copper"
                 ),
             );
-            no_role.retain(|other| other.as_str() != *name);
-            by_role.insert("profile".into(), (Role::Profile, *name, *file));
+            no_role.retain(|other| other != name);
+            by_role.insert("profile".into(), (Role::Profile, name.as_str(), file));
         }
     }
     let has_copper = by_role
