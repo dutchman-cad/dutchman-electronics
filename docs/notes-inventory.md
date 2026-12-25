@@ -183,7 +183,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/librepcb_project.rs` | LibrePCB: {n} drawing(s) on solder paste are omitted |
 | `crates/fritzing/src/notes.rs` | Fritzing: omitted {count} {things}: {why} |
 | `crates/fritzing/src/notes.rs` | Fritzing: omitted {} more things |
-| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the outline of {count} more board(s): a board has one outline, so the largest one is used, and what lies on the others stays in its place beside it |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the outline of {count} more board(s): we read one board of a sketch, so the largest one is used, and what lies on the others stays in its place beside it |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the ring around {count} hole(s): no sketch shows whether it is copper |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the pads of {count} part(s): they come from Fritzing's parts library, and the file does not hold their drawings |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} copper shape(s) in the drawings of parts that belong to no pin |
