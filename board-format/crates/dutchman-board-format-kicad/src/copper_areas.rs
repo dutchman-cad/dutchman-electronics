@@ -69,6 +69,9 @@ pub(super) fn write(
         }
         let from = writer.output.len();
         writer.copper_region(&format!("{path}/copper_regions/{id}"), region, false)?;
+        if region.owner.is_some() && writer.output.len() > from {
+            writer.left_out(&format!("{path}/copper_regions/{id}/owner"));
+        }
         let locked = region.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::CopperRegion, id, locked);
     }
@@ -90,6 +93,9 @@ pub(super) fn write(
         }
         let from = writer.output.len();
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
+        if keepout.owner.is_some() && writer.output.len() > from {
+            writer.left_out(&format!("{path}/keepouts/{id}/owner"));
+        }
         let locked = keepout.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::Keepout, id, locked);
     }

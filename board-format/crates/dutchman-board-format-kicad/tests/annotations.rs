@@ -443,6 +443,53 @@ fn what_a_part_owns_on_the_board_is_written_in_its_footprint() {
     }
 }
 
+/// A keepout from (22, 11) to (24, 12) of R1, which stands at (20, 10).
+fn part_keepout() -> Value {
+    json!({"name": "antenna", "layers": ["top_cu"], "affects": ["track"],
+        "restriction": "prohibit", "owner": {"kind": "component", "id": "r"},
+        "regions": [{"outer": contour(&[[22.0, 11.0], [24.0, 11.0], [24.0, 12.0], [22.0, 12.0]])}]})
+}
+
+#[test]
+fn a_keepout_of_a_part_is_in_its_footprint_in_board_coordinates() {
+    for side in ["top", "bottom"] {
+        let mut value = part(side, json!({}), json!({}));
+        let mut locked = part_keepout();
+        locked["locked"] = json!(true);
+        value["boards"]["b1"]["keepouts"] = json!({"k": locked});
+        let (text, encoded) = write(&value);
+        let (inside, outside) = around_footprint(&text);
+        assert!(
+            inside.contains("(zone (layer \"F.Cu\") (name \"antenna\")"),
+            "{inside}"
+        );
+        for corner in ["(xy 22 -11)", "(xy 24 -11)", "(xy 24 -12)", "(xy 22 -12)"] {
+            assert!(inside.contains(corner), "{corner}\n{inside}");
+        }
+        assert!(!outside.contains("(zone "), "{outside}");
+        assert!(dropped(&encoded, "keepouts/k/locked"));
+        assert!(!any_note(&encoded, "keepouts/k/owner"));
+    }
+}
+
+#[test]
+fn copper_of_a_part_that_is_not_written_stays_on_the_board() {
+    let mut value = part("internal", json!({}), json!({}));
+    let keepout = part_keepout();
+    value["boards"]["b1"]["copper_regions"] = json!({"c": {"layer": "top_cu",
+        "net": {"state": "unconnected"}, "owner": keepout["owner"], "regions": keepout["regions"]}});
+    value["boards"]["b1"]["keepouts"] = json!({"k": keepout});
+    let (text, encoded) = write(&value);
+    assert!(!text.contains("(footprint "), "{text}");
+    assert_eq!(text.matches("(zone ").count(), 1);
+    let copper = text
+        .lines()
+        .filter(|l| l.starts_with("(gr_poly ") && l.contains("(layer \"F.Cu\")"));
+    assert_eq!(copper.count(), 1, "{text}");
+    assert!(dropped(&encoded, "keepouts/k/owner"));
+    assert!(dropped(&encoded, "copper_regions/c/owner"));
+}
+
 #[test]
 fn an_owner_that_is_not_written_keeps_its_note() {
     let mut value = part("top", json!({}), json!({}));
