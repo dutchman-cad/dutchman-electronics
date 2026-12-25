@@ -235,8 +235,10 @@ in a job in inches):
   of both sides. Each digit of the last part names a corner, in the shape's own frame before any turn:
   1 top right, 2 top left, 3 bottom left, 4 bottom right (`tests/cases/k10-pad-corners`, where one pad
   each has one corner cut, against KiCad's own Gerber files; `x123` is three corners). `rect3000.0x2000.0xc500.0x24`
-  with `8 330.0` in `tests/cases/k10-pad-shapes-turned` agrees. The pads there also have their other corners rounded
-  in the source, which the symbol does not say, so nothing in the job tells of it.
+  with `8 330.0` in `tests/cases/k10-pad-shapes-turned` agrees, and so do the twenty pads of
+  `tests/cases/k10-cut-corners`, in front and behind, turned and not. The pads of
+  `k10-pad-shapes-turned` and `k10-pad-kinds` also have their other corners rounded in the source,
+  which the symbol does not say. We draw those corners sharp, and a note counts the pads.
 - `donut_r<outer>x<inner>` appears on copper in no export (only in `EDGE.CUTS`, above). Any other
   symbol is left out and counted, with its name in the note.
 

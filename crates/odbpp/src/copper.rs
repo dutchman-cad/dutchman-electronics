@@ -196,6 +196,8 @@ pub(super) struct Layer {
     pub(super) text_of: BTreeMap<usize, usize>,
     /// Pads not marked `.smd`.
     unmarked: usize,
+    /// Pads with some corners cut and others not.
+    part_cut: usize,
     /// The round pads marked as a via's, with their diameters.
     via_pads: Vec<(usize, Point, f64)>,
     /// The place of every pad marked as a via's, of any symbol; `None` when it cannot be read.
@@ -555,6 +557,11 @@ pub(super) fn parse_as(
                     };
                     match pad {
                         Ok(pad) => {
+                            if let Some(Symbol::Cut(_, _, _, corners)) = meaning {
+                                if corners.contains(&false) {
+                                    out.part_cut = out.part_cut.saturating_add(1);
+                                }
+                            }
                             if !marked_smd {
                                 out.unmarked = out.unmarked.saturating_add(1);
                             }
@@ -801,6 +808,7 @@ pub(super) fn read(
     let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut symbols: BTreeSet<String> = BTreeSet::new();
     let (mut unmarked, mut unplaced, mut missing) = (0usize, 0usize, 0usize);
+    let mut part_cut = 0usize;
     let mut names = Budget::new(
         MAX_NET_NAME_BYTES,
         "the copper repeats too many bytes of net names",
@@ -962,6 +970,7 @@ pub(super) fn read(
                 .push((index, at, d, nets.of(listed, feature, &mut names)?));
         }
         unmarked = unmarked.saturating_add(layer.unmarked);
+        part_cut = part_cut.saturating_add(layer.part_cut);
     }
     board.nets_stated = nets_stated;
     if missing > 0 {
@@ -1005,6 +1014,16 @@ pub(super) fn read(
                 "ODB++: {} pad(s) of parts with a hole inside their copper are copper areas; \
                  their pad number and part are omitted",
                 pierced_pads.len()
+            ),
+        ));
+    }
+    if part_cut > 0 {
+        // KiCad rounds them: `tests/cases/k10-pad-kinds`, the pads with the symbol `xc400.0x24`.
+        notes.push(note(
+            Severity::Info,
+            format!(
+                "ODB++: {part_cut} pad(s) with cut corners have their other corners drawn sharp; \
+                 the file does not say whether those are rounded"
             ),
         ));
     }
