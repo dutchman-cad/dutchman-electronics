@@ -185,3 +185,22 @@ fn a_deeply_nested_project_is_refused_before_it_is_read() {
         .unwrap_err()
         .contains("resource limit"));
 }
+
+/// 200 tracks share one net name of 2 MiB: a file of 2 MiB would become a board of 400 MiB.
+#[test]
+fn a_very_long_net_name_is_not_copied_onto_every_track() {
+    let name = "N".repeat(2 << 20);
+    let tracks = |count: usize| {
+        let track = "(segment (start 0 0) (end 1 0) (width 0.2) (layer \"F.Cu\") (net 1))";
+        format!("(net 1 \"{name}\") {}", track.repeat(count))
+    };
+    let few = read(&board(0, &tracks(3))).unwrap();
+    assert_eq!(few.board.copper.len(), 3);
+    assert!(few
+        .board
+        .copper
+        .iter()
+        .all(|c| c.net() == Some(name.as_str())));
+    let why = read(&board(0, &tracks(200))).unwrap_err().to_string();
+    assert!(why.contains("names that the board's items share"), "{why}");
+}

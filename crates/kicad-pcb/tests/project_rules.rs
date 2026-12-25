@@ -197,6 +197,28 @@ fn a_class_whose_pattern_we_did_not_evaluate_is_not_said_to_hold_no_net() {
     }
 }
 
+/// 1,001 nets that each of these patterns puts in one class: 1,000 patterns pass the limit of
+/// 1,000,000 nets, 999 do not.
+#[test]
+fn patterns_that_put_too_many_nets_in_classes_stop_with_a_problem() {
+    let names: Vec<String> = (0..1_001).map(|i| format!("N{i}")).collect();
+    let nets: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+    for (count, stopped) in [(999, false), (1_000, true)] {
+        let patterns = vec![r#"{"pattern":"*","netclass":"All"}"#; count].join(",");
+        let project = format!(
+            r#"{{"net_settings":{{"classes":[{{"name":"All"}}],"netclass_patterns":[{patterns}]}}}}"#
+        );
+        let rules = project_rules(project.as_bytes(), &nets).unwrap();
+        let said = rules
+            .problems
+            .iter()
+            .any(|p| p.contains("put too many nets in classes"));
+        assert_eq!(said, stopped, "{count}: {:?}", rules.problems);
+        let class = rules.classes.iter().find(|c| c.name == "All").unwrap();
+        assert_eq!(class.nets.len(), 1_001);
+    }
+}
+
 /// 1,025 classes: the last one is past the 1,024 read, so the project does hold its settings.
 #[test]
 fn a_class_past_the_limit_is_not_said_to_have_no_settings() {

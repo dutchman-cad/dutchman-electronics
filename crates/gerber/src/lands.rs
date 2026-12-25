@@ -453,3 +453,52 @@ impl Join<'_, '_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_at_a_layer_costs_what_it_compares_and_at_least_one() {
+        let object = Object {
+            dark: true,
+            areas: Vec::new(),
+            path: None,
+            net: None,
+        };
+        let land = |x: f64| Land {
+            at: Point { x, y: 0.0 },
+            index: 0,
+            object: &object,
+            kind: FlashKind::Plain,
+            refdes: None,
+            number: None,
+        };
+        let lands = BTreeMap::from([(1, vec![land(0.0), land(0.0), land(5.0)])]);
+        let copper_index = BTreeMap::new();
+        let join = Join {
+            lands: &lands,
+            openings: Exposure::new(&[], Vec::new()),
+            copper_index: &copper_index,
+            layers: &[],
+            count: 3,
+            drills_layer: 0,
+            tolerance: 0.01,
+        };
+        let mut joined = Joined::default();
+        let mut checks = Checks::default();
+        let mut look = |number: u32, x: f64, checks: &mut Checks| {
+            let found = join.at(number, Point { x, y: 0.0 }, &mut joined, checks);
+            (found.len(), checks.lands, joined.over_limit)
+        };
+        // Two lands are compared here, and the look itself adds nothing.
+        assert_eq!(look(1, 0.0, &mut checks), (2, 2, false));
+        // Nothing is near, and layer 2 has no lands at all.
+        assert_eq!(look(1, 9.0, &mut checks), (0, 3, false));
+        assert_eq!(look(2, 0.0, &mut checks), (0, 4, false));
+        // The last look that fits, and the first that does not.
+        checks.lands = MAX_PAD_CHECKS - 1;
+        assert_eq!(look(2, 0.0, &mut checks), (0, MAX_PAD_CHECKS, false));
+        assert_eq!(look(2, 0.0, &mut checks), (0, MAX_PAD_CHECKS + 1, true));
+    }
+}
