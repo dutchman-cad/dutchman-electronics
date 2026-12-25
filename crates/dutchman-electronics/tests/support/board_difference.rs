@@ -97,10 +97,7 @@ impl Fact {
         fact
     }
     fn contours(self, contours: &[Contour]) -> Fact {
-        let mut sorted: Vec<Fact> = contours
-            .iter()
-            .map(|c| Fact::new("").contour(c))
-            .collect();
+        let mut sorted: Vec<Fact> = contours.iter().map(|c| Fact::new("").contour(c)).collect();
         sorted.sort_by(|a, b| {
             let order = |f: &Fact| f.numbers.iter().map(|n| (n * 100.0).round()).sum::<f64>();
             order(a).total_cmp(&order(b))
@@ -205,14 +202,7 @@ pub fn extent(contour: &Contour) -> [f64; 4] {
             f64::NEG_INFINITY,
             f64::NEG_INFINITY,
         ],
-        |b, p| {
-            [
-                b[0].min(p.x),
-                b[1].min(p.y),
-                b[2].max(p.x),
-                b[3].max(p.y),
-            ]
-        },
+        |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)],
     )
 }
 
@@ -622,7 +612,12 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
     }
     for (i, pour) in board.pours.iter().enumerate() {
         let on: Vec<_> = pour.layers.iter().map(|l| layer(*l)).collect();
-        let named = |what: &str| Fact::new(what).word(&on).word(&pour.net).contour(&pour.outline);
+        let named = |what: &str| {
+            Fact::new(what)
+                .word(&on)
+                .word(&pour.net)
+                .contour(&pour.outline)
+        };
         say("zones", named("").word(pour.fill));
         if let Some(clearance) = pour.clearance {
             say("zone clearances", named("").number(clearance));
@@ -728,11 +723,7 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
         say("classes", Fact::new("pair").word(pair));
     }
     for class in &board.part_classes {
-        let mut parts: Vec<_> = class
-            .parts
-            .iter()
-            .map(|p| part_name(Some(*p)))
-            .collect();
+        let mut parts: Vec<_> = class.parts.iter().map(|p| part_name(Some(*p))).collect();
         parts.sort();
         say("classes", Fact::new("parts").word(&class.name).word(parts));
     }

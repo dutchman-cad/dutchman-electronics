@@ -50,7 +50,7 @@ shapes), the assembly and fabrication drawings, and the part data fields of the 
 What comes back is converted again: a board from Circuit JSON goes on to KiCad, and a board from
 KiCad goes on to Circuit JSON and to KiCad a second time. The same checks hold for the second trip.
 A KiCad board that is written again must say the same as the first one, or a note must name what
-differs: also part fields, locks, groups, mask and paste settings, zone settings, stack sheets, and
+differs: also part fields, locks, groups, settings of mask, paste, and zones, stack sheets, and
 drawings on other layers (`crates/dutchman-electronics/tests/support/board_difference.rs`).
 
 ## The plated holes
