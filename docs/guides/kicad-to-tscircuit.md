@@ -70,9 +70,9 @@ and the report calls them `(approximated)`.
 
 ## Missing 3D models
 
-We take STEP files that lie beside your board, and models that are embedded in it. We don't take
-models from KiCad's own library, or from another folder outside your project. Those parts have no 3D
-model in the result, and a note names them.
+We take models that are embedded in the board, and STEP files that the board links by their place, such
+as `${KIPRJMOD}/models/part.step`. We don't take models from KiCad's own library, and we don't search
+your folders. Those parts have no 3D model in the result, and a note names them.
 
 To bring a library model along:
 
