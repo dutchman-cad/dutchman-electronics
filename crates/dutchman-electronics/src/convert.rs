@@ -585,12 +585,14 @@ fn make_folder(folder: Option<&Path>) -> Result<Option<&Path>, String> {
 /// The limits of the neutral document for one target. A neutral file must be readable again, so
 /// it holds only the 3D models that fit in the default limits. For a KiCad board or a Circuit
 /// JSON file the document between is never written, so it takes all the models that the writer
-/// can.
+/// can. It also gets more steps of work: a real board of eight layers with thousands of holes takes
+/// more than the default, and the limit is there for files that would never end.
 pub fn limits(target: Target) -> Budget {
     let mut budget = Budget::default();
     if target != Target::Neutral {
         budget.max_string_bytes = 48 << 20;
         budget.max_input_bytes = 384 << 20;
+        budget.max_work_units = 2_000_000_000;
     }
     budget
 }
