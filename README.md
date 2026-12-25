@@ -470,7 +470,7 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 
 | Package | Recognized from | Standard and nominal numbers |
 |---|---|---|
-| Chip resistor, capacitor, inductor, LED 0201, 0402, 0603, 0805, 1206 | two pads in line, their center distance | EIA/IEC 60115-8 sizes 0.6 x 0.3, 1.0 x 0.5, 1.6 x 0.8, 2.0 x 1.25, 3.2 x 1.6 mm, terminations 0.12 to 0.5 mm; thickness is the usual datasheet value (not fixed by the standard); the designator or name says resistor (black), capacitor (tan), inductor or LED |
+| Chip resistor, capacitor, inductor, LED 0201, 0402, 0603, 0805, 1206 | two pads in line, their center distance | EIA/IEC 60115-8 sizes 0.6 x 0.3, 1.0 x 0.5, 1.6 x 0.8, 2.0 x 1.25, 3.2 x 1.6 mm, terminations 0.12 to 0.5 mm; thickness is the usual datasheet value (not fixed by the standard); the designator or name says resistor (black), capacitor (tan), inductor, or LED (a word of the name starts with "led", or with "chipled" and its like; "filled" or "OLED" is none) |
 | SOT-23-3, -5, -6 | two rows, 0.95 mm pitch, 3, 5, or 6 pads | JEDEC TO-236 (body 2.92 x 1.30 mm) and MO-178 (2.90 x 1.60 mm), gull-wing leads |
 | SOIC-8, -14, -16 | two rows, 1.27 mm pitch | JEDEC MS-012 (3.90 mm body, 6.00 mm over the leads) |
 | TSSOP-8 to -28 | two rows, 0.65 mm pitch | JEDEC MO-153 (4.40 mm body, 6.40 mm over the leads) |
