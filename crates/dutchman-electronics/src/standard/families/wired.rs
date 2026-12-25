@@ -376,8 +376,8 @@ fn disc(part: &Part<'_>, view: &View, what: &str, thick: f64) -> Option<Standard
     )
 }
 
-/// A TO-220 with three to five leads in a line, upright or lying on the board. Nominal numbers
-/// of JEDEC TO-220AB: 10.2 mm wide, 4.5 mm thick, a tab 1.3 mm thick that ends 19 mm from the
+/// A TO-220 with three to five leads in a line, upright or lying on the board. Typical
+/// numbers: 10.2 mm wide, 4.5 mm thick, a tab 1.3 mm thick that ends 19 mm from the
 /// leads' shoulders.
 fn to220(part: &Part<'_>, view: &View) -> Option<Standard> {
     let key = part.key();

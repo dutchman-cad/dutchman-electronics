@@ -4,7 +4,7 @@
 //!
 //! These recognizers run after all others, on parts that would get a plain box over their
 //! footprint. A family takes a part only when its name and its pads agree. The dimensions are
-//! nominal: typical values of the product family, with their source in the family's comment.
+//! typical values of a product family, rounded, and not one maker's numbers or a standard's.
 //! What they cannot say is left out and named in a note.
 
 mod bare;

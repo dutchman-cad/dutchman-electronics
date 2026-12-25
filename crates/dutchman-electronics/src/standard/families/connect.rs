@@ -290,7 +290,7 @@ fn tray(
     vec![p.boxed(u, v, (0.0, floor)), upper]
 }
 
-/// A shrouded header of two rows for a ribbon cable. Nominal numbers of the usual 2.54 mm box
+/// A shrouded header of two rows for a ribbon cable. Typical numbers of a 2.54 mm box
 /// header: 10.2 mm longer than its row of pins, 8.9 mm deep and high.
 fn shrouded(part: &Part<'_>) -> Option<Standard> {
     let name = part.footprint.as_str();
@@ -720,7 +720,7 @@ fn terminals(part: &Part<'_>) -> Option<Standard> {
 }
 
 /// The part of a pluggable terminal block that stays on the board: upright (a "V" in the name)
-/// or open to the side. Nominal numbers of the 5.08 mm family: 12 mm by 8.6 mm.
+/// or open to the side. Typical numbers for 5.08 mm: 12 mm by 8.6 mm.
 fn pluggable(
     view: &View,
     u: (f64, f64),

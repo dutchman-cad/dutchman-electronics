@@ -125,7 +125,7 @@ fn chip(part: &Part<'_>) -> Option<Standard> {
 }
 
 /// A molded diode with two flat leads: words of the name, length, width, height, the length over
-/// the leads, and their width, in mm. Nominal numbers of the JEDEC and EIAJ outlines.
+/// the leads, and their width, in mm. Rounded, typical numbers.
 struct Diode {
     words: &'static [&'static str],
     package: &'static str,
