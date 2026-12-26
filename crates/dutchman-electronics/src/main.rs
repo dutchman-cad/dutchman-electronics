@@ -53,7 +53,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
-                                [--model-map FILE.csv] [--fail-on-boxes]
+                                [--model-map FILE.csv] [--fail-on-boxes] [--part-text all|names|none]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics schematic <schematic.kicad_sch> [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
@@ -852,6 +852,18 @@ mod tests {
         }
         for kind in dutchman_electronics::package::Accept::KINDS {
             assert!(read_args(&["b.PcbDoc", "--out", "d", "--accept-overlay", kind]).is_ok());
+        }
+        for word in dutchman_electronics::look::PART_TEXT {
+            assert!(read_args(&["b.brd", "--out", "d", "--part-text", word]).is_ok());
+        }
+        for words in [
+            vec!["b.brd", "--out", "d", "--part-text"],
+            vec!["b.brd", "--out", "d", "--part-text", "values"],
+        ] {
+            assert_eq!(
+                read_args(&words).err().as_deref(),
+                Some("--part-text needs all, names, or none")
+            );
         }
         Ok(())
     }
