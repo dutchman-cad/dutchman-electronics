@@ -67,6 +67,25 @@ fn alignments_and_smashed_attributes() {
 }
 
 #[test]
+fn a_name_placeholder_counts_in_any_case_and_other_words_stay() {
+    let read = |smashed: &str, attributes: &str| {
+        let xml = format!(
+            r#"<eagle version="9"><drawing><board><libraries><library name="L"><packages><package name="P"><text x="0" y="0" size="1" layer="25">&gt;Name</text><text x="0" y="2" size="1" layer="27">&gt;value</text><text x="0" y="4" size="1" layer="21">&gt;Names</text></package></packages></library></libraries><elements><element name="R1" value="10k" library="L" package="P" x="10" y="20"{smashed}>{attributes}</element></elements></board></drawing></eagle>"#
+        );
+        let out = Eagle.read(xml.as_bytes()).unwrap();
+        let mut texts: Vec<_> = out.board.texts.into_iter().map(|t| t.content).collect();
+        texts.sort();
+        texts
+    };
+    assert_eq!(read("", ""), ["10k", ">Names", "R1"]);
+    // A smashed part prints its saved copies only, once each.
+    let copies = r#"<attribute name="NAME" x="10" y="20" size="1" layer="25"/><attribute name="VALUE" x="10" y="22" size="1" layer="27"/>"#;
+    let smashed = r#" smashed="yes""#;
+    assert_eq!(read(smashed, copies), ["10k", ">Names", "R1"]);
+    assert_eq!(read(smashed, ""), [">Names"]);
+}
+
+#[test]
 fn public_legend_counts_and_board_text_positions() {
     use quick_xml::{events::Event, Reader};
     use std::collections::BTreeMap;
@@ -222,9 +241,10 @@ fn public_legend_counts_and_board_text_positions() {
                         continue;
                     }
                     if tag == "text" {
-                        let field = match a.get("content").map(String::as_str) {
-                            Some(">NAME") => Some("name"),
-                            Some(">VALUE") => Some("value"),
+                        let word = a.get("content").map(|s| s.to_lowercase());
+                        let field = match word.as_deref() {
+                            Some(">name") => Some("name"),
+                            Some(">value") => Some("value"),
                             _ => None,
                         };
                         let shown = match field {

@@ -261,6 +261,12 @@ is described below. We use our existing
 Roman Simplex substitute, never Eagle font data. No glyph-width error bound is
 established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
 attributes use saved board positions; package >NAME/>VALUE use the part frame.
+Capitals do not matter in these two words. The FreeSoc2, BlackBoard, and u-blox MAX-M10S
+boards ([register](../../fixtures/eagle/MEASURED.md)) and the Edge and MicroMod ESP32 boards
+([list](../../fixtures/eagle/boards.tsv)), all CC BY-SA 4.0, have packages with the texts
+`>Name` and `>Value`. Of the 122 smashed parts with such a name text, all have a saved
+`NAME` attribute, and for 120 it has the text's own position, turned with the part, its
+size, and its layer (the other two were moved). So Eagle takes the text for the part's name.
 Hidden display=off attributes are omitted. Unsupported layers and invalid legend
 items are counted by kind and layer, with a 200,000 expanded-work limit.
 
