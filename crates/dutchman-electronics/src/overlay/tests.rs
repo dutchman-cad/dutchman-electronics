@@ -7078,9 +7078,12 @@ fn a_logo_with_a_hairline_border_is_drawn_whole() {
         !messages(&notes).iter().any(|m| m.contains("left out")),
         "{notes:?}"
     );
-    // The copper that shows: the polygon and the outer half of its border.
+    // The copper that shows: the polygon and the outer half of its border. Thinning puts chords
+    // of at most 0.005 mm sagitta into its edge, which takes up to two thirds of that along the
+    // 31.4 mm around it: 0.105. Without the border, 0.157 would be missing.
     let finish = area(named(&list, "Finish top"));
-    assert!((finish - PI * 5.005 * 5.005).abs() < 0.02, "{finish}");
+    let whole = PI * 5.005 * 5.005;
+    assert!(finish < whole + 1e-6 && whole - finish < 0.11, "{finish}");
 }
 
 #[test]
