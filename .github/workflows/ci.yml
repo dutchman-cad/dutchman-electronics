@@ -60,6 +60,14 @@ jobs:
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
       - run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+      # The boards are pinned, so keep them between runs: their server answers 503 at times.
+      # fetch.sh checks the SHA-256 of a kept board too, and downloads only what is missing.
+      - uses: actions/cache@v4
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ runner.temp }}/eagle-boards
+          key: eagle-boards-${{ hashFiles('fixtures/eagle/boards.tsv') }}
+          restore-keys: eagle-boards-
       - run: fixtures/eagle/fetch.sh "$RUNNER_TEMP/eagle-boards"
         # The tests run even after a failed lint, and then need these boards too.
         if: ${{ !cancelled() }}
@@ -77,7 +85,7 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \
-            crates/kicad-pcb crates/eagle-brd crates/dutchman-electronics crates/gerber \
+            crates/kicad-pcb crates/kicad-sexpr crates/eagle-brd crates/dutchman-electronics crates/gerber \
             crates/tscircuit-json \
             scripts/kicad_acceptance.py scripts/kicad-known.json scripts/tests/test_kicad_acceptance.py \
             scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \

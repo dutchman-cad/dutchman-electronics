@@ -8,6 +8,11 @@ The original evidence gates below record the implementation sequence.
 We plan `eagle-brd` beside the other reader crates. The first goal is a board
 with its stack, outline, copper, holes, and parts in the right places, followed
 by text, mask, and model links. This change adds no reader, dependency, or fixture.
+For the board data file we also read, from the `.sch` of the same name beside a board, which pad
+of each part is which pin of its symbol. [The source register](sources.md#what-we-read-of-a-schematic)
+lists those elements, the board of ours that shows each, and what is still assumed. Reading a
+schematic as a whole is planned in [schematic-plan.md](schematic-plan.md).
+
 Binary Eagle `.brd` files are outside the initial scope. A `.brd` suffix alone
 cannot identify XML Eagle: other board formats use it too.
 

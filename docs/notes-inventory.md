@@ -307,6 +307,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: curves in the outline and in drawings are made of short straight lines |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the font of the texts is not in the file: they are drawn in our own letters, with capitals 0.7 times as high as the font size |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count pads} on other sides in the drawing than in the part file: only the sides that both name are read |
+| `crates/kicad-sch/src/design.rs` | {guessed} symbols do not say what they are called on their sheet; we took their first or their written reference |
+| `crates/kicad-sch/src/parts.rs` | {unnumbered} references have no number yet; the symbols that share one are listed as one part, and KiCad names their nets differently |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have two equally strong global names on different sheets; KiCad may show the other one |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have the name of another net and got a number behind it; KiCad may number them the other way around |
+| `crates/kicad-sch/src/file.rs` | the schematic has bytes that are not UTF-8 text; they were replaced |
 
 ## Unsupported records
 
@@ -398,6 +403,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/librepcb/src/board.rs` | {n} locked flag(s) (editor state is not retained) |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count} trace(s) have more data than we know, perhaps a curve, which is omitted: drawn straight |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} connection(s): the other end is not in the sketch |
+| `crates/kicad-sch/src/lib.rs` | {} text variables are not known and stay as they are written |
+| `crates/kicad-sch/src/nets.rs` | {count} sheet pins have no hierarchical label of their name on the sheet below; nothing is connected through them |
 
 ## Limits reached
 
@@ -416,8 +423,17 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:811` | silkscreen texts past the stroke budget |
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
+| `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 
 ## Retained information
+
+Printed Eagle part layers are a choice of ours, rather than an export setting saved in the file.
+The selection note appears once when something leaves; hidden or empty texts do not count.
+
+| Source | Note |
+|---|---|
+| `crates/eagle-brd/src/part_text.rs` | We left out {names} name texts, {values} value texts, and {drawings} drawings on part-text layers 25–28. The Eagle file does not say which of these layers are printed; this is our choice. Use --part-text {choices} to change it (read defaults to names). The parts' stored values are unchanged. |
+| `crates/dutchman-electronics/src/part_text.rs` | We ignored --part-text for {format}: this format states what is printed. The option only chooses printed part layers in Eagle / Fusion Electronics boards. |
 
 | Source | Message or dynamic fragment |
 |---|---|
@@ -722,3 +738,37 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
 | `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+## Typical component bodies
+
+We report assumptions and omitted details on the generated part.
+
+| Source | Message |
+|---|---|
+| `crates/dutchman-electronics/src/standard/families/xt30.rs` | We use a typical XT30 housing and simplified contacts without spring slots. |
+| `crates/dutchman-electronics/src/standard/families/xt30.rs` | We assume the opening faces the negative side of the pad row. |
+| `crates/dutchman-electronics/src/standard/families/value.rs` | We use the screw terminal value and assume a typical wire entry side. |
+| `crates/dutchman-electronics/src/standard/families/card.rs` | We show the typical microSD shell without the internal ejector. |
+| `crates/dutchman-electronics/src/standard/families/opto.rs` | We use a typical wide DIP-4 case with simplified lead bends. |
+| `crates/dutchman-electronics/src/standard/families/opto.rs` | We assume pin 1 is at the upper left of the case. |
+| `crates/dutchman-electronics/src/standard/families/sh.rs` | We use a typical side-entry housing without latch details. |
+| `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
+| `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
+| `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
+
+## Eagle finished silkscreen choices
+
+| Source | Note kind |
+|---|---|
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer instead of the normal layers, with omitted drawings counted separately on 21/25/27 or 22/26/28; extra drawings, readable drawings, and covered/total parts are counted. This is our choice by layer name and coverage, not an Eagle rule or proof of the exported print. Use --silk-from auto\|drawing\|made\|both. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer together with the normal layers; when it writes at least half of the part names itself, except for the name layer 25 or 26. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We keep the editable normal layers; the named extra layer stays out of the print, by choice (drawing), because nothing on it can be read, or at the comparison cap. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We use the explicit --layer mapping instead of our automatic choice for this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print no top/bottom silkscreen because there are no readable drawings on a layer named _tsilk/_bsilk; --silk-from changes our choice by name. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: The coverage comparison cap was reached; auto keeps the normal layers. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: --part-text was given and has no effect on this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: We assume drawings of mirrored packages stay on the side the custom layer's name states; no pairing rule is established. |
+| `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
+| `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |
