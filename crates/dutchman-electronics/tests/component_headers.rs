@@ -117,7 +117,9 @@ fn swd_and_unkeyed_ftsh_keep_the_existing_plain_header() {
             assert_eq!(found.package, "2x5 surface-mount pin header, 1.27 mm");
             assert_eq!(found.body.len(), 1);
             assert_eq!(found.leads_look.color, "#d6bd78");
-            assert_eq!(found.height(), 4.7);
+            // The height is that of the plastic; the pins stand above it.
+            assert_eq!(found.height(), 1.7);
+            assert_eq!(found.leads[0].to, 4.7);
         }
     }
 }
