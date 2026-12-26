@@ -293,7 +293,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-sch/src/nets.rs` | {count} nets have two equally strong global names on different sheets; KiCad may show the other one |
 | `crates/kicad-sch/src/nets.rs` | {count} nets have the name of another net and got a number behind it; KiCad may number them the other way around |
 | `crates/kicad-sch/src/file.rs` | the schematic has bytes that are not UTF-8 text; they were replaced |
-| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at line(s) {lines} (including rows naming another or nonexistent board) |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at line(s) {lines} |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map name another board, at line(s) {lines} |
 | `crates/librepcb/src/rules.rs` | {n} rule(s) for pads on outer layers that no file explains: each pad keeps its own shape |
 | `crates/librepcb/src/texts.rs` | {n} field(s) of texts and values that we cannot fill in: kept as written |
 | `crates/librepcb/src/texts.rs` | {n} text(s) too long with their fields: kept as written |

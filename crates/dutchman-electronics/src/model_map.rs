@@ -114,6 +114,22 @@ impl ColorChanges {
         let _ = self.apply_for(outcome, bodies, "");
     }
 
+    /// Takes the models away that no color is for, so that looking up a linked file leaves them.
+    pub(crate) fn set_aside_others(&self, outcome: &mut ReadOutcome) -> SetAside {
+        let colored: BTreeSet<usize> = self.0.iter().map(|request| request.part).collect();
+        SetAside {
+            parts: outcome
+                .board
+                .components
+                .iter_mut()
+                .enumerate()
+                .filter(|(index, _)| !colored.contains(index))
+                .map(|(index, part)| (index, std::mem::take(&mut part.models)))
+                .collect(),
+            free: std::mem::take(&mut outcome.board.free_models),
+        }
+    }
+
     pub(crate) fn apply_for(
         self,
         outcome: &mut ReadOutcome,
@@ -121,6 +137,23 @@ impl ColorChanges {
         format: &str,
     ) -> crate::model_map_color::Styles {
         crate::model_map_color::apply(self.0, outcome, bodies, format)
+    }
+}
+
+/// The models of the parts that no color is for.
+pub(crate) struct SetAside {
+    parts: Vec<(usize, Vec<ModelRef>)>,
+    free: Vec<ModelRef>,
+}
+
+impl SetAside {
+    pub(crate) fn put_back(self, outcome: &mut ReadOutcome) {
+        for (index, models) in self.parts {
+            if let Some(part) = outcome.board.components.get_mut(index) {
+                part.models = models;
+            }
+        }
+        outcome.board.free_models = self.free;
     }
 }
 
@@ -415,29 +448,32 @@ impl ModelMap {
         if used.is_empty() {
             say("No row of the user's model map matches a part of this board".into());
         }
-        let unused: Vec<String> = self
-            .rows
-            .iter()
-            .filter(|row| !used.contains(&row.line))
-            .map(|row| row.line.to_string())
-            .collect();
-        if !unused.is_empty() {
-            outcome.notes.push(Note {
-                severity: Severity::Warning,
-                message: format!(
-                    "{} row(s) of the user's model map were used for no part of this board, at \
-                     line(s) {}",
-                    unused.len(),
-                    named(&unused)
-                ),
-            });
-        }
-        let mut say = |message| {
-            outcome.notes.push(Note {
-                severity: Severity::Info,
-                message,
-            })
+        // One table may serve many boards, so a row for another board is no mistake by itself.
+        let here: BTreeSet<usize> = rows.iter().map(|row| row.line).collect();
+        let lines = |of_this_board: bool| -> Vec<String> {
+            self.rows
+                .iter()
+                .filter(|row| !used.contains(&row.line))
+                .filter(|row| here.contains(&row.line) == of_this_board)
+                .map(|row| row.line.to_string())
+                .collect()
         };
+        let (unused, elsewhere) = (lines(true), lines(false));
+        if !unused.is_empty() {
+            say(format!(
+                "{} row(s) of the user's model map were used for no part of this board, at \
+                 line(s) {}",
+                unused.len(),
+                named(&unused)
+            ));
+        }
+        if !elsewhere.is_empty() {
+            say(format!(
+                "{} row(s) of the user's model map name another board, at line(s) {}",
+                elsewhere.len(),
+                named(&elsewhere)
+            ));
+        }
         if !self.unused.is_empty() {
             say(format!(
                 "Columns of the user's model map that we do not use: {}",
@@ -559,10 +595,8 @@ mod tests {
             .unwrap();
             table.apply_path(&path, choice, &mut outcome).unwrap();
             assert!(outcome.board.components.last().unwrap().models_hidden);
-            assert!(outcome
-                .notes
-                .iter()
-                .any(|n| n.severity == Severity::Warning && n.message.ends_with("at line(s) 3")));
+            assert!(outcome.notes.iter().any(|n| n.severity == Severity::Info
+                && n.message.ends_with("name another board, at line(s) 3")));
             // A direct board.lp path still accepts its old file-name selector.
             let own = path.join(format!("boards/{name}/board.lp"));
             let table = map("board,reference,model\nboard.lp,TEST1,none\n").unwrap();
@@ -594,10 +628,8 @@ mod tests {
                 .apply_path(&input.path, Some(name), &mut outcome)
                 .unwrap();
             assert!(outcome.board.components.last().unwrap().models_hidden);
-            assert!(outcome
-                .notes
-                .iter()
-                .any(|n| n.severity == Severity::Warning && n.message.ends_with("at line(s) 3")));
+            assert!(outcome.notes.iter().any(|n| n.severity == Severity::Info
+                && n.message.ends_with("name another board, at line(s) 3")));
             let table = map(&format!(
                 "board,reference,model\n{name}.PcbDoc,TEST1,none\n"
             ))
@@ -774,9 +806,12 @@ mod tests {
         assert_eq!(crate::linked::model_source(&j2.models[0]), "user");
         assert!(r1.models.is_empty() && !r1.models_hidden);
         assert_eq!(outcome.models.len(), 1);
-        // Two notes on the parts, and one on line 7, which no part used.
-        assert_eq!(outcome.notes.len(), 3);
-        assert!(outcome.notes[2].message.ends_with("at line(s) 2 and 7"));
+        // Two notes on the parts, one on line 7, which no part used, and one on the other board's.
+        assert_eq!(outcome.notes.len(), 4);
+        assert!(outcome.notes[2].message.ends_with("at line(s) 7"));
+        assert!(outcome.notes[3]
+            .message
+            .ends_with("another board, at line(s) 2"));
         // For the other board, the file is asked for by name and is not there.
         let error = map.apply("other.brd", &mut outcome).unwrap_err();
         assert!(error.contains("line 2"), "{error}");
@@ -794,12 +829,16 @@ mod tests {
         let mut outcome = ReadOutcome::default();
         outcome.board.components = vec![part("J1", "1X04", "")];
         table.apply("mine.brd", &mut outcome).unwrap();
-        // Rows for an absent board are reported too.
+        // The row for another board is named apart: a table may serve many boards.
         let said = |words: &str| outcome.notes.iter().any(|n| n.message.contains(words));
         assert!(said(
-            "3 row(s) of the user's model map were used for no part of this board, at line(s) 3, \
-             4, and 5"
+            "2 row(s) of the user's model map were used for no part of this board, at line(s) 3 \
+             and 5"
         ));
+        assert!(said(
+            "1 row(s) of the user's model map name another board, at line(s) 4"
+        ));
+        assert!(outcome.notes.iter().all(|n| n.severity == Severity::Info));
     }
 }
 

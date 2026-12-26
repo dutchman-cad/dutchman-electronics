@@ -223,6 +223,38 @@ fn multicolor_step_warns_and_stays_whole() {
 }
 
 #[test]
+fn looking_up_a_colored_parts_file_leaves_the_other_links_alone() {
+    let link = |name: &str| ModelRef {
+        name: name.into(),
+        source: ModelSource::External {
+            file: name.into(),
+            checksum: None,
+        },
+        offset: [0.0; 3],
+        rotation_deg: [0.0; 3],
+        scale: [1.0; 3],
+        color: None,
+        opacity: None,
+    };
+    let mut out = ReadOutcome::default();
+    for name in ["J1", "J2"] {
+        let mut part = super::tests::part(name, "test", "");
+        part.models.push(link(name));
+        out.board.components.push(part);
+    }
+    out.board.free_models.push(link("free"));
+    let before = out.board.clone();
+    let changes = table("reference,color\nJ1,#000000\n")
+        .apply_selected("any", None, &mut out)
+        .unwrap();
+    let others = changes.set_aside_others(&mut out);
+    assert_eq!(out.board.components[0].models, [link("J1")]);
+    assert!(out.board.components[1].models.is_empty() && out.board.free_models.is_empty());
+    others.put_back(&mut out);
+    assert_eq!(out.board, before);
+}
+
+#[test]
 fn no_bodies_policy_does_not_materialize_a_colored_body() {
     let mut out = ReadOutcome::default();
     out.board
