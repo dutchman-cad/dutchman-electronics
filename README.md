@@ -431,7 +431,7 @@ references, ring validity, and arc indices still need geometric or semantic chec
 
 #### Your own table of 3D models
 
-`--model-map FILE.csv` gives parts the STEP files that you choose, for every board format, in both `read` and `convert`. The first line names the columns, in any order:
+`--model-map FILE.csv` gives parts the STEP files and body colors that you choose, for every board format, in both `read` and `convert`. The first line names the columns, in any order:
 
 ```csv
 board,reference,footprint,value,model,dx,dy,dz,rx,ry,rz
@@ -440,10 +440,21 @@ old-board.brd,X1,,,usb-b.step,1.5,0,0,,,
 ,,LOGO*,,none,,,,,,
 ```
 
-- `board` (the board file's name), `reference`, `footprint`, and `value` say which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three.
-- `model` is a STEP file, looked up from the table's own folder, or `none` (or nothing) for a part that has no body, such as a logo.
+- `board` (the board file's name or the chosen board's name within an Altium or LibrePCB project), `reference`, `footprint`, and `value` say which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three.
+  We match the board chosen by `--board NAME`, or the only board when the project has one. Altium board names omit `.PcbDoc`; LibrePCB board names are the names shown in the project. File names keep matching as before, including `board.lp`. KiCad outlines have no separate board names in our reader, so this does not apply to individual outlines in a KiCad file. A row naming another or nonexistent board receives the same warning as any other unused row.
+- `model` is a STEP file, looked up from the table's own folder, or `none` for a part that has no body, such as a logo. An empty model cell with no color still means no body, as before. An empty model cell with a color keeps the existing or standard body and changes its color. The header may omit `model` when it has `color`.
+- Optional `color` is `#RRGGBB`, with exactly six hexadecimal digits. For a standard body, we color only its main body piece; leads, metal extras, and printing keep their colors. For a STEP model from the table or board file, we change its color only if the file has one distinct RGB color or none. A file with several colors, or a color scheme we cannot safely read, keeps its colors and receives a warning with the table line number. Different parts sharing a STEP file may have different colors. An invalid color stops the command with its line number. `none` still removes the body even when a color is present; the unused color receives a warning.
 - We turn the model about its X, then Y, then Z axis by `rx`, `ry`, and `rz` (degrees, counter-clockwise), and then move it by `dx`, `dy`, and `dz` (mm). All of them are in the part's own frame, with Z pointing away from the board, and may be left empty for 0. The numbers of a `model` entry in a KiCad footprint mean the same with the signs of the three turns changed.
 - The first line that matches a part wins, also over a model that the board file names. To give one part several models, such as the two sockets under a module, write a line for each, right after one another, with the same `board`, `reference`, `footprint`, and `value`. A file that is missing or is no STEP file stops the command. A mesh name such as `.wrl` or `.stl` is refused with its line, also when a STEP file of the same name lies beside it. A note counts the lines that no part of the board used and gives the first line numbers. We name other columns in a note and do not use them, so you can keep a license or a source there. A line that starts with `#` is a comment; put a cell that starts with `#`, such as `"#6-32 nut"`, in quotes. A table from somebody else can name any path, also one on a network share.
+
+For example, this keeps the body's model and makes its plastic black on the chosen LibrePCB board:
+
+```csv
+board,reference,color
+main,J1,#000000
+```
+
+A row may also name both a STEP file and a color. Consecutive rows for the same part color their respective models. A color-only row changes the main body. Tables with no color values keep their previous model behavior and STEP bytes.
 
 `read --fail-on-boxes` writes nothing and fails while any part has no real 3D body: only a plain box over its footprint, or nothing. With `--json`, the reply then lists these parts in `without_model`, each with its `designator`, `footprint`, `value`, and `body` (`box` or `none`).
 

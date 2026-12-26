@@ -21,6 +21,7 @@ pub mod linked;
 pub mod look;
 mod model_format;
 pub mod model_map;
+mod model_map_color;
 mod model_names;
 pub mod module;
 #[cfg(feature = "odbpp")]
@@ -32,6 +33,7 @@ pub mod schematic;
 #[cfg(feature = "tscircuit")]
 mod source_inputs;
 pub mod standard;
+mod step_color;
 mod step_scale;
 #[cfg(any(feature = "gerber", feature = "odbpp"))]
 mod tar;

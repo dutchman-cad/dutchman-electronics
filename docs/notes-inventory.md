@@ -293,7 +293,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-sch/src/nets.rs` | {count} nets have two equally strong global names on different sheets; KiCad may show the other one |
 | `crates/kicad-sch/src/nets.rs` | {count} nets have the name of another net and got a number behind it; KiCad may number them the other way around |
 | `crates/kicad-sch/src/file.rs` | the schematic has bytes that are not UTF-8 text; they were replaced |
-| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at  line(s) {lines} |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at line(s) {lines} (including rows naming another or nonexistent board) |
 | `crates/librepcb/src/rules.rs` | {n} rule(s) for pads on outer layers that no file explains: each pad keeps its own shape |
 | `crates/librepcb/src/texts.rs` | {n} field(s) of texts and values that we cannot fill in: kept as written |
 | `crates/librepcb/src/texts.rs` | {n} text(s) too long with their fields: kept as written |
@@ -427,6 +427,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
 | `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
+| `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color was not changed: {reason} (several STEP colors, an unreadable color scheme, no usable body, or the color copy size limit) |
 
 ## Retained information
 
@@ -733,3 +734,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/diptrace/src/read.rs` | DipTrace: {without_copper} copper pour(s) come without their filled copper, which is not in the file: fill the zones |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+| `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color is {color} |
+| `crates/dutchman-electronics/src/model_map_color.rs` | {part}: standard {package} body with a color from the model map; standard sizing and retained-body placement notes stay with the board |
