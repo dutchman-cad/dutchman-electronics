@@ -53,14 +53,14 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
-                                [--model-map FILE.csv] [--fail-on-boxes]
+                                [--model-map FILE.csv] [--module-map FILE.csv] [--fail-on-boxes]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics schematic <schematic.kicad_sch> [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
-                                [--model-map FILE.csv]
+                                [--model-map FILE.csv] [--module-map FILE.csv]
        dutchman-electronics convert --help
        dutchman-electronics --version
        dutchman-electronics formats
@@ -281,6 +281,8 @@ struct ReadArgs {
     look: dutchman_electronics::look::Look,
     /// The person's own table of the parts' 3D models.
     model_map: Option<String>,
+    /// The person's own table of the sockets and plugs on the board.
+    module_map: Option<String>,
     /// Refuse a board with a part that has no real 3D body.
     fail_on_boxes: bool,
     tscircuit_mode: Option<dutchman_electronics::package::TscircuitMode>,
@@ -336,6 +338,13 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.model_map = Some(
                     rest.next()
                         .ok_or("--model-map needs a CSV file")?
+                        .to_string(),
+                );
+            }
+            "--module-map" => {
+                args.module_map = Some(
+                    rest.next()
+                        .ok_or("--module-map needs a CSV file")?
                         .to_string(),
                 );
             }
@@ -448,6 +457,13 @@ fn read(args: &ReadArgs) -> ExitCode {
             .as_deref()
             .map(|file| dutchman_electronics::model_map::ModelMap::read(std::path::Path::new(file)))
             .transpose()?;
+        let module_map = args
+            .module_map
+            .as_deref()
+            .map(|file| {
+                dutchman_electronics::module_map::ModuleMap::read(std::path::Path::new(file))
+            })
+            .transpose()?;
         let opened = input.notes.clone();
         let mut built = package::build_selected(
             &input.path,
@@ -455,6 +471,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             &input.parameters,
             &args.models,
             &package::Selection {
+                altium_board_data: true,
                 board: args.board.as_deref(),
                 tscircuit_mode: args.tscircuit_mode,
                 mask: args.mask,
@@ -468,6 +485,7 @@ fn read(args: &ReadArgs) -> ExitCode {
                 variants: &input.variants,
                 look: Some(&args.look),
                 model_map: model_map.as_ref(),
+                module_map: module_map.as_ref(),
                 system_paths: system.as_ref(),
                 #[cfg(feature = "tscircuit")]
                 downloads: Some(&downloader),
@@ -918,6 +936,7 @@ mod tests {
                 variant: Some("Lite".into()),
                 look: dutchman_electronics::look::Look::default(),
                 model_map: None,
+                module_map: None,
                 fail_on_boxes: false,
                 tscircuit_mode: None,
                 no_downloads: false,
