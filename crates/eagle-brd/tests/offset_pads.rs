@@ -6,7 +6,7 @@ use eagle_brd::Eagle;
 #[test]
 fn offset_pads_keep_the_known_ring_hole_and_connectivity_on_both_faces() {
     let out = Eagle
-        .read(include_bytes!("boards/offset-pads/offset-pads.brd"))
+        .read(include_bytes!("written-boards/offset-pads/offset-pads.brd"))
         .unwrap();
     assert_eq!(out.board.copper.len(), 2);
     for (item, (x, owner, turn)) in out
@@ -55,7 +55,7 @@ fn offset_pads_keep_the_known_ring_hole_and_connectivity_on_both_faces() {
 
 #[test]
 fn other_pad_shapes_keep_their_geometry_and_have_no_offset_warning() {
-    let source = include_str!("boards/offset-pads/offset-pads.brd");
+    let source = include_str!("written-boards/offset-pads/offset-pads.brd");
     for (name, expected, width) in [
         ("round", PadShape::Round, 2.2),
         ("long", PadShape::Oval, 4.4),
