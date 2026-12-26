@@ -1,0 +1,1487 @@
+(export
+	(version "E")
+	(design
+		(source "/w/repeated-sheet/repeated-sheet.kicad_sch")
+		(date "2026-12-24T19:53:12")
+		(tool "Eeschema 10.0.9")
+		(sheet
+			(number "1")
+			(name "/")
+			(tstamps "/")
+			(title_block
+				(title)
+				(company)
+				(rev)
+				(date)
+				(source "repeated-sheet.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+		(sheet
+			(number "2")
+			(name "/Left/")
+			(tstamps "/00000010-0000-4000-8000-000000000002/")
+			(title_block
+				(title)
+				(company)
+				(rev)
+				(date)
+				(source "channel.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+		(sheet
+			(number "3")
+			(name "/Right/")
+			(tstamps "/00000010-0000-4000-8000-000000000005/")
+			(title_block
+				(title)
+				(company)
+				(rev)
+				(date)
+				(source "channel.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+		(sheet
+			(number "4")
+			(name "/Left/Inner/")
+			(tstamps "/00000010-0000-4000-8000-000000000002/00000011-0000-4000-8000-000000000012/")
+			(title_block
+				(title)
+				(company)
+				(rev)
+				(date)
+				(source "inner.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+		(sheet
+			(number "5")
+			(name "/Right/Inner/")
+			(tstamps "/00000010-0000-4000-8000-000000000005/00000011-0000-4000-8000-000000000012/")
+			(title_block
+				(title)
+				(company)
+				(rev)
+				(date)
+				(source "inner.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+	)
+	(components
+		(comp
+			(ref "R1")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "repeated-sheet.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000010-0000-4000-8000-00000000000b")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R100")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000002")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R101")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000003")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R102")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000006")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R103")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000007")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R104")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-00000000000a")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R105")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-00000000000b")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R106")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-00000000000e")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R107")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Left")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000010")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R200")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000002")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R201")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000003")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R202")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000006")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R203")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000007")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R204")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-00000000000a")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R205")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-00000000000b")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R206")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-00000000000e")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R207")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Right")
+			)
+			(property
+				(name "Sheetfile")
+				(value "sub/channel.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/")
+			)
+			(tstamps "00000011-0000-4000-8000-000000000010")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R108")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Inner")
+			)
+			(property
+				(name "Sheetfile")
+				(value "inner.kicad_sch")
+			)
+			(sheetpath
+				(names "/Left/Inner/")
+				(tstamps "/00000010-0000-4000-8000-000000000002/00000011-0000-4000-8000-000000000012/")
+			)
+			(tstamps "00000012-0000-4000-8000-000000000002")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R208")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Inner")
+			)
+			(property
+				(name "Sheetfile")
+				(value "inner.kicad_sch")
+			)
+			(sheetpath
+				(names "/Right/Inner/")
+				(tstamps "/00000010-0000-4000-8000-000000000005/00000011-0000-4000-8000-000000000012/")
+			)
+			(tstamps "00000012-0000-4000-8000-000000000002")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+	)
+	(groups)
+	(variants)
+	(libparts
+		(libpart
+			(lib "test")
+			(part "R")
+			(fields
+				(field
+					(name "Reference") "R")
+				(field
+					(name "Value") "R")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "")
+					(type "passive")
+				)
+				(pin
+					(num "2")
+					(name "")
+					(type "passive")
+				)
+			)
+		)
+	)
+	(libraries)
+	(nets
+		(net
+			(code "1")
+			(name "/Left/IN")
+			(class "Default")
+			(node
+				(ref "R100")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R101")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R108")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R200")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R201")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R208")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "2")
+			(name "/Left/INNER")
+			(class "Default")
+			(node
+				(ref "R104")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R105")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "3")
+			(name "/Left/LOC")
+			(class "Default")
+			(node
+				(ref "R107")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "4")
+			(name "/Left/OUT")
+			(class "Default")
+			(node
+				(ref "R1")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R102")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R103")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "5")
+			(name "/Right/INNER")
+			(class "Default")
+			(node
+				(ref "R204")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R205")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "6")
+			(name "/Right/LOC")
+			(class "Default")
+			(node
+				(ref "R207")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "7")
+			(name "/Right/OUT")
+			(class "Default")
+			(node
+				(ref "R202")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R203")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "8")
+			(name "VCC")
+			(class "Default")
+			(node
+				(ref "R106")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R206")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "9")
+			(name "unconnected-(R1-Pad2)")
+			(class "Default")
+			(node
+				(ref "R1")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "10")
+			(name "unconnected-(R100-Pad2)")
+			(class "Default")
+			(node
+				(ref "R100")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "11")
+			(name "unconnected-(R101-Pad2)")
+			(class "Default")
+			(node
+				(ref "R101")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "12")
+			(name "unconnected-(R102-Pad2)")
+			(class "Default")
+			(node
+				(ref "R102")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "13")
+			(name "unconnected-(R103-Pad2)")
+			(class "Default")
+			(node
+				(ref "R103")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "14")
+			(name "unconnected-(R104-Pad2)")
+			(class "Default")
+			(node
+				(ref "R104")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "15")
+			(name "unconnected-(R105-Pad2)")
+			(class "Default")
+			(node
+				(ref "R105")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "16")
+			(name "unconnected-(R106-Pad2)")
+			(class "Default")
+			(node
+				(ref "R106")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "17")
+			(name "unconnected-(R107-Pad2)")
+			(class "Default")
+			(node
+				(ref "R107")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "18")
+			(name "unconnected-(R108-Pad2)")
+			(class "Default")
+			(node
+				(ref "R108")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "19")
+			(name "unconnected-(R200-Pad2)")
+			(class "Default")
+			(node
+				(ref "R200")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "20")
+			(name "unconnected-(R201-Pad2)")
+			(class "Default")
+			(node
+				(ref "R201")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "21")
+			(name "unconnected-(R202-Pad2)")
+			(class "Default")
+			(node
+				(ref "R202")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "22")
+			(name "unconnected-(R203-Pad2)")
+			(class "Default")
+			(node
+				(ref "R203")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "23")
+			(name "unconnected-(R204-Pad2)")
+			(class "Default")
+			(node
+				(ref "R204")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "24")
+			(name "unconnected-(R205-Pad2)")
+			(class "Default")
+			(node
+				(ref "R205")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "25")
+			(name "unconnected-(R206-Pad2)")
+			(class "Default")
+			(node
+				(ref "R206")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "26")
+			(name "unconnected-(R207-Pad2)")
+			(class "Default")
+			(node
+				(ref "R207")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "27")
+			(name "unconnected-(R208-Pad2)")
+			(class "Default")
+			(node
+				(ref "R208")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+	)
+)

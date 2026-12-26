@@ -24,6 +24,8 @@ A reader, or a written description of a format, may be derived only from:
 
 The KiCad reader (`.kicad_pcb`) is derived only from KiCad's published file-format documentation (the "File Formats" section of KiCad's developer documentation) and from real board files: boards we make in KiCad ourselves, and openly licensed open-hardware boards. Never from KiCad's source code, which is GPL (see below).
 
+The KiCad schematic reader (`.kicad_sch`) is derived only from the same documentation, from schematics we make ourselves, and from the netlists that KiCad, run as a program, writes for them.
+
 ### Eagle
 
 The planned Eagle XML reader (`.brd`) is derived only from openly licensed open-hardware boards published by their makers (CC0 1.0, CC BY 4.0 or CC BY-SA 4.0, as CONTRIBUTING.md accepts), and from public vendor documentation with no restriction on use. We commit none of those boards: `fixtures/eagle/fetch.sh` downloads them, pinned by commit and SHA-256, with attribution in `fixtures/eagle/ATTRIBUTION.md`. Never from the DTD or any other file of an Eagle or Fusion installation, and never from another tool's Eagle importer (see below). See [the plan](docs/eagle/plan.md).

@@ -1,0 +1,1285 @@
+(export
+	(version "E")
+	(design
+		(source "/w/text-variables/text-variables.kicad_sch")
+		(date "2026-12-24T19:53:34")
+		(tool "Eeschema 10.0.9")
+		(textvar
+			(name "PV") "from the project")
+		(sheet
+			(number "1")
+			(name "/")
+			(tstamps "/")
+			(title_block
+				(title "T1")
+				(company "Co")
+				(rev "R2")
+				(date "2026-01-01")
+				(source "text-variables.kicad_sch")
+				(comment
+					(number "1")
+					(value "c1")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+		(sheet
+			(number "2")
+			(name "/Sub CT/")
+			(tstamps "/0000001c-0000-4000-8000-000000000002/")
+			(title_block
+				(title "CT")
+				(company)
+				(rev)
+				(date)
+				(source "text-variables-sub.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+	)
+	(components
+		(comp
+			(ref "R1")
+			(value "m-R1-T1")
+			(footprint "f:p")
+			(fields
+				(field
+					(name "_TITLE") "T1")
+				(field
+					(name "_REVISION") "R2")
+				(field
+					(name "_COMPANY") "Co")
+				(field
+					(name "_ISSUE_DATE") "2026-01-01")
+				(field
+					(name "_COMMENT1") "c1")
+				(field
+					(name "_COMMENT2")
+				)
+				(field
+					(name "_SHEETNAME") "Root")
+				(field
+					(name "_SHEETPATH") "/")
+				(field
+					(name "_FILENAME") "text-variables.kicad_sch")
+				(field
+					(name "_SHEETFILE") "text-variables.kicad_sch")
+				(field
+					(name "_#") "1")
+				(field
+					(name "_##") "2")
+				(field
+					(name "_UNIT") "A")
+				(field
+					(name "_REFERENCE") "R1")
+				(field
+					(name "_VALUE") "m-R1-T1")
+				(field
+					(name "_FOOTPRINT") "f:p")
+				(field
+					(name "_DATASHEET")
+				)
+				(field
+					(name "_DESCRIPTION")
+				)
+				(field
+					(name "_PROJECTNAME") "text-variables")
+				(field
+					(name "_title") "${title}")
+				(field
+					(name "_Reference") "R1")
+				(field
+					(name "_reference") "R1")
+				(field
+					(name "_R2:VALUE") "two")
+				(field
+					(name "_R9:VALUE") "R")
+				(field
+					(name "_R9:K") "k9")
+				(field
+					(name "_SYMBOL_NAME") "LIB")
+				(field
+					(name "_SYMBOL_LIBRARY") "test")
+				(field
+					(name "_SYMBOL_DESCRIPTION") "text")
+				(field
+					(name "_SYMBOL_KEYWORDS") "k1 k2")
+				(field
+					(name "_DNP")
+				)
+				(field
+					(name "_EXCLUDE_FROM_BOM")
+				)
+				(field
+					(name "_EXCLUDE_FROM_SIM")
+				)
+				(field
+					(name "_PV") "from the project")
+				(field
+					(name "_OWN") "own")
+				(field
+					(name "_NOPE") "${NOPE}")
+				(field
+					(name "OWN") "own")
+				(field
+					(name "MPN") "m-R1-T1")
+				(field
+					(name "Footprint") "f:p")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "LIB")
+				(description "text")
+			)
+			(property
+				(name "_TITLE")
+				(value "T1")
+			)
+			(property
+				(name "_REVISION")
+				(value "R2")
+			)
+			(property
+				(name "_COMPANY")
+				(value "Co")
+			)
+			(property
+				(name "_ISSUE_DATE")
+				(value "2026-01-01")
+			)
+			(property
+				(name "_COMMENT1")
+				(value "c1")
+			)
+			(property
+				(name "_COMMENT2")
+				(value "")
+			)
+			(property
+				(name "_SHEETNAME")
+				(value "Root")
+			)
+			(property
+				(name "_SHEETPATH")
+				(value "/")
+			)
+			(property
+				(name "_FILENAME")
+				(value "text-variables.kicad_sch")
+			)
+			(property
+				(name "_SHEETFILE")
+				(value "text-variables.kicad_sch")
+			)
+			(property
+				(name "_#")
+				(value "1")
+			)
+			(property
+				(name "_##")
+				(value "2")
+			)
+			(property
+				(name "_UNIT")
+				(value "A")
+			)
+			(property
+				(name "_REFERENCE")
+				(value "R1")
+			)
+			(property
+				(name "_VALUE")
+				(value "m-R1-T1")
+			)
+			(property
+				(name "_FOOTPRINT")
+				(value "f:p")
+			)
+			(property
+				(name "_DATASHEET")
+				(value "")
+			)
+			(property
+				(name "_DESCRIPTION")
+				(value "")
+			)
+			(property
+				(name "_PROJECTNAME")
+				(value "text-variables")
+			)
+			(property
+				(name "_title")
+				(value "${title}")
+			)
+			(property
+				(name "_Reference")
+				(value "R1")
+			)
+			(property
+				(name "_reference")
+				(value "R1")
+			)
+			(property
+				(name "_R2:VALUE")
+				(value "two")
+			)
+			(property
+				(name "_R9:VALUE")
+				(value "R")
+			)
+			(property
+				(name "_R9:K")
+				(value "k9")
+			)
+			(property
+				(name "_SYMBOL_NAME")
+				(value "LIB")
+			)
+			(property
+				(name "_SYMBOL_LIBRARY")
+				(value "test")
+			)
+			(property
+				(name "_SYMBOL_DESCRIPTION")
+				(value "text")
+			)
+			(property
+				(name "_SYMBOL_KEYWORDS")
+				(value "k1 k2")
+			)
+			(property
+				(name "_DNP")
+				(value "")
+			)
+			(property
+				(name "_EXCLUDE_FROM_BOM")
+				(value "")
+			)
+			(property
+				(name "_EXCLUDE_FROM_SIM")
+				(value "")
+			)
+			(property
+				(name "_PV")
+				(value "from the project")
+			)
+			(property
+				(name "_OWN")
+				(value "own")
+			)
+			(property
+				(name "_NOPE")
+				(value "${NOPE}")
+			)
+			(property
+				(name "OWN")
+				(value "own")
+			)
+			(property
+				(name "MPN")
+				(value "m-R1-T1")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "k1 k2")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "0000001c-0000-4000-8000-000000000004")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R3")
+			(value "R")
+			(fields
+				(field
+					(name "A") "xyz")
+				(field
+					(name "B") "yz")
+				(field
+					(name "C") "z")
+				(field
+					(name "D") "${Xyz}")
+				(field
+					(name "E") "$ {B} yz")
+				(field
+					(name "F") "/ a/b")
+				(field
+					(name "G") "yz")
+				(field
+					(name "H") "${X} ~{q} é \"q\" ${NOPE}")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "A")
+				(value "xyz")
+			)
+			(property
+				(name "B")
+				(value "yz")
+			)
+			(property
+				(name "C")
+				(value "z")
+			)
+			(property
+				(name "D")
+				(value "${Xyz}")
+			)
+			(property
+				(name "E")
+				(value "$ {B} yz")
+			)
+			(property
+				(name "F")
+				(value "/ a/b")
+			)
+			(property
+				(name "G")
+				(value "yz")
+			)
+			(property
+				(name "H")
+				(value "${X} ~{q} é \"q\" ${NOPE}")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "0000001c-0000-4000-8000-000000000005")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R4")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "0000001c-0000-4000-8000-000000000007")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R5")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "0000001c-0000-4000-8000-000000000009")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R6")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "0000001c-0000-4000-8000-00000000000b")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R2")
+			(value "two")
+			(footprint "f:p")
+			(fields
+				(field
+					(name "_TITLE") "CT")
+				(field
+					(name "_REVISION")
+				)
+				(field
+					(name "_COMPANY")
+				)
+				(field
+					(name "_ISSUE_DATE")
+				)
+				(field
+					(name "_COMMENT1")
+				)
+				(field
+					(name "_COMMENT2")
+				)
+				(field
+					(name "_SHEETNAME") "Sub CT")
+				(field
+					(name "_SHEETPATH") "/Sub CT/")
+				(field
+					(name "_FILENAME") "text-variables.kicad_sch")
+				(field
+					(name "_SHEETFILE") "text-variables-sub.kicad_sch")
+				(field
+					(name "_#") "2")
+				(field
+					(name "_##") "2")
+				(field
+					(name "_UNIT") "A")
+				(field
+					(name "_REFERENCE") "R2")
+				(field
+					(name "_VALUE") "two")
+				(field
+					(name "_FOOTPRINT") "f:p")
+				(field
+					(name "_DATASHEET")
+				)
+				(field
+					(name "_DESCRIPTION")
+				)
+				(field
+					(name "_PROJECTNAME") "text-variables")
+				(field
+					(name "_title") "${title}")
+				(field
+					(name "_Reference") "R2")
+				(field
+					(name "_reference") "R2")
+				(field
+					(name "_R2:VALUE") "two")
+				(field
+					(name "_R9:VALUE") "R")
+				(field
+					(name "_R9:K") "k9")
+				(field
+					(name "_SYMBOL_NAME") "LIB")
+				(field
+					(name "_SYMBOL_LIBRARY") "test")
+				(field
+					(name "_SYMBOL_DESCRIPTION") "text")
+				(field
+					(name "_SYMBOL_KEYWORDS") "k1 k2")
+				(field
+					(name "_DNP") "DNP")
+				(field
+					(name "_EXCLUDE_FROM_BOM") "Excluded from BOM")
+				(field
+					(name "_EXCLUDE_FROM_SIM") "Excluded from simulation")
+				(field
+					(name "_PV") "from the project")
+				(field
+					(name "_OWN") "own")
+				(field
+					(name "_NOPE") "${NOPE}")
+				(field
+					(name "OWN") "own")
+				(field
+					(name "Footprint") "f:p")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "LIB")
+				(description "text")
+			)
+			(property
+				(name "_TITLE")
+				(value "CT")
+			)
+			(property
+				(name "_REVISION")
+				(value "")
+			)
+			(property
+				(name "_COMPANY")
+				(value "")
+			)
+			(property
+				(name "_ISSUE_DATE")
+				(value "")
+			)
+			(property
+				(name "_COMMENT1")
+				(value "")
+			)
+			(property
+				(name "_COMMENT2")
+				(value "")
+			)
+			(property
+				(name "_SHEETNAME")
+				(value "Sub CT")
+			)
+			(property
+				(name "_SHEETPATH")
+				(value "/Sub CT/")
+			)
+			(property
+				(name "_FILENAME")
+				(value "text-variables.kicad_sch")
+			)
+			(property
+				(name "_SHEETFILE")
+				(value "text-variables-sub.kicad_sch")
+			)
+			(property
+				(name "_#")
+				(value "2")
+			)
+			(property
+				(name "_##")
+				(value "2")
+			)
+			(property
+				(name "_UNIT")
+				(value "A")
+			)
+			(property
+				(name "_REFERENCE")
+				(value "R2")
+			)
+			(property
+				(name "_VALUE")
+				(value "two")
+			)
+			(property
+				(name "_FOOTPRINT")
+				(value "f:p")
+			)
+			(property
+				(name "_DATASHEET")
+				(value "")
+			)
+			(property
+				(name "_DESCRIPTION")
+				(value "")
+			)
+			(property
+				(name "_PROJECTNAME")
+				(value "text-variables")
+			)
+			(property
+				(name "_title")
+				(value "${title}")
+			)
+			(property
+				(name "_Reference")
+				(value "R2")
+			)
+			(property
+				(name "_reference")
+				(value "R2")
+			)
+			(property
+				(name "_R2:VALUE")
+				(value "two")
+			)
+			(property
+				(name "_R9:VALUE")
+				(value "R")
+			)
+			(property
+				(name "_R9:K")
+				(value "k9")
+			)
+			(property
+				(name "_SYMBOL_NAME")
+				(value "LIB")
+			)
+			(property
+				(name "_SYMBOL_LIBRARY")
+				(value "test")
+			)
+			(property
+				(name "_SYMBOL_DESCRIPTION")
+				(value "text")
+			)
+			(property
+				(name "_SYMBOL_KEYWORDS")
+				(value "k1 k2")
+			)
+			(property
+				(name "_DNP")
+				(value "DNP")
+			)
+			(property
+				(name "_EXCLUDE_FROM_BOM")
+				(value "Excluded from BOM")
+			)
+			(property
+				(name "_EXCLUDE_FROM_SIM")
+				(value "Excluded from simulation")
+			)
+			(property
+				(name "_PV")
+				(value "from the project")
+			)
+			(property
+				(name "_OWN")
+				(value "own")
+			)
+			(property
+				(name "_NOPE")
+				(value "${NOPE}")
+			)
+			(property
+				(name "OWN")
+				(value "own")
+			)
+			(property
+				(name "Sheetname")
+				(value "Sub CT")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables-sub.kicad_sch")
+			)
+			(property
+				(name "exclude_from_bom")
+			)
+			(property
+				(name "dnp")
+			)
+			(property
+				(name "ki_keywords")
+				(value "k1 k2")
+			)
+			(sheetpath
+				(names "/Sub CT/")
+				(tstamps "/0000001c-0000-4000-8000-000000000002/")
+			)
+			(tstamps "0000001d-0000-4000-8000-000000000002")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R7")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Sub CT")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables-sub.kicad_sch")
+			)
+			(sheetpath
+				(names "/Sub CT/")
+				(tstamps "/0000001c-0000-4000-8000-000000000002/")
+			)
+			(tstamps "0000001d-0000-4000-8000-000000000003")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R8")
+			(value "R")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Sub CT")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables-sub.kicad_sch")
+			)
+			(sheetpath
+				(names "/Sub CT/")
+				(tstamps "/0000001c-0000-4000-8000-000000000002/")
+			)
+			(tstamps "0000001d-0000-4000-8000-000000000005")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "R9")
+			(value "R")
+			(fields
+				(field
+					(name "K") "k9")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "R")
+				(description "")
+			)
+			(property
+				(name "K")
+				(value "k9")
+			)
+			(property
+				(name "Sheetname")
+				(value "Sub CT")
+			)
+			(property
+				(name "Sheetfile")
+				(value "text-variables-sub.kicad_sch")
+			)
+			(sheetpath
+				(names "/Sub CT/")
+				(tstamps "/0000001c-0000-4000-8000-000000000002/")
+			)
+			(tstamps "0000001d-0000-4000-8000-000000000007")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+	)
+	(groups)
+	(variants)
+	(libparts
+		(libpart
+			(lib "test")
+			(part "LIB")
+			(description "text")
+			(fields
+				(field
+					(name "Reference") "R")
+				(field
+					(name "Value") "LIB")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description") "text")
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "")
+					(type "passive")
+				)
+				(pin
+					(num "2")
+					(name "")
+					(type "passive")
+				)
+			)
+		)
+		(libpart
+			(lib "test")
+			(part "R")
+			(fields
+				(field
+					(name "Reference") "R")
+				(field
+					(name "Value") "R")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "")
+					(type "passive")
+				)
+				(pin
+					(num "2")
+					(name "")
+					(type "passive")
+				)
+			)
+		)
+	)
+	(libraries)
+	(nets
+		(net
+			(code "2")
+			(name "/N_${NOPE}")
+			(class "Default")
+			(node
+				(ref "R4")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "3")
+			(name "/N_T1")
+			(class "Default")
+			(node
+				(ref "R3")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "4")
+			(name "/Sub CT/TCT")
+			(class "Default")
+			(node
+				(ref "R5")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "R8")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "5")
+			(name "/Sub CT/TT1")
+			(class "Default")
+			(node
+				(ref "R7")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "6")
+			(name "GCT")
+			(class "Default")
+			(node
+				(ref "R9")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "7")
+			(name "T1 from the project")
+			(class "Default")
+			(node
+				(ref "R6")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "8")
+			(name "unconnected-(R1-Pad1)")
+			(class "Default")
+			(node
+				(ref "R1")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "9")
+			(name "unconnected-(R1-Pad2)")
+			(class "Default")
+			(node
+				(ref "R1")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "10")
+			(name "unconnected-(R2-Pad1)")
+			(class "Default")
+			(node
+				(ref "R2")
+				(pin "1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "11")
+			(name "unconnected-(R2-Pad2)")
+			(class "Default")
+			(node
+				(ref "R2")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "12")
+			(name "unconnected-(R3-Pad2)")
+			(class "Default")
+			(node
+				(ref "R3")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "13")
+			(name "unconnected-(R4-Pad2)")
+			(class "Default")
+			(node
+				(ref "R4")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "14")
+			(name "unconnected-(R5-Pad2)")
+			(class "Default")
+			(node
+				(ref "R5")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "15")
+			(name "unconnected-(R6-Pad2)")
+			(class "Default")
+			(node
+				(ref "R6")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "16")
+			(name "unconnected-(R7-Pad2)")
+			(class "Default")
+			(node
+				(ref "R7")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "17")
+			(name "unconnected-(R8-Pad2)")
+			(class "Default")
+			(node
+				(ref "R8")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "18")
+			(name "unconnected-(R9-Pad2)")
+			(class "Default")
+			(node
+				(ref "R9")
+				(pin "2")
+				(pintype "passive")
+			)
+		)
+	)
+)
