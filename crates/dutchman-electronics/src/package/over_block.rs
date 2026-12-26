@@ -7,13 +7,14 @@
 //! stands on the board. A body that cannot be built says nothing, so the family's stands in.
 //!
 //! The older standard bodies, for chips, gull-wing packages, and the like, replace any extruded
-//! body of a part that they recognize, at their own height, and do not come here.
+//! body of a part that they recognize, at their own height, and do not come here. A chip LED is the
+//! exception for the height: its typical one only fills a gap, so the file's is taken over.
 use board_model::{ModelRef, ModelSource, Placement};
 use geo::{Area, BoundingRect};
 use serde_json::{json, Value};
 
 use super::{body_footprint, upright_planes, MAX_BODIES_PER_PART};
-use crate::standard::{seen_from_above, Standard};
+use crate::standard::{chip_led, seen_from_above, Standard};
 
 /// How far the middle of a family's body may lie from that of the block it replaces, along x and
 /// along y, and how far above the board that block may start, in mm.
@@ -95,6 +96,40 @@ pub(super) fn choose(p: &Placement, family: Standard) -> Option<Chosen> {
         note: json!({"severity": "Info", "message": message}),
         stands_in: false,
     })
+}
+
+/// A chip LED at the height of the file's own body, with the note that says so, or `None` when the
+/// part is none or the file's bodies do not say how high it is. A body counts when it is upright
+/// and lies over the LED, and one of them has to stand on the board; the highest top is the LED's,
+/// as for a lens on a base.
+pub(super) fn led(p: &Placement, found: &Standard) -> Option<(Standard, Value)> {
+    if !chip_led::is_one(&found.package) {
+        return None;
+    }
+    let solids: Vec<_> = found.body.iter().chain(&found.leads).cloned().collect();
+    let (x0, y0, x1, y1) = seen_from_above(&solids);
+    let over = |model: &ModelRef| {
+        let around = body_footprint(model)?.bounding_rect()?;
+        let (low, high) = (around.min(), around.max());
+        (low.x < x1 && high.x > x0 && low.y < y1 && high.y > y0).then(|| upright_planes(model))?
+    };
+    let planes: Vec<_> = p
+        .models
+        .iter()
+        .take(MAX_BODIES_PER_PART)
+        .filter_map(over)
+        .collect();
+    if !planes.iter().any(|(base, _)| *base <= APART + 1e-9) {
+        return None;
+    }
+    let top = planes.iter().map(|(_, top)| *top).fold(0.0, f64::max);
+    let sized = found.with_height(top).ok()?;
+    let message = format!(
+        "height {top:.3} mm, as the file's own body of this part gives it, in place of the \
+         typical {:.3} mm",
+        found.height()
+    );
+    Some((sized, json!({"severity": "Info", "message": message})))
 }
 
 /// Why none of the part's extruded bodies can be built, or `None` when one can.
@@ -217,6 +252,47 @@ mod tests {
         let chosen = choose(&part(models), family(pieces))?;
         let message = chosen.note["message"].as_str().unwrap().to_string();
         Some((chosen.found.height(), chosen.stands_in, message))
+    }
+
+    /// A chip LED of 1.6 x 0.8 mm at the typical 0.7 mm, or a resistor of the same shape.
+    fn chip(package: &str) -> Standard {
+        let mut chip = family(1);
+        chip.package = package.into();
+        chip.body = vec![Solid {
+            outline: drawn(&rect(0.8, 0.4)),
+            openings: Vec::new(),
+            axis: Axis::Z,
+            from: 0.0,
+            to: 0.7,
+        }];
+        chip
+    }
+
+    #[test]
+    fn a_chip_led_takes_the_height_of_the_files_body() {
+        let led_of = |models: Vec<ModelRef>, package: &str| led(&part(models), &chip(package));
+        let flat = |height| block(&rect(0.8, 0.4), height);
+        // Lower and higher than the typical height.
+        for height in [0.4, 0.6, 1.1] {
+            let (found, note) = led_of(vec![flat(height)], "0603 chip LED").unwrap();
+            assert!((found.height() - height).abs() < 1e-9);
+            let message = note["message"].as_str().unwrap();
+            assert!(message.contains(&format!("{height:.3} mm")), "{message}");
+            assert!(message.contains("0.700 mm"), "{message}");
+        }
+        // A lens on a base: the top of the lens.
+        let mut lens = block(&rect(0.3, 0.3), 0.5);
+        lens.offset[2] = 0.6;
+        let (found, _) = led_of(vec![flat(0.6), lens.clone()], "0603 chip LED").unwrap();
+        assert!((found.height() - 1.1).abs() < 1e-9);
+        // A body beside the LED, one that floats, or none at all says nothing about its height.
+        let mut beside = flat(2.0);
+        beside.offset[0] = 3.0;
+        assert!(led_of(vec![beside], "0603 chip LED").is_none());
+        assert!(led_of(vec![lens], "0603 chip LED").is_none());
+        assert!(led_of(Vec::new(), "0603 chip LED").is_none());
+        // Other chips keep their own rule.
+        assert!(led_of(vec![flat(0.6)], "0603 chip resistor").is_none());
     }
 
     #[test]

@@ -69,17 +69,22 @@ pub(in crate::standard) fn from_value(part: &Part<'_>, value: &str) -> Option<St
 pub(in crate::standard) fn pin_one(
     reader: &super::super::Recognizer<'_>,
     part: &board_model::Placement,
+    require_unique: bool,
 ) -> Option<super::StdPad> {
     use board_model::CopperItem;
-    let pad = reader
+    let mut numbered = reader
         .pads
         .get(part.designator.as_str())?
         .iter()
-        .find(|item| {
+        .filter(|item| {
             matches!(item,
                 CopperItem::Pad { number: Some(n), .. }
                 | CopperItem::PolygonPad { number: Some(n), .. } if n == "1"
             )
-        })?;
+        });
+    let pad = numbered.next()?;
+    if require_unique && numbered.next().is_some() {
+        return None;
+    }
     Some(super::super::in_part_frame(pad, part))
 }

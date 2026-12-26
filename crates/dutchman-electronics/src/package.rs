@@ -1116,9 +1116,14 @@ pub fn build_selected(
             None::<board_model::ReadOutcome>
         }
     };
+    let mut body_artwork = (Vec::new(), Vec::new());
     let mut outcome = if let Some(outcome) = tree {
         without_paste(outcome, format.as_ref())
     } else if let Some(outcome) = selected_tscircuit {
+        outcome
+    } else if let Some(outcome) = crate::part_text::read(format.as_ref(), bytes, selection) {
+        let (outcome, artwork, layers) = outcome?;
+        body_artwork = (artwork, layers);
         outcome
     } else if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
@@ -1150,9 +1155,12 @@ pub fn build_selected(
     if let Some(look) = selection.look {
         look.apply(&mut outcome);
     }
-    if let Some(map) = selection.model_map {
-        map.apply(&crate::model_map::file_name(path), &mut outcome)?;
-    }
+    crate::part_text::note_ignored(format.as_ref(), selection.look, &mut outcome);
+    let colors = selection
+        .model_map
+        .map(|map| map.apply_path(path, selection.board, &mut outcome))
+        .transpose()?
+        .unwrap_or_default();
     if selection.module_map.is_some() {
         let unused = crate::module_map::ModuleMap::not_looked_for(format.id());
         outcome.notes.extend(unused);
@@ -1207,6 +1215,7 @@ pub fn build_selected(
         );
         outcome.notes.extend(linked_notes);
     }
+    let colored_styles = colors.apply_for(&mut outcome, selection.bodies, format.id());
     let name = if outcome.board.name.trim().is_empty() {
         {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
@@ -1224,13 +1233,15 @@ pub fn build_selected(
         .flat_map(|v| &v.values)
         .cloned()
         .collect();
-    let mut package = build_outcome_selected(
+    let mut package = build_outcome_with_artwork(
         outcome,
         format.as_ref(),
         &name,
         selection,
+        body_artwork,
         Some((path, bytes)),
     )?;
+    colored_styles.apply(&mut package);
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         let (source, saved) = crate::tsx::source(path, selection.tscircuit_mode)?;
@@ -1310,10 +1321,22 @@ pub fn build_outcome(
 /// Builds the already read board using the selected rendering policies. `source` is the board
 /// file and its bytes, when we have them, for the board data file.
 fn build_outcome_selected(
+    outcome: board_model::ReadOutcome,
+    format: &dyn board_model::InputFormat,
+    name: &str,
+    selection: &Selection<'_>,
+    source: Option<(&Path, &[u8])>,
+) -> Result<Package, String> {
+    let none = (Vec::new(), Vec::new());
+    build_outcome_with_artwork(outcome, format, name, selection, none, source)
+}
+
+fn build_outcome_with_artwork(
     mut outcome: board_model::ReadOutcome,
     format: &dyn board_model::InputFormat,
     name: &str,
     selection: &Selection<'_>,
+    body_artwork: (Vec<board_model::Graphic>, Vec<board_model::Layer>),
     source: Option<(&Path, &[u8])>,
 ) -> Result<Package, String> {
     let Selection {
@@ -1341,6 +1364,16 @@ fn build_outcome_selected(
         });
     }
     let board = outcome.board;
+    // The printed-layer choice changes only overlays. Replacement bodies still use all of the
+    // package's original outline, including lines on an omitted name/value layer.
+    let body_board = (!body_artwork.0.is_empty() || !body_artwork.1.is_empty()).then(|| {
+        let mut full = board.clone();
+        full.graphics.extend(body_artwork.0);
+        if !body_artwork.1.is_empty() {
+            full.layers = body_artwork.1;
+        }
+        full
+    });
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
     // error. Any other failure keeps its own message.
@@ -1421,7 +1454,7 @@ fn build_outcome_selected(
         })];
         let plated = plating(&board, &step);
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
-        let recognizer = Recognizer::new(&board)
+        let recognizer = Recognizer::new(body_board.as_ref().unwrap_or(&board))
             .with_tscircuit(format.id() == "tscircuit_circuit_json")
             .with_kicad(format.id() == "kicad_pcb");
         let mut placed = components_accepting(
@@ -2809,7 +2842,7 @@ fn body_footprint(model: &ModelRef) -> Option<geo::Polygon<f64>> {
 /// Keeps an extra body's geometry and placement, lifting only an upright body whose base
 /// matched the old upright body's top within 0.001 mm and is below the standard body's top.
 /// Both old and new footprints must overlap the extra's footprint.
-fn retained_body(
+pub(crate) fn retained_body(
     model: &ModelRef,
     main: &ModelRef,
     found: &Standard,
@@ -2879,7 +2912,11 @@ pub(crate) fn standard_body(
     if !extruded_body {
         return recognizer.recognize(p).map(older);
     }
-    recognizer.recognize_over_body(p).map(older).or_else(|| {
+    let over = |found: Standard| match p.height.is_none().then(|| over_block::led(p, &found)) {
+        Some(Some((found, note))) => (found, Some(note), false),
+        _ => older(found),
+    };
+    recognizer.recognize_over_body(p).map(over).or_else(|| {
         let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
         Some((chosen.found, Some(chosen.note), chosen.stands_in))
     })
@@ -4160,7 +4197,7 @@ mod tests {
         let color = |name: &str| overlay_named(m, "one-plated-pad", name)["color"].clone();
         for side in ["top", "bottom"] {
             assert_eq!(color(&format!("Solder mask {side}")), "#247832");
-            assert_eq!(color(&format!("Finish {side}")), "#d4af37");
+            assert_eq!(color(&format!("Finish {side}")), "#d6bd78");
         }
         assert_eq!(part_named(m, "Board")["color"], "#c8b27a");
         assert_eq!(part_named(m, "Board")["metallic"], 0.0);
@@ -4279,7 +4316,7 @@ mod tests {
         let enig = package_of("one-enig-resistor");
         let hasl = package_of("one-hasl-resistor");
         let gold = overlay_named(&enig.manifest, "enig", "Finish top");
-        assert_eq!(gold["color"], "#d4af37");
+        assert_eq!(gold["color"], "#d6bd78");
         assert_eq!(gold["roughness"], 0.45);
         assert_eq!(gold["metallic"], 0.0);
         let silver = overlay_named(&hasl.manifest, "hasl", "Finish top");
@@ -4395,7 +4432,7 @@ mod tests {
             .iter()
             .find(|o| o["name"] == "Finish bottom")
             .unwrap();
-        assert_eq!(pads["color"], "#d4af37");
+        assert_eq!(pads["color"], "#d6bd78");
     }
 
     #[cfg(feature = "altium")]
@@ -4460,7 +4497,7 @@ mod tests {
         assert!(radii.iter().any(|r| (r - 0.25).abs() < 1e-3), "{radii:?}");
         let part = part_named(m, "Plating");
         assert_eq!(part["model"], "plating");
-        assert_eq!(part["color"], "#d4af37");
+        assert_eq!(part["color"], "#d6bd78");
         assert_eq!(part["transform"], json!(IDENTITY));
         assert!(m["models"]
             .as_array()

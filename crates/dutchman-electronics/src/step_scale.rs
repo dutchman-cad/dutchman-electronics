@@ -2,12 +2,12 @@
 //! Tokens retain source spans, so strings, comments and all unrelated values stay intact.
 use std::ops::Range;
 
-struct Token<'a> {
-    text: &'a str,
-    span: Range<usize>,
+pub(super) struct Token<'a> {
+    pub(super) text: &'a str,
+    pub(super) span: Range<usize>,
 }
 
-fn tokens(text: &str) -> Result<Vec<Token<'_>>, String> {
+pub(super) fn tokens(text: &str) -> Result<Vec<Token<'_>>, String> {
     let b = text.as_bytes();
     let mut i = 0;
     let mut out = Vec::new();
