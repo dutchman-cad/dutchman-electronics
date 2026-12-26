@@ -434,6 +434,7 @@ fn power_header(part: &Part<'_>) -> Option<Standard> {
     let part = Part {
         letters: String::new(),
         footprint: String::new(),
+        led: false,
         pads: &holes,
         drawn: part.drawn,
     };
@@ -608,6 +609,7 @@ fn wire_header(part: &Part<'_>) -> Option<Standard> {
     let part = Part {
         letters: String::new(),
         footprint: name.to_string(),
+        led: crate::standard::names_led(name),
         pads: &holes,
         drawn: part.drawn,
     };
@@ -883,6 +885,7 @@ mod tests {
         let part = Part {
             letters: letters.into(),
             footprint: footprint.into(),
+            led: crate::standard::names_led(footprint),
             pads,
             drawn,
         };
@@ -950,6 +953,7 @@ mod tests {
             let part = Part {
                 letters: String::new(),
                 footprint: footprint.into(),
+                led: crate::standard::names_led(footprint),
                 pads: &[],
                 drawn: None,
             };

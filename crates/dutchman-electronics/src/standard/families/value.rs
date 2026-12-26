@@ -6,6 +6,7 @@ impl<'a> Part<'a> {
         Part {
             letters: self.letters.clone(),
             footprint: name.to_ascii_lowercase(),
+            led: false,
             pads: self.pads,
             drawn: self.drawn,
         }

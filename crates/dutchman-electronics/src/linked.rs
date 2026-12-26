@@ -1587,10 +1587,19 @@ fn step_xyz(entity: &str, kind: &str) -> Option<[f64; 3]> {
     point.iter().all(|v| v.is_finite()).then_some(point)
 }
 
-/// Geometry bounds, in mm: vertices, edge circles and B-spline control hulls.
-/// Placement origins, unused points, directions and vectors are never bounds.
-/// Full circles conservatively bound circular arcs in their own plane.
+/// The size of a STEP model's [`step_box`].
 fn step_bounds(step: &[u8]) -> Option<[f64; 3]> {
+    step_box(step).map(|(lo, hi)| {
+        let [lx, ly, lz] = lo;
+        let [hx, hy, hz] = hi;
+        [hx - lx, hy - ly, hz - lz]
+    })
+}
+
+/// Geometry bounds, in mm, as the least and the greatest corner: vertices, edge circles and
+/// B-spline control hulls. Placement origins, unused points, directions and vectors are never
+/// bounds. Full circles conservatively bound circular arcs in their own plane.
+pub(crate) fn step_box(step: &[u8]) -> Option<([f64; 3], [f64; 3])> {
     let text = String::from_utf8_lossy(step);
     let scale = if text.contains("'INCH'") || text.contains(".INCH.") {
         25.4
@@ -1674,12 +1683,10 @@ fn step_bounds(step: &[u8]) -> Option<[f64; 3]> {
             }
         }
     }
-    let [lx, ly, lz] = lo;
-    let [hx, hy, hz] = hi;
-    let size = [hx - lx, hy - ly, hz - lz];
-    size.iter()
-        .all(|v| v.is_finite() && *v >= 0.0)
-        .then_some(size)
+    lo.iter()
+        .zip(&hi)
+        .all(|(l, h)| (h - l).is_finite() && h >= l)
+        .then_some((lo, hi))
 }
 
 fn step_size(step: &[u8]) -> Option<[f64; 2]> {

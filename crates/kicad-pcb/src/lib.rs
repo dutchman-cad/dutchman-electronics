@@ -19,6 +19,7 @@ mod appearance;
 mod barcode;
 mod dimensions;
 mod embedded_models;
+mod facts;
 mod fonts;
 mod geom;
 mod kicad5;
@@ -37,6 +38,12 @@ pub use project::{has_custom_rules, project_rules, ProjectClass, ProjectRules};
 pub use text_vars::{project_variables, Variables, MAX_DEPTH, MAX_LEN};
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};
+
+/// The names of a board's pins and libraries and its supply nets, which the board model does
+/// not hold.
+pub fn circuit_facts(bytes: &[u8]) -> Result<board_model::circuit::CircuitFacts, ReadError> {
+    facts::read(bytes)
+}
 
 /// The KiCad `.kicad_pcb` format.
 #[derive(Clone, Copy, Debug, Default)]

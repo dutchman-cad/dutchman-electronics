@@ -11,6 +11,7 @@ pub(super) struct Prepared {
     /// The layers that only document something and that no mapping changes: their drawings are
     /// kept, on a mechanical or fabrication layer of the same name.
     pub(super) drawings: BTreeSet<usize>,
+    pub(super) mapped: BTreeSet<usize>,
 }
 #[derive(Default)]
 pub(super) struct Inventory {
@@ -231,7 +232,9 @@ impl Inventory {
             .filter(|(_, id)| documents(**id))
             .map(|(i, _)| i)
             .collect();
+        let mut mapped = BTreeSet::new();
         for (i, target) in mapping.resolve(&out.board.layers, &mut out.notes)? {
+            mapped.insert(i);
             drawings.remove(&i);
             if let Some(l) = out.board.layers.get_mut(i) {
                 *l = target;
@@ -241,6 +244,7 @@ impl Inventory {
             ids: order,
             listed,
             drawings,
+            mapped,
         })
     }
 }

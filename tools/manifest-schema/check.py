@@ -10,6 +10,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / 'schemas/dutchman.parts-1.schema.json'
+BOARD_DATA_SCHEMA = ROOT / 'schemas/dutchman.board-data-1.schema.json'
 CC0 = 'Original test board made for Dutchman Electronics. Released under CC0 1.0'
 
 
@@ -41,8 +42,15 @@ def fixtures():
             yield board
 
 
+def board_data_validator():
+    schema = json.loads(BOARD_DATA_SCHEMA.read_text(encoding='utf-8'))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
 def check_fixtures(binary):
     validate = validator()
+    validate_board_data = board_data_validator()
     env = dict(os.environ, DUTCHMAN_ELECTRONICS_SYSTEM_FONTS='none',
                DUTCHMAN_ELECTRONICS_KICAD='none', DUTCHMAN_NO_DOWNLOADS='1')
     count = 0
@@ -60,6 +68,9 @@ def check_fixtures(binary):
                 validate.validate(manifest)
                 saved = json.loads((Path(scratch) / 'manifest.json').read_text(encoding='utf-8'))
                 assert saved == manifest, board
+                if 'board_data' in manifest:
+                    named = Path(scratch) / manifest['board_data']['file']
+                    validate_board_data.validate(json.loads(named.read_text(encoding='utf-8')))
                 for variant in manifest['variants']:
                     selected = subprocess.run(
                         [str(binary), 'read', str(board), '--out', scratch, '--json',

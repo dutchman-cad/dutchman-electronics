@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dutchman board data, version 1",
+  "description": "What a board says about its parts beyond their shape. It describes what this version writes; a reader ignores names it does not know. docs/board-data.md explains every field.",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "dutchman.board-data/1" },
+    "board": { "type": "string" },
+    "units": { "const": "mm" },
+    "source": {
+      "type": "object",
+      "properties": {
+        "format": { "type": "string" },
+        "files": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["format", "files"],
+      "additionalProperties": false
+    },
+    "led_types": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/led_type" }
+    },
+    "leds": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/led" },
+      "maxItems": 10000
+    }
+  },
+  "required": ["schema", "board", "units", "source"],
+  "additionalProperties": false,
+  "$defs": {
+    "text_or_null": { "type": ["string", "null"] },
+    "color": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
+    "from": { "enum": ["schematic", "parts list", "layout", null] },
+    "led_type": {
+      "type": "object",
+      "properties": {
+        "package": { "type": "string" },
+        "lens": { "enum": ["clear", "diffused", "unknown"] },
+        "off": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "color": { "$ref": "#/$defs/color" },
+                "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+              },
+              "required": ["color", "opacity"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "on": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "color": { "$ref": "#/$defs/color" },
+              "strength": { "type": "number", "minimum": 0 }
+            },
+            "required": ["color", "strength"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["package", "lens", "off", "on"],
+      "additionalProperties": false
+    },
+    "led": {
+      "type": "object",
+      "properties": {
+        "body": { "$ref": "#/$defs/text_or_null" },
+        "ref": { "type": "string" },
+        "label": { "$ref": "#/$defs/text_or_null" },
+        "type": { "type": "string" },
+        "at": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation_deg": { "type": "number" },
+        "side": { "enum": ["top", "bottom"] },
+        "protocol": { "$ref": "#/$defs/text_or_null" },
+        "chain": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "data_in_net": { "$ref": "#/$defs/text_or_null" },
+                "data_out_net": { "$ref": "#/$defs/text_or_null" },
+                "index": { "type": ["integer", "null"], "minimum": 1 }
+              },
+              "required": ["data_in_net", "data_out_net", "index"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "channels": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/channel" },
+          "minItems": 1
+        }
+      },
+      "required": ["body", "ref", "label", "type", "at", "rotation_deg", "side", "protocol", "chain", "channels"],
+      "additionalProperties": false
+    },
+    "channel": {
+      "type": "object",
+      "properties": {
+        "color": { "enum": ["red", "orange", "amber", "yellow", "green", "blue", "purple", "pink", "white", "unknown"] },
+        "net": { "$ref": "#/$defs/text_or_null" },
+        "rail": { "$ref": "#/$defs/text_or_null" },
+        "lit_when": { "enum": ["low", "high", "always", "unknown"] },
+        "series_ohm": { "type": ["number", "null"], "minimum": 0 },
+        "through": { "type": "array", "items": { "type": "string" } },
+        "from": {
+          "type": "object",
+          "properties": {
+            "color": { "$ref": "#/$defs/from" },
+            "circuit": { "$ref": "#/$defs/from" },
+            "series_ohm": { "$ref": "#/$defs/from" }
+          },
+          "required": ["color", "circuit", "series_ohm"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["color", "net", "rail", "lit_when", "series_ohm", "through", "from"],
+      "additionalProperties": false
+    }
+  }
+}
