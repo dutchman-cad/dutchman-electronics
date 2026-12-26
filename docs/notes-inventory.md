@@ -67,6 +67,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/texts.rs:133` | /Texts6/Data: unknown record type {kind:#04x} at byte {at}; the texts after  it were not read |
 | `crates/altium-pcbdoc/src/texts.rs:248` | {n} text(s) on {layer} not read yet |
 | `crates/altium-pcbdoc/src/texts.rs:254` | {unreadable} text(s) could not be read |
+| `crates/altium-pcbdoc/src/planes.rs` | {count} split-plane region(s) on a plane with unknown LAYER={name} left out |
 | `crates/kicad-pcb/src/fonts.rs:67` | embedded file(s) that are neither fonts nor 3D models were not read |
 | `crates/kicad-pcb/src/reader.rs:778` | arc(s) on a mask layer whose stroke is wider than their diameter (not read) |
 | `crates/kicad-pcb/src/reader.rs:985` | barcode(s) on an unsupported layer |
@@ -181,6 +182,18 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/librepcb/src/board.rs` | {n} lock(s) of drawings, zones, and pads against moving: omitted |
 | `crates/librepcb/src/board.rs` | {n} plane(s): the file never holds their copper, and no copper is made up, so it is omitted |
 | `crates/dutchman-electronics/src/librepcb_project.rs` | LibrePCB: {n} drawing(s) on solder paste are omitted |
+| `crates/fritzing/src/notes.rs` | Fritzing: omitted {count} {things}: {why} |
+| `crates/fritzing/src/notes.rs` | Fritzing: omitted {} more things |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the outline of {count} more board(s): a board has one outline, so the largest one is used, and what lies on the others stays in its place beside it |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the ring around {count} hole(s): no sketch shows whether it is copper |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the pads of {count} part(s): they come from Fritzing's parts library, and the file does not hold their drawings |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} copper shape(s) in the drawings of parts that belong to no pin |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the silkscreen drawing of {count} part(s) on the bottom: no sketch shows where it is printed then |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} silkscreen shape(s) in the drawings of parts, on a layer that the part file does not name |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} shape(s) in the drawings of parts, on no layer that we know |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the end of {count} data field(s) of parts, or all of it: we keep 100 fields of a part, with 200 letters each |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the printed name of {count} part(s): no sketch shows where it stands |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count} pad(s) have copper on the bottom only, because the board has one copper layer: the copper on the top is omitted, and the holes are not plated |
 
 ## Assumed values
 
@@ -288,6 +301,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/librepcb/src/board.rs` | {n} keepout zone(s): what each setting keeps out is taken from its name |
 | `crates/librepcb/src/board.rs` | {n} board without an outline: its shape is not known |
 | `crates/librepcb/src/board.rs` | {n} outline(s) inside the board's outline: read as cutouts |
+| `crates/fritzing/src/sketch.rs` | Fritzing: the sketch states no board thickness, no solder mask, and no solder paste: 1.6 mm and 0.035 mm of copper are assumed |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count shapes} inside the outline {is or are} read as cut out of the board: no sketch that we have seen shows how such a shape is meant |
+| `crates/fritzing/src/sketch.rs` | Fritzing: curves in the outline and in drawings are made of short straight lines |
+| `crates/fritzing/src/sketch.rs` | Fritzing: the font of the texts is not in the file: they are drawn in our own letters, with capitals 0.7 times as high as the font size |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count pads} on other sides in the drawing than in the part file: only the sides that both name are read |
 
 ## Unsupported records
 
@@ -377,6 +395,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/librepcb/src/notes.rs` | {n} unknown record(s) {record} in {parent}: omitted |
 | `crates/librepcb/src/notes.rs` | {n} more unknown record(s): omitted |
 | `crates/librepcb/src/board.rs` | {n} locked flag(s) (editor state is not retained) |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count} trace(s) have more data than we know, perhaps a curve, which is omitted: drawn straight |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} connection(s): the other end is not in the sketch |
 
 ## Limits reached
 
@@ -685,3 +705,12 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/librepcb/src/board.rs` | {n} copper layer(s) whose depth and thickness are not in the file: 0.035 mm thick and evenly spaced |
 | `crates/librepcb/src/board.rs` | {n} further hole(s) of a pad: each is read as a pad of its own |
 | `crates/librepcb/src/board.rs` | {n} plane(s) kept without copper: they have none until you fill them |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count nets} the label or voltage of another net without a connection to it: they stay apart, with a number behind the name |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count} net(s) have more than one label: the first in the alphabet is the name, and the others are omitted |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count connected library parts} that the file does not hold may join pins inside, which would make one net of two |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count wires} to the breadboard or schematic view: only the connections were read |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count parts} the same name as another one |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count parts} at least partly outside the board |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count pieces of copper} on the top, though the sketch says that the board has copper on the bottom only: read as drawn |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
+| `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |

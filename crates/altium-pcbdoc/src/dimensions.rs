@@ -20,9 +20,6 @@ const MAX_LAYER_NAME: usize = 32;
 const MAX_DRAWN: usize = 10_000;
 const MAX_RECORD: usize = 65_536;
 const MAX_CONTENT: usize = 256;
-/// The mechanical layers are Mechanical 1 to 16, layer bytes 57 to 72 (see `layer_number.rs`).
-const MECHANICAL_BASE: u8 = 56;
-const MAX_MECHANICAL: u8 = 16;
 
 /// The value of `key` (given with its `=`) in a `|KEY=VALUE` text that a NUL byte may end.
 fn field<'a>(text: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
@@ -81,14 +78,7 @@ fn number(text: &[u8]) -> Option<Number> {
     {
         return None;
     }
-    let mechanical: u8 = record
-        .get("LAYER")?
-        .strip_prefix("MECHANICAL")?
-        .parse()
-        .ok()?;
-    if !(1..=MAX_MECHANICAL).contains(&mechanical) {
-        return None;
-    }
+    let layer = crate::layer_number::of_mechanical(record.get("LAYER")?)?;
     let per_unit = match record.get("TEXTDIMENSIONUNIT")? {
         "Millimeters" => 1.0,
         "Centimeters" => 10.0,
@@ -103,7 +93,7 @@ fn number(text: &[u8]) -> Option<Number> {
     let (sin, cos) = angle("ANGLE")?.to_radians().sin_cos();
     let measured = ((to.x - from.x) * cos + (to.y - from.y) * sin).abs() / per_unit;
     Some(Number {
-        layer: MECHANICAL_BASE.checked_add(mechanical)?,
+        layer,
         at: point("TEXT1X", "TEXT1Y")?,
         rotation_deg: angle("TEXT1ANGLE")?,
         height: length("TEXTHEIGHT").filter(|h| *h > 0.0)?,
@@ -157,7 +147,7 @@ pub(crate) fn read(
         // Only a plain name is repeated in the note.
         let name = field(text, b"LAYER=")
             .filter(|n| !n.is_empty() && n.len() <= MAX_LAYER_NAME)
-            .filter(|n| n.iter().all(u8::is_ascii_alphanumeric));
+            .filter(|n| n.iter().all(|b| b.is_ascii_alphanumeric() || *b == b' '));
         if let Some(name) = name {
             let name = String::from_utf8_lossy(name);
             if names.len() < MAX_LAYERS {
