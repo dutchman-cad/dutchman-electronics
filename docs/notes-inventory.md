@@ -751,3 +751,23 @@ We report assumptions and omitted details on the generated part.
 | `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+## Connector notes in board data
+
+We group these messages by reason under `Board data` and name the affected references.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | unnumbered connector pads are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | long connector net names are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | one connector pin has several positions |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | one connector pin has conflicting nets |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pins beyond the size or count limit are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | schematic connector pins without matching pads are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pin names disagree |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | a connector pin name is unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connectors beyond the count limit are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connectors sharing a reference have no pin assignments |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pin heights are unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector footprint center is unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector facing is unknown |

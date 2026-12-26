@@ -1,8 +1,9 @@
 //! Board data: a file beside the design that says what its parts do, beyond their shape. This
-//! version looks for LEDs, in KiCad and Eagle boards. docs/board-data.md says what counts as
-//! proof; a fact without proof stays unknown.
+//! version looks for LEDs and connectors in KiCad and Eagle boards. We describe the evidence
+//! in docs/board-data.md. A fact without proof stays unknown.
 
 mod build;
+mod connectors;
 mod detect;
 #[cfg(feature = "kicad")]
 mod kicad;
@@ -12,4 +13,5 @@ mod nets;
 mod pins;
 
 pub(crate) use build::{build, Built, Request};
+pub use connectors::{Connector, ConnectorPin};
 pub use model::*;
