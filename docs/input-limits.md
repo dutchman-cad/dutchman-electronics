@@ -37,6 +37,10 @@ the holes of copper regions.
   200,000 points. The time to unite polygons grows with the places where edges meet, so crossing or
   stacked artwork cannot take ten times the work it could before.
 
+The check that a large outline of the result does not cross itself compares only edges whose
+bounding boxes touch (`overlay/validity.rs`); comparing every edge with every other took most of a
+conversion's time for large drawings.
+
 Memory grows in proportion to the points. To time a made-up board just under the budget, and one
 whose edges pile up, run `scripts/art-budget-board.py`.
 
