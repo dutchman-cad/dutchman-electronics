@@ -804,14 +804,6 @@ have seen no name twice on one part; a second value under a name takes a number.
 a library's device sets are not in a board file, and `variant` children of an `element` are not
 read.
 
-## Locked parts
-
-An `element` can save `locked="yes"`. An openly licensed board outside the pinned set has it on
-some parts and no `locked` at all on the others; our Fusion boards have it nowhere. We take `yes`
-as the lock of the part (`Marks::locked`), and `no` and an absent attribute as no lock. Any other
-value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
-meaning rests on the attribute's name and value.
-
 ## Offset pad fallback
 
 We retain an offset pad's plated round drill, its saved diameter as a round copper ring,
@@ -845,3 +837,12 @@ rotation receives a counted omission note; we have no measured mirror-flag refer
 We still need our own CC0 rectangle export at zero, 90, 180, and 270 degrees, and an
 oblique angle, with an off-origin nonsquare rectangle, on both faces and inside a turned
 part. The hand-written regression fixture checks the transform without copying artwork.
+
+## Locked parts
+
+An `element` can save `locked="yes"`. An openly licensed board outside the pinned set has it on
+some parts and no `locked` at all on the others; our Fusion boards have it nowhere. We take `yes`
+as the lock of the part (`Marks::locked`), and `no` and an absent attribute as no lock. Any other
+value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
+meaning rests on the attribute's name and value.
+
