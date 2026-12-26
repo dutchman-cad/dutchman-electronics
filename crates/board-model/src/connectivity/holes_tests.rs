@@ -488,6 +488,47 @@ fn odd_rings_give_the_stated_copper() {
     );
 }
 
+/// A hole that crosses itself touches another one at a corner, and both reach past the outline. The
+/// small triangle of copper between them stays.
+#[test]
+fn copper_between_a_hole_that_touches_itself_and_another_stays() {
+    let ring = |points: &[[f64; 2]]| {
+        LineString::new(points.iter().map(|&[x, y]| Coord { x, y }).collect())
+    };
+    let area = Polygon::new(
+        ring(&[[1., 1.], [7., 1.], [7., 6.], [1., 6.], [1., 1.]]),
+        vec![
+            ring(&[
+                [3., 4.],
+                [4., 5.],
+                [2., 4.],
+                [2., 1.],
+                [7., 7.],
+                [0., 7.],
+                [3., 4.],
+            ]),
+            ring(&[[3., 4.], [2., 5.], [5., 7.], [3., 4.]]),
+        ],
+    );
+    let mut budget = Budget {
+        vertices: 0,
+        work: 0,
+        max_vertices: MAX_VERTICES,
+        max_work: MAX_WORK,
+    };
+    let Ok(Some(found)) = copper(&area, &mut budget) else {
+        panic!("not merged");
+    };
+    let p = Coord { x: 3.6, y: 4.7 };
+    let around = |part: &&Polygon<f64>| inside(part.exterior(), p);
+    assert_eq!(
+        found.parts.iter().filter(around).count(),
+        1,
+        "{:?}",
+        found.parts
+    );
+}
+
 /// A round or rectangular shape, with the distance of a point from its edge, above zero inside.
 #[derive(Clone, Copy)]
 enum Plain {
