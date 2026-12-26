@@ -236,8 +236,8 @@ for step 9. Element attributes and smashed flags remain counted for later work.
 
 We inspected only the ten registered SparkFun boards, without copying them.
 WS2812 and Pro Micro declare tPlace/bPlace on 21/22 and tNames/bNames,
-tValues/bValues on 25–28. We include the latter for a useful mechanical view;
-the saved board does not establish CAM printing choices.
+tValues/bValues on 25–28. The saved board does not establish which of these
+layers its maker printed; our choice is described below.
 Package wires, rectangles, polygons, and circles occur on 21; plain wires and
 circles occur on 21/22. A zero-width circle is treated as a disc, positive width
 as a stroked ring. This is an interpretation, without a measured rendering bound.
@@ -264,6 +264,122 @@ attributes use saved board positions; package >NAME/>VALUE use the part frame.
 Hidden display=off attributes are omitted. Unsupported layers and invalid legend
 items are counted by kind and layer, with a 200,000 expanded-work limit.
 
+
+## Which part texts are printed
+
+An Eagle board separates the ordinary legend (layers 21/22), part names such
+as `C5` (25/26), part values such as `0.1uF` (27/28), and documentation artwork
+(51/52). Its maker chooses which layers to print when exporting the Gerber
+legend files used to make the board. A saved layer's visible flag describes
+the editor view; it does not tell us that export choice.
+
+We compared saved boards with the Gerber legend files published beside them.
+The table gives texts found in that legend divided by the texts on that layer
+in the board. “None” means that layer was not printed; “no evidence” means
+there were no value texts that could tell us. Layers 21/22 were printed in
+every comparison. Makers and licenses are listed beside each source; exact
+commits, paths, and SHA-256 checksums are in
+[the measurement register](../../fixtures/eagle/MEASURED.md).
+
+| Board (saved version), maker, and license | Names 25/26 | Values 27/28 | Documentation 51/52 |
+|---|---|---|---|
+| SparkFun boards in the measurement register; SparkFun Electronics, CC BY-SA 4.0 | None | None | None |
+| Ai_Breakout_RN52 (7.1.0); Acrobotic, CC BY-SA 4.0 | 10/10 | No evidence | 0/4 |
+| Ai_Breakout_TXB0108 panel (7.1.0); Acrobotic, CC BY-SA 4.0 | 60/60 | No evidence | 0/4 |
+| BESCape (6.5.0); hendersa, CC0 1.0 | 11/11 | 18/18 | 0/5 |
+| Project-Ophiura Switched_I2C (8.5.1); NorthernWidget, CC BY-SA 4.0 | 0/13 | 0/13 | 21/21 |
+| Project-Ophiura BusBreakout (8.5.1); NorthernWidget, CC BY-SA 4.0 | 0/5 | 0/5 | 20/21 |
+| Project-Ophiura BusBreakout Mini (9.4.2); NorthernWidget, CC BY-SA 4.0 | 3/3 | 0/3 | 13/13 |
+| Project-Ophiura RS485 (9.1.3); NorthernWidget, CC BY-SA 4.0 | 0/7 | 0/2 | 64/64 |
+
+None of these board files saves the export job. Their visible flags do not
+predict the result: a SparkFun panel has layers 25–28 visible but prints neither
+names nor values. We cannot recover the printed layer set from the board alone,
+and these observations do not establish a rule for other boards or versions.
+
+For `read`, we choose `--part-text names` by default: names stay, and values
+leave. `--part-text all` keeps both, matching the original behavior;
+`--part-text none` leaves both out. The choice follows source layers 25–28,
+including package placeholders, smashed attributes, free texts, and drawn lines,
+on either side and with explicit layer mappings. It does not change layers
+21/22, even when their text says `>NAME` or `>VALUE`. Documentation layers are
+unaffected; their existing layer mapping controls whether they become legend.
+
+One Info note per board counts the name texts, value texts, and drawings left
+out, explains that the file does not say which are printed, and names the option.
+Empty texts and texts already hidden in the file do not increase that count.
+No omission note is added when nothing leaves. Stored part values, fields,
+model-map matching, and bodies stay as before. The ordinary Eagle reader API
+defaults to keeping all part texts; `read` supplies its printing choice through
+the reader's options. `convert` uses the original behavior so a design file
+keeps values. Other formats ignore an explicit choice with an Info note because
+they state what is printed.
+
+### Finished silkscreen layers
+
+We choose layers named `_tsilk` and `_bsilk`, ignoring case, as candidates for
+finished top and bottom silkscreen. Their numbers do not decide this: 121 or
+122 with another name, and `tSilk` or `bSilk` without the underscore, do not
+qualify. We have no licensed drawing or exported legend that proves these
+layers hold the finished print. This is our choice by name, not a format fact.
+
+`read --silk-from auto|drawing|made|both` defaults to `auto`. Each side decides
+independently. We place packages and smashed attributes first, then take each
+part of that side with readable place drawings on 21/22 or printed name text
+on 25/26. Its box surrounds its own normal place/name drawings. We count a part
+as drawn again when a line or an area of the extra layer meets that box expanded by
+0.5 mm. Texts do not count here: a layer that only labels connectors and pins leaves the
+outlines of the parts to the normal layers. At least half must be drawn again for replacement; `COVERAGE_DENOMINATOR` names that threshold in
+the code. Both the threshold and margin are our choices, not Eagle rules.
+With no qualifying parts, readable extra drawings must number at least as many
+as readable drawings on the side's place and name layers together. There must
+always be at least one readable extra drawing for `auto` to replace anything.
+
+Otherwise the extra layer adds to the normal layers, and we print both. When it writes the
+names of at least half of the side's parts itself, as texts that equal them, we leave out the
+name layer (25 or 26), so that no name is printed twice.
+
+Counts are source drawings after placement, so a polygon counts once even when
+its edge adds another graphic, and each placed part counts separately.
+
+We sort extra drawing boxes along X before checking nearby ink against part
+boxes. Lines, arcs, circles, filled areas, and polygon edges use their placed
+geometry; strokes expand the test box by half their width. A part's own name counts
+toward its box with a conservative rotated box for our approximate substitute font. Thus
+these boxes and stroke corners can slightly overestimate coverage. We cap box comparisons
+and geometry checks together at 1,000,000 per side. At the cap, `auto` keeps the
+normal layers and the side's Info note says the coverage check stopped.
+Existing expanded artwork and copied-text limits also bound storage and work.
+
+When it is printed alone, the extra layer replaces 21/25/27 on top, or 22/26/28 on bottom.
+It supports the same board and package drawings as 21, including curved wires,
+texts, circles, rectangles, polygons, spin, and mirror. Existing limits still
+apply, including unreadable turned rectangles and fixed-font text. No source
+of ours establishes pairing of these custom layers. We assume mirrored package
+drawings stay on the side the name states; the side's note says so when needed.
+
+`drawing` retains the editable drawing layers as before. `made` prints only
+the extra layers, even if partial, `both` prints them with the normal ones; `made` reports missing readable artwork with an
+Info note rather than an error. An explicit mapping of any involved layer
+wins over this automatic policy for that side. For example,
+`--layer _tsilk=silkscreen-top --layer tPlace=left-out --layer tNames=left-out --layer tValues=left-out`
+can give the same picture as automatic top replacement. `--part-text` still
+selects ordinary name/value layers on the other side; it has no effect on a
+side using finished artwork, which the note states if the option was given.
+
+One Info note per side with extra drawings names the layer, counts readable
+and normal drawings by layer, gives the parts drawn again and their total, explains our choice
+by name, and names `--silk-from`. Unread artwork on an unselected extra layer
+is reported as an unread layer with its name, number, and count, rather than
+as broken geometry: layer selection is checked before geometry diagnostics.
+When the layer is selected, actual geometry failures still receive their
+ordinary reasons. Empty declared layers leave the default output unchanged.
+
+`convert` and ordinary reader callers keep the original editable drawing layers
+and extra documentation artwork. A note names any extra layer holding drawings.
+Print choices do not change stored values, fields, model matching, bodies,
+sizes, or board data. We test this policy only with
+[our hand-written CC0 boards](../../crates/eagle-brd/tests/written-boards/made-silk/README.txt).
 
 ## Stop mask and cream (step 7)
 
@@ -332,8 +448,9 @@ from mask openings. Mirrored packages exchange those faces.
 We compared the layer declarations and drawings of ten openly licensed boards. All declare 1 to
 52 under the standard names (some numbers missing); layers above 52 have names of their own,
 which differ from board to board, so we take them as layers a user or a program made, and as
-documentation: we keep their drawings on a layer of the same name, never as copper, mask, paste,
-silkscreen, or a cut. So are Measures, Document, and Reference. Names that start with `t` or `b`
+documentation: we keep their drawings on a layer of the same name. The finished-silkscreen
+printing choice above is an exception by name; other user layers never become copper, mask,
+paste, silkscreen, or a cut without an explicit mapping. So are Measures, Document, and Reference. Names that start with `t` or `b`
 before a capital letter follow the standard names' way of stating a side, and we take that side.
 A mirrored part's drawing stays on the saved user layer, with a warning when the layer has a
 side: no board of ours shows whether it moves to a partner layer. A test board with one bottom

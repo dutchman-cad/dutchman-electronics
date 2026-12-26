@@ -419,6 +419,14 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 ## Retained information
 
+Printed Eagle part layers are a choice of ours, rather than an export setting saved in the file.
+The selection note appears once when something leaves; hidden or empty texts do not count.
+
+| Source | Note |
+|---|---|
+| `crates/eagle-brd/src/part_text.rs` | We left out {names} name texts, {values} value texts, and {drawings} drawings on part-text layers 25–28. The Eagle file does not say which of these layers are printed; this is our choice. Use --part-text {choices} to change it (read defaults to names). The parts' stored values are unchanged. |
+| `crates/dutchman-electronics/src/part_text.rs` | We ignored --part-text for {format}: this format states what is printed. The option only chooses printed part layers in Eagle / Fusion Electronics boards. |
+
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
@@ -720,3 +728,18 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
 | `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
+
+## Eagle finished silkscreen choices
+
+| Source | Note kind |
+|---|---|
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer instead of the normal layers, with omitted drawings counted separately on 21/25/27 or 22/26/28; extra drawings, readable drawings, and covered/total parts are counted. This is our choice by layer name and coverage, not an Eagle rule or proof of the exported print. Use --silk-from auto\|drawing\|made\|both. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer together with the normal layers; when it writes at least half of the part names itself, except for the name layer 25 or 26. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We keep the editable normal layers; the named extra layer stays out of the print, by choice (drawing), because nothing on it can be read, or at the comparison cap. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We use the explicit --layer mapping instead of our automatic choice for this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print no top/bottom silkscreen because there are no readable drawings on a layer named _tsilk/_bsilk; --silk-from changes our choice by name. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: The coverage comparison cap was reached; auto keeps the normal layers. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: --part-text was given and has no effect on this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: We assume drawings of mirrored packages stay on the side the custom layer's name states; no pairing rule is established. |
+| `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
+| `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |

@@ -72,3 +72,25 @@ the Gerber files beside them. [The measured boards](../../fixtures/eagle/MEASURE
 with its commit and SHA-256. We commit none of them and copy no artwork or letter shapes. The
 results, with the board for each claim, are under
 [Readable right-angle text](format-notes.md#readable-right-angle-text).
+
+For the choice of printed part layers, we also use the supplied comparisons of
+Acrobotic Ai_Breakout_RN52 and Ai_Breakout_TXB0108 (CC BY-SA 4.0), hendersa BESCape
+(CC0 1.0), and NorthernWidget Project-Ophiura (CC BY-SA 4.0). Their board and legend
+file paths, commits, SHA-256 checksums, makers, and licenses are in the two tables
+of [the measurement register](../../fixtures/eagle/MEASURED.md). The results are
+under [Which part texts are printed](format-notes.md#which-part-texts-are-printed).
+These comparisons establish that different exports print different layer sets;
+they do not supply a way to infer that choice from a board's visible flags or
+saved version. We commit no board, export, artwork, or font data from these
+sources. The implementation tests use hand-written XML of our own, with its
+CC0 declaration and known numbers in
+[the fixture README](../../crates/eagle-brd/tests/written-boards/part-text/README.txt).
+
+For `_tsilk` and `_bsilk`, we use no export evidence. Selecting finished
+silkscreen by these exact names, ignoring case, and replacing the
+normal layers only when it draws half the parts again, or adding to them, are our choices. We have no licensed artwork that
+proves such a layer was printed. We do not infer a pairing rule for custom
+layers; mirrored packages keep the named side as an assumption. The format
+syntax stays as documented here; policy tests use only
+[our hand-written CC0 boards](../../crates/eagle-brd/tests/written-boards/made-silk/README.txt).
+See [the coverage policy](format-notes.md#finished-silkscreen-layers).
