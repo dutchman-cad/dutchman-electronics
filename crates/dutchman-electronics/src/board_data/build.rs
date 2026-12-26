@@ -1,5 +1,7 @@
 //! Fills [`BoardData`] from a board that was read.
 
+mod controls;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -125,14 +127,6 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// Whether the file's bytes could name an LED anywhere.
-fn may_name_leds(bytes: &[u8]) -> bool {
-    bytes.windows(3).any(|w| w.eq_ignore_ascii_case(b"led"))
-        || bytes
-            .windows(6)
-            .any(|w| w.eq_ignore_ascii_case(b"ws2812") || w.eq_ignore_ascii_case(b"sk6812"))
 }
 
 fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
@@ -653,8 +647,8 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
-/// The board's LEDs and connectors, or `None` when we find neither. We look up each
-/// component's body name in the design by its index.
+/// The board's LEDs, connectors, and controls, or `None` when we find none of them. We look up
+/// each component's body name in the design by its index.
 pub(crate) fn build(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
@@ -698,23 +692,14 @@ pub(crate) fn build(
             && detect::is_led(&part.designator, &words(part, facts), count)
     };
     let mut lines = Vec::new();
-    let none = Facts::default();
-    if !may_name_leds(request.bytes)
-        && schematic_path(request).is_none()
-        && !board
-            .components
-            .iter()
-            .any(|p| is_led(p, &none) || super::connectors::layout_match(p))
-    {
-        return None;
-    }
     let mut facts = facts(request, &mut lines);
     let mut found: Vec<usize> = (0..board.components.len())
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
     let mut notes = Notes::default();
     let connectors = super::connectors::collect(request, &facts, &shared, body, &mut notes);
-    if found.is_empty() && connectors.is_empty() {
+    let controls = controls::read(request, body, &facts, &pads, &shared, &mut notes);
+    if found.is_empty() && connectors.is_empty() && controls.is_empty() {
         return None;
     }
     let mut data = BoardData {
@@ -722,6 +707,7 @@ pub(crate) fn build(
         format: request.format.to_string(),
         files: std::mem::take(&mut facts.files),
         connectors,
+        controls,
         ..BoardData::default()
     };
     if found.is_empty() {

@@ -1,8 +1,9 @@
 # Board data
 
-We write a second file beside the design when we find LEDs or connectors. It tells a viewer
-where an LED shines and which net switches it, or where a connector sits and which net each
-pin reaches. The shapes stay in the design.
+We write a second file beside the design when we find LEDs, connectors, test points, buttons, or
+jumpers. It tells a viewer or simulation where an LED shines and which net switches it, where a
+connector sits and which net each pin reaches, where to probe the board, which pins a button
+connects, and which jumper positions the drawing shows. The shapes stay in the design.
 
 The file's `schema` is `dutchman.board-data/1`, and
 [schemas/dutchman.board-data-1.schema.json](../schemas/dutchman.board-data-1.schema.json) is its
@@ -18,9 +19,9 @@ JSON Schema.
 An existing file of that name with exactly the same bytes is left as it is. A different one is
 replaced only with `--force`.
 
-We look for LEDs and connectors in KiCad boards (`.kicad_pcb`) and in Eagle and Fusion Electronics boards
-(`.brd`). For every other format we write no file. When we find neither, we leave the
-output unchanged and write no board data file.
+We look for these parts in KiCad boards (`.kicad_pcb`) and in Eagle and Fusion Electronics boards
+(`.brd`). For every other format we write no file. When we find none of them, we leave the output
+unchanged and write no board data file.
 
 ## One rule
 
@@ -28,7 +29,7 @@ Nothing is guessed. What the files do not prove is `null` or `"unknown"`. A refe
 says nothing about a color, and neither does the usual color of anything.
 
 A version that adds a field keeps `/1`, so a reader ignores names it does not know. A field that
-is renamed or removed means `/2`. A missing section means that the version that wrote the file
+is renamed or removed means `/2`. A missing section can mean that the version that wrote the file
 did not look for it; an empty list means that it looked and found none.
 
 ## Fields
@@ -45,6 +46,9 @@ did not look for it; an empty list means that it looked and found none.
 | `led_types` | The kinds of LED on the board, by name |
 | `leds` | One entry for each LED |
 | `connectors` | One entry for each connector |
+| `test_points` | Where to probe the board |
+| `buttons` | Push buttons and the contacts they close |
+| `jumpers` | Jumper pins, positions, and drawn states |
 
 Coordinates are those of the design, the same as in `manifest.json`: millimeters, X to the
 right, Y up, Z up, with the bottom face of the board at z = 0.
@@ -81,6 +85,64 @@ nets or centers, we leave that answer unknown. We assign no pins to a shared ref
 
 We list up to 10,000 connectors and 100,000 pins in all, with up to 512 pins per connector
 and 256 bytes each for a pin number, pin name, or net name. Notes report omissions.
+
+### Test points, buttons, and jumpers
+
+When we find any of these parts, we include all three lists in board order. We omit the
+three lists together on LED-only boards to keep the file unchanged. We list up to 10,000
+controls in total and report omissions in the notes.
+
+Each entry has a `ref` and a `body` (the design name or `null`). The `from` object gives
+the source of each answer by field name. We use `layout` for facts on the board,
+`schematic` when we need the matching schematic, and `null` for unknown answers.
+`from.part` tells which file identifies the part. We check complete words in names
+and values without regard to case. We allow a number at the end of a word.
+We leave out parts with conflicting roles.
+
+#### `test_points[]`
+
+We recognize a numbered `TP` reference or a name such as `TestPoint`, `TestPad`,
+`Test Point`, or `Test Pad`. For a single pad, `copper` is its pad number or name
+within `ref`, even when the design has no body. We give its `net` and the pad center
+`at` as `[x, y, z]` on the outer copper surface of its `side` (`top` or `bottom`).
+We include any offset from the footprint origin. We use the design's solid copper
+thickness (0.035 mm by default) and the [extra pad copper](kicad-stackup.md) of
+0.005 mm on KiCad boards. We exclude the surface finish and assembly gap.
+We use `null` for missing names, nets, or coordinates. We need a unique pad to
+give these answers. The board supplies the pad and side. We record `from.net` and `from.at`.
+
+#### `buttons[]`
+
+We recognize numbered `BTN` and `PB` references and names such as `PushButton`,
+`Button`, `SW_Push`, and `Tactile Switch`. A switch reference alone is insufficient.
+We ignore button names in a description of a battery, cell, or holder.
+Buttons and jumpers have `pins`, a list of objects such as `{"pin":"1","net":"RESET"}`.
+We group the board's pads by number or name, up to 512 per part. Missing or conflicting
+nets give `null`. We record `from.pins` for the list.
+
+`closes` gives the pair of pins joined on a press, or `"unknown"`. We look for one
+common contact (`COM` or `COMMON`) and one normally open contact (`NO` or `N.O.`),
+in that order. On a two-pin button an explicit normally open marking also suffices.
+We check the pad names and the pin names in both files. Conflicting contact names,
+incomplete pad lists, and numbers alone leave the action unknown.
+`from.closes` records the source.
+
+#### `jumpers[]`
+
+We recognize numbered `JP` and `SJ` references and jumper or solder bridge names.
+A header alone is insufficient. We give `kind` as `header` for a named header,
+`solder` for an SJ reference or named solder jumper or bridge, and `unknown` otherwise.
+
+`positions` lists neighboring pad pairs in the drawing. Two distinct pads give one
+pair. For a header or solder jumper with three distinct pads in a horizontal or vertical
+row we give the pairs in increasing X or Y order, for example `[["1","2"],["2","3"]]`.
+Other arrangements give `"unknown"`.
+
+`state` describes the jumper as drawn. An explicit `Open` or `Unbridged` gives `open`,
+and `Closed` or `Bridged` gives `closed`. We look for these markings alone or in a
+jumper name. A label such as `OPEN_DRAIN` gives no evidence. Missing or conflicting markings give
+`unknown`. Neither equal nets nor different nets tell us whether a shunt is fitted.
+We record `from.kind`, `from.positions`, and `from.state`.
 
 ### `leds[]`
 
