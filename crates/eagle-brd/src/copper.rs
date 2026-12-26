@@ -28,6 +28,8 @@ pub(super) struct Saved {
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
+    /// The package lines that are part of the board edge: element and shape.
+    pub(super) outline_lines: BTreeSet<(usize, usize)>,
     copied: crate::NameCopies,
 }
 /// Styles of the shapes we draw that the model has no place for, counted by what was lost.
@@ -449,6 +451,78 @@ impl Saved {
             }
         }
     }
+    /// The Dimension lines of every placed package, in board coordinates, or `None` when there
+    /// are more than `limit`. A line or a placement that cannot be read is passed over.
+    pub(super) fn outline_edges(&self, limit: usize) -> Option<Vec<crate::outline::PartEdge>> {
+        type Line = (usize, Point, Point, f64);
+        let line = |(shape, (tag, a, _)): (usize, &PackageShape)| -> Option<Line> {
+            if tag != "wire" || a.get("layer").is_none_or(|v| v != "20") {
+                return None;
+            }
+            let at = |x, y| {
+                Some(Point {
+                    x: n(a, x).ok()?,
+                    y: n(a, y).ok()?,
+                })
+            };
+            let curve = a.get("curve").map(|s| num(s)).transpose().ok()?;
+            Some((
+                shape,
+                at("x1", "y1")?,
+                at("x2", "y2")?,
+                curve.unwrap_or(0.0),
+            ))
+        };
+        // Each package is gone through once, however often it is placed.
+        let lines: BTreeMap<&(String, String), Vec<Line>> = self
+            .packages
+            .iter()
+            .map(|(key, shapes)| (key, shapes.iter().enumerate().filter_map(line).collect()))
+            .filter(|(_, lines): &(_, Vec<Line>)| !lines.is_empty())
+            .collect();
+        let mut edges = Vec::new();
+        if lines.is_empty() {
+            return Some(edges);
+        }
+        for (element, el) in self.elements.iter().enumerate() {
+            let (Ok(origin), Ok((mirror, angle)), Some(package)) =
+                (point(el), rot(el), el.get("package"))
+            else {
+                continue;
+            };
+            let key = (
+                crate::library_key(el, "library", "library_urn"),
+                package.clone(),
+            );
+            for &(shape, a, b, curve) in lines.get(&key).into_iter().flatten() {
+                if edges.len() >= limit {
+                    return None;
+                }
+                edges.push(crate::outline::PartEdge {
+                    edge: crate::Edge {
+                        a: transform(a, origin, angle, mirror),
+                        b: transform(b, origin, angle, mirror),
+                        curve: if mirror { -curve } else { curve },
+                    },
+                    source: (element, shape),
+                });
+            }
+        }
+        Some(edges)
+    }
+    /// The names of these elements, each once, the first ten.
+    pub(super) fn element_names(&self, elements: impl Iterator<Item = usize>) -> Vec<String> {
+        let elements: BTreeSet<usize> = elements.collect();
+        let mut names: Vec<String> = elements
+            .iter()
+            .take(10)
+            .filter_map(|i| self.elements.get(*i)?.get("name").cloned())
+            .collect();
+        if elements.len() > 10 {
+            names.push(format!("{} more", elements.len().saturating_sub(10)));
+        }
+        names
+    }
     /// Whether the file says the net of every piece of copper: a pad that no signal's
     /// `contactref` names is on no net, and one that two signals name is not known.
     pub(super) fn nets_stated(&self) -> bool {
@@ -620,6 +694,7 @@ impl Saved {
                 plain: &self.plain,
                 packages: &self.packages,
                 elements: &self.elements,
+                outline: &self.outline_lines,
                 owners: &owners,
                 attributes: &self.attributes,
             },

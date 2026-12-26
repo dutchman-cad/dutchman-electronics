@@ -378,6 +378,8 @@ pub(super) struct Artwork<'a> {
     pub plain: &'a [Shape],
     pub packages: &'a BTreeMap<(String, String), Vec<Shape>>,
     pub elements: &'a [Attrs],
+    /// The part and line of each Dimension line that the board edge took from a part.
+    pub outline: &'a BTreeSet<(usize, usize)>,
     pub owners: &'a [Option<usize>],
     pub attributes: &'a BTreeMap<usize, Vec<Attrs>>,
 }
@@ -397,6 +399,7 @@ pub(super) fn draw(
         plain,
         packages,
         elements,
+        outline,
         owners,
         attributes,
     } = artwork;
@@ -517,7 +520,11 @@ pub(super) fn draw(
             a
         };
         if let Some(shapes) = packages.get(&key) {
-            for (tag, a, v) in shapes {
+            for (shape, (tag, a, v)) in shapes.iter().enumerate() {
+                // A line that is part of the board edge is read with the outline.
+                if outline.contains(&(index, shape)) {
+                    continue;
+                }
                 if !matches!(
                     tag.as_str(),
                     "text" | "circle" | "wire" | "rectangle" | "polygon"

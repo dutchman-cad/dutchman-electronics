@@ -41,6 +41,7 @@ use geo::buffer::Buffer;
 use geo::winding_order::{Winding, WindingOrder};
 mod arcs;
 mod area_budget;
+mod path_budget;
 mod spatial;
 mod validity;
 use spatial::LocalOps;
@@ -204,7 +205,8 @@ const MAX_REGION_HOLES: usize = 10_000;
 const MAX_HOLE_VERTICES: usize = 200_000;
 use area_budget::{PointBudgets, MAX_AREA_POINTS};
 
-/// The budgets for the holes of copper regions and for drawn areas.
+/// The budgets for copper-region holes and drawn areas. Paths get a separate counter of
+/// `holes` points, so neither copper regions nor filled artwork can use up their budget.
 const POINTS: PointBudgets = PointBudgets {
     holes: MAX_HOLE_VERTICES,
     areas: MAX_AREA_POINTS,
@@ -1559,6 +1561,7 @@ fn overlays_with_system_fonts_and_budget(
     let (mut inner, mut unusable, mut other_graphics) = (0usize, 0usize, 0usize);
     let mut hole_counts = HoleCounts::default();
     let mut hole_budget = points.holes;
+    let mut path_budget = path_budget::PathBudget::new(points.holes);
     // Where a copper item's layer puts it.
     enum On {
         Face(Side),
@@ -2585,18 +2588,17 @@ fn overlays_with_system_fonts_and_budget(
         };
         if let Graphic::Path { contour, width, .. } = g {
             let mut raw = Vec::new();
+            let mut limited = false;
             // Paths retain the measured Bezier outline on every layer, including copper.
             let path_geometry = Geometry::for_format(true, false);
-            for segment in contour.segments.iter().take(4096) {
+            'segments: for segment in contour.segments.iter().take(path_budget::MAX_PATH_SEGMENTS) {
                 match *segment {
                     Segment::Line { from, to } => {
                         if let Some(p) = silk::raw_stroke(from, to, *width) {
-                            let count = p.exterior().0.len();
-                            if count > hole_budget {
-                                unusable = unusable.saturating_add(1);
-                                break;
+                            if !path_budget.take(&p) {
+                                limited = true;
+                                break 'segments;
                             }
-                            hole_budget -= count;
                             raw.push(p);
                         } else {
                             unusable = unusable.saturating_add(1);
@@ -2621,19 +2623,20 @@ fn overlays_with_system_fonts_and_budget(
                             unusable = unusable.saturating_add(1);
                         }
                         for p in pieces {
-                            let count = p.exterior().0.len();
-                            if count > hole_budget {
-                                unusable = unusable.saturating_add(1);
-                                break;
+                            if !path_budget.take(&p) {
+                                limited = true;
+                                break 'segments;
                             }
-                            hole_budget -= count;
                             raw.push(p);
                         }
                     }
                 }
             }
-            if contour.segments.len() > 4096 {
-                unusable = unusable.saturating_add(1);
+            let side = board.layers.get(l).and_then(|layer| layer.side);
+            if limited {
+                path_budget.omit(side, true);
+            } else if contour.segments.len() > path_budget::MAX_PATH_SEGMENTS {
+                path_budget.omit(side, false);
             }
             let outlined = catch_unwind(AssertUnwindSafe(|| {
                 let united = spatial::union(&MultiPolygon::new(raw));
@@ -3518,6 +3521,9 @@ fn overlays_with_system_fonts_and_budget(
         }));
     }
     if let Some(message) = plan.message() {
+        notes.push(json!({"severity": "Dropped", "message": message}));
+    }
+    for message in path_budget.messages() {
         notes.push(json!({"severity": "Dropped", "message": message}));
     }
     for (count, what) in [

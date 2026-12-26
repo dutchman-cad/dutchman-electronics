@@ -7,6 +7,7 @@ mod mapping;
 mod mask;
 mod offset_pads;
 mod part_text;
+mod outline;
 mod pour;
 mod rectangles;
 mod rules;
@@ -376,6 +377,89 @@ fn strata(layers: &[Layer], ids: &[u8], isolate: Option<&[f64]>) -> Vec<Stratum>
     strata
 }
 
+/// The closed contours of the outline wires, and the pieces that are left open or unreadable.
+fn chain_edges(mut edges: Vec<Edge>) -> (Vec<Vec<Edge>>, Vec<Vec<Edge>>) {
+    let (mut contours, mut open) = (Vec::new(), Vec::new());
+    while let Some(first) = edges.pop() {
+        let start = first.a;
+        let mut end = first.b;
+        let mut chain = vec![first];
+        while !near(start, end) {
+            let Some(i) = edges.iter().position(|e| near(e.a, end) || near(e.b, end)) else {
+                break;
+            };
+            let mut e = edges.swap_remove(i);
+            if near(e.b, end) {
+                std::mem::swap(&mut e.a, &mut e.b);
+                e.curve = -e.curve;
+            }
+            end = e.b;
+            chain.push(e);
+        }
+        if near(start, end) && closes(&chain) {
+            contours.push(chain);
+        } else {
+            open.push(chain);
+        }
+    }
+    (contours, open)
+}
+/// Whether the edges of a loop can be drawn and hold an area.
+fn closes(chain: &[Edge]) -> bool {
+    chain.iter().all(|e| segment(e).is_ok()) && area(chain) > 1e-6
+}
+/// Closes the open pieces with the Dimension lines of placed packages, where they can be. The
+/// largest loop made so must hold every contour that `<plain>` closed by itself: a board whose
+/// edge is closed stays as it is, whatever its packages draw. Returns the package lines used.
+fn complete_edge(
+    saved: &copper::Saved,
+    contours: &mut Vec<Vec<Edge>>,
+    open: &mut Vec<Vec<Edge>>,
+    notes: &mut Vec<Note>,
+) -> BTreeSet<(usize, usize)> {
+    let mut used = BTreeSet::new();
+    let Some(parts) = saved.outline_edges(outline::MAX_PART_EDGES) else {
+        return used;
+    };
+    if parts.is_empty() {
+        return used;
+    }
+    let plain: Vec<Edge> = open.iter().flatten().cloned().collect();
+    let mut loops = outline::complete(&plain, &parts);
+    loops.retain(|l| closes(&l.edges));
+    let Some(largest) = loops
+        .iter()
+        .max_by(|a, b| area(&a.edges).total_cmp(&area(&b.edges)))
+    else {
+        return used;
+    };
+    let holds = |c: &Vec<Edge>| c.iter().all(|e| inside(e.a, &largest.edges));
+    if !contours.iter().all(holds) {
+        return used;
+    }
+    let taken: BTreeSet<usize> = loops.iter().flat_map(|l| l.plain.clone()).collect();
+    let rest = plain.iter().enumerate().filter(|(i, _)| !taken.contains(i));
+    let (closed, left) = chain_edges(rest.map(|(_, e)| e.clone()).collect());
+    contours.extend(closed);
+    *open = left;
+    for found in loops {
+        used.extend(found.parts);
+        contours.push(found.edges);
+    }
+    let names: Vec<String> = saved.element_names(used.iter().map(|(element, _)| *element));
+    note(
+        notes,
+        Severity::Info,
+        format!(
+            "Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) \
+             from there",
+            english_list(&names, Conjunction::And),
+            used.len()
+        ),
+    );
+    used
+}
+
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     Ok(read_with_map(bytes, &LayerMap::default())?.0)
 }
@@ -701,6 +785,8 @@ fn read_with_options(
             ),
         );
     }
+    // Where the notes about the outline start.
+    let mut outline_mark = out.notes.len();
     if edges.is_empty() {
         note(
             &mut out.notes,
@@ -728,32 +814,20 @@ fn read_with_options(
     for (name, n) in dropped {
         note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements omitted (unsupported graphics, holes, text, or other design data)"));
     }
-    let mut contours: Vec<Vec<Edge>> = Vec::new();
-    while let Some(first) = edges.pop() {
-        let start = first.a;
-        let mut end = first.b;
-        let mut chain = vec![first];
-        while !near(start, end) {
-            let Some(i) = edges.iter().position(|e| near(e.a, end) || near(e.b, end)) else {
-                break;
-            };
-            let mut e = edges.swap_remove(i);
-            if near(e.b, end) {
-                std::mem::swap(&mut e.a, &mut e.b);
-                e.curve = -e.curve;
-            }
-            end = e.b;
-            chain.push(e);
-        }
-        if near(start, end) && chain.iter().all(|e| segment(e).is_ok()) && area(&chain) > 1e-6 {
-            contours.push(chain);
-        } else {
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!("{} open or unreadable outline pieces", chain.len()),
-            );
-        }
+    if !edges.is_empty() {
+        outline_mark = out.notes.len();
+    }
+    let (mut contours, mut open) = chain_edges(edges);
+    if !open.is_empty() {
+        let used = complete_edge(&saved_copper, &mut contours, &mut open, &mut out.notes);
+        saved_copper.outline_lines = used;
+    }
+    for piece in open {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!("{} open or unreadable outline pieces", piece.len()),
+        );
     }
     contours.sort_by(|a, b| area(b).total_cmp(&area(a)));
     if !contours.is_empty() {
@@ -809,6 +883,11 @@ fn read_with_options(
                 format!("{panels} separate panel contours ({pieces} pieces) omitted; we keep the largest contour"),
             );
         }
+    }
+    // The error for a board without an outline quotes the first note, so the notes about the
+    // outline go first then.
+    if out.board.outline.outer.segments.is_empty() {
+        out.notes.rotate_left(outline_mark);
     }
     let mut thickness = 0.0;
     let mut depth = 0.0;
