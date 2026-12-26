@@ -5,6 +5,8 @@ use serde_json::Value;
 
 use super::*;
 
+mod path_budget;
+
 /// [`super::overlays`] for a board with no embedded fonts.
 fn overlays(board: &Board, thickness: f64, board_part: &str) -> (Vec<Value>, Vec<Value>) {
     super::overlays(board, &[], thickness, board_part, Copper::Outer)
