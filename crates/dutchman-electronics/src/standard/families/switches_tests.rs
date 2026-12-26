@@ -241,8 +241,12 @@ fn a_quarter_turn_moves_the_body_lever_and_motion_together() {
             assert_eq!(a.name, b.name);
             if let (Some(a), Some(b)) = (a.motion, b.motion) {
                 let [x, y, z] = a.through;
-                assert_eq!(b.through, [10. - y, 20. + x, z]);
-                assert_eq!(b.axis, [-a.axis[1], a.axis[0], a.axis[2]]);
+                let near = |got: [f64; 3], want: [f64; 3]| {
+                    let close = got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-9);
+                    assert!(close, "{got:?} is not {want:?}");
+                };
+                near(b.through, [10. - y, 20. + x, z]);
+                near(b.axis, [-a.axis[1], a.axis[0], a.axis[2]]);
             }
         }
     }
