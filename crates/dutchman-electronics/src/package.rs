@@ -4173,7 +4173,7 @@ mod tests {
         let color = |name: &str| overlay_named(m, "one-plated-pad", name)["color"].clone();
         for side in ["top", "bottom"] {
             assert_eq!(color(&format!("Solder mask {side}")), "#247832");
-            assert_eq!(color(&format!("Finish {side}")), "#d4af37");
+            assert_eq!(color(&format!("Finish {side}")), "#d6bd78");
         }
         assert_eq!(part_named(m, "Board")["color"], "#c8b27a");
         assert_eq!(part_named(m, "Board")["metallic"], 0.0);
@@ -4292,7 +4292,7 @@ mod tests {
         let enig = package_of("one-enig-resistor");
         let hasl = package_of("one-hasl-resistor");
         let gold = overlay_named(&enig.manifest, "enig", "Finish top");
-        assert_eq!(gold["color"], "#d4af37");
+        assert_eq!(gold["color"], "#d6bd78");
         assert_eq!(gold["roughness"], 0.45);
         assert_eq!(gold["metallic"], 0.0);
         let silver = overlay_named(&hasl.manifest, "hasl", "Finish top");
@@ -4408,7 +4408,7 @@ mod tests {
             .iter()
             .find(|o| o["name"] == "Finish bottom")
             .unwrap();
-        assert_eq!(pads["color"], "#d4af37");
+        assert_eq!(pads["color"], "#d6bd78");
     }
 
     #[cfg(feature = "altium")]
@@ -4473,7 +4473,7 @@ mod tests {
         assert!(radii.iter().any(|r| (r - 0.25).abs() < 1e-3), "{radii:?}");
         let part = part_named(m, "Plating");
         assert_eq!(part["model"], "plating");
-        assert_eq!(part["color"], "#d4af37");
+        assert_eq!(part["color"], "#d6bd78");
         assert_eq!(part["transform"], json!(IDENTITY));
         assert!(m["models"]
             .as_array()
