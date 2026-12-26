@@ -53,10 +53,10 @@ pub(crate) struct Built {
 
 /// Notes about parts, each reason once with the parts it is true of.
 #[derive(Default)]
-struct Notes(BTreeMap<String, Vec<String>>);
+pub(super) struct Notes(BTreeMap<String, Vec<String>>);
 
 impl Notes {
-    fn add(&mut self, why: &str, reference: &str) {
+    pub(super) fn add(&mut self, why: &str, reference: &str) {
         let parts = self.0.entry(why.to_string()).or_default();
         if parts.last().is_none_or(|last| last != reference) {
             parts.push(reference.to_string());
@@ -117,10 +117,10 @@ fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
 
 /// The facts of the board file and of its schematic.
 #[derive(Default)]
-struct Facts {
+pub(super) struct Facts {
     evidence: Evidence,
-    layout: CircuitFacts,
-    schematic: CircuitFacts,
+    pub(super) layout: CircuitFacts,
+    pub(super) schematic: CircuitFacts,
     /// The names of the files that were read.
     files: Vec<String>,
 }
@@ -621,8 +621,13 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
-/// The board's LEDs and controls, or `None` when we find none or the format is not one we look in. `body`
-/// gives the name of a component's body in the design, by its index.
+/// Whether we look for connectors and controls in this format, and not only for LEDs.
+pub(super) fn looks_beyond_leds(format: &str) -> bool {
+    matches!(format, "kicad_pcb" | "eagle_brd")
+}
+
+/// The board's LEDs, connectors, and controls, or `None` when we find none of them. `body` gives
+/// the name of a component's body in the design, by its index.
 pub(crate) fn build(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
@@ -666,14 +671,34 @@ pub(crate) fn build(
             && detect::is_led(&part.designator, &words(part, facts), count)
     };
     let mut lines = Vec::new();
-    let facts = facts(request, &mut lines);
+    let mut facts = facts(request, &mut lines);
     let mut found: Vec<usize> = (0..board.components.len())
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
     let mut notes = Notes::default();
-    let controls = controls::read(request, body, &facts, &pads, &shared, &mut notes);
-    if found.is_empty() && controls.is_empty() {
+    // The other formats have no fixtures for these yet, so we don't look.
+    let (connectors, controls) = if looks_beyond_leds(request.format) {
+        (
+            super::connectors::collect(request, &facts, &shared, body, &mut notes),
+            controls::read(request, body, &facts, &pads, &shared, &mut notes),
+        )
+    } else {
+        Default::default()
+    };
+    if found.is_empty() && connectors.is_empty() && controls.is_empty() {
         return None;
+    }
+    let mut data = BoardData {
+        board: request.name.to_string(),
+        format: request.format.to_string(),
+        files: std::mem::take(&mut facts.files),
+        connectors,
+        controls,
+        ..BoardData::default()
+    };
+    if found.is_empty() {
+        lines.extend(notes.lines());
+        return Some(Built { data, notes: lines });
     }
     if found.len() > MAX_LEDS {
         lines.push(format!(
@@ -810,15 +835,7 @@ pub(crate) fn build(
     }
     number_chains(&mut leds, &graph);
     lines.extend(notes.lines());
-    Some(Built {
-        data: BoardData {
-            board: request.name.to_string(),
-            format: request.format.to_string(),
-            files: facts.files,
-            controls,
-            led_types: types,
-            leds,
-        },
-        notes: lines,
-    })
+    data.led_types = types;
+    data.leds = leds;
+    Some(Built { data, notes: lines })
 }

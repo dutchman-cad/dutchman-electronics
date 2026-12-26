@@ -1,8 +1,9 @@
 # Board data
 
-We write a second file beside the design when we find LEDs, test points, buttons, or jumpers.
-It tells a viewer or simulation where to probe the board, which pins a button connects,
-which jumper positions the drawing shows, and how to light the LEDs.
+We write a second file beside the design when we find LEDs, connectors, test points, buttons, or
+jumpers. It tells a viewer or simulation where an LED shines and which net switches it, where a
+connector sits and which net each pin reaches, where to probe the board, which pins a button
+connects, and which jumper positions the drawing shows. The shapes stay in the design.
 
 The file's `schema` is `dutchman.board-data/1`, and
 [schemas/dutchman.board-data-1.schema.json](../schemas/dutchman.board-data-1.schema.json) is its
@@ -19,7 +20,7 @@ An existing file of that name with exactly the same bytes is left as it is. A di
 replaced only with `--force`.
 
 If we find nothing for this file, we write no board data file and leave the rest of the output
-unchanged. We look for test points, buttons, and jumpers in KiCad boards (`.kicad_pcb`) and in Eagle
+unchanged. We look for connectors, test points, buttons, and jumpers in KiCad boards (`.kicad_pcb`) and in Eagle
 and Fusion Electronics boards (`.brd`) only.
 
 We use the same LED rules for every format. We start with the part reference, package name,
@@ -70,6 +71,7 @@ did not look for it; an empty list means that it looked and found none.
 | `test_points` | Where to probe the board |
 | `buttons` | Push buttons and the contacts they close |
 | `jumpers` | Jumper pins, positions, and drawn states |
+| `connectors` | One entry for each connector |
 
 Coordinates are those of the design, the same as in `manifest.json`: millimeters, X to the
 right, Y up, Z up, with the bottom face of the board at z = 0.
@@ -135,6 +137,36 @@ jumper name. A label such as `OPEN_DRAIN` gives no evidence. Missing or conflict
 `unknown`. Neither equal nets nor different nets tell us whether a shunt is fitted.
 We record `from.kind`, `from.positions`, and `from.state`.
 
+### `connectors[]`
+
+| Field | Meaning |
+|---|---|
+| `body` | The name of the body in the design, or `null` when there is none |
+| `ref` | The reference on the board |
+| `at` | Center of the footprint at board level, in `[x, y, z]` order |
+| `side` | `top` or `bottom` |
+| `rotation_deg` | Counterclockwise turn of the footprint in the design |
+| `facing` | `up`, `down`, `horizontal`, or `unknown` |
+| `from` | The source of the identification (`connector`) and of `facing` |
+| `pins` | One entry for each distinct nonempty pad number, sorted as text |
+
+We take the midpoint of the smallest and largest numbered pad centers along each axis.
+A footprint origin can be on pin 1. Both the center and pin points lie on the face of the
+board solid, at its top height or at zero on the bottom. They stay available with
+`--bodies none`. We use the pad positions in the design, including the turn and flip.
+If we lack the height or have no numbered pads, the center is `null`. All numbered pads
+contribute to the center, even when several share a number.
+
+Each pin gives its `number` as text, its `name`, its board `net`, and its pad center `at`.
+The pin's `from` gives the source of `name` and `net`. We use the KiCad layout's pin function
+or the matching schematic pin name. If both give different names we leave the name unknown.
+An Eagle pad name serves as its number. We use the schematic's pad mapping for the pin name.
+Missing names, nets, points, and sources are `null`. When pads with one number have different
+nets or centers, we leave that answer unknown. We assign no pins to a shared reference.
+
+We list up to 10,000 connectors and 100,000 pins in all, with up to 512 pins per connector
+and 256 bytes each for a pin number, pin name, or net name. Notes report omissions.
+
 ### `leds[]`
 
 | Field | Meaning |
@@ -196,6 +228,21 @@ The lit colors are our own choice, not a measurement of any part:
 | `white` | `#ffffff` |
 
 ## What counts as proof
+
+### Is a part a connector
+
+We require a numbered `J`, `X`, `CN`, `P`, `CON`, or `CONN` reference together with a
+connector footprint name. A matching schematic symbol can prove the part is a connector
+on its own. For Eagle we check the symbol of a gate with a confirmed pin connection.
+A library name, a value, or a row of pads alone proves nothing.
+
+We check whole words in the footprint or symbol name, ignoring case. We recognize
+`connector`, `conn` (also followed by digits), `pinheader`, `pinsocket`, `header`,
+`terminalblock`, `boxheader`, `jst`, `usbc`, `rj45`, and `rj11`. Punctuation separates words.
+
+A footprint marked `Vertical` faces up on top and down on the bottom. `Horizontal`,
+`RightAngle`, and `Right Angle` establish a horizontal opening. We cannot tell which
+edge it faces from the turn alone. Missing or conflicting marks give `unknown`.
 
 ### Is a part an LED
 

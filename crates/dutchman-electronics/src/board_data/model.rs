@@ -203,6 +203,7 @@ pub struct BoardData {
     pub led_types: BTreeMap<String, LedType>,
     pub leds: Vec<Led>,
     pub controls: Controls,
+    pub connectors: Vec<super::Connector>,
 }
 
 /// A coordinate, rounded to a millionth of a millimeter, without a negative zero.
@@ -280,6 +281,17 @@ impl BoardData {
             "led_types": types,
             "leds": self.leds.iter().map(led).collect::<Vec<_>>(),
         });
+        if let Some(fields) = data
+            .as_object_mut()
+            .filter(|_| super::build::looks_beyond_leds(&self.format))
+        {
+            let list: Vec<Value> = self
+                .connectors
+                .iter()
+                .map(super::Connector::to_json)
+                .collect();
+            fields.insert("connectors".into(), json!(list));
+        }
         if let Some(fields) = data.as_object_mut().filter(|_| !self.controls.is_empty()) {
             fields.insert("test_points".into(), json!(self.controls.test_points));
             fields.insert("buttons".into(), json!(self.controls.buttons));
