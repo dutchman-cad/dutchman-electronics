@@ -198,7 +198,8 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
                     .ok_or("--entry needs a file name inside the ZIP")?;
                 entry = Some(name.to_string());
             }
-            flag if look.option(flag, || rest.next().copied())? => {}
+            flag if !matches!(flag, "--part-text" | "--silk-from")
+                && look.option(flag, || rest.next().copied())? => {}
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if input.is_none() => input = Some(PathBuf::from(file)),
             extra => return Err(format!("unexpected {extra}")),
@@ -292,10 +293,18 @@ fn convert(
     let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
     request.look.apply(&mut outcome);
-    if let Some(table) = &request.model_map {
-        let name = crate::model_map::file_name(&input.path);
-        crate::model_map::ModelMap::read(table)?.apply(&name, &mut outcome)?;
-    }
+    let colors = request
+        .model_map
+        .as_ref()
+        .map(|table| {
+            crate::model_map::ModelMap::read(table)?.apply_path(
+                &input.path,
+                request.board.as_deref(),
+                &mut outcome,
+            )
+        })
+        .transpose()?
+        .unwrap_or_default();
     outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
     // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
     // hold them for it.
@@ -315,6 +324,28 @@ fn convert(
     {
         let notes = crate::linked::embed_beside(&mut outcome, &input.path);
         outcome.notes.extend(notes);
+    }
+    // A color-only row must inspect the actual linked STEP before deciding it is safe.
+    if !colors.0.is_empty() {
+        if let Some(reader) = crate::formats().into_iter().find(|r| r.name() == format) {
+            let search = crate::linked::Search::new(&input.path, &[], None, None);
+            // The other parts keep their links as they are.
+            let others = colors.set_aside_others(&mut outcome);
+            let notes = crate::linked::resolve_with(
+                &mut outcome,
+                reader.as_ref(),
+                &crate::linked::folders(&input.path, &[]),
+                Some(&search),
+            );
+            others.put_back(&mut outcome);
+            outcome.notes.extend(notes);
+        }
+        let format_id = crate::formats()
+            .into_iter()
+            .find(|r| r.name() == format)
+            .map(|r| r.id().to_string())
+            .unwrap_or_default();
+        let _ = colors.apply_for(&mut outcome, package::Bodies::Standard, &format_id);
     }
     let budget = limits(request.target);
     // Only a target that takes model files gets the ones we make for bodies.

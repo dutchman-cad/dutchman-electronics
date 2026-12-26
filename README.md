@@ -427,9 +427,41 @@ references, ring validity, and arc indices still need geometric or semantic chec
 
 `--mask-color`, `--silk-color`, and `--finish` set the look of the board, whatever its file says, in both `read` and `convert`. A color is `green`, `black`, `matte-black`, `blue`, `red`, `purple`, `white`, `yellow`, or numbers such as `"#101010"` (keep the quotes: many shells take a bare `#` as a comment). The finish of the bare pads is `gold`, `tin`, or `copper`. Both sides of the board get the same look, and an Info note says that it was given by the user. A KiCad file keeps the colors in its layer stack, so a board without one loses them on the way there, and a note says so. For example: `dutchman-electronics convert board.brd --to kicad --out board.kicad_pcb --mask-color black --finish tin`.
 
+`read --part-text all|names|none` chooses which part layers of an Eagle / Fusion Electronics
+board we print. The default is `names`: names on layers 25/26 stay, and values on 27/28
+leave. `all` keeps both, as before; `none` leaves both out. This applies to package
+placeholders, smashed attributes, free texts, and lines on those layers, on both sides.
+On sides using the ordinary drawing layers, 21/22 stay as they are, including any `>NAME` or `>VALUE` text there. A single Info
+note counts omitted name texts, value texts, and drawings, explains that the file does not
+say which layers were printed, and names the option. There is no omission note when
+nothing leaves. This is our printing choice; the part values, model-map matching, and
+bodies stay unchanged. `convert` keeps every part text and value because a design file
+should retain them; it does not accept `--part-text`. On another format, an explicitly
+given `--part-text` changes nothing and receives an Info note: those formats state what
+is printed. See [the measured export choices](docs/eagle/format-notes.md#which-part-texts-are-printed).
+
+`read --silk-from auto|drawing|made|both` chooses Eagle silkscreen artwork. With `auto`
+(the default), we consider layers named `_tsilk` and `_bsilk`, ignoring case and
+using any layer number. We replace a side's ordinary layers only when the extra
+lines and areas draw at least half its placed parts again, within
+0.5 mm of each part's normal drawing box. With no such parts, the extra layer needs at
+least as many readable drawings as that side's place and name layers together.
+Otherwise, as with a layer of connector labels or a logo, we print both, and leave out
+the ordinary name layer when the extra one writes half the names itself. This is our choice by name and coverage,
+not proof of the printed export. `drawing` keeps the ordinary layers; `made`
+prints only the extra layers, even when partial, with an Info note if absent; `both`
+prints the two together.
+Each side decides separately. One Info note per side names the layers and counts,
+the coverage, and the option. An explicit `--layer` mapping involving that side
+wins. `--part-text` has no effect on a side using only the extra layer; the note says
+so when given. `convert` keeps editable drawing layers and the extra artwork,
+and names the extra layer in a note; it does not accept `--silk-from`. Stored
+values, bodies, and model matching stay unchanged. See
+[our coverage policy and limits](docs/eagle/format-notes.md#finished-silkscreen-layers).
+
 #### Your own table of 3D models
 
-`--model-map FILE.csv` gives parts the STEP files that you choose, for every board format, in both `read` and `convert`. The first line names the columns, in any order:
+`--model-map FILE.csv` gives parts the STEP files and body colors that you choose, for every board format, in both `read` and `convert`. The first line names the columns, in any order:
 
 ```csv
 board,reference,footprint,value,model,dx,dy,dz,rx,ry,rz
@@ -438,10 +470,21 @@ old-board.brd,X1,,,usb-b.step,1.5,0,0,,,
 ,,LOGO*,,none,,,,,,
 ```
 
-- `board` (the board file's name), `reference`, `footprint`, and `value` say which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three.
-- `model` is a STEP file, looked up from the table's own folder, or `none` (or nothing) for a part that has no body, such as a logo.
+- `board` (the board file's name or the chosen board's name within an Altium or LibrePCB project), `reference`, `footprint`, and `value` say which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three. A footprint may be written with its library, as in `Connector:Plug_1x04`; we compare the name after the colon, since we don't read which library a part came from.
+  We match the board chosen by `--board NAME`, or the only board when the project has one. Altium board names omit `.PcbDoc`; LibrePCB board names are the names shown in the project. File names keep matching as before, including `board.lp`. KiCad outlines have no separate board names in our reader, so this does not apply to individual outlines in a KiCad file. One table may serve many boards: a note lists the rows that no part used, and another the rows that name another board, so a misspelled board name shows.
+- `model` is a STEP file, looked up from the table's own folder, or `none` for a part that has no body, such as a logo. An empty model cell with no color still means no body, as before. An empty model cell with a color keeps the existing or standard body and changes its color. The header may omit `model` when it has `color`.
+- Optional `color` is `#RRGGBB`, with exactly six hexadecimal digits. For a standard body, we color only its main body piece; leads, metal extras, and printing keep their colors. For a STEP model from the table or board file, we change its color only if the file has one distinct RGB color or none. A file with several colors, or a color scheme we cannot safely read, keeps its colors and receives a warning with the table line number. Different parts sharing a STEP file may have different colors. An invalid color stops the command with its line number. `none` still removes the body even when a color is present; the unused color receives a warning.
 - We turn the model about its X, then Y, then Z axis by `rx`, `ry`, and `rz` (degrees, counter-clockwise), and then move it by `dx`, `dy`, and `dz` (mm). All of them are in the part's own frame, with Z pointing away from the board, and may be left empty for 0. The numbers of a `model` entry in a KiCad footprint mean the same with the signs of the three turns changed.
 - The first line that matches a part wins, also over a model that the board file names. To give one part several models, such as the two sockets under a module, write a line for each, right after one another, with the same `board`, `reference`, `footprint`, and `value`. A file that is missing or is no STEP file stops the command. A mesh name such as `.wrl` or `.stl` is refused with its line, also when a STEP file of the same name lies beside it. A note counts the lines that no part of the board used and gives the first line numbers. We name other columns in a note and do not use them, so you can keep a license or a source there. A line that starts with `#` is a comment; put a cell that starts with `#`, such as `"#6-32 nut"`, in quotes. A table from somebody else can name any path, also one on a network share.
+
+For example, this keeps the body's model and makes its plastic black on the chosen LibrePCB board:
+
+```csv
+board,reference,color
+main,J1,#000000
+```
+
+A row may also name both a STEP file and a color. Consecutive rows for the same part color their respective models. A color-only row changes the main body. Tables with no color values keep their previous model behavior and STEP bytes.
 
 `read --fail-on-boxes` writes nothing and fails while any part has no real 3D body: only a plain box over its footprint, or nothing. With `--json`, the reply then lists these parts in `without_model`, each with its `designator`, `footprint`, `value`, and `body` (`box` or `none`).
 
