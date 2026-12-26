@@ -6,6 +6,7 @@
 
 pub use board_model;
 
+pub mod board_data;
 pub mod colors;
 pub mod convert;
 #[cfg(feature = "tscircuit")]
@@ -27,6 +28,8 @@ mod odb_job;
 pub mod overlay;
 pub mod package;
 mod part_text;
+#[cfg(feature = "kicad")]
+pub mod schematic;
 #[cfg(feature = "tscircuit")]
 mod source_inputs;
 pub mod standard;

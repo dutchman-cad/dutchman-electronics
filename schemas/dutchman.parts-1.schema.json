@@ -162,6 +162,15 @@
       },
       "maxItems": 1000
     },
+    "board_data": {
+      "type": "object",
+      "properties": {
+        "schema": { "const": "dutchman.board-data/1" },
+        "file": { "const": "board-data.json" }
+      },
+      "required": ["schema", "file"],
+      "additionalProperties": false
+    },
     "kicad_install_found": {
       "type": "boolean"
     },
