@@ -754,8 +754,17 @@ pub(crate) fn build(
     .collect();
     let graph = Graph::new(&nodes, &supplies);
     let mut texts: BTreeMap<usize, Vec<&Text>> = BTreeMap::new();
-    for text in &board.texts {
-        if let Some(component) = text.component.filter(|c| leds_at.contains(c)) {
+    #[cfg(feature = "kicad")]
+    let owners = if kicad {
+        super::kicad::text_owners(board, request.bytes, &mut lines)
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "kicad"))]
+    let owners: Vec<Option<usize>> = Vec::new();
+    for (i, text) in board.texts.iter().enumerate() {
+        let owner = text.component.or_else(|| owners.get(i).copied().flatten());
+        if let Some(component) = owner.filter(|c| leds_at.contains(c)) {
             texts.entry(component).or_default().push(text);
         }
     }
