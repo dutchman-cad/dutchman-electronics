@@ -469,6 +469,7 @@ struct Reader {
     components: Vec<Placement>,
     /// Each outline piece with the line width of its drawing, in mm; 0 when it states none.
     edge_open: Vec<(Segment, f64)>,
+    edge_pads: Vec<Point>,
     edge_closed: Vec<(Contour, f64)>,
     /// How many outline drawings have each stroke width, in nanometers.
     edge_widths: BTreeMap<i64, usize>,
@@ -2540,6 +2541,7 @@ impl Reader {
         if !rings.is_empty() {
             self.via_rings.insert(self.copper.len(), rings);
         }
+        self.edge_pads.push(Frame::IDENTITY.point(at.0, at.1));
         self.copper.push(CopperItem::Via {
             protection,
             net,
@@ -4150,6 +4152,16 @@ impl Reader {
         }
         targets.sort_unstable();
         targets.dedup();
+        if plated
+            || (kind != "np_thru_hole"
+                && targets.iter().any(|i| {
+                    self.layers
+                        .get(*i)
+                        .is_some_and(|l| l.kind == LayerKind::Copper)
+                }))
+        {
+            self.edge_pads.push(center);
+        }
         let hole_only_note = targets.is_empty();
         let own_margin = pad
             .child("solder_mask_margin")
@@ -5241,6 +5253,7 @@ pub(crate) fn read(
         texts: Vec::new(),
         components: Vec::new(),
         edge_open: Vec::new(),
+        edge_pads: Vec::new(),
         edge_closed: Vec::new(),
         edge_widths: BTreeMap::new(),
         // A KiCad 4 or 5 board that does not say `viasonmask` has covered vias: KiCad 10.0.9 saves
@@ -5371,7 +5384,12 @@ pub(crate) fn read(
     let joined = outline::join(
         std::mem::take(&mut r.edge_open),
         std::mem::take(&mut r.edge_closed),
+        &r.edge_pads,
     );
+    if joined.repair_limit {
+        r.tally
+            .add(Severity::Warning, crate::outline_repair::LIMIT_NOTE);
+    }
     if joined.outline.outer.segments.is_empty() {
         r.tally.add(
             Severity::Warning,
@@ -5390,12 +5408,25 @@ pub(crate) fn read(
     }
     // A smaller gap is rounding, and says nothing about the drawing.
     if joined.widest_gap > crate::geom::JOIN_TOLERANCE {
+        let reason = if joined.repaired_with_closed {
+            "the outline does not close without that"
+        } else {
+            "nothing on that layer closes without that"
+        };
+        let place = joined
+            .gap_at
+            .filter(|_| joined.repaired_with_closed)
+            .map_or_else(String::new, |at| {
+                format!(
+                    " The widest gap is near X {:.3}, Y {:.3} in KiCad.",
+                    at.x, -at.y
+                )
+            });
         r.tally.add(
             Severity::Warning,
             format!(
                 "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up \
-                 to {:.3} mm, because nothing on that layer closes without that. Check the \
-                 outline in KiCad",
+                 to {:.3} mm, because {reason}.{place} Check the outline in KiCad",
                 joined.widest_gap
             ),
         );
