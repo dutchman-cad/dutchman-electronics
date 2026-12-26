@@ -8,8 +8,9 @@ only when its footprint name or value says `shrouded`, `box header`, `IDC`, or
 `FTSH` with a `-K` option. The typical enclosure is 9.0 by 5.0 by 5.0 mm, with
 a 2.0 mm slot in one long wall. Metal pins meet the pads through flat tails.
 We retain the plain header for names and values that do not identify a shroud;
-`SWD` alone does not identify one. The slot side is a typical orientation because
-these names do not identify its side.
+`SWD` alone does not identify one. The slot is on the side of pad 1, as usual for
+these headers; when no pad, or more than one, has the number 1, the slot's side
+is a guess.
 
 We add a minus mark to an electrolytic can only when its polarized footprint
 (`CP`, `CPOL`, or `polarized` as a word) and numbered pad 1 establish the plus

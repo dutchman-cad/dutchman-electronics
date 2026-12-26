@@ -549,7 +549,8 @@ impl<'a> Recognizer<'a> {
             }
             let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
             let candidate = families::Part::new(part, &pads, drawn);
-            families::shrouded_smd(&candidate, &part.comment)
+            let one = families::pin_one(self, part, true);
+            families::shrouded_smd(&candidate, &part.comment, one)
                 .or_else(|| {
                     families::recognize(
                         &candidate,

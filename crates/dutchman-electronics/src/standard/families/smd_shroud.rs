@@ -2,7 +2,7 @@
 //! rather than a particular product's dimensions: 9.0 x 5.0 x 5.0 overall, a 0.8 mm floor,
 //! 0.6 mm walls, a 2.0 mm keying slot, and 0.4 mm pins on a 1.27 mm grid.
 
-use super::super::{has, Standard, GOLD};
+use super::super::{has, Standard, StdPad, GOLD};
 use super::{made, valid_pad, Part, Place, View, DARK};
 
 #[cfg(test)]
@@ -22,19 +22,24 @@ pub(super) fn named(part: &Part<'_>) -> bool {
                 .any(|option| option.split('_').next() == Some("k")))
 }
 
-pub(in crate::standard) fn from_names(part: &Part<'_>, value: &str) -> Option<Standard> {
+/// The keying slot is on the side of pad `one`; without it, on a typical side.
+pub(in crate::standard) fn from_names(
+    part: &Part<'_>,
+    value: &str,
+    one: Option<StdPad>,
+) -> Option<Standard> {
     if sideways(part) {
         return None;
     }
-    recognize(part).or_else(|| {
+    recognize(part, one).or_else(|| {
         if value.is_empty() || value.len() > 128 {
             return None;
         }
-        recognize(&part.with_name(value))
+        recognize(&part.with_name(value), one)
     })
 }
 
-pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
+fn recognize(part: &Part<'_>, one: Option<StdPad>) -> Option<Standard> {
     if !named(part)
         || sideways(part)
         || part.pads.len() != 10
@@ -77,14 +82,19 @@ pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
         (fits && rows).then_some(view)
     })?;
     let p = view.place;
+    // The wall with the keying slot, and the one across from it.
+    let key = match one {
+        Some(one) if p.seen(one.x, one.y).1 < 0.0 => -1.0,
+        _ => 1.0,
+    };
     let mut floor = p.boxed((-4.5, 4.5), (-2.5, 2.5), (0.2, 1.0));
     // Five disjoint wall pieces leave an open cavity and a central keying slot on one side.
     let mut body = vec![
         p.boxed((-4.5, -3.9), (-2.5, 2.5), (1.0, 5.0)),
         p.boxed((3.9, 4.5), (-2.5, 2.5), (1.0, 5.0)),
-        p.boxed((-3.9, 3.9), (-2.5, -1.9), (1.0, 5.0)),
-        p.boxed((-3.9, -1.0), (1.9, 2.5), (1.0, 5.0)),
-        p.boxed((1.0, 3.9), (1.9, 2.5), (1.0, 5.0)),
+        p.boxed((-3.9, 3.9), (-2.5 * key, -1.9 * key), (1.0, 5.0)),
+        p.boxed((-3.9, -1.0), (1.9 * key, 2.5 * key), (1.0, 5.0)),
+        p.boxed((1.0, 3.9), (1.9 * key, 2.5 * key), (1.0, 5.0)),
     ];
     let mut leads = Vec::new();
     for pad in &view.pads {
