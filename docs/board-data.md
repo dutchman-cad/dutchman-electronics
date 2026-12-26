@@ -24,9 +24,10 @@ An existing file of that name with exactly the same bytes is left as it is. A di
 replaced only with `--force`.
 
 When we find none of these parts, we write no board data file and leave the rest of the output
-unchanged. With a module map we always write the file for a KiCad or Eagle board. We look for LEDs in the formats below. We look for connectors, test points, buttons, and
-jumpers in KiCad boards (`.kicad_pcb`) and in Eagle and Fusion Electronics boards (`.brd`) only, and
-leave their lists out for the other formats.
+unchanged. With a [module map](#the-module-map) or a [heat sink map](#surfaces) for a KiCad, Eagle,
+or Fusion Electronics board we always write the file. We look for LEDs in the formats below. We look
+for connectors, test points, buttons, and jumpers in KiCad boards (`.kicad_pcb`) and in Eagle and
+Fusion Electronics boards (`.brd`) only, and leave their lists out for the other formats.
 
 We use the same LED rules for every format. We start with the part reference, package name,
 value, and numbered pads. We follow the nets on those pads and use the body for the position
@@ -79,6 +80,7 @@ did not look for it; an empty list means that it looked and found none.
 | `thickness` | The bare board's thickness in mm, or `null` when the file does not state it. Only with a module map, like the next two |
 | `sockets` | One entry for each socket that takes a module |
 | `plugs` | One entry for each plug that goes into a socket |
+| `surfaces` | Where heat sinks can sit; only with `--heatsink-map` |
 
 Coordinates are those of the design, the same as in `manifest.json`: millimeters, X to the
 right, Y up, Z up, with the bottom face of the board at z = 0.
@@ -247,6 +249,56 @@ The interface file names the places of the contacts. Both boards use the same on
   "positions": {
     "EN": {"at": [0, 0]},
     "MS1": {"at": [0, -2.54]}
+
+### `surfaces[]`
+
+We never guess which chip needs a heat sink. You say so in a table of your own, and we work out
+where the sink sits. Pass the table to `read` or `convert` with `--heatsink-map FILE.csv`. We do
+this for KiCad boards (`.kicad_pcb`) and Eagle and Fusion Electronics boards (`.brd`) only, and
+say so in a note for the other formats.
+
+```csv
+board,reference,footprint,value,kind
+,U3,,,copper
+old-board.brd,,*SOIC*,AMP*,chip
+```
+
+| Column | Meaning |
+|---|---|
+| `board`, `reference`, `footprint`, `value` | Which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three |
+| `kind` | `chip`: the sink sits on the chip's lid. `copper`: the chip gives its heat through vias to copper on the board's other face, and the sink sits there |
+
+The columns come in any order. The first line that matches a part decides. A line right after it
+with the same first four cells can add the other kind. A line we cannot use stops the command, and
+the error gives its number. Notes name the lines and columns that were not used.
+
+| Field | Meaning |
+|---|---|
+| `ref` | The chip's reference |
+| `label` | The name printed beside it, as for an LED; else `null` |
+| `kind` | `chip` or `copper` |
+| `body` | The name of the chip's body in the design, or `null` |
+| `at` | `[x, y, z]`: the center of the surface |
+| `normal` | The direction in which the sink stands off: `[0, 0, 1]` up or `[0, 0, -1]` down |
+| `along` | The direction of the surface's own x axis, which is the part's, as a unit vector |
+| `size` | The surface's length along that axis and across it, in mm |
+| `chip` | Only for `copper`: the chip's reference again |
+| `net` | Only for `copper`: the net of the copper, or `null` |
+| `bare` | Only for `copper`: `true` when the solder mask is open over the whole surface, `false` when it covers all of it, and `null` when it is open in part or the file does not say |
+| `beside` | Only for `copper`: the other nets with copper on that face within 1 mm of the surface, sorted. A metal sink that is larger than the surface may touch them |
+| `from` | The source of each answer by field name: `map` for `kind`, `layout` for what the board and its bodies give, and `null` for an unknown answer |
+
+For example:
+
+```json
+{
+  "ref": "U1", "label": "HOT", "kind": "copper", "body": "U1",
+  "at": [20.0, -20.0, -0.035], "normal": [0.0, 0.0, -1.0], "along": [1.0, 0.0, 0.0],
+  "size": [12.0, 8.0],
+  "chip": "U1", "net": "HEAT1", "bare": false, "beside": ["NEAR"],
+  "from": {
+    "kind": "map", "label": "layout", "at": "layout", "size": "layout",
+    "net": "layout", "bare": "layout", "beside": "layout"
   }
 }
 ```
@@ -307,6 +359,30 @@ this into `carrier/board-data.json`, here with two of the 16 pins:
   }]
 }
 ```
+**On the chip.** We take the flat top of the chip's body in the design when that body is one
+simple box along the part's own axes. A standard body has the typical size of its package. For
+several bodies, any other shape, a box of an assumed height, or no body, `at` and `size` are
+`null`, and a note says why.
+
+**On copper.** We take the chip's largest pad with at least one via or plated hole of its own net
+in it. The pad's own hole does not count. On the other face we join the pads, pours, and tracks of
+that net with the rings of those holes. The surface is the largest rectangle along the part's axes
+that lies wholly in this copper, covers the middle of those holes, and stays within 5 mm of the
+thermal pad's outline. In detail:
+
+- Holes up to 0.6 mm wide do not count as gaps. Wider ones do.
+- `at` lies on the outer copper face, or on the pad's when the surface touches a pad. It includes
+  neither the solder mask nor the finish.
+- We try 400 lines on which the rectangle can start and end. Along slanted or round copper it can
+  therefore be a few hundredths of a millimeter smaller than the largest one.
+- We take a pour as the KiCad file saves it. An Eagle or Fusion file saves no fill, so we work it
+  out from the design rules.
+- With no such via, no such copper, or a pour of the net that was never filled, `at`, `size`, and
+  `bare` are `null` and `beside` is empty with the source `null`. A note says why and names the
+  part.
+
+We list up to 1,000 surfaces, look at up to 20,000 copper shapes for each, and name up to 100 nets
+beside each. Notes report when a limit is reached.
 
 ### `leds[]`
 

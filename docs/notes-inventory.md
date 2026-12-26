@@ -821,6 +821,40 @@ affected references. A reason stands after "is written, since".
 | `crates/dutchman-electronics/src/module_map.rs` | Columns of the user's module map that we do not use: {names} |
 | `crates/dutchman-electronics/src/module_map.rs` | The user's module map is not used: we look for sockets and plugs in KiCad and Eagle boards only |
 
+## Heat sink surfaces in board data
+
+We write these only with `--heatsink-map`. We group those of the board data by reason and name the
+affected references. A body that we cannot measure also gives the reasons listed under LED board
+data.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/heatsink_map.rs` | The user's heat sink map is not used: we look for heat sink surfaces in KiCad and Eagle boards only |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | No row of the user's heat sink map matches a part of this board |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | {count} row(s) of the user's heat sink map were used for no part of this board, at line(s) {lines} |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | Columns of the user's heat sink map that we do not use: {names} |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the text printed for the chip is not known |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | heat sink surfaces after the first 1000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the height of its heat sink surface is not known, since the board's thickness is not known |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the heat sink surface on the chip is not known, since {reason} |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the part is not fitted |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the copper for the chip's heat sink is not known, since {reason} |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | its pads are not told apart from another part's |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/lid.rs` | its body is not one simple box |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | its copper is too detailed for our limits |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | its copper could not be worked out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | no pad of the chip has a via of its own net in it that goes through the board |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | a pour of its net has no fill in the file |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | its net has no copper behind it on the board's other face |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | no copper of its net covers the middle of its vias on the other face |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the copper at the middle of its vias is not joined to them there |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the copper at the middle of its vias has no room for a surface |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | copper shapes near the chip after the first 20000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the copper for the chip's heat sink has more edges than we follow, so its surface may be a little larger |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the solder mask is open over a part of the heat sink surface only |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the file does not say whether the solder mask covers the vias in the heat sink surface |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | nets beside the heat sink surface after the first 100 are left out |
+
 ## LED board data
 
 We use the same notes for all board formats. In `crates/dutchman-electronics/src/board_data/build.rs`

@@ -226,19 +226,24 @@ fn collect_copper<'a>(board: &'a Board, result: &mut BTreeMap<&str, Copper<'a>>)
     }
 }
 
+/// The height of the outer copper face, without the extra pad copper.
+pub(super) fn copper_height(request: &Request<'_>, side: Side) -> Option<f64> {
+    height(request, side, 0.0)
+}
+
 /// Match the solid copper drawing, including the extra pad copper in docs/kicad-stackup.md.
-fn pad_height(request: &Request<'_>, side: Side) -> Option<f64> {
+pub(super) fn pad_height(request: &Request<'_>, side: Side) -> Option<f64> {
+    let kicad = request.format == "kicad_pcb";
+    height(request, side, if kicad { 0.005 } else { 0.0 })
+}
+
+fn height(request: &Request<'_>, side: Side, extra: f64) -> Option<f64> {
     let (base, [top, bottom]) = match &request.board.stack {
         Some(stack) => (stack.body_top, stack.copper),
         None => {
             let [top, _] = request.planes?;
             (top, [crate::overlay::COPPER_THICKNESS; 2])
         }
-    };
-    let extra = if request.format == "kicad_pcb" {
-        0.005
-    } else {
-        0.0
     };
     let z = match side {
         Side::Top => base + top + extra,

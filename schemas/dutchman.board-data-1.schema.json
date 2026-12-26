@@ -31,6 +31,7 @@
     "thickness": {"type": ["number", "null"], "exclusiveMinimum": 0},
     "sockets": {"type": "array", "items": {"$ref": "#/$defs/socket"}, "maxItems": 1000},
     "plugs": {"type": "array", "items": {"$ref": "#/$defs/plug"}, "maxItems": 1000},
+    "surfaces": {"type": "array", "items": {"$ref": "#/$defs/surface"}, "maxItems": 1000},
     "leds": {
       "type": "array",
       "items": { "$ref": "#/$defs/led" },
@@ -48,6 +49,52 @@
       "items": { "type": "number" },
       "minItems": 3,
       "maxItems": 3
+    },
+    "unit_vector": {
+      "type": "array",
+      "items": { "type": "number", "minimum": -1, "maximum": 1 },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "surface": {
+      "type": "object",
+      "properties": {
+        "ref": { "type": "string" },
+        "label": { "$ref": "#/$defs/text_or_null" },
+        "kind": { "enum": ["chip", "copper"] },
+        "body": { "$ref": "#/$defs/text_or_null" },
+        "at": { "$ref": "#/$defs/point_or_null" },
+        "normal": { "$ref": "#/$defs/unit_vector" },
+        "along": { "$ref": "#/$defs/unit_vector" },
+        "size": {
+          "type": ["array", "null"],
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "chip": { "type": "string" },
+        "net": { "$ref": "#/$defs/text_or_null" },
+        "bare": { "type": ["boolean", "null"] },
+        "beside": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
+        "from": {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "map" },
+            "label": { "$ref": "#/$defs/from" },
+            "at": { "$ref": "#/$defs/from" },
+            "size": { "$ref": "#/$defs/from" },
+            "net": { "$ref": "#/$defs/from" },
+            "bare": { "$ref": "#/$defs/from" },
+            "beside": { "$ref": "#/$defs/from" }
+          },
+          "required": ["kind", "label", "at", "size"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "label", "kind", "body", "at", "normal", "along", "size", "from"],
+      "if": { "properties": { "kind": { "const": "copper" } } },
+      "then": { "required": ["chip", "net", "bare", "beside"] },
+      "additionalProperties": false
     },
     "connector": {
       "type": "object",

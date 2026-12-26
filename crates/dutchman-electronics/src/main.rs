@@ -53,7 +53,8 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
-                                [--model-map FILE.csv] [--module-map FILE.csv] [--fail-on-boxes]
+                                [--model-map FILE.csv] [--module-map FILE.csv]
+                                [--heatsink-map FILE.csv] [--fail-on-boxes]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics schematic <schematic.kicad_sch> [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
@@ -61,6 +62,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--board NAME] [--project FILE] [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
+                                [--heatsink-map FILE.csv]
        dutchman-electronics convert --help
        dutchman-electronics --version
        dutchman-electronics formats
@@ -283,6 +285,8 @@ struct ReadArgs {
     model_map: Option<String>,
     /// The person's own table of the sockets and plugs on the board.
     module_map: Option<String>,
+    /// The person's own table of the chips that take a heat sink.
+    heatsink_map: Option<String>,
     /// Refuse a board with a part that has no real 3D body.
     fail_on_boxes: bool,
     tscircuit_mode: Option<dutchman_electronics::package::TscircuitMode>,
@@ -345,6 +349,13 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.module_map = Some(
                     rest.next()
                         .ok_or("--module-map needs a CSV file")?
+                        .to_string(),
+                );
+            }
+            "--heatsink-map" => {
+                args.heatsink_map = Some(
+                    rest.next()
+                        .ok_or("--heatsink-map needs a CSV file")?
                         .to_string(),
                 );
             }
@@ -464,6 +475,13 @@ fn read(args: &ReadArgs) -> ExitCode {
                 dutchman_electronics::module_map::ModuleMap::read(std::path::Path::new(file))
             })
             .transpose()?;
+        let heatsink_map = args
+            .heatsink_map
+            .as_deref()
+            .map(|file| {
+                dutchman_electronics::heatsink_map::HeatsinkMap::read(std::path::Path::new(file))
+            })
+            .transpose()?;
         let opened = input.notes.clone();
         let mut built = package::build_selected(
             &input.path,
@@ -486,6 +504,7 @@ fn read(args: &ReadArgs) -> ExitCode {
                 look: Some(&args.look),
                 model_map: model_map.as_ref(),
                 module_map: module_map.as_ref(),
+                heatsink_map: heatsink_map.as_ref(),
                 system_paths: system.as_ref(),
                 #[cfg(feature = "tscircuit")]
                 downloads: Some(&downloader),
@@ -937,6 +956,7 @@ mod tests {
                 look: dutchman_electronics::look::Look::default(),
                 model_map: None,
                 module_map: None,
+                heatsink_map: None,
                 fail_on_boxes: false,
                 tscircuit_mode: None,
                 no_downloads: false,

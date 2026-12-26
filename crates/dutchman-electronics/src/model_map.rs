@@ -163,22 +163,28 @@ pub(crate) fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
     Ok(out)
 }
 
+/// The text of a table, whose kind `what` names in an error.
+pub(crate) fn text_of(path: &Path, what: &str) -> Result<String, String> {
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| {
+            f.take(MOST_BYTES.saturating_add(1))
+                .read_to_string(&mut text)
+        })
+        .map_err(|e| format!("{what} {}: {e}", path.display()))?;
+    if text.len() as u64 > MOST_BYTES {
+        return Err(format!(
+            "{what} {}: it is larger than {MOST_BYTES} bytes",
+            path.display()
+        ));
+    }
+    Ok(text)
+}
+
 impl ModelMap {
     /// Reads a table from a file.
     pub fn read(path: &Path) -> Result<Self, String> {
-        let mut text = String::new();
-        std::fs::File::open(path)
-            .and_then(|f| {
-                f.take(MOST_BYTES.saturating_add(1))
-                    .read_to_string(&mut text)
-            })
-            .map_err(|e| format!("model map {}: {e}", path.display()))?;
-        if text.len() as u64 > MOST_BYTES {
-            return Err(format!(
-                "model map {}: it is larger than {MOST_BYTES} bytes",
-                path.display()
-            ));
-        }
+        let text = text_of(path, "model map")?;
         let folder = path.parent().unwrap_or(Path::new(""));
         Self::parse(&text, folder).map_err(|e| format!("model map {}: {e}", path.display()))
     }

@@ -1,6 +1,7 @@
 //! Fills [`BoardData`] from a board that was read.
 
 mod controls;
+mod surfaces;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -18,6 +19,7 @@ use super::lens;
 use super::nets::{self, Graph, Kind, Node, Role, Walk};
 use super::pins::{self, Light, Pad, PadNames};
 use super::{BoardData, Chain, Channel, Led, LedColor, LedType, LitWhen, Source};
+use crate::heatsink_map::{self, HeatsinkMap};
 use crate::model_format::AcceptModels;
 use crate::package::Bodies;
 use crate::standard::{names_led, Recognizer, Standard};
@@ -45,6 +47,8 @@ pub(crate) struct Request<'a> {
     pub planes: Option<[f64; 2]>,
     /// The user's table of sockets and plugs.
     pub modules: Option<&'a crate::module_map::ModuleMap>,
+    /// The person's own table of the chips that take a heat sink.
+    pub heatsinks: Option<&'a HeatsinkMap>,
 }
 
 /// The file's content and what to tell the reader of the package about it.
@@ -330,6 +334,33 @@ fn pins_roles(pads: &[PadNames]) -> Option<BTreeMap<String, (Role, Source)>> {
         .iter()
         .all(|role| roles.values().any(|r| r.0 == *role))
         .then_some(roles)
+}
+
+/// The texts that belong to each of these parts.
+fn own_texts<'a>(
+    request: &Request<'a>,
+    parts: &BTreeSet<usize>,
+    lines: &mut Vec<String>,
+) -> BTreeMap<usize, Vec<&'a Text>> {
+    #[cfg(feature = "kicad")]
+    let owners = if request.format == "kicad_pcb" {
+        super::kicad::text_owners(request.board, request.bytes, lines)
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "kicad"))]
+    let owners: Vec<Option<usize>> = {
+        let _ = lines;
+        Vec::new()
+    };
+    let mut texts: BTreeMap<usize, Vec<&Text>> = BTreeMap::new();
+    for (i, text) in request.board.texts.iter().enumerate() {
+        let owner = text.component.or_else(|| owners.get(i).copied().flatten());
+        if let Some(component) = owner.filter(|c| parts.contains(c)) {
+            texts.entry(component).or_default().push(text);
+        }
+    }
+    texts
 }
 
 /// A silkscreen text of the part's own that is neither its reference, its value, nor a mark.
@@ -636,7 +667,12 @@ pub(crate) fn build(
 ) -> Option<Built> {
     let board = request.board;
     let kicad = request.format == "kicad_pcb";
-    if (board.components.is_empty() && request.modules.is_none()) || request.format == "gerber_x2" {
+    let heatsinks = request
+        .heatsinks
+        .filter(|_| heatsink_map::applies_to(request.format));
+    if (board.components.is_empty() && request.modules.is_none() && heatsinks.is_none())
+        || request.format == "gerber_x2"
+    {
         return None;
     }
     let pads = pads_by_part(board);
@@ -695,10 +731,20 @@ pub(crate) fn build(
         .map(|map| {
             super::modules::collect(request, map, &facts, &shared, (&mut lines, &mut notes))
         });
+    let surfaces = heatsinks.map(|table| {
+        let sinks = surfaces::Sinks {
+            request,
+            recognizer: &recognizer,
+            shared: &shared,
+            body,
+        };
+        sinks.read(table, &mut notes, &mut lines)
+    });
     if found.is_empty()
         && connectors.as_ref().is_none_or(Vec::is_empty)
         && controls.is_empty()
         && modules.is_none()
+        && surfaces.is_none()
     {
         return None;
     }
@@ -709,6 +755,7 @@ pub(crate) fn build(
         connectors,
         controls,
         modules,
+        surfaces,
         ..BoardData::default()
     };
     if found.is_empty() {
@@ -756,21 +803,7 @@ pub(crate) fn build(
     .flat_map(|(names, source)| names.iter().map(|n| (n.clone(), *source)))
     .collect();
     let graph = Graph::new(&nodes, &supplies);
-    let mut texts: BTreeMap<usize, Vec<&Text>> = BTreeMap::new();
-    #[cfg(feature = "kicad")]
-    let owners = if kicad {
-        super::kicad::text_owners(board, request.bytes, &mut lines)
-    } else {
-        Vec::new()
-    };
-    #[cfg(not(feature = "kicad"))]
-    let owners: Vec<Option<usize>> = Vec::new();
-    for (i, text) in board.texts.iter().enumerate() {
-        let owner = text.component.or_else(|| owners.get(i).copied().flatten());
-        if let Some(component) = owner.filter(|c| leds_at.contains(c)) {
-            texts.entry(component).or_default().push(text);
-        }
-    }
+    let texts = own_texts(request, &leds_at, &mut lines);
     let mut types = BTreeMap::new();
     let mut leds = Vec::new();
     for index in found {
