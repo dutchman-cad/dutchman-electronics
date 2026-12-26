@@ -3039,8 +3039,9 @@ fn standard_parts(
             "roughness": look.roughness,
             "notes": notes,
         });
-        if let Some(motion) = motion {
-            entry["motion"] = self::motion::in_board(*motion, &transform);
+        if let (Some(motion), Some(fields)) = (motion, entry.as_object_mut()) {
+            let moves = self::motion::in_board(*motion, &transform);
+            fields.insert("motion".to_string(), moves);
         }
         placed.parts.push(entry);
     }

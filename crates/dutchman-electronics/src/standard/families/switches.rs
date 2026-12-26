@@ -325,7 +325,9 @@ fn slide(part: &Part<'_>) -> Option<Standard> {
 /// Typical red case, white sliders, and an opening for each way. No invented ON legend.
 fn dip(part: &Part<'_>) -> Option<Standard> {
     let ways = part.pads.len() / 2;
-    if part.pads.len() % 2 != 0 || !(2..=12).contains(&ways) || !(part.is_wired() || part.is_flat())
+    if !part.pads.len().is_multiple_of(2)
+        || !(2..=12).contains(&ways)
+        || !(part.is_wired() || part.is_flat())
     {
         return None;
     }
