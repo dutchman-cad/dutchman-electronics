@@ -42,3 +42,9 @@ corners (2.5, 3.97) and (9.5, 4.03) mm. It joins both pads through the gap, so
 we need not restore the wider pour's removed neck. The rank variant instead adds
 an OTHER-net rank-2 polygon of width and isolation 0.1 mm, with centerline corners
 (5.3, 3.95) and (6.7, 4.05) mm. It must not occupy the earlier GND neck or short it.
+
+Two more variants of narrow.brd: a plain copper ring at (9, 2) mm, radius 0.1 and width
+0.4 mm, whose clearance the pen reaches all around, so its hole keeps its points; and a
+second GND polygon, 0.1 mm wide with orphans=no, with centerline corners (5.6, 3.97) and
+(6.4, 4.03) mm, while J2 moves to (3.5, 4) mm. Nothing is joined through the neck then, so
+the second polygon touches no copper that is drawn, and it goes.

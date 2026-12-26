@@ -754,7 +754,8 @@ fn fill(
     if clearance > 0.0 {
         note(&mut out.notes, Severity::Info, "Polygon clearance conservatively uses the largest saved copper rule for every obstacle");
     }
-    let mut previous: Vec<(usize, String, u8, Area)> = Vec::new();
+    // Layer, net, rank, the copper before the pen, and what the pen draws of it.
+    let mut previous: Vec<(usize, String, u8, Area, Area)> = Vec::new();
     let mut drawn: Vec<Drawn> = Vec::new();
     let mut spent = 0usize;
     let mut grown_shapes = Grown::default();
@@ -946,7 +947,7 @@ fn fill(
                     }
                 }
             }
-            for (index, (l, n, r, shape)) in previous.iter().enumerate() {
+            for (index, (l, n, r, shape, inked)) in previous.iter().enumerate() {
                 if *l != layer
                     || !shape
                         .bounding_rect()
@@ -957,7 +958,7 @@ fn fill(
                 if n == &net {
                     count()?;
                     if remove_islands {
-                        earlier.push(shape);
+                        earlier.push(inked);
                     }
                 } else if *r < rank {
                     count()?;
@@ -1067,6 +1068,7 @@ fn fill(
             net.clone(),
             rank,
             before_pen.as_ref().unwrap_or(&result).clone(),
+            result.clone(),
         ));
         let fixed = if style == "hatch" {
             Some(Fixed::Hatched)
