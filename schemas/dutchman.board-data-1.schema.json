@@ -28,6 +28,10 @@
     "test_points": {"type": "array", "items": {"$ref": "#/$defs/test_point"}, "maxItems": 10000},
     "buttons": {"type": "array", "items": {"$ref": "#/$defs/button"}, "maxItems": 10000},
     "jumpers": {"type": "array", "items": {"$ref": "#/$defs/jumper"}, "maxItems": 10000},
+    "encoders": {"type": "array", "items": {"$ref": "#/$defs/encoder"}, "maxItems": 10000},
+    "switches": {"type": "array", "items": {"$ref": "#/$defs/switch"}, "maxItems": 10000},
+    "relays": {"type": "array", "items": {"$ref": "#/$defs/relay"}, "maxItems": 10000},
+    "buzzers": {"type": "array", "items": {"$ref": "#/$defs/buzzer"}, "maxItems": 10000},
     "thickness": {"type": ["number", "null"], "exclusiveMinimum": 0},
     "sockets": {"type": "array", "items": {"$ref": "#/$defs/socket"}, "maxItems": 1000},
     "plugs": {"type": "array", "items": {"$ref": "#/$defs/plug"}, "maxItems": 1000},
@@ -219,6 +223,150 @@
         }
       },
       "required": ["ref", "body", "pins", "kind", "positions", "state", "from"],
+      "additionalProperties": false
+    },
+    "encoder": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "body": {"$ref": "#/$defs/text_or_null"},
+        "at": {"$ref": "#/$defs/point_or_null"},
+        "side": {"enum": ["top", "bottom"]},
+        "rotation_deg": {"type": "number"},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/control_pin"}, "maxItems": 512},
+        "nets": {"$ref": "#/$defs/encoder_nets"},
+        "switch": {"oneOf": [{"$ref": "#/$defs/control_pair"}, {"type": "null"}, {"const": "unknown"}]},
+        "detents_per_turn": {"type": ["integer", "null"], "minimum": 1},
+        "pulses_per_turn": {"type": ["integer", "null"], "minimum": 1},
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {"$ref": "#/$defs/from"},
+            "at": {"$ref": "#/$defs/from"},
+            "pins": {"$ref": "#/$defs/from"},
+            "nets": {"$ref": "#/$defs/from"},
+            "switch": {"$ref": "#/$defs/from"},
+            "detents_per_turn": {"$ref": "#/$defs/from"},
+            "pulses_per_turn": {"$ref": "#/$defs/from"}
+          },
+          "required": ["part", "at", "pins", "nets", "switch", "detents_per_turn", "pulses_per_turn"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "body", "at", "side", "rotation_deg", "pins", "nets", "switch", "detents_per_turn", "pulses_per_turn", "from"],
+      "additionalProperties": false
+    },
+    "encoder_nets": {
+      "type": "object",
+      "properties": {
+        "a": {"$ref": "#/$defs/text_or_null"},
+        "b": {"$ref": "#/$defs/text_or_null"},
+        "common": {"$ref": "#/$defs/text_or_null"}
+      },
+      "required": ["a", "b", "common"],
+      "additionalProperties": false
+    },
+    "switch": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "body": {"$ref": "#/$defs/text_or_null"},
+        "at": {"$ref": "#/$defs/point_or_null"},
+        "side": {"enum": ["top", "bottom"]},
+        "rotation_deg": {"type": "number"},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/control_pin"}, "maxItems": 512},
+        "kind": {"enum": ["slide", "toggle", "dip", "rotary", "unknown"]},
+        "ways": {"type": ["integer", "null"], "minimum": 1},
+        "positions": {
+          "oneOf": [
+            {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/control_pair"}, "maxItems": 256}, "minItems": 1, "maxItems": 256},
+            {"const": "unknown"}
+          ]
+        },
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {"$ref": "#/$defs/from"},
+            "at": {"$ref": "#/$defs/from"},
+            "pins": {"$ref": "#/$defs/from"},
+            "kind": {"$ref": "#/$defs/from"},
+            "ways": {"$ref": "#/$defs/from"},
+            "positions": {"$ref": "#/$defs/from"}
+          },
+          "required": ["part", "at", "pins", "kind", "ways", "positions"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "body", "at", "side", "rotation_deg", "pins", "kind", "ways", "positions", "from"],
+      "additionalProperties": false
+    },
+    "relay": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "body": {"$ref": "#/$defs/text_or_null"},
+        "at": {"$ref": "#/$defs/point_or_null"},
+        "side": {"enum": ["top", "bottom"]},
+        "rotation_deg": {"type": "number"},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/control_pin"}, "maxItems": 512},
+        "coil": {"oneOf": [{"$ref": "#/$defs/control_pair"}, {"const": "unknown"}]},
+        "contacts": {"type": "array", "items": {"$ref": "#/$defs/relay_contact"}, "maxItems": 256},
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {"$ref": "#/$defs/from"},
+            "at": {"$ref": "#/$defs/from"},
+            "pins": {"$ref": "#/$defs/from"},
+            "coil": {"$ref": "#/$defs/from"},
+            "contacts": {"$ref": "#/$defs/from"}
+          },
+          "required": ["part", "at", "pins", "coil", "contacts"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "body", "at", "side", "rotation_deg", "pins", "coil", "contacts", "from"],
+      "additionalProperties": false
+    },
+    "relay_contact": {
+      "type": "object",
+      "properties": {
+        "common": {"$ref": "#/$defs/text_or_null"},
+        "open": {"$ref": "#/$defs/text_or_null"},
+        "closed": {"$ref": "#/$defs/text_or_null"}
+      },
+      "required": ["common", "open", "closed"],
+      "additionalProperties": false
+    },
+    "buzzer": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "body": {"$ref": "#/$defs/text_or_null"},
+        "at": {"$ref": "#/$defs/point_or_null"},
+        "side": {"enum": ["top", "bottom"]},
+        "rotation_deg": {"type": "number"},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/control_pin"}, "maxItems": 512},
+        "kind": {"enum": ["active", "passive", "speaker", "unknown"]},
+        "plus": {"$ref": "#/$defs/text_or_null"},
+        "minus": {"$ref": "#/$defs/text_or_null"},
+        "on_when": {"enum": ["low", "high", "always", "unknown"]},
+        "net": {"$ref": "#/$defs/text_or_null"},
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {"$ref": "#/$defs/from"},
+            "at": {"$ref": "#/$defs/from"},
+            "pins": {"$ref": "#/$defs/from"},
+            "kind": {"$ref": "#/$defs/from"},
+            "plus": {"$ref": "#/$defs/from"},
+            "minus": {"$ref": "#/$defs/from"},
+            "on_when": {"$ref": "#/$defs/from"}
+          },
+          "required": ["part", "at", "pins", "kind", "plus", "minus", "on_when"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "body", "at", "side", "rotation_deg", "pins", "kind", "plus", "minus", "on_when", "net", "from"],
       "additionalProperties": false
     },
     "module_from": {"enum": ["map", "layout", "schematic", null]},

@@ -803,6 +803,34 @@ We group these messages by reason and list the affected references.
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | which pins close when pressed is unknown |
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | the jumper's kind, positions, or drawn state is unknown |
 
+## Encoders, switches, relays, and buzzers in board data
+
+We group these messages by reason and list the affected references.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | encoders, switches, relays, and buzzers after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give different kinds of control, so it is left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | a control without a reference, or with a very long one, is left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | several parts have this reference, so its pads are not told apart |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its pin names contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | the control's center is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | the net of its A, its B, or its common pin is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | which pins its push button closes is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its texts give different numbers of detents or pulses |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give different kinds of switch |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | which pins the switch joins is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | which pins are the relay's coil is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | some or all of the relay's contacts are unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give different kinds of buzzer |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | whether the buzzer is active or passive is not stated |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | the buzzer's plus or minus pin is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | what switches the buzzer on is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | unnumbered control pads are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | control pins beyond the size or count limit are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | long control net names are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | pads of one number are on different nets |
+
 ## Sockets and plugs in board data
 
 We write these only with `--module-map`. We group the messages about parts by reason and list the

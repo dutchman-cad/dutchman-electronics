@@ -1,9 +1,11 @@
 # Board data
 
-We write a second file beside the design when we find LEDs, connectors, test points, buttons, or
-jumpers. It tells a viewer or simulation where an LED shines and which net switches it, where a
-connector sits and which net each pin reaches, where to probe the board, which pins a button
-connects, and which jumper positions the drawing shows. The shapes stay in the design.
+We write a second file beside the design when we find LEDs, connectors, test points, buttons,
+jumpers, encoders, switches, relays, or buzzers. It tells a viewer or simulation where an LED
+shines and which net switches it, where a connector sits and which net each pin reaches, where to
+probe the board, which pins a button connects, and which jumper positions the drawing shows. It
+also says what a knob or a switch connects, which pins a relay joins, and which net sounds a
+buzzer. The shapes stay in the design.
 
 With a table of your own (`--module-map`) it also lists the sockets and plugs of the board, so
 that a program can put one board into another: a motor driver module into a printer board, or a
@@ -46,6 +48,9 @@ sinks also the pours with their nets. Otherwise the list is left out instead of 
 | tscircuit | yes | yes, without pin names | yes | from the file, when it states one | yes |
 | EasyEDA Standard | no | no: we read the outline and cutouts only | no | left out | no |
 | Gerber | no | no: we do not look in these files | no | left out | no |
+
+We look for encoders, switches, relays, and buzzers in KiCad, Eagle, and Fusion Electronics boards only,
+and leave their four lists out for the other formats.
 
 When a board has no connector, the file of a KiCad, Eagle, or Fusion Electronics board has an empty
 `connectors` list, and the file of any other board has none.
@@ -100,6 +105,10 @@ did not look for it; an empty list means that it looked and found none.
 | `test_points` | Where to probe the board |
 | `buttons` | Push buttons and the contacts they close |
 | `jumpers` | Jumper pins, positions, and drawn states |
+| `encoders` | Rotary encoders, with their nets and push button |
+| `switches` | Slide, toggle, DIP, and rotary switches, and what each position joins |
+| `relays` | Relays, with their coil and contacts |
+| `buzzers` | Buzzers and speakers, and the net that sounds them |
 | `thickness` | The bare board's thickness in mm, or `null` when the file does not state it. Only with a module map, like the next two. See [the table](#what-we-look-for-in-each-format) for each format |
 | `sockets` | One entry for each socket that takes a module |
 | `plugs` | One entry for each plug that goes into a socket |
@@ -153,7 +162,9 @@ the source of each answer by field name. We use `layout` for facts on the board,
 `schematic` when we need the matching schematic, and `null` for unknown answers.
 `from.part` tells which file identifies the part. We check complete words in names
 and values without regard to case. We allow a number at the end of a word.
-We leave out parts with conflicting roles.
+We leave out parts with conflicting roles. A part that we list as an
+[encoder, a switch, a relay, or a buzzer](#encoders-switches-relays-and-buzzers) is in none of
+these three lists.
 
 #### `test_points[]`
 
@@ -203,6 +214,139 @@ and `Closed` or `Bridged` gives `closed`. We look for these markings alone or in
 jumper name. A label such as `OPEN_DRAIN` gives no evidence. Missing or conflicting markings give
 `unknown`. Neither equal nets nor different nets tell us whether a shunt is fitted.
 We record `from.kind`, `from.positions`, and `from.state`.
+
+### Encoders, switches, relays, and buzzers
+
+When a board has any of these parts, we include the four lists `encoders`, `switches`, `relays`,
+and `buzzers` together, each in board order. On other boards we leave all four out, so their file
+does not change. An empty list means that we looked and found none.
+
+Every entry has these fields:
+
+| Field | Meaning |
+|---|---|
+| `ref` | The reference on the board |
+| `body` | The name of the body in the design, or `null` when there is none |
+| `at` | Center of the footprint at board level as `[x, y, z]`, worked out as in [`connectors[]`](#connectors), or `null` |
+| `side` | `top` or `bottom` |
+| `rotation_deg` | Counterclockwise turn of the footprint in the design |
+| `pins` | The pads by number or name with their nets, as in [`buttons[]`](#buttons) |
+| `from` | The source of each answer by field name: `layout`, `schematic`, or `null` for an unknown answer. `from.part` tells which file says what the part is |
+
+#### What counts as one of these parts
+
+The reference, the footprint, the value, or the name of the matching schematic symbol or device
+has to say it in whole words. We ignore case, and `RotaryEncoder` counts as two words.
+
+| Part | Words |
+|---|---|
+| Encoder | `rotary encoder`, or `encoder with` followed by `switch` or `button` |
+| Slide switch | `slide` beside `switch` or `SW` |
+| DIP switch | `DIP` beside `switch` or `SW`. `Switch DIP-8` alone does not count: it can be a chip in a DIP package |
+| Rotary switch | `rotary` beside `switch` or `SW` |
+| Toggle switch | `toggle` |
+| Relay | `relay` |
+| Buzzer | `buzzer`, `beeper`, `sounder`, `speaker`, or `loudspeaker` |
+
+- A reference such as `SW1` or `RL3` alone proves nothing, and neither does the name of a library.
+- A part is something else when its reference has the letters of a resistor, a capacitor, a coil,
+  a connector, a diode, a transistor, a chip (`U`, `IC`), a jumper, or a test point, or when a
+  name calls it a connector, a header, a socket, a holder, a driver, a controller, a regulator, an
+  amplifier, or the like. An encoder whose name says `chip`, `sensor`, `magnetic`, or `hall` is a
+  chip. An LED with the value `RELAY` is an LED.
+- A part that is also named as a push button, a jumper, or a test point stays in that list. A rotary
+  encoder with a push button is in `encoders` only.
+- When two names call the part different things, such as a relay and a buzzer, we leave it out with
+  a note.
+
+A pin's role comes from the pad's number when it is a word, from the pin function that a KiCad
+board stores, or from the matching schematic. The word has to be the whole name; dots, spaces,
+and underscores do not count. When two names of one pad contradict each other, all answers that
+need a role stay unknown, and a note says so.
+
+We list up to 10,000 of these parts, with up to 512 pins each and 256 bytes for a pin's name or a
+net's name. Notes report what we leave out. When several parts share a reference, they have no
+pins and no center.
+
+#### `encoders[]`
+
+| Field | Meaning |
+|---|---|
+| `nets` | The nets of the pins named `A`, `B`, and `C`, `COM`, or `COMMON`, as `a`, `b`, and `common`; each can be `null` |
+| `switch` | The pair of pins that the push button joins: `S1` and `S2`, or `SW1` and `SW2`. `null` when the encoder has no button: every pin is an A, B, or common pin or a mounting tab (`MP`), and no name speaks of a switch. Otherwise `"unknown"` |
+| `detents_per_turn` | A whole number, or `null` when no text states it |
+| `pulses_per_turn` | The same for pulses |
+
+The two numbers come from the value or a field in words, such as `24 detents`,
+`12 pulses per turn`, or `15 PPR`, or from a field named `Detents` or `Pulses per turn` that holds a
+number. A part number such as `EC11-24` says nothing, and neither do `12/24 pulses`. When two texts
+give different numbers, the answer is `null`, with a note.
+
+#### `switches[]`
+
+| Field | Meaning |
+|---|---|
+| `kind` | `slide`, `toggle`, `dip`, or `rotary`; `unknown` when the names differ |
+| `ways` | The number of switches that move by themselves: 1 for a slide or toggle switch, and the number of levers of a DIP switch. `null` when `positions` is unknown |
+| `positions` | What each position joins, as a list of pin pairs, or `"unknown"` |
+
+For a DIP switch, `positions` has one entry for each way, in order: the pair of pins that this way
+joins when it is on. We take it from the numbers and places of the pads. They have to run from 1 to
+n along one row, and from n + 1 to 2n back along the other, so that pad 1 faces pad 2n. Any other
+numbering, and a DIP switch called SPDT, DPST, or DPDT, stays unknown.
+
+For the other switches, `positions` has two entries:
+
+- With a common contact (`COM`, `COMMON`, or `C`) and contacts named `NC` and `NO`, the first
+  position joins the common contact with `NC`, and the second joins it with `NO`. Several poles have
+  numbers, as in `COM1` and `NO1`, and move together. Every pin needs such a name.
+- A switch that a name calls SPST, with two pads, is open in the first position (an empty list)
+  and joins its pads in the second.
+
+Numbered throws, as on most rotary switches, and a switch with a middle position that is off stay
+unknown.
+
+#### `relays[]`
+
+| Field | Meaning |
+|---|---|
+| `coil` | The two pins of the coil, or `"unknown"`. They are named `COIL`, or `COIL` with `1` and `2`, `+` and `-`, `P` and `N`, or `A` and `B`, and we give the first of these first. A relay with two coils stays unknown |
+| `contacts` | One entry for each pole: the pins `common` (`COM`, `COMMON`, `C`), `open` (`NO`: open while the coil has no current), and `closed` (`NC`), each of which can be `null` |
+
+A number at the end tells the poles apart, as in `COM2` and `NO2`. We list a pole when at least two
+of its three pins are known. When two pins have the same name, that answer is `null`. Contact
+numbers such as 11, 12, and 14 are not words, so they prove nothing.
+
+#### `buzzers[]`
+
+| Field | Meaning |
+|---|---|
+| `kind` | `active` or `passive` when a name says so, `speaker`, or `unknown` |
+| `plus`, `minus` | The pins named `+`, `P`, `PLUS`, `POS`, or `POSITIVE`, and `-`, `N`, `MINUS`, `NEG`, or `NEGATIVE`, or `null`. On a part with two pads, one named end proves the other |
+| `on_when` | The level that puts the supply across the part: `low` or `high` of `net`, `always` while the supply has power, or `unknown` |
+| `net` | The net that something drives; `null` if unknown and for `always`. `from.on_when` is its source too |
+
+We follow the nets exactly as for an LED; see [What lights it](#what-lights-it). The plus pin takes
+the place of the anode. Without named pins we try a part with two pads both ways round, since only
+one of them can lead from a supply to ground. A diode or a resistor directly beside the buzzer, on
+the same two nets, does not stand in the way.
+
+An active buzzer sounds at that level. A passive buzzer or a speaker only has current then: it needs
+a signal that changes.
+
+#### Example
+
+```json
+{
+  "ref": "BZ1", "body": "BZ1", "at": [45.0, -28.0, 1.51], "side": "top", "rotation_deg": 0.0,
+  "pins": [{"pin": "1", "net": "+5V"}, {"pin": "2", "net": "BZ_N"}],
+  "kind": "active", "plus": "1", "minus": "2", "on_when": "high", "net": "BEEP",
+  "from": {
+    "part": "layout", "at": "layout", "pins": "layout", "kind": "layout",
+    "plus": "layout", "minus": "layout", "on_when": "layout"
+  }
+}
+```
 
 ### Sockets, plugs, and thickness
 
@@ -603,7 +747,7 @@ schematic of our own that has them.
 
 From a KiCad schematic (`.kicad_sch`, with its sheets, read as in
 [the schematic reader](support/kicad-schematic.md)) we read each part's value, its library and symbol
-names, its color fields, and the name and number of each pin that is on a net. The nets are the
+names, its color fields, the fields that speak of detents or pulses, and the name and number of each pin that is on a net. The nets are the
 board's. A part whose `Footprint` field names another footprint than the board's is taken to be
 another part. A power symbol makes the net of its value a supply: on every sheet for a global
 symbol, and on its own sheet for a local one. The name rules for ground and for negative supplies
