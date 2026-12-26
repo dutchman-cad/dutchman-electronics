@@ -85,7 +85,7 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \
-            crates/kicad-pcb crates/eagle-brd crates/dutchman-electronics crates/gerber \
+            crates/kicad-pcb crates/kicad-sexpr crates/eagle-brd crates/dutchman-electronics crates/gerber \
             crates/tscircuit-json \
             scripts/kicad_acceptance.py scripts/kicad-known.json scripts/tests/test_kicad_acceptance.py \
             scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \

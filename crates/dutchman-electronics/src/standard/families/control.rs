@@ -32,6 +32,9 @@ pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
     if part.pads.len() < 2 {
         return None;
     }
+    if super::card::named(part) {
+        return super::card::socket(part);
+    }
     socket(part)
         .or_else(|| button(part))
         .or_else(|| fuse(part))
@@ -173,7 +176,7 @@ const SOCKETS: [Socket; 12] = [
 ];
 
 /// A shell that is open toward one side, with its contacts at the other.
-fn socket(part: &Part<'_>) -> Option<Standard> {
+pub(super) fn socket(part: &Part<'_>) -> Option<Standard> {
     let name = part.footprint.as_str();
     let s = SOCKETS.iter().find(|s| has(name, s.words))?;
     if part.pads.len() < 4 {
@@ -557,6 +560,7 @@ mod tests {
         let part = Part {
             letters: letters.into(),
             footprint: footprint.into(),
+            led: crate::standard::names_led(footprint),
             pads,
             drawn,
         };
