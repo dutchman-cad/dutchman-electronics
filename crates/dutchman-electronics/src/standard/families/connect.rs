@@ -16,7 +16,13 @@ const TAIL: f64 = 3.0;
 
 pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
     let holes: Vec<StdPad> = part.pads.iter().filter(|p| p.through).copied().collect();
-    if holes.len() < 2 || ["R", "C", "L", "D", "F"].contains(&part.letters.as_str()) {
+    if ["R", "C", "L", "D", "F"].contains(&part.letters.as_str()) {
+        return None;
+    }
+    if part.is_flat() {
+        return smd_pins(part);
+    }
+    if holes.len() < 2 {
         return None;
     }
     module(part, &holes)
@@ -134,6 +140,74 @@ fn pins(part: &Part<'_>) -> Option<Standard> {
     let (r, n) = (vs.len(), us.len());
     let mut found = made(
         format!("{r}x{n} pin header, {pitch:.2} mm"),
+        vec![body],
+        DARK,
+        leads,
+    );
+    found.leads_look = GOLD;
+    Some(found)
+}
+
+/// An upright header of two rows at 1.27 mm that is soldered on flat pads: a tail of each pin
+/// runs flat under the strip to its pad. Typical numbers, not one maker's: a strip 1.27 mm to a
+/// pin, 2.6 mm wide and 1.5 mm high on 0.2 mm tails, with 0.4 mm square gold pins 3.0 mm above it.
+fn smd_pins(part: &Part<'_>) -> Option<Standard> {
+    let name = part.footprint.as_str();
+    let other = [
+        "_90",
+        "-90",
+        "/90",
+        "horizontal",
+        "angled",
+        "box",
+        "idc",
+        "shroud",
+        "socket",
+        "female",
+    ];
+    if !is_header(part) || has(name, &other) {
+        return None;
+    }
+    // A header of two or three positions is wider than it is long, so both directions are asked.
+    let (x0, y0, x1, y1) = part.centers()?;
+    let middle = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let (view, n) = [true, false].into_iter().find_map(|along_x| {
+        let view = View::new(part, Place::new(middle, along_x));
+        let (us, vs) = grid(&view);
+        let [low, high] = vs.as_slice() else {
+            return None;
+        };
+        let n = us.len();
+        let pitch = super::super::pitch(&us)?;
+        let fits = (2..=50).contains(&n)
+            && view.pads.len() == 2 * n
+            && (1.25..=1.29).contains(&pitch)
+            && (3.0..=4.6).contains(&(high - low))
+            // One pad at each place of each row.
+            && us.iter().all(|u| {
+                let at = view.pads.iter().filter(|p| (p.x - u).abs() < 0.1);
+                let rows: Vec<bool> = at.map(|p| p.y > 0.0).collect();
+                rows.len() == 2 && rows.first() != rows.last()
+            });
+        fits.then_some((view, n))
+    })?;
+    let p = view.place;
+    let (half, side, row) = (n as f64 * 1.27 / 2.0, 0.2, 0.635);
+    let mut body = p.boxed((-half, half), (-1.3, 1.3), (0.2, 1.7));
+    let mut leads = Vec::new();
+    for pad in &view.pads {
+        let out = pad.y.signum();
+        let u = (pad.x - side, pad.x + side);
+        let pin = (out * (row - side), out * (row + side));
+        let pin = (pin.0.min(pin.1), pin.0.max(pin.1));
+        let end = out * (pad.y.abs() + 0.35);
+        let start = out * (row - side);
+        body.openings.push(p.rect(u, pin));
+        leads.push(p.boxed(u, pin, (0.2, 4.7)));
+        leads.push(p.boxed(u, (start.min(end), start.max(end)), (0.0, 0.2)));
+    }
+    let mut found = made(
+        format!("2x{n} surface-mount pin header, 1.27 mm"),
         vec![body],
         DARK,
         leads,
@@ -360,6 +434,7 @@ fn power_header(part: &Part<'_>) -> Option<Standard> {
     let part = Part {
         letters: String::new(),
         footprint: String::new(),
+        led: false,
         pads: &holes,
         drawn: part.drawn,
     };
@@ -534,6 +609,7 @@ fn wire_header(part: &Part<'_>) -> Option<Standard> {
     let part = Part {
         letters: String::new(),
         footprint: name.to_string(),
+        led: crate::standard::names_led(name),
         pads: &holes,
         drawn: part.drawn,
     };
@@ -632,7 +708,7 @@ fn sideways(view: &View, f: &Family, half: f64, side: f64, what: String) -> Stan
 // --- Terminal blocks -------------------------------------------------------------------------
 
 /// Blocks with screws, and headers for a pluggable one.
-fn terminals(part: &Part<'_>) -> Option<Standard> {
+pub(super) fn terminals(part: &Part<'_>) -> Option<Standard> {
     let name = part.footprint.as_str();
     if !has(
         name,
@@ -809,6 +885,7 @@ mod tests {
         let part = Part {
             letters: letters.into(),
             footprint: footprint.into(),
+            led: crate::standard::names_led(footprint),
             pads,
             drawn,
         };
@@ -819,12 +896,64 @@ mod tests {
         found
     }
 
+    /// Flat pads of two rows: so many positions at 1.27 mm, the rows so far apart.
+    fn flat_rows(n: u32, apart: f64) -> Vec<StdPad> {
+        holes((n, 2), (1.27, apart), 0.5)
+            .into_iter()
+            .map(|p| StdPad {
+                w: 0.74,
+                h: 2.4,
+                through: false,
+                drill: 0.0,
+                ..p
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_header_of_two_rows_on_flat_pads_stands_on_its_tails() {
+        let name = "pinheader_2x05_p1.27mm_vertical_smd";
+        // Also one that is wider than it is long, and one that is turned.
+        for n in [2, 5, 20] {
+            for turned in [false, true] {
+                let mut pads = flat_rows(n, 3.9);
+                if turned {
+                    for p in &mut pads {
+                        (p.x, p.y, p.w, p.h) = (p.y, p.x, p.h, p.w);
+                    }
+                }
+                let got = found("J", name, &pads, None).unwrap();
+                assert_eq!(
+                    got.package,
+                    format!("2x{n} surface-mount pin header, 1.27 mm")
+                );
+                assert_eq!(got.leads.len(), 4 * n as usize);
+                let (x0, y0, x1, y1) = footprint(&got.body);
+                let (long, wide) = (f64::from(n) * 1.27, 2.6);
+                let (along, across) = if turned {
+                    (y1 - y0, x1 - x0)
+                } else {
+                    (x1 - x0, y1 - y0)
+                };
+                assert!((along - long).abs() < 1e-6 && (across - wide).abs() < 1e-6);
+            }
+        }
+        // Near misses: rows as far apart as a gull wing package's, a pad short, another name,
+        // and a header that faces the side.
+        assert!(found("J", name, &flat_rows(5, 5.3), None).is_none());
+        assert!(found("J", name, &flat_rows(5, 3.9)[1..], None).is_none());
+        assert!(found("J", "conn_custom", &flat_rows(5, 3.9), None).is_none());
+        let angled = "pinheader_2x05_p1.27mm_horizontal_smd";
+        assert!(found("J", angled, &flat_rows(5, 3.9), None).is_none());
+    }
+
     #[test]
     fn a_family_of_headers_is_a_word_of_the_name() {
         let says = |footprint: &str| {
             let part = Part {
                 letters: String::new(),
                 footprint: footprint.into(),
+                led: crate::standard::names_led(footprint),
                 pads: &[],
                 drawn: None,
             };

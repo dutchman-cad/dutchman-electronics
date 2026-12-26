@@ -28,13 +28,19 @@ pub struct Joined {
     pub over_limit: usize,
     /// The widest gap between two pieces that was closed, in mm.
     pub widest_gap: f64,
+    /// The bounded repair checks ran out of work; the ordinary result was kept.
+    pub repair_limit: bool,
+    /// A wider repair added an outer edge beside contours that already closed.
+    pub repaired_with_closed: bool,
+    pub gap_at: Option<Point>,
 }
 
 /// The most boards read beside the biggest one.
 pub const MAX_MORE: usize = 63;
 
 /// The widest gap between the ends of two pieces that still counts as a slip of the pen, in mm:
-/// when nothing on `Edge.Cuts` closes otherwise, we join across it, and say so.
+/// we join across it, and say so. Beside a contour that closes by itself, the pad and crossing
+/// checks in `outline_repair` decide first.
 const SLIP: f64 = 0.1;
 
 /// The widest gap that later steps take as no gap at all, in mm.
@@ -43,24 +49,59 @@ const CLOSED: f64 = 0.001;
 /// Joins `open` pieces end to end, adds the `closed` contours (circles, rectangles, polygons),
 /// and takes the biggest contour as the outer one and the rest as cutouts. Each piece and closed
 /// contour comes with its line width, which follows its segments.
-pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>) -> Joined {
-    let exact = join_within(open.clone(), closed, JOIN_TOLERANCE);
-    if exact.open_chains == 0 || !exact.outline.outer.segments.is_empty() {
-        return exact;
+pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, pads: &[Point]) -> Joined {
+    let mut exact = chains(open.clone(), closed, JOIN_TOLERANCE);
+    if exact.open_chains == 0 {
+        return sorted(exact);
     }
-    // Nothing closes, so the board has no shape at all.
-    let loose = join_within(open, Vec::new(), SLIP);
-    if loose.outline.outer.segments.is_empty() {
-        exact
-    } else {
-        loose
+    if exact.contours.is_empty() {
+        // Nothing closes, so the board has no shape at all: any contour is better than none.
+        let loose = chains(open, Vec::new(), SLIP);
+        return sorted(if loose.contours.is_empty() {
+            exact
+        } else {
+            loose
+        });
     }
+    let loose = chains(exact.open.clone(), Vec::new(), SLIP);
+    let accepted = crate::outline_repair::accept(&exact.contours, &loose, pads);
+    match accepted {
+        Ok(true) => {
+            exact.repaired_with_closed = true;
+            exact.contours.extend(loose.contours);
+            exact.open_chains = loose.open_chains;
+            exact.points = exact.points.saturating_add(loose.points);
+            if loose.widest_gap > exact.widest_gap {
+                exact.widest_gap = loose.widest_gap;
+                exact.gap_at = loose.gap_at;
+            }
+        }
+        Ok(false) => {}
+        Err(()) => exact.repair_limit = true,
+    }
+    sorted(exact)
+}
+
+/// Closed contours and leftover pieces before choosing the board outlines.
+#[derive(Default)]
+pub(crate) struct Chains {
+    pub contours: Vec<(Contour, Vec<f64>)>,
+    pub open: Vec<(Segment, f64)>,
+    open_chains: usize,
+    points: usize,
+    over_limit: usize,
+    widest_gap: f64,
+    repair_limit: bool,
+    repaired_with_closed: bool,
+    gap_at: Option<Point>,
 }
 
 /// Moves the ends of a closed chain together where they are farther apart than [`CLOSED`]: the
-/// end of a line moves, and two arcs get a short line between them. Returns the widest gap.
-fn meet(chain: &mut Vec<Segment>, widths: &mut Vec<f64>) -> f64 {
+/// end of a line moves, and two arcs get a short line between them. Returns the widest gap
+/// and one of its endpoints.
+fn meet(chain: &mut Vec<Segment>, widths: &mut Vec<f64>) -> (f64, Option<Point>) {
     let mut widest = 0.0_f64;
+    let mut at = None;
     let count = chain.len();
     // Backward, so that a piece put in moves none that is still to come.
     for i in (0..count).rev() {
@@ -77,7 +118,10 @@ fn meet(chain: &mut Vec<Segment>, widths: &mut Vec<f64>) -> f64 {
         if gap <= CLOSED || count < 2 {
             continue;
         }
-        widest = widest.max(gap);
+        if gap > widest {
+            widest = gap;
+            at = Some(from);
+        }
         // A line shorter than the gap could turn around, so it stays as it is.
         let long = |ends: (Point, Point)| dist(ends.0, ends.1) > 2.0 * gap;
         if let (true, Some(Segment::Line { from: start, .. })) = (long(that), chain.get_mut(next)) {
@@ -91,12 +135,12 @@ fn meet(chain: &mut Vec<Segment>, widths: &mut Vec<f64>) -> f64 {
             widths.insert(at, width);
         }
     }
-    widest
+    (widest, at)
 }
 
 /// [`join`], with ends that are at most `tolerance` apart taken as one point.
-fn join_within(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance: f64) -> Joined {
-    let mut out = Joined::default();
+fn chains(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance: f64) -> Chains {
+    let mut out = Chains::default();
     let mut contours: Vec<(Contour, Vec<f64>)> = closed
         .into_iter()
         .map(|(c, width)| {
@@ -169,13 +213,34 @@ fn join_within(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance
         if chain_is_point {
             out.points = out.points.saturating_add(chain.len());
         } else if dist(start, tail) <= tolerance {
-            let gap = meet(&mut chain, &mut widths);
+            let (gap, at) = meet(&mut chain, &mut widths);
             contours.push((Contour { segments: chain }, widths));
-            out.widest_gap = out.widest_gap.max(gap);
+            if gap > out.widest_gap {
+                out.widest_gap = gap;
+                out.gap_at = at;
+            }
         } else {
             out.open_chains += 1;
+            out.open.extend(chain.into_iter().zip(widths));
         }
     }
+    out.contours = contours;
+    out
+}
+
+/// The existing choice of boards and cutouts, unchanged by the repair checks.
+fn sorted(chains: Chains) -> Joined {
+    let mut out = Joined {
+        open_chains: chains.open_chains,
+        points: chains.points,
+        over_limit: chains.over_limit,
+        widest_gap: chains.widest_gap,
+        repair_limit: chains.repair_limit,
+        repaired_with_closed: chains.repaired_with_closed,
+        gap_at: chains.gap_at,
+        ..Joined::default()
+    };
+    let mut contours = chains.contours;
     let area =
         |c: &Contour| contour_bounds(c).map_or(0.0, |(x0, y0, x1, y1)| (x1 - x0) * (y1 - y0));
     let Some(biggest) = contours
@@ -286,6 +351,7 @@ mod tests {
                     line(0.0, 8.0, 0.0, 0.0),
                 ],
                 Vec::new(),
+                &[],
             );
             let outer = &joined.outline.outer;
             assert_eq!(outer.segments.len(), if closes { 4 } else { 0 }, "{gap}");
@@ -308,6 +374,7 @@ mod tests {
                 line(101.76, -53.35, 100.0, 0.03),
             ],
             Vec::new(),
+            &[],
         );
         assert!(joined.outline.outer.segments.len() >= 4);
         assert!(gaps(&joined.outline.outer) <= CLOSED);
@@ -326,7 +393,7 @@ mod tests {
             };
             (arc, 0.1)
         };
-        let joined = join(vec![arc(0.0, 0.0), arc(0.004, 180.0)], Vec::new());
+        let joined = join(vec![arc(0.0, 0.0), arc(0.004, 180.0)], Vec::new(), &[]);
         assert_eq!(joined.outline.outer.segments.len(), 4);
         assert_eq!(joined.widths[0].len(), 4);
         assert!(gaps(&joined.outline.outer) <= CLOSED);
@@ -339,7 +406,7 @@ mod tests {
             Point { x: 9.0, y: 0.0 },
             Point { x: 9.0, y: 9.0 },
         ]);
-        let joined = join(vec![line(1.0, 1.0, 2.0, 1.0)], vec![(square, 0.1)]);
+        let joined = join(vec![line(1.0, 1.0, 2.0, 1.0)], vec![(square, 0.1)], &[]);
         assert_eq!((joined.open_chains, joined.widest_gap), (1, 0.0));
         assert_eq!(joined.outline.outer.segments.len(), 3);
     }

@@ -10,6 +10,8 @@ publish = false
 
 [dependencies]
 board-model = { path = "../board-model" }
+# The text form of KiCad files, shared with the schematic reader; it reads no format itself.
+kicad-sexpr = { path = "../kicad-sexpr" }
 # Widens the zone fills of KiCad 4 and 5 boards. MIT or Apache-2.0; already used by board-model
 # and eagle-brd, at the same version.
 geo = { version = "0.33", default-features = false }

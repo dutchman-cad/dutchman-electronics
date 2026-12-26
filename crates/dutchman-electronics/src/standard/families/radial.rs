@@ -216,6 +216,7 @@ mod tests {
         Part {
             letters: letters.into(),
             footprint: footprint.into(),
+            led: crate::standard::names_led(footprint),
             pads,
             drawn: Some((-half, -half, half, half)),
         }
@@ -227,6 +228,7 @@ mod tests {
             electrolytic(&Part {
                 letters: String::new(),
                 footprint: footprint.into(),
+                led: crate::standard::names_led(footprint),
                 pads: &[],
                 drawn: None,
             })

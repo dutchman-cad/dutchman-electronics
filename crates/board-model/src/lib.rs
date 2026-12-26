@@ -11,6 +11,7 @@
 //!
 //! All lengths are millimeters, all angles degrees, counter-clockwise, Y up.
 
+pub mod circuit;
 pub mod connectivity;
 
 mod english_list;

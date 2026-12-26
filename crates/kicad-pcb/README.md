@@ -83,6 +83,18 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
 - Outline pieces are joined within 5 micrometers (our choice: KiCad gives an arc by three
   rounded points, which leave its ends about a micrometer off). Only the first 5000 loose
   Edge.Cuts pieces are joined; the rest are dropped with a note.
+- A gap of up to 0.1 mm can be closed, with a warning. Closed edges keep their ordinary
+  output. When nothing closes by itself, we take whatever closes within that gap. When only a
+  hole or slot closes, we also try the loose pieces: a new contour must be closed, cross no edge, and contain more pad centers than any overlapping closed contour.
+  At most 10% of the local pad centers may already lie in one closed contour; ambiguous
+  distributions keep the ordinary result, including a closed edge holding 90% or more.
+  Copper pads and plated holes count once each, including vias; unplated drill-only pads do
+  not count. Separate boards use their own pads. Without pads, the new contour must enclose
+  every closed one. If any proposed contour fails, we keep the ordinary result and its notes
+  for the open pieces. The repair checks share a cap of 20,000,000 pad, contour, and edge
+  checks; reaching it keeps the ordinary result with a warning. Geometry uses lines and
+  circular arcs, without replacing curves with chords. New repairs beside closed contours
+  report the widest gap's width and position in KiCad coordinates.
 - Numbers beyond 100 m for a position or 10 m for a size make the item holding them unreadable
   (dropped with a note). A file may hold at most 4 million nodes (about 100 bytes each once
   read).
