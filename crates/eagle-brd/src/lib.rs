@@ -3,6 +3,7 @@ use board_model::*;
 mod copper;
 mod dimensions;
 mod layers;
+mod made_silk;
 mod mapping;
 mod mask;
 mod part_text;
@@ -16,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]
 pub struct Eagle;
+pub use made_silk::SilkFrom;
 pub use part_text::{PartText, ReadOptions};
 
 impl Eagle {
@@ -31,15 +33,16 @@ impl Eagle {
     }
 
     /// Also returns omitted artwork for body bounds. Printing choices must not change
-    /// replacement bodies that a caller sizes from the package's drawn outline.
+    /// replacement bodies that a caller sizes from the package's drawn outline. The last
+    /// vector restores original layer roles for body sizing when printing changes them.
     pub fn read_for_print(
         &self,
         bytes: &[u8],
         mapping: &LayerMap,
         options: &ReadOptions,
-    ) -> Result<(ReadOutcome, Vec<Graphic>), ReadError> {
-        let (outcome, _, body_graphics) = read_with_options(bytes, mapping, options)?;
-        Ok((outcome, body_graphics))
+    ) -> Result<(ReadOutcome, Vec<Graphic>, Vec<Layer>), ReadError> {
+        let (outcome, _, body_graphics, body_layers) = read_with_options(bytes, mapping, options)?;
+        Ok((outcome, body_graphics, body_layers))
     }
 }
 fn invalid(s: impl ToString) -> ReadError {
@@ -381,14 +384,15 @@ fn read_with_map(
     bytes: &[u8],
     mapping: &LayerMap,
 ) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
-    let (outcome, layers, _) = read_with_options(bytes, mapping, &ReadOptions::default())?;
+    let (outcome, layers, _, _) = read_with_options(bytes, mapping, &ReadOptions::default())?;
     Ok((outcome, layers))
 }
+type ReadData = (ReadOutcome, Vec<LayerListing>, Vec<Graphic>, Vec<Layer>);
 fn read_with_options(
     bytes: &[u8],
     mapping: &LayerMap,
     options: &ReadOptions,
-) -> Result<(ReadOutcome, Vec<LayerListing>, Vec<Graphic>), ReadError> {
+) -> Result<ReadData, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -933,14 +937,16 @@ fn read_with_options(
         ids: legend_ids,
         listed,
         drawings,
+        mapped,
     } = inventory.prepare(&ids, mapping, &mut out)?;
+    let mut body_layers = out.board.layers.clone();
     let mut body_graphics = Vec::new();
     saved_copper.draw(
         &ids,
         &legend_ids,
         &drawings,
         &rules,
-        (options, &mut body_graphics),
+        (options, &mut body_graphics, &mapped),
         &mut out,
     )?;
     saved_dimensions.draw(&legend_ids, &drawings, &mut out);
@@ -981,5 +987,11 @@ fn read_with_options(
         }
         true
     });
-    Ok((out, listed, body_graphics))
+    // Printing may reclassify custom layers as silkscreen. Body bounds still use their
+    // original roles, or a custom logo could resize a replacement body.
+    body_layers.extend(out.board.layers.iter().skip(body_layers.len()).cloned());
+    if body_layers == out.board.layers {
+        body_layers.clear();
+    }
+    Ok((out, listed, body_graphics, body_layers))
 }

@@ -52,6 +52,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--accept-overlay laminate]... [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--fail-on-boxes] [--part-text all|names|none]
+                                [--silk-from auto|drawing|made]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
@@ -821,6 +822,18 @@ mod tests {
         }
         for kind in dutchman_electronics::package::Accept::KINDS {
             assert!(read_args(&["b.PcbDoc", "--out", "d", "--accept-overlay", kind]).is_ok());
+        }
+        for word in dutchman_electronics::look::SILK_FROM {
+            assert!(read_args(&["b.brd", "--out", "d", "--silk-from", word]).is_ok());
+        }
+        for words in [
+            vec!["b.brd", "--out", "d", "--silk-from"],
+            vec!["b.brd", "--out", "d", "--silk-from", "both"],
+        ] {
+            assert_eq!(
+                read_args(&words).err().as_deref(),
+                Some("--silk-from needs auto, drawing, or made")
+            );
         }
         for word in dutchman_electronics::look::PART_TEXT {
             assert!(read_args(&["b.brd", "--out", "d", "--part-text", word]).is_ok());

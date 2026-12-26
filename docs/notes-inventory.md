@@ -722,3 +722,17 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count pieces of copper} on the top, though the sketch says that the board has copper on the bottom only: read as drawn |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
+
+## Eagle finished silkscreen choices
+
+| Source | Note kind |
+|---|---|
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer instead of the normal layers, with omitted drawings counted separately on 21/25/27 or 22/26/28; extra drawings, readable drawings, and covered/total parts are counted. This is our choice by layer name and coverage, not an Eagle rule or proof of the exported print. Use --silk-from auto\|drawing\|made. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We keep editable normal layers; the named extra layer stays out of the print. Counts and coverage explain why; --silk-from made can force it. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We use the explicit --layer mapping instead of our automatic choice for this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print no top/bottom silkscreen because there are no readable drawings on a layer named _tsilk/_bsilk; --silk-from changes our choice by name. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: The coverage comparison cap was reached; auto keeps the normal layers. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: --part-text was given and has no effect on this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: We assume drawings of mirrored packages stay on the side the custom layer's name states; no pairing rule is established. |
+| `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
+| `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |

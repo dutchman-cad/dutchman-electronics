@@ -415,7 +415,7 @@ references, ring validity, and arc indices still need geometric or semantic chec
 board we print. The default is `names`: names on layers 25/26 stay, and values on 27/28
 leave. `all` keeps both, as before; `none` leaves both out. This applies to package
 placeholders, smashed attributes, free texts, and lines on those layers, on both sides.
-Layers 21/22 stay as they are, including any `>NAME` or `>VALUE` text there. A single Info
+On sides using the ordinary drawing layers, 21/22 stay as they are, including any `>NAME` or `>VALUE` text there. A single Info
 note counts omitted name texts, value texts, and drawings, explains that the file does not
 say which layers were printed, and names the option. There is no omission note when
 nothing leaves. This is our printing choice; the part values, model-map matching, and
@@ -423,6 +423,23 @@ bodies stay unchanged. `convert` keeps every part text and value because a desig
 should retain them; it does not accept `--part-text`. On another format, an explicitly
 given `--part-text` changes nothing and receives an Info note: those formats state what
 is printed. See [the measured export choices](docs/eagle/format-notes.md#which-part-texts-are-printed).
+
+`read --silk-from auto|drawing|made` chooses Eagle silkscreen artwork. With `auto`
+(the default), we consider layers named `_tsilk` and `_bsilk`, ignoring case and
+using any layer number. We replace a side's ordinary layers only when the extra
+ink covers at least half its placed parts with normal place/name drawings, within
+0.5 mm of each part's drawing box. With no such parts, the extra layer needs at
+least as many readable drawings as that side's place and name layers together.
+A small extra logo therefore stays out. This is our choice by name and coverage,
+not proof of the printed export. `drawing` keeps the ordinary layers; `made`
+prints only the extra layers, even when partial, with an Info note if absent.
+Each side decides separately. One Info note per side names the layers and counts,
+the coverage, and the option. An explicit `--layer` mapping involving that side
+wins. `--part-text` has no effect on a side using the extra layer; the note says
+so when given. `convert` keeps editable drawing layers and the extra artwork,
+and names the extra layer in a note; it does not accept `--silk-from`. Stored
+values, bodies, and model matching stay unchanged. See
+[our coverage policy and limits](docs/eagle/format-notes.md#finished-silkscreen-layers).
 
 #### Your own table of 3D models
 

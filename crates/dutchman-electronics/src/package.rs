@@ -1110,14 +1110,14 @@ pub fn build_selected(
             None::<board_model::ReadOutcome>
         }
     };
-    let mut body_artwork = Vec::new();
+    let mut body_artwork = (Vec::new(), Vec::new());
     let mut outcome = if let Some(outcome) = tree {
         without_paste(outcome, format.as_ref())
     } else if let Some(outcome) = selected_tscircuit {
         outcome
     } else if let Some(outcome) = crate::part_text::read(format.as_ref(), bytes, selection) {
-        let (outcome, artwork) = outcome?;
-        body_artwork = artwork;
+        let (outcome, artwork, layers) = outcome?;
+        body_artwork = (artwork, layers);
         outcome
     } else if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
@@ -1299,7 +1299,7 @@ fn build_outcome_selected(
     name: &str,
     selection: &Selection<'_>,
 ) -> Result<Package, String> {
-    build_outcome_with_artwork(outcome, format, name, selection, Vec::new())
+    build_outcome_with_artwork(outcome, format, name, selection, (Vec::new(), Vec::new()))
 }
 
 fn build_outcome_with_artwork(
@@ -1307,7 +1307,7 @@ fn build_outcome_with_artwork(
     format: &dyn board_model::InputFormat,
     name: &str,
     selection: &Selection<'_>,
-    body_artwork: Vec<board_model::Graphic>,
+    body_artwork: (Vec<board_model::Graphic>, Vec<board_model::Layer>),
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1336,9 +1336,12 @@ fn build_outcome_with_artwork(
     let board = outcome.board;
     // The printed-layer choice changes only overlays. Replacement bodies still use all of the
     // package's original outline, including lines on an omitted name/value layer.
-    let body_board = (!body_artwork.is_empty()).then(|| {
+    let body_board = (!body_artwork.0.is_empty() || !body_artwork.1.is_empty()).then(|| {
         let mut full = board.clone();
-        full.graphics.extend(body_artwork);
+        full.graphics.extend(body_artwork.0);
+        if !body_artwork.1.is_empty() {
+            full.layers = body_artwork.1;
+        }
         full
     });
     // When there is no outline to make a board from, the reader's own words say why (an older

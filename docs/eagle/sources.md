@@ -76,3 +76,12 @@ saved version. We commit no board, export, artwork, or font data from these
 sources. The implementation tests use hand-written XML of our own, with its
 CC0 declaration and known numbers in
 [the fixture README](../../crates/eagle-brd/tests/written-boards/part-text/README.txt).
+
+For `_tsilk` and `_bsilk`, we use no export evidence. Selecting finished
+silkscreen by these exact names, ignoring case, and requiring coverage of at
+least half the normal parts are our choices. We have no licensed artwork that
+proves such a layer was printed. We do not infer a pairing rule for custom
+layers; mirrored packages keep the named side as an assumption. The format
+syntax stays as documented here; policy tests use only
+[our hand-written CC0 boards](../../crates/eagle-brd/tests/written-boards/made-silk/README.txt).
+See [the coverage policy](format-notes.md#finished-silkscreen-layers).
