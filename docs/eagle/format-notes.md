@@ -247,8 +247,8 @@ OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gaug
 top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
 bottom-left these cover all nine anchors. We map their names to model anchors;
 font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
-MicroMod saves SMR90: we retain the saved angle and mirror, ignoring automatic
-readability adjustment, without claiming spin fidelity.
+MicroMod saves SMR90: we retain spin text's saved angle and mirror, as
+[Readable right-angle text](#readable-right-angle-text) describes.
 A text turns and then mirrors X, as parts do. Inside a part the two compose:
 turning past a mirror reverses the turn, so a mirrored text in a mirrored part
 reads unmirrored at its own angle minus the part's. The model mirrors a text
@@ -256,7 +256,8 @@ before turning it, so a mirrored result reports the negative angle: board text
 MR90 is a mirrored text turned 270 degrees.
 All boards mix absent and explicit ratio; these bytes do not prove the absent
 default. We use 8 percent as an explicitly disclosed approximation, not a format
-fact. Explicit ratio is interpreted as percent of size. We use our existing
+fact. Explicit ratio is interpreted as percent of size; the measured stroke-size correction
+is described below. We use our existing
 Roman Simplex substitute, never Eagle font data. No glyph-width error bound is
 established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
 attributes use saved board positions; package >NAME/>VALUE use the part frame.
@@ -838,3 +839,61 @@ as the lock of the part (`Marks::locked`), and `no` and an absent attribute as n
 value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
 meaning rests on the attribute's name and value.
 
+## Readable right-angle text
+
+We compared SparkFun boards with the Gerber files beside them
+([the measured boards](../../fixtures/eagle/MEASURED.md)), after removing the CAM offset. For
+each board text on the legend layers 21 and 22 we found the strokes around its anchor and
+compared their letters with letters of upright texts, once as saved and once turned by a half
+turn. The counts are texts, and the copies on a panel count each.
+
+| Saved turn | Printed as saved | Printed a further half turn |
+|---|---|---|
+| 90 (mirrored or not; spin or not) | 533 | 0 |
+| 180, no spin | 0 | 81, and 40 mirrored |
+| 270, no spin | 0 | 14, and 136 mirrored |
+| 180, spin | 1 | 0 |
+| 270, spin | 8, and 16 mirrored | 0 |
+
+The boards are the `Qwiic_IMU_BNO080` panel, `FreeSoc2` panel, `MAX31855K` panel, `RTC-Module`,
+and `Qwiic_Hat_for_Raspberry_Pi` panel for the half turns, and `LilyTiny_PB` and the two panels
+`Qwiic_Hat_for_Raspberry_Pi` and `MAX31855K` for the spin texts. Some texts could not be decided, because their letters look the same after a
+half turn or we had no upright letter to compare with; none of them is counted.
+
+The half turn happens inside the text's box: the strokes stay on the same side of the saved
+anchor, and the gap that trails the last letter (below) moves to the other end. So we add the half
+turn and reverse both anchor directions, which keeps the box and the point. It is not a turn
+about the anchor. We apply this after composing the package and text turns.
+
+Assumptions: texts in packages and attributes follow the same rule. The legends we compared print
+board texts, and no package text or attribute in them could show a half turn. Turns between right
+angles are not measured; we keep their saved turn and say so in the font note. No compared board
+has one.
+
+## Vector text size and stroke
+
+In the same legends, the height between the centerlines of capitals and digits plus the pen is
+the saved size: 1112 texts, all within 0.005 mm. The pen is the saved size times `ratio` percent,
+drawn with a round aperture rounded to a multiple of 0.0254 mm (0.1219 mm becomes 0.127 mm).
+All of these texts have ratio 15, so other ratios are an assumption. We keep the unrounded pen.
+
+The box of a text reaches 0.2 of its saved size past the ink of its last letter. We measured this
+at both right and center alignments (`MAX31855K`, `FreeSoc2`, `Qwiic_Magnetometer_MLX90393`,
+`CCS811`, `Qwiic_Hat_for_Raspberry_Pi`, and `Qwiic_IMU_BNO080`): upright right-aligned ink ends
+0.20 to 0.21 of the size before the anchor, and centered ink is 0.10 left of it. Left-aligned ink
+starts at the anchor. After a half turn the gap leads the first letter instead: turned
+right-aligned texts end at the anchor, and turned centered ones are 0.10 to the right. No turned
+left-aligned text without spin is in these legends; the same box puts its gap before the first
+letter.
+
+We use `size - size * ratio / 100` for the substitute's capital centerline height and
+`size * ratio / 100` for its pen. We remove the neutral model's extra box padding with a local
+anchor offset, include the trailing gap, then mirror and turn the offset with the text. Bottom
+and center alignments are measured. Top alignment uses the same box height and is not measured.
+The compensated model anchor can differ from the saved XML coordinate.
+
+The measured capitals and digits are about two thirds as wide as their centerline height, and
+successive ones start about 1.08 heights apart. Our grid substitute approximates those
+dimensions. Narrow characters, spacing, multiline layout, and descenders remain approximate; we
+claim no general width error bound, and we copy no Eagle letter shapes. A zero pen or a pen
+consuming the whole height cannot be drawn and receives the existing invalid-text note.
