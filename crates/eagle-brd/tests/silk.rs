@@ -14,7 +14,7 @@ fn board_and_mirrored_package_legend() {
     );
     let t = &out.board.texts[1];
     assert_eq!(t.content, "U1");
-    assert!((t.at.x - 12.).abs() < 0.001 && (t.at.y - 21.).abs() < 0.001);
+    assert!((t.at.x - 11.9204).abs() < 0.001 && (t.at.y - 20.94336).abs() < 0.001);
     assert!(t.mirrored);
     // Part MR90, text R0: Mx R(90) = R(-90) Mx, a mirrored turn of 270.
     assert!((t.rotation_deg - 270.).abs() < 0.001);
@@ -53,10 +53,11 @@ fn alignments_and_smashed_attributes() {
         .filter(|t| t.content == "R2")
         .collect();
     assert_eq!(r2.len(), 1);
-    assert!((r2[0].at.x - 30.).abs() < 0.001 && (r2[0].at.y - 40.).abs() < 0.001);
+    assert!((r2[0].at.x - 29.94336).abs() < 0.001 && (r2[0].at.y - 39.9204).abs() < 0.001);
     let t = &out.board.texts[10];
     // Smashed attributes are board positions: no addition of (10,20).
-    assert!((t.at.x - 4.).abs() < 0.001 && (t.at.y - 5.).abs() < 0.001);
+    // The model anchor compensates for its box padding.
+    assert!((t.at.x - 3.9204).abs() < 0.001 && (t.at.y - 4.94336).abs() < 0.001);
     assert_eq!(t.content, "R1");
     assert!(t.mirrored);
     // MR90 on the board: Mx R(90) = R(-90) Mx, so the model turns the mirrored text by 270.
@@ -258,8 +259,8 @@ fn public_legend_counts_and_board_text_positions() {
             picked.push((x, y));
             assert!(
                 out.board.texts.iter().any(|t| t.component.is_none()
-                    && (t.at.x - x).abs() < 0.001
-                    && (t.at.y - y).abs() < 0.001),
+                    && (xml_anchor(t).0 - x).abs() < 0.001
+                    && (xml_anchor(t).1 - y).abs() < 0.001),
                 "{name}: board text at {x},{y}"
             );
         }
@@ -305,11 +306,12 @@ fn fusion_smashed_texts_use_saved_board_positions() {
     let out = Eagle.read(bytes).unwrap();
     // The board's saved <attribute> elements for R2 and R4 (smashed="yes"), read from the XML:
     // their x, y, size, and rot are board coordinates, and MR90 is mirrored text turned 270 degrees.
+    // Coordinates below include the centerline anchor correction at size 1.27, ratio 8.
     for (content, x, y, rotation, mirrored, side) in [
-        ("R2", 29.96698125, 5.959359375, 90.0, false, Side::Top),
-        ("1k", 30.05841875, 5.959359375, 90.0, false, Side::Top),
-        ("R4", 12.03301875, 15.959359375, 270.0, true, Side::Bottom),
-        ("4k7", 11.94158125, 15.959359375, 270.0, true, Side::Bottom),
+        ("R2", 30.06807325, 5.887426575, 90.0, false, Side::Top),
+        ("1k", 30.15951075, 5.887426575, 90.0, false, Side::Top),
+        ("R4", 11.93192675, 15.887426575, 270.0, true, Side::Bottom),
+        ("4k7", 11.84048925, 15.887426575, 270.0, true, Side::Bottom),
     ] {
         let texts: Vec<_> = out
             .board
@@ -323,7 +325,7 @@ fn fusion_smashed_texts_use_saved_board_positions() {
         assert!((text.at.x - x).abs() < 0.001);
         assert!((text.at.y - y).abs() < 0.001);
         assert!((text.rotation_deg - rotation).abs() < 0.001);
-        assert!((text.height - 1.27).abs() < 0.001);
+        assert!((text.height - 1.1684).abs() < 0.001);
         assert_eq!(text.mirrored, mirrored);
         assert_eq!(out.board.layers[text.layer].side, Some(side));
     }
@@ -371,4 +373,30 @@ fn lost_line_ends_dashes_and_hatches_are_counted() {
             "3 line(s) with a saved line style drawn solid: the line style was omitted",
         ]
     );
+}
+
+/// Undo only the neutral box-padding compensation when checking saved board coordinates.
+fn xml_anchor(t: &board_model::Text) -> (f64, f64) {
+    use board_model::{HorizontalAnchor as H, TextFont, VerticalAnchor as V};
+    let pen = match t.font {
+        TextFont::Stroke { width, .. } => width,
+        _ => 0.0,
+    };
+    let gap = 0.048 * t.height + 0.656 * pen;
+    // The box of an Eagle text reaches 0.2 of the saved size (height and pen) past its ink.
+    let trailing = 0.2 * (t.height + pen);
+    let dx = match t.anchor.horizontal {
+        H::Left => pen / 2.0 - gap,
+        H::Right => gap - pen / 2.0 - trailing,
+        H::Center => -trailing / 2.0,
+    };
+    let dy = match t.anchor.vertical {
+        V::Bottom => pen / 2.0 - 0.13 * t.height,
+        V::Top => 0.04 * t.height - pen / 2.0,
+        V::Center => -0.045 * t.height,
+        V::Baseline => 0.0,
+    };
+    let dx = if t.mirrored { -dx } else { dx };
+    let (s, c) = t.rotation_deg.to_radians().sin_cos();
+    (t.at.x - dx * c + dy * s, t.at.y - dx * s - dy * c)
 }

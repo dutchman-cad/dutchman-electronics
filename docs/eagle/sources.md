@@ -60,3 +60,11 @@ scripting. A builder can supply coordinates and export a board; its API or ULP
 implementation cannot become a format specification. We will write our own
 builder, copy no vendor sample, and derive reader behavior only from the saved
 CC0 board and its recorded numbers.
+
+## Legend measurements
+
+For turned texts and the size of the vector font we compared SparkFun boards (CC BY-SA 4.0) with
+the Gerber files beside them. [The measured boards](../../fixtures/eagle/MEASURED.md) lists each
+with its commit and SHA-256. We commit none of them and copy no artwork or letter shapes. The
+results, with the board for each claim, are under
+[Readable right-angle text](format-notes.md#readable-right-angle-text).

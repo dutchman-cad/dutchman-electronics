@@ -80,6 +80,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:1921` | hidden 3D model(s) were left out, as KiCad hides them |
 | `crates/kicad-pcb/src/reader.rs:2280` | pad(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:3064` | chain(s) of Edge.Cuts lines that do not close were left out of the outline |
+| `crates/kicad-pcb/src/reader.rs` | further board(s) with an outline of their own on Edge.Cuts were read beside the biggest one |
 | `crates/kicad-pcb/src/reader.rs:3073` | closed Edge.Cuts shape(s) outside the outline were left out |
 | `crates/gerber/src/component.rs:171` | placed {} part(s) from the component layers {}, with no 3D models (a part whose  pads make a package the package writer knows gets its standard body); the layers'  outlines, pins, and other objects are not part of the board model and were not read |
 | `crates/gerber/src/component.rs:182` | {} ComponentMain flash(es) without a .C (reference designator) were left out: {} |
@@ -104,7 +105,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
 | `crates/eagle-brd/src/pour.rs:624` | Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free |
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
-| `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
+| `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted{why, when the polygon has no `orphans`} |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
 | `crates/eagle-brd/src/copper.rs` | {} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted. The design asks for a grid of copper lines there, and the new board has copper in its gaps too. We do not know at what angle the lines run or where the grid starts. Compare these places with the original: {}{more} |
 | `crates/eagle-brd/src/copper.rs` | {count} pad(s) saved with a first mark: the mark was omitted |
@@ -184,7 +185,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/librepcb_project.rs` | LibrePCB: {n} drawing(s) on solder paste are omitted |
 | `crates/fritzing/src/notes.rs` | Fritzing: omitted {count} {things}: {why} |
 | `crates/fritzing/src/notes.rs` | Fritzing: omitted {} more things |
-| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the outline of {count} more board(s): a board has one outline, so the largest one is used, and what lies on the others stays in its place beside it |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the outline of {count} more board(s): we read one board of a sketch, so the largest one is used, and what lies on the others stays in its place beside it |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the ring around {count} hole(s): no sketch shows whether it is copper |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the pads of {count} part(s): they come from Fritzing's parts library, and the file does not hold their drawings |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} copper shape(s) in the drawings of parts that belong to no pin |
@@ -260,7 +261,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/design.rs` | dashed note drawing(s): drawn solid |
 | `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
-| `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings of bottom parts stay on {layer}: whether a mirrored part moves them to a layer of the other side is not known |
 | `crates/ipc2581/src/lib.rs:702` | no stack-up: default stack-up assumed; inner copper placed evenly |
 | `crates/ipc2581/src/lib.rs:726` | stack-up adds up to {total:.3} mm; using the sum instead of overallThickness |
@@ -644,6 +644,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs:261` | invalid |
 | `crates/eagle-brd/src/silk.rs:307` | content |
 | `crates/eagle-brd/src/silk.rs:405` | We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection. |
+| `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
+| `crates/eagle-brd/src/silk.rs` | We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation. |
 | `crates/ipc2581/src/copper.rs:133` | negative polarity (Layer) |
 | `crates/ipc2581/src/copper.rs:141` | fromLayer |
 | `crates/ipc2581/src/copper.rs:141` | toLayer |
@@ -714,3 +716,4 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count pieces of copper} on the top, though the sketch says that the board has copper on the bottom only: read as drawn |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
+| `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |

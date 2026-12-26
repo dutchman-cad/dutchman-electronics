@@ -1,5 +1,8 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
-use super::{copper::Attrs, *};
+use super::{
+    copper::{Attrs, Islands},
+    *,
+};
 use board_model::source_shorts::printable;
 use geo::buffer::{BufferStyle, LineJoin};
 use geo::Area as _;
@@ -644,18 +647,25 @@ pub(super) fn draw(
     saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
+    unsaid: Islands,
     copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     if saved.is_empty() {
         return Ok(());
     }
-    fill(saved, ids, rules, copied, out)
+    fill(saved, ids, rules, unsaid, copied, out)
+}
+/// Whether a polygon loses its islands without a connection: as its `orphans` says, or as the
+/// program did when it says nothing.
+fn leaves_out_islands(orphans: Option<&String>, unsaid: Islands) -> bool {
+    orphans.map_or(unsaid.removes(), |v| v == "no")
 }
 fn fill(
     mut saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
+    unsaid: Islands,
     copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
@@ -812,7 +822,7 @@ fn fill(
             let mut work = 0usize;
             let mut obstacles = Vec::new();
             // Only islands that may be left out are looked at for what connects them.
-            let remove_islands = a.get("orphans").is_some_and(|v| v == "no");
+            let remove_islands = leaves_out_islands(a.get("orphans"), unsaid);
             let mut anchors = Vec::new();
             let mut earlier = Vec::new();
             let mut thermal_contacts = Vec::new();
@@ -950,13 +960,20 @@ fn fill(
                     }
                 }
                 if result.0.len() != before {
+                    let count = before.saturating_sub(result.0.len());
+                    // The program's own exports lack them too, so nothing of the board is lost.
+                    let (severity, why) = match (a.get("orphans"), unsaid) {
+                        (None, Islands::Remove) => (Severity::Info, ", as the program leaves them out"),
+                        (None, _) => (
+                            Severity::Info,
+                            "; we assume that this version of the program leaves them out, as versions 7 and 9 do",
+                        ),
+                        _ => (Severity::Dropped, ""),
+                    };
                     note(
                         &mut out.notes,
-                        Severity::Dropped,
-                        format!(
-                            "Polygon net {net}: {} unconnected islands omitted",
-                            before - result.0.len()
-                        ),
+                        severity,
+                        format!("Polygon net {net}: {count} unconnected islands omitted{why}"),
                     );
                 }
             }
@@ -1005,7 +1022,7 @@ fn fill(
             min_width: width,
             isolate,
             thermals: a.get("thermals").is_none_or(|v| v != "no"),
-            remove_islands: a.get("orphans").is_some_and(|v| v == "no"),
+            remove_islands: leaves_out_islands(a.get("orphans"), unsaid),
             pen,
             boundary,
             fill: result,
