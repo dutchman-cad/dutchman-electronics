@@ -199,6 +199,21 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             notes: Vec::new(),
         });
     }
+    // So is a LibrePCB project, whose board `--board` chooses.
+    #[cfg(feature = "librepcb")]
+    if crate::librepcb_project::is_project(path) {
+        if with.project.is_some() {
+            return Err("--project does not apply to a LibrePCB project".into());
+        }
+        return Ok(Input {
+            circuit_json_source: None,
+            path: path.to_path_buf(),
+            bytes: Vec::new(),
+            parameters: with.parameters.to_vec(),
+            variants: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
     #[cfg(feature = "tscircuit")]
     let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
         let (bytes, source, notes) = crate::tsx::load(path, with.tscircuit_mode)?;
@@ -276,6 +291,10 @@ pub fn list_layers(
     #[cfg(feature = "odbpp")]
     if let Some(listed) = crate::odb_job::layers_of(path)? {
         return Ok(("odbpp", listed));
+    }
+    #[cfg(feature = "librepcb")]
+    if let Some(listed) = crate::librepcb_project::layers_of(path, board)? {
+        return Ok(("librepcb", listed));
     }
     let input = open(
         path,
@@ -593,6 +612,12 @@ fn read_board(
     if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
         return crate::gerber_set::read(path, bytes, entry);
     }
+    if let (Some(name), "fritzing") = (entry, format.id()) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP of fab outputs, but {} is a Fritzing sketch",
+            path.display()
+        ));
+    }
     let _ = (path, parameters, entry);
     format.read(bytes).map_err(|e| e.to_string())
 }
@@ -874,6 +899,28 @@ fn odb_board(
     Ok(None)
 }
 
+/// The board of a path that holds a tree of files, an ODB++ job or a LibrePCB project, with its
+/// format; `Ok(None)` when it holds neither.
+#[allow(clippy::type_complexity)]
+fn tree_board(
+    path: &Path,
+    selection: &Selection<'_>,
+) -> Result<Option<(Box<dyn board_model::InputFormat>, board_model::ReadOutcome)>, String> {
+    #[cfg(feature = "librepcb")]
+    if let Some(outcome) = crate::librepcb_project::read(path, selection.board)? {
+        if selection.layer_map.is_some() {
+            return Err("--layer does not apply to a LibrePCB project yet".into());
+        }
+        if let Some(name) = selection.entry {
+            return Err(format!(
+                "--entry {name} picks a file inside a ZIP of Gerber files, not of a LibrePCB project; choose a board with --board"
+            ));
+        }
+        return Ok(crate::librepcb().map(|format| (format, outcome)));
+    }
+    Ok(crate::odbpp().zip(odb_board(path, selection)?))
+}
+
 /// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
 /// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
 /// and the board, with the notes on how it was opened.
@@ -891,10 +938,10 @@ pub fn read_design(
         .bytes
         .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let odb = odb_board(&input.path, &selection)?;
-    let format = match (&odb, crate::odbpp()) {
-        (Some(_), Some(format)) => format,
-        _ => {
+    let (tree_format, tree) = tree_board(&input.path, &selection)?.unzip();
+    let format = match tree_format {
+        Some(format) => format,
+        None => {
             let extension = crate::extension_of(&input.path).map(|e| {
                 if e == "tsx" {
                     "circuit.json".into()
@@ -906,13 +953,13 @@ pub fn read_design(
                 .ok_or_else(|| "not a board file this module reads".to_string())?
         }
     };
-    if let (Some(name), false, None) = (entry, crate::is_archive(head), &odb) {
+    if let (Some(name), false, None) = (entry, crate::is_archive(head), &tree) {
         return Err(format!(
             "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
             input.path.display()
         ));
     }
-    let mut outcome = match odb {
+    let mut outcome = match tree {
         Some(outcome) => outcome,
         None => read_design_board(format.as_ref(), input, &selection)?,
     };
@@ -1027,15 +1074,13 @@ pub fn build_selected(
     let head = bytes
         .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let odb = odb_board(path, selection)?;
-    #[cfg(feature = "odbpp")]
-    let odb = odb.map(crate::odb_job::without_paste);
-    let format = match (&odb, crate::odbpp()) {
-        (Some(_), Some(format)) => format,
-        _ => crate::detect(head, extension.as_deref())
+    let (tree_format, tree) = tree_board(path, selection)?.unzip();
+    let format = match tree_format {
+        Some(format) => format,
+        None => crate::detect(head, extension.as_deref())
             .ok_or_else(|| "not a board file this module reads".to_string())?,
     };
-    if let (Some(name), false, None) = (selection.entry, crate::is_archive(head), &odb) {
+    if let (Some(name), false, None) = (selection.entry, crate::is_archive(head), &tree) {
         return Err(format!(
             "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
             path.display()
@@ -1065,8 +1110,8 @@ pub fn build_selected(
             None::<board_model::ReadOutcome>
         }
     };
-    let mut outcome = if let Some(outcome) = odb {
-        outcome
+    let mut outcome = if let Some(outcome) = tree {
+        without_paste(outcome, format.as_ref())
     } else if let Some(outcome) = selected_tscircuit {
         outcome
     } else if let Some(mapping) = selection.layer_map {
@@ -1164,7 +1209,13 @@ pub fn build_selected(
         .flat_map(|v| &v.values)
         .cloned()
         .collect();
-    let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
+    let mut package = build_outcome_selected(
+        outcome,
+        format.as_ref(),
+        &name,
+        selection,
+        Some((path, bytes)),
+    )?;
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         let (source, saved) = crate::tsx::source(path, selection.tscircuit_mode)?;
@@ -1201,6 +1252,21 @@ pub fn build_selected(
     Ok(package)
 }
 
+/// Leaves out the solder paste that the board of an ODB++ job or a LibrePCB project still has: no
+/// package of one draws it.
+fn without_paste(
+    outcome: board_model::ReadOutcome,
+    format: &dyn board_model::InputFormat,
+) -> board_model::ReadOutcome {
+    match format.id() {
+        #[cfg(feature = "odbpp")]
+        "odbpp" => crate::odb_job::without_paste(outcome),
+        #[cfg(feature = "librepcb")]
+        "librepcb" => crate::librepcb_project::without_paste(outcome),
+        _ => outcome,
+    }
+}
+
 /// Builds a package from an already read board, including its notes, models and fonts.
 /// Linked models and text parameters must be resolved before calling this function.
 pub fn build_outcome(
@@ -1211,13 +1277,7 @@ pub fn build_outcome(
     bodies: Bodies,
     accept: Accept,
 ) -> Result<Package, String> {
-    // A job's board still has its solder paste, which no package of a job draws.
-    #[cfg(feature = "odbpp")]
-    let outcome = if format.id() == "odbpp" {
-        crate::odb_job::without_paste(outcome)
-    } else {
-        outcome
-    };
+    let outcome = without_paste(outcome, format);
     build_outcome_selected(
         outcome,
         format,
@@ -1228,15 +1288,18 @@ pub fn build_outcome(
             accept,
             ..Selection::default()
         },
+        None,
     )
 }
 
-/// Builds the already read board using the selected rendering policies.
+/// Builds the already read board using the selected rendering policies. `source` is the board
+/// file and its bytes, when we have them, for the board data file.
 fn build_outcome_selected(
     mut outcome: board_model::ReadOutcome,
     format: &dyn board_model::InputFormat,
     name: &str,
     selection: &Selection<'_>,
+    source: Option<(&Path, &[u8])>,
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1392,6 +1455,37 @@ fn build_outcome_selected(
         if placed.missing_more > 0 {
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
+        let board_data = source.and_then(|(path, bytes)| {
+            let planes = board
+                .stack
+                .as_ref()
+                .map_or([step.thickness, 0.0], |s| s.part_plane);
+            let planes = Some(planes);
+            let drawn: std::collections::BTreeSet<&str> = placed
+                .parts
+                .iter()
+                .filter_map(|p| p.get("name").and_then(Value::as_str))
+                .collect();
+            let bodies_by_index: std::collections::BTreeMap<usize, &str> = placed
+                .names
+                .iter()
+                .filter(|(_, name)| drawn.contains(name.as_str()))
+                .map(|(index, name)| (*index, name.as_str()))
+                .collect();
+            crate::board_data::build(
+                &crate::board_data::Request {
+                    board: &board,
+                    embedded: &outcome.models,
+                    format: format.id(),
+                    name,
+                    path,
+                    bytes,
+                    bodies: (bodies, selection.accept_models),
+                    planes,
+                },
+                &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
+            )
+        });
         let missing_models = placed.missing_models;
         let kicad_version = placed.kicad_version;
         parts.extend(placed.parts);
@@ -1421,6 +1515,18 @@ fn build_outcome_selected(
             negotiate_down(&mut overlays, mask);
         }
         notes.extend(overlay_notes);
+        let board_data = board_data.map(|built| {
+            notes.extend(
+                built
+                    .notes
+                    .iter()
+                    .map(|message| json!({"severity": "Info", "message": message})),
+            );
+            let mut bytes = built.data.to_json().to_string().into_bytes();
+            bytes.push(b'\n');
+            files.push((crate::board_data::FILE.to_string(), bytes));
+            json!({"schema": crate::board_data::SCHEMA, "file": crate::board_data::FILE})
+        });
         let mut manifest = json!({
             "model_sources": model_sources,
             "missing_models": missing_models,
@@ -1460,6 +1566,9 @@ fn build_outcome_selected(
             map.insert("parts".into(), Value::Array(parts));
             map.insert("overlays".into(), Value::Array(overlays));
             map.insert("notes".into(), Value::Array(notes));
+            if let Some(board_data) = board_data {
+                map.insert("board_data".into(), board_data);
+            }
         }
         Ok(Package {
             manifest,
@@ -2001,6 +2110,8 @@ struct Placed {
     missing_more: usize,
     kicad_version: Option<String>,
     without_model: Vec<Value>,
+    /// Each component's index and the name of its body, whether or not it got one.
+    names: Vec<(usize, String)>,
 }
 
 fn saved_version(head: &[u8]) -> Option<String> {
@@ -2150,6 +2261,7 @@ fn components_accepting(
             d => d.to_string(),
         };
         let name = unique_name(&mut used, &base);
+        placed.names.push((index, name.clone()));
         // A part has no usable model at all when it names none, or only links to files that
         // were not found; a plain extruded body is replaced when `--bodies standard` asks.
         let all_external = p.models.iter().all(|m| match &m.source {
@@ -2210,21 +2322,7 @@ fn components_accepting(
                     .notes
                     .push(json!({"severity": "Degraded", "message": message}));
             }
-            // Sized once, so that the extra bodies below sit on the body as written. A body
-            // comes with what its note says about its size, and whether it stands in for one
-            // that could not be built.
-            let older = |found| {
-                let (found, note) = sized(p, found);
-                (found, note, false)
-            };
-            let found = if extruded_body {
-                recognizer.recognize_over_body(p).map(older).or_else(|| {
-                    let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
-                    Some((chosen.found, Some(chosen.note), chosen.stands_in))
-                })
-            } else {
-                recognizer.recognize(p).map(older)
-            };
+            let found = standard_body(recognizer, p, extruded_body);
             if let Some((found, height_note, stands_in)) = found {
                 let origin = if stands_in {
                     "standing in for the board's extruded body, which could not be built"
@@ -2746,6 +2844,27 @@ fn retained_body(
     kept
 }
 
+/// The standard body that the package writes for a part, with what its note says about its size,
+/// and whether it stands in for an extruded body of the file that could not be built. Sized once,
+/// so that extra bodies sit on the body as written.
+pub(crate) fn standard_body(
+    recognizer: &Recognizer<'_>,
+    p: &Placement,
+    extruded_body: bool,
+) -> Option<(Standard, Option<Value>, bool)> {
+    let older = |found| {
+        let (found, note) = sized(p, found);
+        (found, note, false)
+    };
+    if !extruded_body {
+        return recognizer.recognize(p).map(older);
+    }
+    recognizer.recognize_over_body(p).map(older).or_else(|| {
+        let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
+        Some((chosen.found, Some(chosen.note), chosen.stands_in))
+    })
+}
+
 /// A recognized package sized to the part's height, when its file gives one (a Gerber set's
 /// `.CHgt`), with the note for the body saying so, or why the standard height stays.
 fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
@@ -2954,8 +3073,13 @@ mod tests {
             bodies: Bodies::File,
             ..Selection::default()
         };
-        let reference =
-            build_outcome_selected(outcome.clone(), &altium_pcbdoc::Altium, "test", &selection)?;
+        let reference = build_outcome_selected(
+            outcome.clone(),
+            &altium_pcbdoc::Altium,
+            "test",
+            &selection,
+            None,
+        )?;
         // Synthetic signatures test only the package contract, not new Altium layouts.
         let mut iges = vec![b' '; 80];
         iges[72..80].copy_from_slice(b"S      1");
@@ -2989,8 +3113,13 @@ mod tests {
                 bodies: Bodies::File,
                 ..Selection::default()
             };
-            let pkg =
-                build_outcome_selected(modified, &altium_pcbdoc::Altium, "test", &negotiated)?;
+            let pkg = build_outcome_selected(
+                modified,
+                &altium_pcbdoc::Altium,
+                "test",
+                &negotiated,
+                None,
+            )?;
             assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
             let entry = pkg.manifest["models"]
                 .as_array()

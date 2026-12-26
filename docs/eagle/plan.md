@@ -8,6 +8,11 @@ The original evidence gates below record the implementation sequence.
 We plan `eagle-brd` beside the other reader crates. The first goal is a board
 with its stack, outline, copper, holes, and parts in the right places, followed
 by text, mask, and model links. This change adds no reader, dependency, or fixture.
+For the board data file we also read, from the `.sch` of the same name beside a board, which pad
+of each part is which pin of its symbol. [The source register](sources.md#what-we-read-of-a-schematic)
+lists those elements, the board of ours that shows each, and what is still assumed. Reading a
+schematic as a whole is planned in [schematic-plan.md](schematic-plan.md).
+
 Binary Eagle `.brd` files are outside the initial scope. A `.brd` suffix alone
 cannot identify XML Eagle: other board formats use it too.
 
@@ -95,6 +100,13 @@ Populate `Layer.position` and `Board.stack` from a measured stack definition;
 otherwise disclose unknown/default thickness and any evenly spaced approximation.
 Do not count inactive copper as real layers. Do not equate a signal plane with
 `LayerKind::Plane` unless measured negative-plane semantics actually require it.
+
+## Board edge drawn in a part
+
+A board whose Dimension wires leave a gap can draw the missing piece in a placed package. We
+close such an edge with the package's wires and name the part in a note
+([format notes](format-notes.md#board-edge-drawn-in-a-part)). An edge drawn only in packages,
+with no wire of the board's own, is not read.
 
 ## Small implementation pull requests
 

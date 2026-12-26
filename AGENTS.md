@@ -8,9 +8,14 @@ This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDo
 - `crates/board-model/src/lib.rs`: the module boundary (`InputFormat`, `Board`).
 - `crates/altium-pcbdoc/src/lib.rs`: the Altium `.PcbDoc` reader, its own crate.
 - `crates/kicad-pcb/src/lib.rs`: the KiCad `.kicad_pcb` reader (compatibility notes in its `README.md`).
+- `crates/kicad-sch/src/lib.rs`: the KiCad `.kicad_sch` schematic reader, with its own model (`docs/support/kicad-schematic.md`).
+- `crates/kicad-sexpr/src/lib.rs`: the bounded text parser both KiCad readers share.
 - `crates/gerber/src/lib.rs`: the Gerber X2, Excellon drill, and job file reader.
 - `crates/tscircuit-json/src/lib.rs`: the tscircuit Circuit JSON reader.
 - `crates/eagle-brd/src/lib.rs`: the Eagle XML (`.brd`) reader, in progress (`docs/eagle/plan.md`).
+- `crates/librepcb/src/lib.rs`: the LibrePCB project reader, in progress (`docs/librepcb/plan.md`).
+- `crates/gencad/src/lib.rs`: the GenCAD 1.4 (`.cad`) reader (`docs/gencad/format-notes.md` has the proof of each fact).
+- `crates/fritzing/src/lib.rs`: the Fritzing sketch (`.fzz`, `.fz`) reader (`docs/fritzing/plan.md`).
 - `crates/diptrace/src/lib.rs`: the DipTrace XML (`.dipxml`) reader (`docs/diptrace/plan.md`).
 - `crates/board-step/src/lib.rs`: writes a board's substrate as a STEP solid; it reads no format.
 - `crates/board-text/src/lib.rs`: the letter outlines of text in an embedded TrueType font; it reads no format.

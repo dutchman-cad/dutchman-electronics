@@ -12,11 +12,16 @@ We record large-board conversion time and peak memory in [the performance measur
 | Altium project (`.PrjPcb`) | Supported: reads the project's board and fills in the texts that refer to project parameters |
 | tscircuit (`.circuit.json`, `.tsx`) | Supported: Circuit JSON directly, or a `.tsx` board through the tscircuit CLI ([tscircuit boards](#tscircuit-boards)) |
 | KiCad (`.kicad_pcb`, KiCad 4 through 10) | Supported (reader in `crates/kicad-pcb`, scope: issue 75); more scope depends on the SolidCraft maintainers' answer on [tangency-labs/solidcraft#21320](https://github.com/tangency-labs/solidcraft/issues/21320) |
+| KiCad schematic (`.kicad_sch`, KiCad 6 through 10) | The `schematic` command lists its parts and nets, with every sheet below it ([what we read](docs/support/kicad-schematic.md)). No board comes from it |
 | Gerber X2 (`.gbrjob`, `.gbr`) | Supported from 0.2.0: reader in `crates/gerber` (issue 198). Reads a board's fab outputs from one folder or from a ZIP, tar, or gzip-compressed tar archive of them (issue 309): the Gerber X2 layers, the Gerber job file when there is one, and the Excellon (XNC) drill files; a square hole from the X2 drill file's square flash over the drill file's round tool. Gerber X3 component layers (`.FileFunction` `Component`, issue 316) place the parts: designator, footprint, value, side, place, and rotation from each `ComponentMain` flash, a part's height from `.CHgt` for its standard body, and its SMD pads (`.P` on its copper layer) so the package can recognize it; no 3D models. A plated through hole with flashed lands on both outer layers is one through-hole pad, and a via takes the ring its layers flash. A plain set, with no X2 attributes and no job file, is read too: each layer file's role comes from its name (KiCad's default names, Protel-style extensions such as `.gtl`, and the observed Altium X2 mask, legend, paste, profile, and drill names), with a note listing them. Drills of unknown plating take it from a KiCad `-PTH` / `-NPTH` file name, or else are read as unplated, with a warning; layer mappings override this. `convert` also keeps the solder paste (on pads where an opening is the pad's shape), the assembly and fabrication drawings, and the parts' data fields (manufacturer, part number, mount type, and the like). Sources and terms: [docs/gerber-sources.md](docs/gerber-sources.md). Altium copper without layer attributes uses its physical-order comment, including negative planes, with a note. A set where no copper file can be told is refused, with the file endings to rename to. Where the copper states no nets, copper that touches is one net (`Net-1` and on), and a flash under a solder mask opening is a pad. |
 | IPC-2581 | In progress: measured revision C exports, in millimeters or inches: outline and cutouts; physical layer stack; copper tracks, pads, and saved fills; round drills and via spans ([support](docs/support/ipc2581.md)) |
 | ODB++ (folder or ZIP of an uncompressed export) | We detect a job by `matrix/matrix` and `misc/info`, list its layers and read its outline, stack, copper, drills, parts, silkscreen, and mask ([support](docs/support/odbpp.md), [plan](docs/odbpp/plan.md)) |
+| LibrePCB (project folder, `.lpp`, or `.lppz`, file versions 0.1, 1, and 2) | In progress: reads one board of a project: outline and cutouts, copper layers, parts, pads, traces, vias, unplated holes, silkscreen, mask, paste, texts, keepouts, and the outlines and settings of planes; the file holds no poured copper ([support](docs/support/librepcb.md), [plan](docs/librepcb/plan.md)) |
 | Fusion Electronics / Eagle XML (`.brd`) | Eagle XML steps 1–9: board outline, cutouts, copper stack, signal tracks; placed parts and package copper; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets); plated drills, spanned vias, and unplated holes from Eagle 6–9 XML boards ([what we read](docs/support/eagle.md), [plan](docs/eagle/plan.md)) |
+| GenCAD 1.4 (`.cad`) | Outline, cutouts, pads, holes, tracks, vias, parts with their values, and nets, from files that KiCad 10 exported. Files that other programs wrote may differ. The format, as KiCad exports it, has no copper pours, silkscreen, solder mask, or thickness ([support](docs/support/gencad.md), [what we measured](docs/gencad/format-notes.md)) |
+| Fusion Electronics / Eagle XML (`.brd`) | Eagle XML steps 1–9: board outline (also where a part draws a piece of the edge), cutouts, copper stack, signal tracks; placed parts and package copper; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets); plated drills, spanned vias, and unplated holes from Eagle 6–9 XML boards ([what we read](docs/support/eagle.md), [plan](docs/eagle/plan.md)) |
 | EasyEDA Standard (`.json`) | EasyEDA step 1: board outline and cutouts (lines and arcs on layer 10) ([sources](docs/easyeda/sources.md), [plan](docs/easyeda/plan.md)) |
+| Fritzing (`.fzz`, `.fz`) | Board view: outline, traces, vias, holes, saved copper fills, areas that keep fills out, silkscreen text, silkscreen pictures, parts, and nets; pads only for parts whose drawing is in the file ([support](docs/support/fritzing.md), [sources](docs/fritzing/sources.md), [plan](docs/fritzing/plan.md)) |
 | DipTrace XML (`.dipxml`) | Outline, cutouts, stack, traces, vias, pads, holes, the saved copper of pours, parts, nets, silkscreen, and texts ([support](docs/support/diptrace.md), [sources](docs/diptrace/sources.md), [plan](docs/diptrace/plan.md)). A binary `.dip` file is opened in DipTrace and saved as XML first |
 
 KiCad headers `20211014` through `20260206` (KiCad 6–10) are supported, and the KiCad 4 and 5
@@ -73,6 +78,8 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 | `crates/board-text` | Turns text in an embedded TrueType font into the filled outlines of its letters, for the overlays and for text on copper in the neutral document |
 | `crates/altium-pcbdoc` | Reads `.PcbDoc` into the board model. No Dutchman dependencies |
 | `crates/kicad-pcb` | Reads KiCad `.kicad_pcb` into the board model. No Dutchman dependencies |
+| `crates/kicad-sch` | Reads KiCad `.kicad_sch` schematics into parts and nets, with a small model of its own |
+| `crates/kicad-sexpr` | The bounded parser of the text that KiCad files are written in, shared by both KiCad readers |
 | `crates/gerber` | Reads a Gerber X2 set (layers, job file, Excellon drills, and X3 component layers for the parts) into the board model. No Dutchman dependencies and no file access: the command gathers the folder or archive |
 | `crates/dutchman-electronics` | The `dutchman-electronics` command; gathers the formats |
 | `board-format/` | The neutral PCB design format (specification: [docs/neutral-format](docs/neutral-format/README.md)): model, validator, canonical JSON with a generated schema, and the `dutchman-board` command. It depends on none of the crates above |
@@ -226,7 +233,8 @@ see-through is hidden. Keep that folder with the board.
 We replace a different file of the same name only with `--force`. Even then we never replace a file
 that the conversion reads, a 3D model file that a KiCad or Circuit JSON board names, in whatever
 way it writes the path, or a project or rules file beside `--out` when the board itself is not
-there, and a conversion that fails leaves the old files as they were.
+there, and a conversion that fails leaves the old files as they were. A board-data or model file
+that already holds exactly what we would write stays as it is, without `--force`.
 
 A tscircuit Circuit JSON file gets the same folder, and links each file by a path from its own
 folder, so keep them together. A tool has to be told that folder, or run in it, to load them.
@@ -254,6 +262,18 @@ the new file. A very long list of messages is cut short and says how many more t
 A file appears only once it is complete. The exit code is 0 when the board was converted, 1 when
 it could not be, and 2 for a mistake in the command. `dutchman-electronics convert --help` prints
 all of this. What each target carries is in [the reader adapter](docs/neutral-format/adapters.md).
+
+## List the parts and nets of a schematic
+
+```sh
+dutchman-electronics schematic amplifier.kicad_sch
+dutchman-electronics schematic amplifier.kicad_sch --json
+```
+
+We read the KiCad schematic with the sheets below it and list each part with its value and
+footprint, each net with its pins (`/OUT: R3.1 U1.6 U1.7`), and a note for whatever was left out.
+Nets have the names KiCad's own netlist gives them. With `--json` the reply also holds every
+field. See [what we read](docs/support/kicad-schematic.md).
 
 ## Map artwork layers
 
@@ -462,7 +482,7 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 - `--bodies file` keeps the board's own models, including its extruded bodies, and a part with no model at all (no embedded model, no linked model found, no extruded body) gets a standard body when its package is recognized. A part gets a standard body only when it has no usable model at all: a part with any body of its own (a sphere, a second prism, an embedded model) never does.
 - `--bodies standard` (the default) also replaces the main (lowest) body of a recognized package whose bodies are all extruded, keeping its extra bodies with their colors and placements. An embedded or linked STEP model is always kept. The typical bodies of diodes, capacitors, transistors, connectors, switches, and the like, which we pick from the footprint's name and pads together, stand in where a part would get a plain box, and otherwise yield to the file, whose block is often the only source of a part's height:
   - The file's body stays when it is more than one plain block: several pieces, a model file, or an outline that is no rectangle along the part's axes.
-  - One plain block gives way only to a body that agrees with it: length and width each within 25% or 0.5 mm, whichever is more. A body that can take a height gets the block's height; one of several pieces, which cannot, must be within 10% or 0.2 mm of it, whichever is more.
+  - One plain block gives way only to a body that agrees with it: length and width each within 25% or 0.5 mm, whichever is more, and the middles of the two no more than 0.5 mm apart along x and along y. A block that starts more than 0.5 mm above the board stays. A body that can take a height gets the block's height; one of several pieces, which cannot, must be within 10% or 0.2 mm of it, whichever is more.
   - When the file's block cannot be built (its outline crosses itself, for example), the body of the package stands in.
 
   A note on each such part says what was replaced, and that the size follows the pads. The older standard bodies (chips, gull-wing packages, and the like) differ: they replace any extruded body of a part that they recognize, at their own height, and keep its extra bodies.
@@ -484,6 +504,8 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 | QFN and DFN | four sides or two rows of short pads, with an optional exposed pad | JEDEC MO-220 and MO-229 (terminals 0.4 mm long, body size from the ring of pads) |
 | JST XH / PH through-hole headers, 2–16 pins; vertical or side entry (KiCad) | `JST_XH_BnB-XH-A` / `SnB-XH-A`, `JST_PH_BnB-PH-K` / `SnB-PH-K`, with matching count and 2.50 / 2.00 mm pads within 0.02 mm | [Public JST dimensions and approximate details](docs/kicad-jst-bodies.md); natural white shrouds and tin pins, 3.4 mm solder tails |
 | 2.54 mm pin headers with 1 or 2 rows | through-hole pads on a 2.54 mm grid in a connector part | black plastic strip, 0.64 mm square gold pins (the common 0.100 inch header; no standard fixes it) |
+| 1.27 mm surface-mount pin headers with 2 rows, 2 to 50 positions | flat pads 1.27 mm apart along each row, the rows 3.0 to 4.6 mm apart, in a part whose name says header | typical black strip 2.6 mm wide with 0.4 mm square gold pins on flat tails |
+| Resistor arrays of 4 x 0603 with concave ends | 8 flat pads in 2 rows of 4 at 0.8 mm, the rows 1.4 to 2.0 mm apart, in a part whose name says concave array | typical 3.2 x 1.6 x 0.55 mm chip with 8 metal ends |
 | USB Type B receptacle, right angle, through-hole | 4 signal pins in a 2.5 x 2.0 mm rectangle and 2 shell pins (drill 1.8 to 2.8 mm) 12.04 mm apart, 3.71 mm from the signal pins' center | nominal 12.0 x 16.0 x 10.9 mm box |
 | Screw terminals with 2 or 3 positions at 3.5, 3.81, 5.0, or 5.08 mm | a line of alike round pads at that pitch with large drills (3.5 class: drill 1.15 to 1.6 mm, pad 2.0 to 2.8 mm; 5 class: drill 1.25 to 1.8 mm, pad 2.3 to 3.6 mm) | nominal box, 7.0 mm deep and 8.5 mm high (3.5 class) or 8.1 and 10.0 mm (5 class) |
 | Right-angle 6 x 6 mm tactile switch | 2 signal pins 4.5 mm apart and 2 bracket pins 7.0 mm apart, 2.5 mm to one side | nominal 6.0 x 3.5 x 7.0 mm housing; no actuator |

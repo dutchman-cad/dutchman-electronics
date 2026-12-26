@@ -3,8 +3,8 @@
 //! A family's body is a typical one, and the file's block is often all that says how high a part
 //! really is. So the file's body stays when it says more than one plain block does: several
 //! pieces, or an outline that is no rectangle (a model file is never looked at here). One plain
-//! rectangle gives way only to a body that agrees with it in size. A body that cannot be built
-//! says nothing, so the family's stands in.
+//! rectangle gives way only to a body that agrees with it in size and place, and only when it
+//! stands on the board. A body that cannot be built says nothing, so the family's stands in.
 //!
 //! The older standard bodies, for chips, gull-wing packages, and the like, replace any extruded
 //! body of a part that they recognize, at their own height, and do not come here.
@@ -14,6 +14,10 @@ use serde_json::{json, Value};
 
 use super::{body_footprint, upright_planes, MAX_BODIES_PER_PART};
 use crate::standard::{seen_from_above, Standard};
+
+/// How far the middle of a family's body may lie from that of the block it replaces, along x and
+/// along y, and how far above the board that block may start, in mm.
+const APART: f64 = 0.5;
 
 /// A family's body that takes the file's place.
 pub(super) struct Chosen {
@@ -54,13 +58,23 @@ pub(super) fn choose(p: &Placement, family: Standard) -> Option<Chosen> {
     let [block] = p.models.as_slice() else {
         return None;
     };
-    let (length, width) = rectangle(block)?;
-    let (_, top) = upright_planes(block)?;
+    let around = rectangle(block)?;
+    let (length, width) = (around.width(), around.height());
+    let (base, top) = upright_planes(block)?;
+    // A block that floats says where the part is, and the family's body stands on the board.
+    if base > APART + 1e-9 {
+        return None;
+    }
     let solids = family.extras.iter().flat_map(|e| &e.solids);
     let solids: Vec<_> = family.body.iter().chain(solids).cloned().collect();
     let (x0, y0, x1, y1) = seen_from_above(&solids);
     let agrees = |own: f64, block: f64| (own - block).abs() <= (0.25 * block).max(0.5);
     if !(agrees(x1 - x0, length) && agrees(y1 - y0, width)) {
+        return None;
+    }
+    let middle = around.center();
+    let near = |own: f64, block: f64| (own - block).abs() <= APART + 1e-9;
+    if !(near((x0 + x1) / 2.0, middle.x) && near((y0 + y1) / 2.0, middle.y)) {
         return None;
     }
     let (found, height) = match family.with_height(top) {
@@ -103,14 +117,14 @@ fn unbuildable(p: &Placement) -> Option<String> {
     why
 }
 
-/// The sides along x and y of an upright body whose outline, placed on the part, is a rectangle
-/// along the part's axes: such an outline fills the box around it.
-fn rectangle(model: &ModelRef) -> Option<(f64, f64)> {
+/// The box around an upright body whose outline, placed on the part, is a rectangle along the
+/// part's axes: such an outline fills the box around it.
+fn rectangle(model: &ModelRef) -> Option<geo::Rect<f64>> {
     let polygon = body_footprint(model)?;
     let around = polygon.bounding_rect()?;
     let (x, y) = (around.width(), around.height());
     let full = x * y;
-    (full > 0.0 && polygon.unsigned_area() >= full * (1.0 - 1e-6)).then_some((x, y))
+    (full > 0.0 && polygon.unsigned_area() >= full * (1.0 - 1e-6)).then_some(around)
 }
 
 #[cfg(test)]
@@ -229,6 +243,21 @@ mod tests {
         let (height, ..) = chosen(vec![block(&rect(2.0, 1.0), 4.0)], 1).unwrap();
         assert!((height - 4.0).abs() < 1e-9, "{height}");
         assert!(chosen(vec![block(&rect(2.0, 1.0), 4.0)], 2).is_none());
+    }
+
+    #[test]
+    fn a_block_elsewhere_or_above_the_board_stays() {
+        let at = |offset: [f64; 3]| {
+            let mut model = block(&rect(2.2, 1.2), 2.1);
+            model.offset = offset;
+            chosen(vec![model], 1)
+        };
+        for offset in [[3.0, 0.0, 0.0], [0.0, -3.0, 0.0], [0.0, 0.0, 5.0]] {
+            assert!(at(offset).is_none(), "{offset:?}");
+        }
+        // Half a millimeter is still the same place.
+        assert!(at([0.5, -0.5, 0.0]).is_some());
+        assert!(at([0.0, 0.0, 0.5]).is_some());
     }
 
     #[test]

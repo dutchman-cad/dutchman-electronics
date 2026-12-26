@@ -1,0 +1,19 @@
+[package]
+name = "gencad"
+description = "Bounded GenCAD 1.4 (.cad) reader derived from exports of our own CC0 boards"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+board-model = { path = "../board-model" }
+
+[dev-dependencies]
+# Reads the board that each GenCAD export came from, to compare the two.
+kicad-pcb = { path = "../kicad-pcb" }
+
+[lints]
+workspace = true

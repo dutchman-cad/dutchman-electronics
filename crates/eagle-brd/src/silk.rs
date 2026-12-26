@@ -372,7 +372,7 @@ fn draw_on(
 pub(super) fn draw(
     plain: &[Shape],
     packages: &BTreeMap<(String, String), Vec<Shape>>,
-    elements: &[Attrs],
+    (elements, outline): (&[Attrs], &BTreeSet<(usize, usize)>),
     owners: &[Option<usize>],
     attributes: &BTreeMap<usize, Vec<Attrs>>,
     ids: &[u8],
@@ -486,7 +486,11 @@ pub(super) fn draw(
             a
         };
         if let Some(shapes) = packages.get(&key) {
-            for (tag, a, v) in shapes {
+            for (shape, (tag, a, v)) in shapes.iter().enumerate() {
+                // A line that is part of the board edge is read with the outline.
+                if outline.contains(&(index, shape)) {
+                    continue;
+                }
                 if !matches!(
                     tag.as_str(),
                     "text" | "circle" | "wire" | "rectangle" | "polygon"

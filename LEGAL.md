@@ -24,9 +24,15 @@ A reader, or a written description of a format, may be derived only from:
 
 The KiCad reader (`.kicad_pcb`) is derived only from KiCad's published file-format documentation (the "File Formats" section of KiCad's developer documentation) and from real board files: boards we make in KiCad ourselves, and openly licensed open-hardware boards. Never from KiCad's source code, which is GPL (see below).
 
+The KiCad schematic reader (`.kicad_sch`) is derived only from the same documentation, from schematics we make ourselves, and from the netlists that KiCad, run as a program, writes for them.
+
 ### Eagle
 
 The planned Eagle XML reader (`.brd`) is derived only from openly licensed open-hardware boards published by their makers (CC0 1.0, CC BY 4.0 or CC BY-SA 4.0, as CONTRIBUTING.md accepts), and from public vendor documentation with no restriction on use. We commit none of those boards: `fixtures/eagle/fetch.sh` downloads them, pinned by commit and SHA-256, with attribution in `fixtures/eagle/ATTRIBUTION.md`. Never from the DTD or any other file of an Eagle or Fusion installation, and never from another tool's Eagle importer (see below). See [the plan](docs/eagle/plan.md).
+
+### Fritzing
+
+The Fritzing reader (`.fzz`, `.fz`) is derived only from published sketches with an open license (CC0 1.0, CC BY 4.0, or CC BY-SA 4.0), pinned by commit and SHA-256 in [docs/fritzing/sources.md](docs/fritzing/sources.md), and from the W3C's SVG 1.1 and CSS 2.1 Recommendations. We commit none of those sketches. Never from Fritzing's program code (GPL), and never from another program that reads the format. Its parts library (CC BY-SA 3.0) is not used, and no part of it is committed.
 
 ### DipTrace
 
@@ -35,6 +41,14 @@ The DipTrace reader (`.dipxml`) is derived only from the XML format specificatio
 ### ODB++
 
 The planned ODB++ reader is derived only from ODB++ exports we make ourselves from our own CC0 test boards, with KiCad used as a program. The ODB++ specification is offered by Siemens under terms that limit its use, so we do not use it; [docs/odbpp/sources.md](docs/odbpp/sources.md) records what we checked. Never from KiCad's ODB++ exporter source or any other ODB++ reader's or writer's code.
+
+### LibrePCB
+
+The LibrePCB reader (`crates/librepcb`) is derived only from projects that their makers publish under CC0 1.0, CC BY 4.0, or CC BY-SA 4.0, with the Gerber and drill files published beside them, including the sample projects that LibrePCB publishes separately under CC0 1.0 (`librepcb-test-data`), and from the Layers page of the LibrePCB user manual (CC0 1.0). [docs/librepcb/sources.md](docs/librepcb/sources.md) lists each board with its license, commit, and SHA-256; we commit none of them. Never from LibrePCB's source code, which is GPL, nor from the developer documentation generated from it, nor from another reader of the format.
+
+### GenCAD
+
+The GenCAD reader (`crates/gencad`) is derived only from GenCAD exports we make ourselves from our own CC0 test boards, with KiCad used as a program. We found no published specification with terms that allow its use ([docs/gencad/sources.md](docs/gencad/sources.md)), so we use none. Never from KiCad's GenCAD exporter source or any other GenCAD reader's or writer's code.
 
 ### Gerber and XNC
 
