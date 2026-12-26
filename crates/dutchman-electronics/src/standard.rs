@@ -219,7 +219,7 @@ const TIN: Look = Look {
     roughness: 0.35,
 };
 const GOLD: Look = Look {
-    color: "#d4af37",
+    color: "#d6bd78",
     roughness: 0.45,
 };
 const MOLD: Look = Look {
@@ -549,7 +549,13 @@ impl<'a> Recognizer<'a> {
             }
             let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
             let candidate = families::Part::new(part, &pads, drawn);
-            families::recognize(&candidate, families::pin_one(self, part))
+            families::shrouded_smd(&candidate, &part.comment)
+                .or_else(|| {
+                    families::recognize(
+                        &candidate,
+                        families::pin_one(self, part, candidate.polarized_can()),
+                    )
+                })
                 .or_else(|| families::from_value(&candidate, &part.comment))
         };
         if part.footprint.to_ascii_lowercase().contains("jst") {

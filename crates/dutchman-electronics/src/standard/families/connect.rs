@@ -20,7 +20,7 @@ pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
         return None;
     }
     if part.is_flat() {
-        return smd_pins(part);
+        return super::smd_shroud::recognize(part).or_else(|| smd_pins(part));
     }
     if holes.len() < 2 {
         return None;
@@ -165,7 +165,10 @@ fn smd_pins(part: &Part<'_>) -> Option<Standard> {
         "socket",
         "female",
     ];
-    if !is_header(part) || has(name, &other) {
+    if (!is_header(part) && !part.word(&["swd"]))
+        || has(name, &other)
+        || super::smd_shroud::named(part)
+    {
         return None;
     }
     // A header of two or three positions is wider than it is long, so both directions are asked.
