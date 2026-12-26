@@ -784,3 +784,23 @@ We group these messages by reason and list the affected references.
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | some control pins or nets are missing or ambiguous |
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | which pins close when pressed is unknown |
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | the jumper's kind, positions, or drawn state is unknown |
+
+## LED board data
+
+We use the same notes for all board formats. In `crates/dutchman-electronics/src/board_data/build.rs`
+we group the affected references after each reason. We include the notes in the package
+manifest and in the conversion report.
+
+| Missing fact | Message or dynamic fragment |
+|---|---|
+| Color | its color is not stated |
+| Color | its texts name different colors, so none is taken |
+| Color | its pin names and its texts name different colors |
+| Color | two colors are named on a part with two pads |
+| Connections | which pads drive which of its colors is not proven |
+| Connections | its pin names contradict each other |
+| Connections | several parts have this reference, so its pads are not told apart |
+| Switching | what lights it is not proven |
+| Position | the place of its light is left out, since {reason} |
+| LED count limit | {count} LEDs after the first {limit} are left out |
+| Label | we could not check the LED labels ({error}) |

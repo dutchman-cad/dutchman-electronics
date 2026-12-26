@@ -504,15 +504,10 @@ fn board_data(
     outcome: &board_model::ReadOutcome,
     input: &package::Input,
 ) -> Option<crate::board_data::Built> {
-    let mut id = None;
-    #[cfg(feature = "kicad")]
-    if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {
-        id = Some(board_model::InputFormat::id(&kicad_pcb::KiCad));
-    }
-    #[cfg(feature = "eagle")]
-    if format == board_model::InputFormat::name(&eagle_brd::Eagle) {
-        id = Some(board_model::InputFormat::id(&eagle_brd::Eagle));
-    }
+    let id = crate::formats()
+        .into_iter()
+        .find(|reader| reader.name() == format)?
+        .id();
     let board = &outcome.board;
     let planes = board
         .stack
@@ -523,7 +518,7 @@ fn board_data(
         &crate::board_data::Request {
             board,
             embedded: &outcome.models,
-            format: id?,
+            format: id,
             name: &board.name,
             path: &input.path,
             bytes: &input.bytes,
