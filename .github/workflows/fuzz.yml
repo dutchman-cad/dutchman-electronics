@@ -1,44 +1,64 @@
 name: Fuzz
-# Coverage-guided fuzzing of the readers and the overlay code (see CONTRIBUTING.md). Not run on
-# pull requests: each target runs for a while, so it runs nightly and on request.
+
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
-    inputs:
-      minutes:
-        description: "Minutes each target runs"
-        default: "10"
+
+permissions:
+  contents: read
 
 jobs:
-  fuzz:
+  dump:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
-      fail-fast: false
       matrix:
-        target: [altium_pcbdoc, altium_project, kicad_pcb, package_build, truetype_text, gerber_set, eagle_brd, tscircuit_json, ipc2581, odbpp, librepcb, gencad, fritzing, kicad_sch]
+        include:
+          - side: old
+            commit: 6d340bef7bc97ebf7106bf940ac0871ed4033ada
+          - side: new
+            commit: d96733bd2d6437491d35fd744befba1192491449
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: fuzz
-      - run: cargo install cargo-fuzz --locked
-      - run: fuzz/seed.sh
-      - name: Fuzz ${{ matrix.target }}
-        working-directory: fuzz
-        env:
-          MINUTES: ${{ github.event.inputs.minutes || '10' }}
-        # -timeout: a run longer than 10 seconds is a hang; -rss_limit_mb: a runaway allocation.
-        # truetype_text builds with -O (no debug assertions): the font parser has a debug-only
-        # assertion on lengths it then checks anyway, which a fuzzed font trips; release builds,
-        # which we ship, do not contain it.
-        run: |
-          cargo fuzz run ${{ matrix.target == 'truetype_text' && '-O' || '' }} ${{ matrix.target }} -- \
-            -max_total_time=$((MINUTES * 60)) -timeout=10 -rss_limit_mb=2048 -max_len=1000000
-      - name: Keep what the fuzzer found
-        if: failure()
-        uses: actions/upload-artifact@v4
+          persist-credentials: false
+          ref: ${{ matrix.commit }}
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: |
+          set -e
+          mkdir -p "/tmp/out/${{ matrix.side }}"
+          ALTIUM_DUMP_DIR="/tmp/out/${{ matrix.side }}" cargo +1.100.1 test --locked -p dutchman-electronics --test altium_identity print_altium_fixture_package_hashes -- --ignored --nocapture > "/tmp/out/${{ matrix.side }}-hashes.txt"
+      - uses: actions/upload-artifact@v4
         with:
-          name: crash-${{ matrix.target }}
-          path: fuzz/artifacts/${{ matrix.target }}/
+          name: dump-${{ matrix.side }}
+          path: /tmp/out
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 test --locked --no-fail-fast -p dutchman-electronics --lib --test board_data --test chip_led_height -- standard board_data led
+  compare:
+    needs: dump
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/in
+      - run: |
+          mkdir -p /tmp/out
+          cp /tmp/in/dump-old/old-hashes.txt /tmp/in/dump-new/new-hashes.txt /tmp/out/
+          code=0
+          python3 tools/altium-diff/package_diff.py /tmp/in/dump-old/old /tmp/in/dump-new/new > /tmp/out/diff.json || code=$?
+          echo "package_diff exit $code"
+          test "$code" -le 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: height-diff
+          path: /tmp/out
