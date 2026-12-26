@@ -1200,7 +1200,7 @@ unobstructed CC0 STEP regression described above.
 The implementation uses round offsets with at most 0.001 mm chord error, lets the pen reach
 0.003 mm farther so that an edge it reaches keeps its exact points, and
 intersects the swept area with the input, so fitting adds no copper to a
-clearance. We bound the predicted offset vertex count before each offset. We check
+clearance. Parts and holes under 0.000001 mm² that rounding leaves there are dropped. We bound the predicted offset vertex count before each offset. We check
 intermediate coordinates and vertices. The existing geometry panic boundary
 still applies. Before-pen geometry shares the total pour vertex budget. Unobstructed
 pours bypass the opening and keep their exact copper geometry.
