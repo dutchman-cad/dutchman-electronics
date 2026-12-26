@@ -578,9 +578,9 @@ Attribute handling and the limits of this reconstruction:
 - `width`: expand the closed boundary outward by half the saved width, as the
   f06 comparison above establishes. Vertex `curve` uses the signed arc rule
   established by the boards in the outline observations above. Arcs are
-  sampled to 0.001 mm chord error, subject to the sampling limit. For the saved
-  versions supported under [Circular fill pens](#circular-fill-pens), we also remove
-  places that this pen cannot reach after clipping and obstacle subtraction.
+  sampled to 0.001 mm chord error, subject to the sampling limit. For every readable version, we also remove places that this pen cannot reach after
+  clipping and obstacle subtraction, while retaining patches needed for connections
+  ([Circular fill pens](#circular-fill-pens)).
 - `isolate`: f06's README.txt identifies the saved 0.5 as the isolation
   distance. Other-net tracks, pads, vias, and higher-priority polygon fills
   are expanded by at least that distance before subtraction. Same-net pad
@@ -669,18 +669,13 @@ What a zone says, and where each value comes from:
   boundary with a minimum width of 0.2 mm to 119.990 mm², against 119.991 mm² in
   Fusion's STEP solid.
 - Minimum width: the saved `width`. The f06 comparison shows the copper's edge drawn
-  with a round pen of that width. For the saved versions supported under
-  [Circular fill pens](#circular-fill-pens), the computed fill already removes
-  necks narrower than the pen, and zones keep that width. The following smaller-width
-  fallback applies only to versions whose pen behavior remains unmeasured.
-  KiCad 10.0.9 cuts such a neck when it fills the zone again,
-  and on openly licensed boards it also left out wide copper that only the neck joined.
-  Where our fill has such a neck, the zone takes 0.01 mm less than the narrowest one,
-  but no less than `msWidth`, or without that rule, or when we cannot read it, the narrowest
-  track. That `msWidth` is the board's smallest copper width is an assumption from its name: no
-  test board of ours shows what it does, and the zone's note says that we assume it. Such a zone's
-  boundary is the pen's rounded edge, so that the smaller width adds no copper at the
-  corners. The zone's note says both widths.
+  with a round pen of that width. We fit this pen for every readable version;
+  [Circular fill pens](#circular-fill-pens) distinguishes measurements from assumptions.
+  When we retain a neck to preserve a connection, we write that pour as fixed copper:
+  filling it again with the pen's minimum width could cut the neck. Hatched fallbacks
+  retain the earlier smaller-width policy: a zone may use 0.01 mm less than its
+  narrowest neck, bounded by `msWidth` or the narrowest track. The `msWidth` meaning
+  remains an assumption from its name, disclosed by the note.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
   as in our fill.
 - Pad connections: solid, as in our fill, also when the polygon asks for thermal
@@ -1106,29 +1101,86 @@ reader limitations contribute to the remaining differences.
 A case is a connected removed patch of at least 0.01 mm². A patch agrees when
 less than 20% of it is copper in the export, disagrees when more than 80% is
 copper there, and is otherwise ambiguous. Small removed patches still count in
-the area columns. The area difference is the symmetric difference of the combined
-copper and the export, before and after the candidate opening, in mm².
+area measurements. This is screening of combined copper, not exact per-polygon
+opening: the opening of a union need not equal the union of individual openings.
 
-| Saved version | Agree | Disagree | Ambiguous | Area difference before | After | Removed area absent in export | Removed area present in export |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| 6.1 | 103 | 0 | 0 | 847.7804 | 840.1984 | 7.5984 | 0.0164 |
-| 6.6.0 | 1 | 0 | 0 | 2742.2200 | 2742.1848 | 0.0456 | 0.0104 |
-| 7.2.0 | 79 | 144 | 129 | 14391.8160 | 14402.6892 | 19.6080 | 30.4812 |
-| 7.6.0 | 380 | 18 | 13 | 7952.5348 | 7926.3976 | 27.8828 | 1.7456 |
-| 7.7.0 | 482 | 35 | 81 | 30424.3756 | 30388.8088 | 46.4600 | 10.8932 |
-| 9.6.2 | 81 | 4 | 4 | 333.9816 | 331.8860 | 2.4084 | 0.3128 |
+### Why the first screening disagreed
 
-The screening supports fitting the pen for exact saved versions **6.1, 7.6.0,
-7.7.0, and 9.6.2**. The observed widths are 0.3048, 0.2032–0.254, and 0.1524 mm.
-It does not prove that every disagreement is explained. We do not enable 6.6.0
-from its single agreeing patch: that is a guess requiring another useful case.
-We do not enable 7.2.0 because disagreement exceeds agreement. Mixed-width pours
-prevent this whole-layer screening for 9.5.2. Unreadable outlines, a nonpositive
-copper dimension, and a legend expansion limit prevent some converter comparisons;
-we exclude those rather than treating them as agreeing cases. No version 8 or
-Fusion pen behavior is established here. Uncovered versions keep their previous
-fill, with a Warning naming the saved version. Hatch fallbacks keep their previous
-solid geometry too.
+We traced the large clusters to copper text and package jumper links that the
+screening incorrectly treated as pour. Same-width export strokes are not enough
+to distinguish them from pour strokes. In the 7.2.0 bottom export, the non-region
+0.2032 mm strokes draw copper text; the pour uses regions. The saved copper text
+includes `>VERSION`, whose position is near (36.322, 16.764) mm in one repeated
+layout. Our approximate text has removed patches near x=35.06–36.32 mm and
+y=12.92–16.84 mm, repeated at the layout offsets. Those patches compare font
+shapes and text substitution, not fill pens.
+
+The 7.7.0 bottom layer with a 0.2032 mm pen has saved mirrored `v10` text near
+(7.239, 13.208) mm. The disputed patches lie in its letters, for example
+(7.50, 13.20)–(8.14, 13.60) mm and (7.24, 15.18)–(8.50, 16.10) mm.
+We exclude conservative windows around saved plain copper text rather than claim
+that our approximate glyphs match the export. The windows and every patch's bounds,
+area, export coverage, and overlap with each exclusion are in the local evidence.
+These exclusions can hide nearby pour too; they are not additional agreeing cases.
+
+The 7.7.0 bottom layer with a 0.254 mm pen has a disputed patch at
+(3.64, 32.14)–(3.98, 32.38) mm. It is the 0.254 mm copper link of a pad-jumper
+package centered at (3.810, 32.258) mm. Its saved endpoints are ±0.381 mm from the
+package origin. The export has this link between the pads; our copper has it too.
+Opening the combined layer falsely removes it. The other disputed locations are
+copies of package links, including ones near (12.19, 42.418) mm. The 7.6.0 bottom
+layer with a 0.254 mm pen has the same measuring error. We now protect package
+wires after their element's rotation, reflection, and translation.
+
+The following counts assign each original patch to its exclusion only when more
+than 95% lies in that exclusion. Columns count patches, not input files.
+
+| Saved version and bottom-layer pen | Cause | Agree | Disagree | Ambiguous |
+|---|---|---:|---:|---:|
+| 7.2.0, 0.2032 mm | Plain copper text windows | 79 | 144 | 129 |
+| 7.7.0, 0.2032 mm | Plain copper text windows | 26 | 26 | 78 |
+| 7.7.0, 0.254 mm | Plain copper text windows | 42 | 0 | 0 |
+| 7.7.0, 0.254 mm | Package copper links | 0 | 9 | 0 |
+| 7.6.0, 0.254 mm | Plain copper text windows | 72 | 0 | 0 |
+| 7.6.0, 0.254 mm | Package copper links | 0 | 12 | 0 |
+
+After excluding those windows and protecting those wires, we recompute patches,
+including splits of patches at exclusion edges:
+
+| Saved version and bottom-layer pen | Agree | Disagree | Ambiguous | Removed area absent in export (mm²) | Removed area present in export (mm²) |
+|---|---:|---:|---:|---:|---:|
+| 7.2.0, 0.2032 mm | 0 | 0 | 0 | 0.0000 | 0.0000 |
+| 7.7.0, 0.2032 mm | 18 | 0 | 0 | 0.6960 | 0.0624 |
+| 7.7.0, 0.254 mm | 17 | 0 | 0 | 0.6236 | 0.0212 |
+| 7.6.0, 0.254 mm | 24 | 0 | 1 | 1.5904 | 0.0196 |
+
+The affected saved pour boundaries are separated rectangles, with one polygon
+per net on each layer. They have no hatch or cutout pour style, no differing ranks
+within a layer, and no same-net polygon overlap. Those causes explain none of the
+classified disputed patches. Independent bottom-flash translation medians equal
+the top-derived translations to within floating-point rounding: (0, 0) mm for
+7.2.0, (0.3556, 0.3556) mm for the 7.7.0 0.2032 mm case,
+(7.3025, 7.3025) mm for the 7.7.0 0.254 mm case, and
+(0.5715, 1.28524) mm for the 7.6.0 0.254 mm case. No layer offset correction is
+needed for these patches. Conservative clearances remain relevant to necks;
+these text and link counts do not measure clearance error or prove panel identity
+outside the matched features. The small remaining area present in exports and the
+one ambiguous patch are unresolved screening errors, not measured neck splits.
+
+### Version scope
+
+The large disagreement is not evidence for a version switch. We fit the pen in
+**every version we read, from Eagle 6 onward**. Usable pour screening covers saved
+versions **6.1, 6.6.0, 7.6.0, 7.7.0, and 9.6.2**. The 6.6.0 evidence is weak: one
+agreeing patch and the edge measurements below. The 7.2.0 comparison becomes
+uninformative after removing the text contamination; it does not establish a
+different pen. Mixed widths prevent whole-layer screening of 9.5.2. Version 8,
+other unlisted versions, and Fusion's pen behavior lack useful independent pour
+measurements here. We assume the same rule for them: a polygon is drawn with a
+round pen of its own width. Only unmeasured saved versions receive the per-file
+Info note stating that assumption. Hatch fallbacks retain their earlier solid
+geometry. Unreadable outlines, nonpositive copper dimensions, and legend expansion
+limits remain excluded comparisons, never agreeing evidence.
 
 We also compare long straight saved polygon edges with parallel Gerber strokes
 of the polygon's width at the edge midpoint. With 0.015 mm alignment tolerance,
@@ -1145,21 +1197,42 @@ intermediate coordinates and vertices. The existing geometry panic boundary
 still applies. Before-pen geometry shares the total pour vertex budget. Unobstructed
 pours bypass the opening and keep their exact copper geometry.
 
-Fitting happens before island removal and before a higher-rank pour uses the
-fill as an obstacle. For changed nets, we compare connected pads, vias, and tracks
-before and after fitting across all their pours and layers. A split receives a
-Warning with its net, count, and location. If the bounded check cannot finish,
-a Warning asks us to check the connections. A separate track or another pour
-can still keep a connection. A pad can touch copper only at a spoke; its center
-need not lie in the fill. A written regression checks that contact rule.
-Measured-version zones retain the pen width rather than reducing it to preserve
-a neck that the source pen cannot fill.
+Fitting happens before island removal. For changed nets, we compare connected
+pads, vias, and tracks before and after fitting across all pours and layers. A
+pad can touch only the edge of the copper; its center need not lie in the fill.
+A separate track or another pour can keep a connection without retaining a neck.
 
-Only affected pours pay for opening, and changed nets share one bounded
-connection-check budget. Measured-version zones skip the old repeated search
-for a smaller minimum width. The requested large-input timing comparison with
-the new Rust implementation remains to be run; these observations do not
-establish the 25% runtime limit.
+When fitting would split a previously joined group, we compute the connected
+patches of earlier fill minus fitted fill. Starting with those patches available,
+we discard each patch if all the earlier contact groups remain joined without it.
+We try large patches first. Every retained patch is necessary at the granularity
+of these connected patches; this is not a shortest-path search within a patch.
+We union only the retained patches with the fitted copper. We check the resulting
+contact groups again before changing any pour. A Warning states each retained
+patch's net, layer index, area, and location, and that our clearances may exceed
+the export's. Such a pour stays fixed copper so a refill cannot cut its neck.
+Earlier copper reserves clearance from lower-priority pours while we make this
+check. Restoring a neck therefore cannot put it inside a later pour of another net.
+
+Our hand-written clearance regression has a 1 mm geometric gap, 0.1 mm polygon
+isolation, and a 0.6 mm pen. With 0.1 mm clearance the available neck is 0.8 mm;
+with our conservative application of a saved 0.3 mm pad-clearance rule to every
+obstacle it is only 0.4 mm. Both keep the connection. Another regression checks
+that retaining a neck does not undo a remote corner cut or enter a clearance.
+This establishes a conservative safeguard, not an exact Eagle clearance rule.
+We have not run the new reader on the registered pairs: a local build was refused.
+Consequently the list of actual split contacts and their joined-or-separated
+export checks remains unverified. The raster patches above must not be reported
+as that list. We do not infer a clearance correction from them.
+
+The geometry and contact work remain bounded. If the safe connection check cannot
+finish, we keep the earlier fill for that net with a Warning rather than publish
+a new open circuit. That exceptional fallback can retain more than a neck and
+says so. Unchanged nets need no patch search. Solid zones keep the pen's minimum
+width; retained necks stay fixed. Unobstructed pours keep their exact geometry.
+The requested read-only timing comparison against a932f9a36 remains blocked by
+the refused build. Supplied converter timings include packaging and are not a
+substitute for reader timings. We do not claim the 25% runtime limit has passed.
 
 ### Thermal relief evidence still missing
 

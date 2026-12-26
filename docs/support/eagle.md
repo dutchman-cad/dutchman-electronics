@@ -172,7 +172,7 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | Attribute or kind | Applied behavior and notes |
 |---|---|
 | Vertex `x`, `y`, and optional `curve` | We close the outline and use the signed curve on the outgoing edge. Circular edges are sampled within 0.001 mm for fill operations. |
-| `width` | We expand the outline by half the width; the CC0 rectangle reaches (28,16) through (40,26). For exact saved versions 6.1, 7.6.0, 7.7.0, and 9.6.2, we also shrink the cleared fill by half the width and grow it back, removing places the round pen cannot reach. Other versions keep the previous fill with a Warning naming the unmeasured version ([evidence and limits](../eagle/format-notes.md#circular-fill-pens)). |
+| `width` | We expand the outline by half the width; the CC0 rectangle reaches (28,16) through (40,26). In every readable version, we shrink cleared solid fill by half the width and grow it back. We retain only removed patches needed for earlier connections, with a Warning. Unmeasured versions get an Info note stating the assumed round pen rule ([evidence and limits](../eagle/format-notes.md#circular-fill-pens)). |
 | `isolate` | We clear other-net copper by at least this distance. We use the largest saved copper clearance rule if larger, with an Info note explaining the conservative policy. Board outlines and cutouts clip the result, with saved copper-to-Dimension clearance. |
 | `pour="solid"` or absent | We reconstruct solid copper regions. The absent-value policy is not a measured application default. |
 | `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
@@ -183,11 +183,13 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | `orphans` | `no` removes islands without same-net copper contact, with a counted Dropped note; `yes` keeps them. Without the attribute, versions 6, 7, and 9.0 to 9.6 remove them as the program's exports do, version 8 removes them by assumption, and 9.7 and later keep them ([Islands of a pour](../eagle/format-notes.md#islands-of-a-pour)). |
 | Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
 
-If fitting the fill pen separates pads, vias, or tracks that the pour joined before,
-we warn with the net and a location. If the bounded connection check cannot finish,
-we warn that the connections need checking. Measured-version zones keep the pen's
-minimum width. Unobstructed pours keep their exact copper geometry. Thermal
-reliefs remain solid with their existing warnings; the
+If fitting the fill pen would separate previously joined pads, vias, or tracks,
+we retain necessary patches of earlier fill with a Warning naming their net,
+layer, area, and location. Those pours stay fixed copper so a refill cannot cut
+the neck. If the bounded check cannot finish, we retain the earlier fill for that
+net and warn. Other solid zones keep the pen's minimum width. Unobstructed pours
+keep their exact copper geometry. Thermal reliefs remain solid with their existing
+warnings; the
 [thermal screening](../eagle/format-notes.md#thermal-relief-evidence-still-missing)
 does not establish enough geometry to draw spokes.
 

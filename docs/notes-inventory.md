@@ -442,6 +442,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
 | `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
+| `crates/eagle-brd/src/pour.rs` | Polygon fill pen behavior is unmeasured for saved Eagle version {version}; we assume a round pen of the polygon's own width, as in measured versions |
 | `crates/eagle-brd/src/pour.rs` | Polygon net {net} on layer {id}: {area} mm2 omitted where the {width} mm fill pen does not fit |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} use the polygon fill pen width, {width} mm, as minimum width; computed copper excludes places where that pen does not fit |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take the polygon's edge width, {width} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
@@ -655,9 +656,8 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/eagle-brd/src/pour.rs:552` | Polygon fills could not be clipped: no board outline |
 | `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
-| `crates/eagle-brd/src/pour.rs` | Polygon fill pen behavior is unmeasured for saved Eagle version {version}; we keep the previous fill without removing places narrower than its pen |
-| `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net}: fitting the fill pen cuts off {count} part(s) of the net that this copper joined before, one at ({x}, {y}) mm; connect them before making the board |
-| `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net}: whether fitting the fill pen cuts a part of the net off was not checked; check its connections before making the board |
+| `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net} on copper layer index {layer}: kept {area} mm2 of earlier fill near ({x}, {y}) mm to preserve a connection through a neck narrower than the fill pen; our clearances may be larger than the export's; check this neck before making the board |
+| `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net}: safe fill pen connections could not be checked; kept the earlier fill for this net; check its necks before making the board |
 | `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
 | `crates/eagle-brd/src/pour.rs` | {count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {why}: a target program cannot fill them again |
 | `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: these two areas overlap in the source file. We left a gap of at least {distance} mm between them near ({x}, {y}) mm{ and at {n} more place(s)}, which takes {area} mm2 of copper out of the two; please check this place before making the board |
