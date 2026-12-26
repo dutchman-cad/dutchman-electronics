@@ -8,7 +8,7 @@ fn family_led_bodies_and_terminations_use_the_typical_height() {
     for (size, pitch, body_height, lead_height) in [
         ("0402", 1.0, 0.58, 0.6),
         ("0603", 1.6, 0.7, 0.7),
-        ("0805", 2.1, 0.7, 0.7),
+        ("0805", 2.1, 0.75, 0.75),
         ("1206", 3.2, 0.7, 0.7),
         ("1210", 3.2, 0.58, 0.6),
     ] {

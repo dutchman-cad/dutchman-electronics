@@ -2892,7 +2892,11 @@ pub(crate) fn standard_body(
     if !extruded_body {
         return recognizer.recognize(p).map(older);
     }
-    recognizer.recognize_over_body(p).map(older).or_else(|| {
+    let over = |found: Standard| match p.height.is_none().then(|| over_block::led(p, &found)) {
+        Some(Some((found, note))) => (found, Some(note), false),
+        _ => older(found),
+    };
+    recognizer.recognize_over_body(p).map(over).or_else(|| {
         let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
         Some((chosen.found, Some(chosen.note), chosen.stands_in))
     })
