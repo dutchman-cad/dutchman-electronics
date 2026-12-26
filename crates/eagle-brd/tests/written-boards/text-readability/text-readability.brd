@@ -1,0 +1,15 @@
+<eagle version="9"><drawing><board><plain>
+<text x="10" y="20" size="1" layer="21" rot="R0">A</text>
+<text x="10" y="20" size="1" layer="21" rot="R90">B</text>
+<text x="10" y="20" size="1" layer="21" rot="R180">C</text>
+<text x="10" y="20" size="1" layer="21" rot="R270">D</text>
+<text x="10" y="20" size="1" layer="21" rot="SR180">E</text>
+<text x="10" y="20" size="1" layer="22" rot="MR180">F</text>
+<text x="10" y="20" size="1" layer="21" rot="R135">G</text>
+</plain><libraries><library name="L"><packages><package name="P">
+<text x="0" y="0" size="1" layer="25" rot="R90">&gt;NAME</text>
+</package></packages></library></libraries><elements>
+<element name="R1" library="L" package="P" x="10" y="20" rot="R90"/>
+<element name="R2" library="L" package="P" x="30" y="40" rot="R90" smashed="yes">
+<attribute name="NAME" x="10" y="20" size="1" layer="25" rot="R180"/>
+</element></elements></board></drawing></eagle>

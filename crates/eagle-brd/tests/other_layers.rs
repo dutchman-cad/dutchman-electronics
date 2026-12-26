@@ -119,7 +119,7 @@ fn each_reason_has_its_own_note() {
     let plain = [
         wire(23),
         r#"<text x="2" y="2" size="1" layer="21" font="fixed">A</text>"#.into(),
-        r#"<rectangle x1="1" y1="1" x2="3" y2="2" layer="21" rot="R90"/>"#.into(),
+        r#"<rectangle x1="1" y1="1" x2="3" y2="2" layer="21" rot="MR90"/>"#.into(),
         r#"<wire x1="1" y1="1" x2="3" y2="1" width="0" layer="48"/>"#.into(),
         r#"<polygon width="0.2" layer="48"><vertex x="1" y="1"/></polygon>"#.into(),
     ]
@@ -133,7 +133,7 @@ fn each_reason_has_its_own_note() {
         ("1 text on layer 21 (tPlace) omitted", "fixed font"),
         (
             "1 rectangle on layer 21 (tPlace) omitted",
-            "turned rectangle",
+            "unmeasured mirror flag",
         ),
         ("1 wire on layer 48 (Document) omitted", "no width"),
         ("1 polygon on layer 48 (Document) omitted", "broken"),
