@@ -443,6 +443,19 @@ old-board.brd,X1,,,usb-b.step,1.5,0,0,,,
 - We turn the model about its X, then Y, then Z axis by `rx`, `ry`, and `rz` (degrees, counter-clockwise), and then move it by `dx`, `dy`, and `dz` (mm). All of them are in the part's own frame, with Z pointing away from the board, and may be left empty for 0. The numbers of a `model` entry in a KiCad footprint mean the same with the signs of the three turns changed.
 - The first line that matches a part wins, also over a model that the board file names. To give one part several models, such as the two sockets under a module, write a line for each, right after one another, with the same `board`, `reference`, `footprint`, and `value`. A file that is missing or is no STEP file stops the command. A mesh name such as `.wrl` or `.stl` is refused with its line, also when a STEP file of the same name lies beside it. A note counts the lines that no part of the board used and gives the first line numbers. We name other columns in a note and do not use them, so you can keep a license or a source there. A line that starts with `#` is a comment; put a cell that starts with `#`, such as `"#6-32 nut"`, in quotes. A table from somebody else can name any path, also one on a network share.
 
+#### Sockets and plugs
+
+`--module-map FILE.csv` adds the sockets and plugs of a KiCad or Eagle board to its [board data file](docs/board-data.md#sockets-plugs-and-thickness), in both `read` and `convert`, so that a program can put one board into another. Your table says which parts are sockets or plugs, and a small JSON file names the places of their contacts:
+
+```csv
+board,reference,footprint,kind,interface,group,anchor,side
+printer.*,J1,,socket,driver.json,X,J1.1=EN,
+printer.*,J2,,socket,driver.json,X,,
+driver.*,J1,,plug,driver.json,,1=EN,
+```
+
+We find the position of each pad by its place alone. When the pads fit in more than one way, or do not fit, we write no socket, and a note says why. Without the option the output stays the same.
+
 `read --fail-on-boxes` writes nothing and fails while any part has no real 3D body: only a plain box over its footprint, or nothing. With `--json`, the reply then lists these parts in `without_model`, each with its `designator`, `footprint`, `value`, and `body` (`box` or `none`).
 
 Overlay areas may also carry `outer_arcs` and `holes_arcs`. We keep `outer` and

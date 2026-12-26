@@ -785,6 +785,42 @@ We group these messages by reason and list the affected references.
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | which pins close when pressed is unknown |
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | the jumper's kind, positions, or drawn state is unknown |
 
+## Sockets and plugs in board data
+
+We write these only with `--module-map`. We group the messages about parts by reason and list the
+affected references. A reason stands after "is written, since".
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/modules.rs` | sockets and plugs after the first 1000 are left out |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | pads without a number take no part in a socket or plug |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | long net names of socket and plug pins are left out |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | pads of one number at the same place count as one pad |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | such pads are on different nets, so none is given |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | several pads share a number, and each needs a position of its own |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | names of a socket's or plug's pins disagree |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | {count} position(s) of {interface} have no pad here ({names}) |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the heights of a socket's or plug's pins are unknown |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | we could not check the labels of the sockets |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | no {socket or plug} is written, since {reason} |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the anchor on line {line} of the module map names no pad here |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the anchor on line {line} of the module map names more than one pad here |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | {interface} has {count} positions, fewer than the pads here |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | matching the pads to the positions of {interface} takes too long |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads fit the positions of {interface} in more than one way, and the module map gives no anchor |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads fit the positions of {interface} in more than one way, and the anchor in the module map does not settle it |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads fit the positions of {interface}, but not with the anchor in the module map |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads do not all lie on positions of {interface}, seen from the side that the socket is seen from |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | a part without a reference has no pads that we can tell are its own |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | several parts have this reference, so its pads are not told apart |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the parts of one group are on different sides |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | a part has no numbered pads |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | it has more than {limit} pads |
+| `crates/dutchman-electronics/src/module_map.rs` | No row of the user's module map matches a part of this board |
+| `crates/dutchman-electronics/src/module_map.rs` | {count} row(s) of the user's module map were used for no part of this board, at line(s) {lines} |
+| `crates/dutchman-electronics/src/module_map.rs` | Columns of the user's module map that we do not use: {names} |
+| `crates/dutchman-electronics/src/module_map.rs` | The user's module map is not used: we look for sockets and plugs in KiCad and Eagle boards only |
+
 ## LED board data
 
 We use the same notes for all board formats. In `crates/dutchman-electronics/src/board_data/build.rs`

@@ -212,7 +212,7 @@ fn contacts<'a>(
     }
 }
 
-fn pin_name<'a>(part: Option<&'a PartFacts>, number: &str) -> Option<&'a str> {
+pub(super) fn pin_name<'a>(part: Option<&'a PartFacts>, number: &str) -> Option<&'a str> {
     let name = part?.pins.get(number)?.name.trim();
     (!name.is_empty() && name != "~").then_some(name)
 }

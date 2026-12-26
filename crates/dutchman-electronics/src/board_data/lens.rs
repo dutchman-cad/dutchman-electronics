@@ -56,7 +56,7 @@ fn standard_top(found: &Standard) -> Option<(f64, f64, f64)> {
 }
 
 /// A point turned about X, then Y, then Z, by whole quarter turns.
-fn turned(mut p: [f64; 3], degrees: [f64; 3]) -> Option<[f64; 3]> {
+pub(super) fn turned(mut p: [f64; 3], degrees: [f64; 3]) -> Option<[f64; 3]> {
     for (axis, angle) in degrees.into_iter().enumerate() {
         let quarters = angle / 90.0;
         if !quarters.is_finite() || (quarters - quarters.round()).abs() > 1e-6 {
