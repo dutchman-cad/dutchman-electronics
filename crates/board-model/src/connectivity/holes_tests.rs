@@ -345,7 +345,8 @@ fn many_overlapping_holes_stop_at_the_budget() {
     assert_eq!(small.items.len(), 19 * 19 + 1);
     assert_eq!(findings(small).isolated.get("P"), Some(&1));
     let reason = "more than 20,000,000 contact work units";
-    let stopped = contacts(&grille(200), MAX_VERTICES, 100_000);
+    let board = grille(200);
+    let stopped = contacts(&board, MAX_VERTICES, 100_000);
     assert_eq!(stopped.err(), Some(reason));
     let (result, notes) = check(&grille(1_200));
     assert_eq!(result, Connectivity::default());
