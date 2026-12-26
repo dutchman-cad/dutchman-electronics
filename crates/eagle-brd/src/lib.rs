@@ -8,6 +8,7 @@ mod mapping;
 mod mask;
 mod offset_pads;
 mod outline;
+mod part_text;
 mod pour;
 mod rectangles;
 mod rules;
@@ -30,6 +31,32 @@ pub fn schematic_facts(bytes: &[u8]) -> Result<circuit::CircuitFacts, ReadError>
 
 #[derive(Debug, Default)]
 pub struct Eagle;
+pub use part_text::{PartText, ReadOptions};
+
+impl Eagle {
+    /// Reads with a printed-layer choice and optional layer mapping. The ordinary `read` and
+    /// `read_mapped` entry points keep all part texts for existing callers and design conversion.
+    pub fn read_with_options(
+        &self,
+        bytes: &[u8],
+        mapping: &LayerMap,
+        options: &ReadOptions,
+    ) -> Result<ReadOutcome, ReadError> {
+        Ok(read_with_options(bytes, mapping, options)?.0)
+    }
+
+    /// Also returns omitted artwork for body bounds. Printing choices must not change
+    /// replacement bodies that a caller sizes from the package's drawn outline.
+    pub fn read_for_print(
+        &self,
+        bytes: &[u8],
+        mapping: &LayerMap,
+        options: &ReadOptions,
+    ) -> Result<(ReadOutcome, Vec<Graphic>), ReadError> {
+        let (outcome, _, body_graphics) = read_with_options(bytes, mapping, options)?;
+        Ok((outcome, body_graphics))
+    }
+}
 fn invalid(s: impl ToString) -> ReadError {
     ReadError::Invalid(s.to_string())
 }
@@ -452,6 +479,14 @@ fn read_with_map(
     bytes: &[u8],
     mapping: &LayerMap,
 ) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
+    let (outcome, layers, _) = read_with_options(bytes, mapping, &ReadOptions::default())?;
+    Ok((outcome, layers))
+}
+fn read_with_options(
+    bytes: &[u8],
+    mapping: &LayerMap,
+    options: &ReadOptions,
+) -> Result<(ReadOutcome, Vec<LayerListing>, Vec<Graphic>), ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -994,7 +1029,15 @@ fn read_with_map(
         listed,
         drawings,
     } = inventory.prepare(&ids, mapping, &mut out)?;
-    saved_copper.draw(&ids, &legend_ids, &drawings, &rules, &mut out)?;
+    let mut body_graphics = Vec::new();
+    saved_copper.draw(
+        &ids,
+        &legend_ids,
+        &drawings,
+        &rules,
+        (options, &mut body_graphics),
+        &mut out,
+    )?;
     saved_dimensions.draw(&legend_ids, &drawings, &mut out);
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
@@ -1033,5 +1076,5 @@ fn read_with_map(
         }
         true
     });
-    Ok((out, listed))
+    Ok((out, listed, body_graphics))
 }

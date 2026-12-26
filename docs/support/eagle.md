@@ -74,9 +74,18 @@ and [the completed nine-step roadmap](../eagle/plan.md). Fusion Electronics expo
 feature in [Fusion Electronics](../eagle/fusion.md).
 
 We draw board and placed-package silkscreen wires, arcs, rectangles, polygons
-(including their edge width) and filled or ringed circles. Names and values on
-25–28 are included as silkscreen; CAM print selection is not saved. This policy
-is controlled by DRAW_NAMES_VALUES in the reader. Smashed name/value attributes
+(including their edge width) and filled or ringed circles. `read --part-text names`
+is the default: names on 25/26 are printed, and values on 27/28 are left out.
+`all` keeps both, as before; `none` leaves both out. It covers free texts,
+package placeholders, smashed attributes, and drawn lines on those layers, on
+both sides. Layers 21/22 stay unchanged, including `>NAME` and `>VALUE` there.
+The file does not save which layers its maker printed. One Info note counts
+omitted name texts, value texts, and drawings, and names the option; there is no
+omission note when nothing leaves. Part values, fields, model matching, and
+bodies stay unchanged. `convert` and existing reader callers keep all part texts.
+Other formats ignore an explicit `--part-text` with an Info note. See
+[the export evidence](../eagle/format-notes.md#which-part-texts-are-printed).
+Smashed name/value attributes
 use board coordinates; unsmashed placeholders use package coordinates.
 We draw copper text only on stacked layers. Fixed-font text is counted and omitted.
 
