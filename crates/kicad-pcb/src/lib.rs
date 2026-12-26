@@ -25,6 +25,7 @@ mod geom;
 mod kicad5;
 mod marks;
 mod outline;
+mod outline_repair;
 mod padshape;
 mod project;
 mod reader;
