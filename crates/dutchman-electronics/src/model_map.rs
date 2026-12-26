@@ -71,13 +71,40 @@ impl Pattern {
     }
 }
 
+/// A footprint cell. A board may name the library before the footprint (`Connector:Plug`), and we
+/// read only the footprint's own name, so a cell with a library matches that name too.
+#[derive(Clone, Debug, PartialEq)]
+struct Footprint {
+    whole: Pattern,
+    name: Option<Pattern>,
+}
+
+impl Footprint {
+    fn new(cell: &str) -> Result<Self, String> {
+        let name = cell.split_once(':').map(|(_, name)| name.trim());
+        Ok(Footprint {
+            whole: Pattern::new(cell)?,
+            name: name
+                .filter(|n| !n.is_empty())
+                .map(Pattern::new)
+                .transpose()?,
+        })
+    }
+
+    /// `text` is in lower case.
+    fn matches(&self, text: &str) -> bool {
+        self.whole.matches(text)
+            || (!text.contains(':') && self.name.as_ref().is_some_and(|name| name.matches(text)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
     /// The line of the table it starts on.
     line: usize,
     board: Pattern,
     reference: Pattern,
-    footprint: Pattern,
+    footprint: Footprint,
     value: Pattern,
     /// `None` for a part without a body, or a color-only row.
     model: Option<PathBuf>,
@@ -98,7 +125,7 @@ impl Row {
                 value,
                 ..
             } = r;
-            [board, reference, footprint, value].map(|p| p.0.clone())
+            [board, reference, &footprint.whole, value].map(|p| p.0.clone())
         };
         key(self) == key(other)
     }
@@ -551,7 +578,7 @@ fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Resul
         line,
         board: Pattern::new(cell("board"))?,
         reference: Pattern::new(cell("reference"))?,
-        footprint: Pattern::new(cell("footprint"))?,
+        footprint: Footprint::new(cell("footprint"))?,
         value: Pattern::new(cell("value"))?,
         model,
         color,
@@ -665,6 +692,20 @@ mod tests {
                 .unwrap()
                 .models_hidden
         );
+    }
+
+    #[test]
+    fn a_footprint_may_name_its_library() {
+        let same = |cell: &str, text: &str| Footprint::new(cell).unwrap().matches(text);
+        assert!(same("Connector:Plug_1x04", "plug_1x04"));
+        assert!(same("*:Plug*", "plug_1x04"));
+        assert!(same("Plug_1x04", "plug_1x04"));
+        assert!(same("Connector:Plug", "connector:plug"));
+        assert!(!same("Connector:Plug", "other:plug"));
+        assert!(!same("Connector:Socket", "plug_1x04"));
+        // A library alone names no footprint.
+        assert!(!same("Connector:", "plug_1x04"));
+        assert!(same("", "plug_1x04"));
     }
 
     #[test]
