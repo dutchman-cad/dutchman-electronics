@@ -89,6 +89,8 @@ pub fn info() -> Value {
             "mask_color": { "flag": "--mask-color", "values": crate::look::color_names(), "syntax": "#rrggbb" },
             "silk_color": { "flag": "--silk-color", "values": crate::look::color_names(), "syntax": "#rrggbb" },
             "finish": { "flag": "--finish", "values": crate::look::finish_names() },
+            "silk_from": { "flag": "--silk-from", "values": crate::look::SILK_FROM, "default": "auto" },
+            "part_text": { "flag": "--part-text", "values": crate::look::PART_TEXT, "default": "names" },
             "model_map": { "flag": "--model-map", "format": "csv" },
             "module_map": { "flag": "--module-map", "format": "csv" },
             "fail_on_boxes": { "flag": "--fail-on-boxes" },

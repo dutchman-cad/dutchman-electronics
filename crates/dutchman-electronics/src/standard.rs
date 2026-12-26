@@ -17,6 +17,7 @@
 //! leads or terminations (tin gray; gold for pins), which `package` writes as a second part
 //! named "<designator> leads" beside the first.
 
+pub(crate) mod chip_led;
 mod families;
 mod jst;
 mod tall;
@@ -219,7 +220,7 @@ const TIN: Look = Look {
     roughness: 0.35,
 };
 const GOLD: Look = Look {
-    color: "#d4af37",
+    color: "#d6bd78",
     roughness: 0.45,
 };
 const MOLD: Look = Look {
@@ -549,7 +550,14 @@ impl<'a> Recognizer<'a> {
             }
             let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
             let candidate = families::Part::new(part, &pads, drawn);
-            families::recognize(&candidate, families::pin_one(self, part))
+            let one = families::pin_one(self, part, true);
+            families::shrouded_smd(&candidate, &part.comment, one)
+                .or_else(|| {
+                    families::recognize(
+                        &candidate,
+                        families::pin_one(self, part, candidate.polarized_can()),
+                    )
+                })
                 .or_else(|| families::from_value(&candidate, &part.comment))
         };
         if part.footprint.to_ascii_lowercase().contains("jst") {
@@ -1146,6 +1154,7 @@ fn chip(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<Standard> 
     let kind = kind_of(designator, footprint)?;
     let h = match kind {
         Kind::Capacitor => size.h_capacitor,
+        Kind::Led => chip_led::height(size.imperial, size.h_resistor),
         _ => size.h_resistor,
     };
     let (cx, cy) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);

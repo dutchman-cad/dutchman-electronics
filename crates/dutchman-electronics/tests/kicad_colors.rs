@@ -41,7 +41,7 @@ fn kicad_finishes_select_the_packages_existing_pad_looks() {
     for (names, expected) in [
         (
             &["ENIG", "ENEPIG", "Immersion gold", "Hard gold"][..],
-            "#d4af37",
+            "#d6bd78",
         ),
         (
             &[
@@ -54,7 +54,7 @@ fn kicad_finishes_select_the_packages_existing_pad_looks() {
             "#c9ccd1",
         ),
         (&["OSP", "HT_OSP", "None"][..], "#b87333"),
-        (&["User defined", "Unknown finish"][..], "#d4af37"),
+        (&["User defined", "Unknown finish"][..], "#d6bd78"),
     ] {
         for name in names {
             let text = format!(
