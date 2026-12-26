@@ -1,5 +1,7 @@
 //! Fills [`BoardData`] from a board that was read.
 
+mod controls;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -48,7 +50,7 @@ pub(crate) struct Built {
     pub notes: Vec<String>,
 }
 
-/// Notes about LEDs, each reason once with the parts it is true of.
+/// Notes about parts, each reason once with the parts it is true of.
 #[derive(Default)]
 struct Notes(BTreeMap<String, Vec<String>>);
 
@@ -125,14 +127,6 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// Whether the file's bytes could name an LED anywhere.
-fn may_name_leds(bytes: &[u8]) -> bool {
-    bytes.windows(3).any(|w| w.eq_ignore_ascii_case(b"led"))
-        || bytes
-            .windows(6)
-            .any(|w| w.eq_ignore_ascii_case(b"ws2812") || w.eq_ignore_ascii_case(b"sk6812"))
 }
 
 fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
@@ -653,7 +647,7 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
-/// The board's LEDs, or `None` when we find none or the format is not one we look in. `body`
+/// The board's LEDs and controls, or `None` when we find none or the format is not one we look in. `body`
 /// gives the name of a component's body in the design, by its index.
 pub(crate) fn build(
     request: &Request<'_>,
@@ -698,18 +692,13 @@ pub(crate) fn build(
             && detect::is_led(&part.designator, &words(part, facts), count)
     };
     let mut lines = Vec::new();
-    let none = Facts::default();
-    if !may_name_leds(request.bytes)
-        && schematic_path(request).is_none()
-        && !board.components.iter().any(|p| is_led(p, &none))
-    {
-        return None;
-    }
     let facts = facts(request, &mut lines);
     let mut found: Vec<usize> = (0..board.components.len())
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
-    if found.is_empty() {
+    let mut notes = Notes::default();
+    let controls = controls::read(request, body, &facts, &pads, &shared, &mut notes);
+    if found.is_empty() && controls.is_empty() {
         return None;
     }
     if found.len() > MAX_LEDS {
@@ -759,7 +748,6 @@ pub(crate) fn build(
             texts.entry(component).or_default().push(text);
         }
     }
-    let mut notes = Notes::default();
     let mut types = BTreeMap::new();
     let mut leds = Vec::new();
     for index in found {
@@ -844,6 +832,7 @@ pub(crate) fn build(
             board: request.name.to_string(),
             format: request.format.to_string(),
             files: facts.files,
+            controls,
             led_types: types,
             leds,
         },

@@ -733,3 +733,16 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/diptrace/src/read.rs` | DipTrace: {without_copper} copper pour(s) come without their filled copper, which is not in the file: fill the zones |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+## Board data for controls
+
+We group these messages by reason and list the affected references.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | controls after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the control has conflicting names or no reference and is left out |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the test point's net or position is unknown |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | some control pins or nets are missing or ambiguous |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | which pins close when pressed is unknown |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the jumper's kind, positions, or drawn state is unknown |
