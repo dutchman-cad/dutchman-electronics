@@ -424,18 +424,20 @@ should retain them; it does not accept `--part-text`. On another format, an expl
 given `--part-text` changes nothing and receives an Info note: those formats state what
 is printed. See [the measured export choices](docs/eagle/format-notes.md#which-part-texts-are-printed).
 
-`read --silk-from auto|drawing|made` chooses Eagle silkscreen artwork. With `auto`
+`read --silk-from auto|drawing|made|both` chooses Eagle silkscreen artwork. With `auto`
 (the default), we consider layers named `_tsilk` and `_bsilk`, ignoring case and
 using any layer number. We replace a side's ordinary layers only when the extra
-ink covers at least half its placed parts with normal place/name drawings, within
-0.5 mm of each part's drawing box. With no such parts, the extra layer needs at
+lines and areas draw at least half its placed parts again, within
+0.5 mm of each part's normal drawing box. With no such parts, the extra layer needs at
 least as many readable drawings as that side's place and name layers together.
-A small extra logo therefore stays out. This is our choice by name and coverage,
+Otherwise, as with a layer of connector labels or a logo, we print both, and leave out
+the ordinary name layer when the extra one writes half the names itself. This is our choice by name and coverage,
 not proof of the printed export. `drawing` keeps the ordinary layers; `made`
-prints only the extra layers, even when partial, with an Info note if absent.
+prints only the extra layers, even when partial, with an Info note if absent; `both`
+prints the two together.
 Each side decides separately. One Info note per side names the layers and counts,
 the coverage, and the option. An explicit `--layer` mapping involving that side
-wins. `--part-text` has no effect on a side using the extra layer; the note says
+wins. `--part-text` has no effect on a side using only the extra layer; the note says
 so when given. `convert` keeps editable drawing layers and the extra artwork,
 and names the extra layer in a note; it does not accept `--silk-from`. Stored
 values, bodies, and model matching stay unchanged. See
