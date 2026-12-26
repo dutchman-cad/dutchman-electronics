@@ -11,6 +11,7 @@ use board_model::{
 };
 
 use super::detect::{self, Colors, Words};
+use super::evidence::Evidence;
 use super::lens;
 use super::nets::{self, Graph, Kind, Node, Role, Walk};
 use super::pins::{self, Light, Pad, PadNames};
@@ -115,6 +116,7 @@ fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
 /// The facts of the board file and of its schematic.
 #[derive(Default)]
 struct Facts {
+    evidence: Evidence,
     layout: CircuitFacts,
     schematic: CircuitFacts,
     /// The names of the files that were read.
@@ -178,6 +180,7 @@ fn schematic_facts(format: &str, path: &Path) -> Result<(CircuitFacts, Vec<Strin
 fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
     let mut out = Facts {
         files: vec![file_name(request.path)],
+        evidence: Evidence::for_format(request.format),
         ..Facts::default()
     };
     match layout_facts(request.format, request.bytes) {
@@ -238,44 +241,23 @@ fn part_facts<'a>(facts: &'a Facts, reference: &str) -> [(Option<&'a PartFacts>,
 }
 
 fn words<'a>(part: &'a Placement, facts: &'a Facts) -> Words<'a> {
-    let mut words = Words {
-        names: vec![&part.footprint],
-        values: vec![&part.comment],
-        colors: Vec::new(),
-    };
+    let mut words = facts.evidence.words(part);
     for (found, _) in part_facts(facts, &part.designator) {
         let Some(found) = found else { continue };
         words.names.extend(found.names.iter().map(String::as_str));
         words.values.extend(found.value.as_deref());
-    }
-    words.colors = part
-        .properties
-        .iter()
-        .filter(|(name, _)| {
-            let name = name.to_ascii_lowercase();
-            name.contains("color") || name.contains("colour")
-        })
-        .map(|(_, value)| value.as_str())
-        .collect();
-    for (found, _) in part_facts(facts, &part.designator) {
-        let colors = found.into_iter().flat_map(|f| &f.colors);
-        words.colors.extend(colors.map(String::as_str));
+        words.colors.extend(found.colors.iter().map(String::as_str));
     }
     words
 }
 
 /// The file that the part's colors come from: the schematic only when the board names none.
-fn color_source(part: &Placement, facts: &Facts) -> Source {
-    let none = Facts::default();
-    let mut alone = words(part, &none);
+fn color_source(part: &Placement, facts: &Facts, proves: impl Fn(&Words<'_>) -> bool) -> Source {
+    let mut alone = facts.evidence.words(part);
     if let Some(found) = facts.layout.parts.get(&part.designator) {
         alone.names.extend(found.names.iter().map(String::as_str));
     }
-    if detect::colors(&alone) == Colors::None {
-        Source::Schematic
-    } else {
-        Source::Layout
-    }
+    facts.evidence.color_source(alone, proves)
 }
 
 /// Each pad's names: its number, and what the files call its pin.
@@ -308,7 +290,7 @@ fn resistance(part: &Placement, facts: &Facts) -> Option<(f64, Source)> {
         .and_then(nets::ohms);
     match (board, schematic) {
         (Some(a), Some(b)) if a != b => None,
-        (Some(a), _) => Some((a, Source::Layout)),
+        (Some(a), _) => Some((a, facts.evidence.value_source())),
         (None, Some(b)) if part.comment.trim().is_empty() => Some((b, Source::Schematic)),
         _ => None,
     }
@@ -552,15 +534,7 @@ fn addressable(
     let rail = net_named(&names, pads, &["VDD", "VCC", "5V", "+5V"])
         .filter(|(net, _)| !nets::is_ground(net));
     // The colors come with the protocol, from the file whose texts name it.
-    let none = Facts::default();
-    let mut alone = self::words(part, &none);
-    if let Some(found) = facts.layout.parts.get(&part.designator) {
-        alone.names.extend(found.names.iter().map(String::as_str));
-    }
-    let color_from = match detect::protocol(&alone) {
-        Some(_) => Source::Layout,
-        None => Source::Schematic,
-    };
+    let color_from = color_source(part, facts, |w| detect::protocol(w).is_some());
     let mut colors = vec![LedColor::Red, LedColor::Green, LedColor::Blue];
     if matches!(detect::colors(words), Colors::Named(c) if c.contains(&LedColor::White)) {
         colors.push(LedColor::White);
@@ -661,7 +635,7 @@ pub(crate) fn build(
 ) -> Option<Built> {
     let board = request.board;
     let kicad = request.format == "kicad_pcb";
-    if !kicad && request.format != "eagle_brd" {
+    if board.components.is_empty() || request.format == "gerber_x2" {
         return None;
     }
     let pads = pads_by_part(board);
@@ -699,7 +673,8 @@ pub(crate) fn build(
     };
     let mut lines = Vec::new();
     let none = Facts::default();
-    if !may_name_leds(request.bytes)
+    if (kicad || request.format == "eagle_brd")
+        && !may_name_leds(request.bytes)
         && schematic_path(request).is_none()
         && !board.components.iter().any(|p| is_led(p, &none))
     {
@@ -754,8 +729,17 @@ pub(crate) fn build(
     .collect();
     let graph = Graph::new(&nodes, &supplies);
     let mut texts: BTreeMap<usize, Vec<&Text>> = BTreeMap::new();
-    for text in &board.texts {
-        if let Some(component) = text.component.filter(|c| leds_at.contains(c)) {
+    #[cfg(feature = "kicad")]
+    let owners = if kicad {
+        super::kicad::text_owners(board, request.bytes, &mut lines)
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "kicad"))]
+    let owners: Vec<Option<usize>> = Vec::new();
+    for (i, text) in board.texts.iter().enumerate() {
+        let owner = text.component.or_else(|| owners.get(i).copied().flatten());
+        if let Some(component) = owner.filter(|c| leds_at.contains(c)) {
             texts.entry(component).or_default().push(text);
         }
     }
@@ -790,7 +774,7 @@ pub(crate) fn build(
                     })
                     .collect()
             });
-            let from = color_source(part, &facts);
+            let from = color_source(part, &facts, |w| detect::colors(w) != Colors::None);
             let lights = lights(&pads, &words, from, reference, &mut notes);
             let channels: Vec<Channel> = lights.iter().map(|l| channel(l, own, &graph)).collect();
             if channels.iter().any(|c| c.lit_when == LitWhen::Unknown) {

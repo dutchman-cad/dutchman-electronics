@@ -733,3 +733,23 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/diptrace/src/read.rs` | DipTrace: {without_copper} copper pour(s) come without their filled copper, which is not in the file: fill the zones |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+## LED board data
+
+We use the same notes for all board formats. In `crates/dutchman-electronics/src/board_data/build.rs`
+we group the affected references after each reason. We include the notes in the package
+manifest and in the conversion report.
+
+| Missing fact | Message or dynamic fragment |
+|---|---|
+| Color | its color is not stated |
+| Color | its texts name different colors, so none is taken |
+| Color | its pin names and its texts name different colors |
+| Color | two colors are named on a part with two pads |
+| Connections | which pads drive which of its colors is not proven |
+| Connections | its pin names contradict each other |
+| Connections | several parts have this reference, so its pads are not told apart |
+| Switching | what lights it is not proven |
+| Position | the place of its light is left out, since {reason} |
+| LED count limit | {count} LEDs after the first {limit} are left out |
+| Label | we could not check the LED labels ({error}) |

@@ -18,9 +18,29 @@ JSON Schema.
 An existing file of that name with exactly the same bytes is left as it is. A different one is
 replaced only with `--force`.
 
-We look for LEDs in KiCad boards (`.kicad_pcb`) and in Eagle and Fusion Electronics boards
-(`.brd`). For every other format we write no file. A board in which we find no LED gets no file
-either, and its output is what it would be without this feature.
+If we find no LED, we write no board data file and leave the rest of the output unchanged.
+We use the same LED rules for every format. We start with the part reference, package name,
+value, and numbered pads. We follow the nets on those pads and use the body for the position
+of the light. A body color alone never tells us what color the LED emits.
+
+| Format | What we can use | What stays unknown |
+|---|---|---|
+| KiCad | Footprint, value, fields, pad nets, pin functions, and a matching schematic | Pin roles that neither file names |
+| Eagle and Fusion Electronics | Package, value, attributes, pad nets, and a matching schematic | Pin roles without pad names or a matching symbol |
+| Altium | Footprint, comment, pad nets, and placed bodies | Polarity from numbered pads alone |
+| DipTrace | Pattern, value, and pad numbers with nets | Rail on unconnected pads |
+| LibrePCB | Package, resolved component value, and connected pads | Polarity when the package gives only numbers |
+| Fritzing | Module name, value, color properties, and pads from parts in the sketch archive | No LED entry when the sketch lacks the part and its pads |
+| GenCAD | Shape, pin names, signals, and the component or device value | Color when no name or value gives it |
+| IPC-2581 | Layout package and pad nets, plus values and fields from the parts list | Color without a named color or a known protocol |
+| ODB++ | Package, component value, and pads linked to pins and nets | Rail without a connection to a supply |
+| tscircuit | Component kind, footprint, displayed value, and pad nets | A component kind such as `simple_led` gives no color or polarity |
+| EasyEDA Standard | Outline and cutouts only | No LED section because we have no parts or pads |
+| Gerber | We skip LED detection | No LED section |
+
+The `read` command enables Altium board data. When we build a package directly in Rust,
+`Selection::altium_board_data` defaults to false to preserve existing Altium package hashes.
+Conversion always checks for LEDs.
 
 ## One rule
 
@@ -40,8 +60,8 @@ did not look for it; an empty list means that it looked and found none.
 | `schema` | `dutchman.board-data/1` |
 | `board` | The board's name |
 | `units` | `mm` |
-| `source.format` | The input format, as in the manifest (`kicad_pcb`, `eagle_brd`) |
-| `source.files` | The names of the files that were read: the board, and its schematic when it was used |
+| `source.format` | The input format ID from the manifest |
+| `source.files` | The board file, project folder, or archive name and any schematic files we used |
 | `led_types` | The kinds of LED on the board, by name |
 | `leds` | One entry for each LED |
 
@@ -80,7 +100,7 @@ that we only assume, so `at` is then `null`, and a note says so.
 | `lit_when` | `low`: lit while `net` is low. `high`: lit while `net` is high. `always`: lit while the supply has power. `unknown` |
 | `series_ohm` | The sum of the resistors in series with the LED, in ohms; `null` when there is none or a value cannot be read |
 | `through` | The references of the parts between the LED and the net or supply, such as `["R3", "Q2"]` |
-| `from` | For `color`, `circuit` (`lit_when`, `net`, and `rail`), and `series_ohm`: `schematic`, `parts list`, `layout`, or `null` when the answer is unknown. This version reads no parts list |
+| `from` | For `color`, `circuit` (`lit_when`, `net`, and `rail`), and `series_ohm`: `schematic`, `parts list`, `layout`, or `null` when the answer is unknown. We use `parts list` for IPC-2581 values and fields |
 
 An addressable LED has the channels red, green, and blue (and white for an RGBW part), with
 `net` `null` and `lit_when` `unknown`: data drives them, not a level.
