@@ -11,11 +11,8 @@ pub(super) fn measured_version(version: &str) -> bool {
 /// add points. With it the edge stays as it was wherever the pen reaches it.
 const REACH: f64 = 3.0 * TOLERANCE;
 
-/// Centers where the pen fits, followed by the copper swept by that pen. The final intersection
-/// prevents approximated offsets from adding copper inside an obstacle's clearance. The caller
-/// owns the geometry panic boundary; every intermediate result has the pour's vertex limit.
-pub(super) fn fit(fill: &Area, width: f64) -> Result<Area, ReadError> {
-    let radius = width / 2.0;
+/// The angle between two points of an arc of this radius that a chord may leave by [`TOLERANCE`].
+fn arc_step(radius: f64) -> Result<f64, ReadError> {
     if !radius.is_finite() || radius <= 0.0 {
         return Err(invalid("invalid polygon fill pen width"));
     }
@@ -24,24 +21,62 @@ pub(super) fn fit(fill: &Area, width: f64) -> Result<Area, ReadError> {
     if step <= 0.0 || std::f64::consts::TAU / step > 10_000.0 {
         return Err(invalid("pour pen sampling limit exceeded"));
     }
-    let offset = |fill: &Area, distance| -> Result<Area, ReadError> {
-        check(fill)?;
-        let samples = (std::f64::consts::TAU / step).ceil() as usize;
-        let estimate = fill.0.iter().fold(0usize, |n, p| {
-            std::iter::once(p.exterior())
-                .chain(p.interiors())
-                .fold(n, |n, r| {
-                    n.saturating_add(r.0.len().saturating_mul(samples.saturating_add(1)))
-                })
-        });
-        if estimate > VERTICES {
-            return Err(invalid("pour pen vertex limit exceeded"));
-        }
-        checked(fill.buffer_with_style(BufferStyle::new(distance).line_join(LineJoin::Round(step))))
-    };
-    let centers = offset(fill, -radius)?;
-    let swept = offset(&centers, radius + REACH)?;
+    Ok(step)
+}
+
+/// How many points an offset of this ring can have: each corner takes its two ends and an arc
+/// over the angle that the edge turns there. A clearance circle of many short edges turns once
+/// around in all, not once at every corner.
+fn offset_points(ring: &LineString<f64>, step: f64) -> usize {
+    let edges: Vec<f64> = ring
+        .lines()
+        .map(|l| l.delta())
+        .filter(|d| d.x != 0.0 || d.y != 0.0)
+        .map(|d| d.y.atan2(d.x))
+        .collect();
+    let next = edges.iter().cycle().skip(1);
+    edges.iter().zip(next).fold(0usize, |n, (a, b)| {
+        let turn = (b - a).abs();
+        let turn = turn.min(std::f64::consts::TAU - turn).max(0.0);
+        n.saturating_add((turn / step).ceil() as usize)
+            .saturating_add(2)
+    })
+}
+
+/// The area grown by `distance`, or shrunk by a negative one, with round corners.
+fn offset(fill: &Area, distance: f64, step: f64) -> Result<Area, ReadError> {
+    check(fill)?;
+    let estimate = fill.0.iter().fold(0usize, |n, p| {
+        std::iter::once(p.exterior())
+            .chain(p.interiors())
+            .fold(n, |n, r| n.saturating_add(offset_points(r, step)))
+    });
+    if estimate > VERTICES {
+        return Err(invalid("pour pen vertex limit exceeded"));
+    }
+    checked(fill.buffer_with_style(BufferStyle::new(distance).line_join(LineJoin::Round(step))))
+}
+
+/// Centers where the pen fits, followed by the copper swept by that pen. The final intersection
+/// prevents approximated offsets from adding copper inside an obstacle's clearance. The caller
+/// owns the geometry panic boundary; every intermediate result has the pour's vertex limit.
+pub(super) fn fit(fill: &Area, width: f64) -> Result<Area, ReadError> {
+    let radius = width / 2.0;
+    let step = arc_step(radius)?;
+    let centers = offset(fill, -radius, step)?;
+    let swept = offset(&centers, radius + REACH, step)?;
     Ok(without_specks(checked(swept.intersection(fill))?))
+}
+
+/// What the pen left out of the copper `old`, with a rim of [`REACH`] of the copper it drew. The
+/// two only meet along an edge, and rounding can leave them apart there; with the rim they
+/// overlap. The rim stays inside `old`, so it adds nothing to any clearance.
+fn left_out(old: &Area, drawn: &Area) -> Result<Area, ReadError> {
+    let lost = checked(old.difference(drawn))?;
+    if lost.0.is_empty() {
+        return Ok(lost);
+    }
+    checked(offset(&lost, REACH, arc_step(REACH)?)?.intersection(old))
 }
 
 /// The copper without the parts and holes of less than [`SHARED`] that rounding leaves where two
@@ -191,7 +226,7 @@ fn preserve(drawn: &mut [Drawn], board: &Board, net: &str, work: &Work) -> Resul
         )?);
         after.push(Filled::new(&contacts, d.layer, &d.fill)?);
         if let Some(old) = &d.before_pen {
-            let lost = checked(old.difference(&d.fill))?;
+            let lost = left_out(old, &d.fill)?;
             for p in lost.0 {
                 for ring in std::iter::once(p.exterior()).chain(p.interiors()) {
                     vertices = vertices.saturating_add(ring.0.len());
@@ -247,7 +282,11 @@ fn preserve(drawn: &mut [Drawn], board: &Board, net: &str, work: &Work) -> Resul
             continue;
         }
         if let Some((at, _)) = place(area) {
-            kept.push((*layer, area.unsigned_area(), at));
+            // Without the rim, which the pen draws anyway.
+            let own = drawn
+                .get(*index)
+                .map_or(0.0, |d| area.difference(&d.fill).unsigned_area());
+            kept.push((*layer, own, at));
         }
         let fill = restored.entry(*index).or_insert_with(|| {
             drawn
@@ -350,6 +389,55 @@ mod tests {
         let speck = Polygon::new(square(20.0, 1e-6), Vec::new());
         let fill = MultiPolygon(vec![Polygon::new(outer, holes), speck]);
         assert_eq!(without_specks(fill), MultiPolygon(vec![real]));
+    }
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polygon<f64> {
+        Polygon::new(
+            LineString::from(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn what_the_pen_leaves_out_overlaps_the_copper_it_draws() {
+        // Two 4 mm squares with a neck 0.4 mm wide, and a pen of 0.6 mm.
+        let old = MultiPolygon(vec![rect(0.0, 0.0, 4.0, 4.0)])
+            .union(&MultiPolygon(vec![rect(4.0, 1.8, 6.0, 2.2)]))
+            .union(&MultiPolygon(vec![rect(6.0, 0.0, 10.0, 4.0)]));
+        let drawn = fit(&old, 0.6).unwrap();
+        assert_eq!(drawn.0.len(), 2);
+        let lost = left_out(&old, &drawn).unwrap();
+        let neck = lost
+            .0
+            .iter()
+            .find(|p| p.intersects(&Coord { x: 5.0, y: 2.0 }))
+            .unwrap();
+        for square in &drawn.0 {
+            let shared = MultiPolygon(vec![neck.clone()])
+                .intersection(&MultiPolygon(vec![square.clone()]))
+                .unsigned_area();
+            assert!(shared > 0.4 * REACH / 2.0, "{shared}");
+        }
+        // Nothing outside the old copper.
+        assert!(lost.difference(&old).unsigned_area() < 1e-9);
+    }
+
+    #[test]
+    fn a_circle_of_many_edges_is_estimated_as_one_turn() {
+        let circle = |points: usize| {
+            LineString::from_iter((0..=points).map(|i| {
+                let turn = std::f64::consts::TAU * (i % points) as f64 / points as f64;
+                Coord {
+                    x: turn.cos(),
+                    y: turn.sin(),
+                }
+            }))
+        };
+        let step = 0.1;
+        // Two ends and one piece of arc for each corner, however many there are.
+        assert_eq!(offset_points(&circle(200), step), 600);
+        // A square turns by 90 degrees at each corner: 16 pieces.
+        assert_eq!(offset_points(&circle(4), step), 4 * (16 + 2));
     }
 
     #[test]
