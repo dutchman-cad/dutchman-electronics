@@ -41,7 +41,25 @@ pub(super) fn fit(fill: &Area, width: f64) -> Result<Area, ReadError> {
     };
     let centers = offset(fill, -radius)?;
     let swept = offset(&centers, radius + REACH)?;
-    checked(swept.intersection(fill))
+    Ok(without_specks(checked(swept.intersection(fill))?))
+}
+
+/// The copper without the parts and holes of less than [`SHARED`] that rounding leaves where two
+/// edges nearly meet: nobody can make them, and a hole without an inside cannot be drawn.
+fn without_specks(fill: Area) -> Area {
+    let real =
+        |ring: &LineString<f64>| Polygon::new(ring.clone(), Vec::new()).unsigned_area() > SHARED;
+    MultiPolygon(
+        fill.0
+            .into_iter()
+            .filter(|part| part.unsigned_area() > SHARED)
+            .map(|part| {
+                let (outer, mut holes) = part.into_inner();
+                holes.retain(real);
+                Polygon::new(outer, holes)
+            })
+            .collect(),
+    )
 }
 
 /// Keep only removed patches needed to preserve previously joined contacts. Other pours,
@@ -312,6 +330,26 @@ mod tests {
         assert!(preserves(&[0, 1, 2], &[7, 7, 7]));
         assert!(!preserves(&[0, 0, 2], &[7, 8, 8]));
         assert!(!preserves(&[0], &[]));
+    }
+
+    #[test]
+    fn specks_go_and_real_holes_and_parts_stay() {
+        let square = |x: f64, side: f64| {
+            LineString::from(vec![
+                (x, 1.0),
+                (x + side, 1.0),
+                (x + side, 1.0 + side),
+                (x, 1.0 + side),
+                (x, 1.0),
+            ])
+        };
+        let outer = LineString::from(vec![(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0)]);
+        let real = Polygon::new(outer.clone(), vec![square(1.0, 1.0), square(4.0, 0.01)]);
+        let mut holes = real.interiors().to_vec();
+        holes.push(square(6.0, 1e-6));
+        let speck = Polygon::new(square(20.0, 1e-6), Vec::new());
+        let fill = MultiPolygon(vec![Polygon::new(outer, holes), speck]);
+        assert_eq!(without_specks(fill), MultiPolygon(vec![real]));
     }
 
     #[test]
