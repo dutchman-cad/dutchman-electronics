@@ -394,7 +394,8 @@ mod tests {
         feature = "odbpp",
         feature = "easyeda",
         feature = "librepcb",
-        feature = "gencad"
+        feature = "gencad",
+        feature = "fritzing"
     ))]
     #[test]
     fn info_lists_altium_and_kicad() {
@@ -405,6 +406,8 @@ mod tests {
                 "brd",
                 "cad",
                 "circuit.json",
+                "fz",
+                "fzz",
                 "gbr",
                 "gbrjob",
                 "json",
@@ -445,9 +448,11 @@ mod tests {
         assert_eq!(v["formats"][8]["extensions"], json!([]));
         assert_eq!(v["formats"][9]["id"], "gencad");
         assert_eq!(v["formats"][9]["extensions"], json!(["cad"]));
-        assert_eq!(v["formats"][10]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][10]["extension"], "prjpcb");
-        assert_eq!(v["formats"][10]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][10]["id"], "fritzing");
+        assert_eq!(v["formats"][10]["extensions"], json!(["fzz", "fz"]));
+        assert_eq!(v["formats"][11]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][11]["extension"], "prjpcb");
+        assert_eq!(v["formats"][11]["name"], "Altium PCB project (.PrjPcb)");
     }
 
     #[cfg(feature = "gerber")]

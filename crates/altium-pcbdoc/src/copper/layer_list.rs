@@ -109,9 +109,10 @@ impl Tally {
 /// A side for the listing of a layer that is no copper, overlay, paste, or solder layer, from a
 /// name that starts with `Top` or `Bottom`.
 fn side_by_name(name: &str) -> Option<Side> {
-    if name.starts_with("Top") {
+    let name = crate::layer_name::normalized(name);
+    if name.starts_with("TOP") {
         Some(Side::Top)
-    } else if name.starts_with("Bottom") {
+    } else if name.starts_with("BOTTOM") {
         Some(Side::Bottom)
     } else {
         None

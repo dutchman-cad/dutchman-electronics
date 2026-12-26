@@ -130,6 +130,7 @@ fn built_ids() -> Vec<&'static str> {
         ("easyeda_std", cfg!(feature = "easyeda")),
         ("librepcb", cfg!(feature = "librepcb")),
         ("gencad", cfg!(feature = "gencad")),
+        ("fritzing", cfg!(feature = "fritzing")),
         ("altium_prjpcb", cfg!(feature = "altium")),
     ]
     .into_iter()
