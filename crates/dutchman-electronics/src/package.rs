@@ -1110,9 +1110,14 @@ pub fn build_selected(
             None::<board_model::ReadOutcome>
         }
     };
+    let mut body_artwork = Vec::new();
     let mut outcome = if let Some(outcome) = tree {
         without_paste(outcome, format.as_ref())
     } else if let Some(outcome) = selected_tscircuit {
+        outcome
+    } else if let Some(outcome) = crate::part_text::read(format.as_ref(), bytes, selection) {
+        let (outcome, artwork) = outcome?;
+        body_artwork = artwork;
         outcome
     } else if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
@@ -1144,6 +1149,7 @@ pub fn build_selected(
     if let Some(look) = selection.look {
         look.apply(&mut outcome);
     }
+    crate::part_text::note_ignored(format.as_ref(), selection.look, &mut outcome);
     if let Some(map) = selection.model_map {
         map.apply(&crate::model_map::file_name(path), &mut outcome)?;
     }
@@ -1209,7 +1215,8 @@ pub fn build_selected(
         .flat_map(|v| &v.values)
         .cloned()
         .collect();
-    let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
+    let mut package =
+        build_outcome_with_artwork(outcome, format.as_ref(), &name, selection, body_artwork)?;
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         let (source, saved) = crate::tsx::source(path, selection.tscircuit_mode)?;
@@ -1287,10 +1294,20 @@ pub fn build_outcome(
 
 /// Builds the already read board using the selected rendering policies.
 fn build_outcome_selected(
+    outcome: board_model::ReadOutcome,
+    format: &dyn board_model::InputFormat,
+    name: &str,
+    selection: &Selection<'_>,
+) -> Result<Package, String> {
+    build_outcome_with_artwork(outcome, format, name, selection, Vec::new())
+}
+
+fn build_outcome_with_artwork(
     mut outcome: board_model::ReadOutcome,
     format: &dyn board_model::InputFormat,
     name: &str,
     selection: &Selection<'_>,
+    body_artwork: Vec<board_model::Graphic>,
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1317,6 +1334,13 @@ fn build_outcome_selected(
         });
     }
     let board = outcome.board;
+    // The printed-layer choice changes only overlays. Replacement bodies still use all of the
+    // package's original outline, including lines on an omitted name/value layer.
+    let body_board = (!body_artwork.is_empty()).then(|| {
+        let mut full = board.clone();
+        full.graphics.extend(body_artwork);
+        full
+    });
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
     // error. Any other failure keeps its own message.
@@ -1397,7 +1421,7 @@ fn build_outcome_selected(
         })];
         let plated = plating(&board, &step);
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
-        let recognizer = Recognizer::new(&board)
+        let recognizer = Recognizer::new(body_board.as_ref().unwrap_or(&board))
             .with_tscircuit(format.id() == "tscircuit_circuit_json")
             .with_kicad(format.id() == "kicad_pcb");
         let mut placed = components_accepting(

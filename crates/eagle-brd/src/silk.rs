@@ -94,8 +94,6 @@ impl Tally {
         out.notes.append(&mut notes);
     }
 }
-// Names and values are useful in a mechanical view; the board does not save CAM selection.
-const DRAW_NAMES_VALUES: bool = true;
 pub(super) fn layer(
     a: &Attrs,
     mirror: bool,
@@ -119,8 +117,8 @@ pub(super) fn layer(
     let side = match id {
         21 => Side::Top,
         22 => Side::Bottom,
-        25 | 27 if DRAW_NAMES_VALUES => Side::Top,
-        26 | 28 if DRAW_NAMES_VALUES => Side::Bottom,
+        25 | 27 => Side::Top,
+        26 | 28 => Side::Bottom,
         29 => Side::Top,
         30 => Side::Bottom,
         31 => Side::Top,
@@ -376,21 +374,37 @@ fn draw_on(
     }
     Ok(())
 }
-#[allow(clippy::too_many_arguments)]
+pub(super) struct Artwork<'a> {
+    pub plain: &'a [Shape],
+    pub packages: &'a BTreeMap<(String, String), Vec<Shape>>,
+    pub elements: &'a [Attrs],
+    pub owners: &'a [Option<usize>],
+    pub attributes: &'a BTreeMap<usize, Vec<Attrs>>,
+}
+
 pub(super) fn draw(
-    plain: &[Shape],
-    packages: &BTreeMap<(String, String), Vec<Shape>>,
-    elements: &[Attrs],
-    owners: &[Option<usize>],
-    attributes: &BTreeMap<usize, Vec<Attrs>>,
-    ids: &[u8],
-    drawings: &BTreeSet<usize>,
-    unkept: &mut copper::Unkept,
-    hatches: &mut copper::Hatches,
-    copied: &mut crate::NameCopies,
+    artwork: Artwork<'_>,
+    layers: (&[u8], &BTreeSet<usize>),
+    print: (crate::PartText, &mut Vec<Graphic>),
+    effects: (
+        &mut copper::Unkept,
+        &mut copper::Hatches,
+        &mut crate::NameCopies,
+    ),
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
+    let Artwork {
+        plain,
+        packages,
+        elements,
+        owners,
+        attributes,
+    } = artwork;
+    let (ids, drawings) = layers;
+    let (unkept, hatches, copied) = effects;
+    let (part_text, body_graphics) = print;
     let mut tally = Tally::default();
+    let mut omitted = crate::part_text::Omitted::default();
     let mut work = 0usize;
     let mut mask_work = 0usize;
     let mut emit = |tag: &str,
@@ -406,6 +420,7 @@ pub(super) fn draw(
         if work > 200_000 {
             return Err(invalid("expanded legend limit exceeded"));
         }
+        let skip = omitted.skip(part_text, tag, a);
         // What is drawn takes the part's name along, and a text its content.
         let part = owner
             .and_then(|i| out.board.components.get(i))
@@ -415,9 +430,17 @@ pub(super) fn draw(
                 .fold(part, |n, value| n.saturating_add(value.len())),
         )?;
         let before = out.board.mask_openings.len();
+        let graphics_before = out.board.graphics.len();
+        let texts_before = out.board.texts.len();
         let drawn = draw_one(
             tag, a, vertices, ids, drawings, origin, angle, mirror, owner, out,
         );
+        if skip {
+            body_graphics.extend(out.board.graphics.drain(graphics_before..));
+            out.board.texts.truncate(texts_before);
+            out.board.mask_openings.truncate(before);
+            return Ok(());
+        }
         if drawn.is_ok() {
             copper::count_unkept(tag, a, unkept);
             // The copper polygons of parts are drawn, and counted, in `copper.rs`.
@@ -590,7 +613,7 @@ pub(super) fn draw(
     if !out.board.texts.is_empty() {
         note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation.");
     }
-    if DRAW_NAMES_VALUES {
+    if !omitted.note(out) {
         note(&mut out.notes,Severity::Info,"We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection.");
     }
     Ok(())
