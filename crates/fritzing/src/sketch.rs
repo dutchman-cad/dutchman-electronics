@@ -444,7 +444,7 @@ impl<'t> Reader<'t> {
             self.notes.add(
                 Severity::Warning,
                 format!(
-                    "omitted the outline of {}: a board has one outline, so the largest one is \
+                    "omitted the outline of {}: we read one board of a sketch, so the largest one is \
                      used, and what lies on the others stays in its place beside it",
                     counted(more, ("more board", "more boards"))
                 ),
