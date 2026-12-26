@@ -248,8 +248,8 @@ OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gaug
 top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
 bottom-left these cover all nine anchors. We map their names to model anchors;
 font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
-MicroMod saves SMR90: we retain spin text's saved angle and mirror. The measured right-angle
-readability adjustment is described below.
+MicroMod saves SMR90: we retain spin text's saved angle and mirror, as
+[Readable right-angle text](#readable-right-angle-text) describes.
 A text turns and then mirrors X, as parts do. Inside a part the two compose:
 turning past a mirror reverses the turn, so a mirrored text in a mirrored part
 reads unmirrored at its own angle minus the part's. The model mirrors a text
@@ -840,104 +840,61 @@ as the lock of the part (`Marks::locked`), and `no` and an absent attribute as n
 value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
 meaning rests on the attribute's name and value.
 
-
-## Board edge drawn in a part
-
-A package can hold wires on layer 20 (Dimension). We place them like the package's other
-shapes: turned, mirrored for a bottom part, and moved to the element, with a mirrored arc's
-`curve` reversed. Where the `<plain>` wires of the board leave its edge open, we take those
-package wires that complete a closed loop with them, joining ends within 0.001 mm as we do for
-`<plain>`. This is our rule: we know of no published statement of what a package's Dimension
-wires mean. We test it with small boards that we wrote by hand
-(`crates/eagle-brd/tests/outline_parts.rs`).
-
-- The largest loop made this way must hold every contour that `<plain>` closes by itself, so a
-  package cannot replace a closed edge.
-- A wire with a free end, such as a mark on the edge, joins nothing and is not taken.
-- Where more than two lines meet at one point, we cannot tell which way the edge runs, so we
-  take none of that set.
-- Package wires that we do not take are counted in the note on Dimension drawings.
-
 ## Readable right-angle text
 
-We compared published boards with the Gerber files that the program wrote. We matched
-routed segments after accounting for the CAM translation, then inspected the legend strokes.
-Unmirrored text at 90 degrees keeps its turn; at 180 and 270 degrees it turns another
-180 degrees within the saved box. The saved anchor remains the reference point: reversing
-both the horizontal and vertical anchors retains the box when the turn changes. This is
-not a rotation of the anchor about the board origin. We apply this after composing the
-package and text frames; attributes already have board coordinates.
+We compared SparkFun boards with the Gerber files beside them
+([the measured boards](../../fixtures/eagle/MEASURED.md)), after removing the CAM offset. For
+each board text on the legend layers 21 and 22 we found the strokes around its anchor and
+compared their letters with letters of upright texts, once as saved and once turned by a half
+turn. The counts are texts, and the copies on a panel count each.
 
-In the inspected legend, four 180-degree attribute values support the half-turn, two
-90-degree attribute values support retaining that boundary, and one 270-degree package
-label supports the half-turn at that boundary. We observed no opposing case in those
-comparisons. These counts describe text cases, not independent proof of every alignment.
+| Saved turn | Printed as saved | Printed a further half turn |
+|---|---|---|
+| 90 (mirrored or not; spin or not) | 533 | 0 |
+| 180, no spin | 0 | 81, and 40 mirrored |
+| 270, no spin | 0 | 14, and 136 mirrored |
+| 180, spin | 1 | 0 |
+| 270, spin | 8, and 16 mirrored | 0 |
 
-The measured legend includes package text and attributes. Free text in the matching exports
-has only zero and 90-degree turns. Spin text in those exports has a zero total turn, and the
-mirrored legend has a zero turn. We preserve their saved frames. We still need our own CC0
-board and matching legend exports with free, package, and attribute text just below, at,
-and just above 90 and 270 degrees; 180-degree text; every alignment; bottom text; double
-mirroring; and nonzero spin text. We do not infer the oblique or mirrored readability rule
-from photographs. Those cases keep the saved turn, with the limitation in the font note.
+The boards are the `Qwiic_IMU_BNO080` panel, `FreeSoc2` panel, `MAX31855K` panel, `RTC-Module`,
+and `Qwiic_Hat_for_Raspberry_Pi` panel for the half turns, and `LilyTiny_PB` and the two panels
+`Qwiic_Hat_for_Raspberry_Pi` and `MAX31855K` for the spin texts. Some texts could not be decided, because their letters look the same after a
+half turn or we had no upright letter to compare with; none of them is counted.
+
+The half turn happens inside the text's box: the strokes stay on the same side of the saved
+anchor, and the gap that trails the last letter (below) moves to the other end. So we add the half
+turn and reverse both anchor directions, which keeps the box and the point. It is not a turn
+about the anchor. We apply this after composing the package and text turns.
+
+Assumptions: texts in packages and attributes follow the same rule. The legends we compared print
+board texts, and no package text or attribute in them could show a half turn. Turns between right
+angles are not measured; we keep their saved turn and say so in the font note. No compared board
+has one.
 
 ## Vector text size and stroke
 
-In published boards with the Gerber files that the program wrote, the capital centerline
-height plus the circular stroke diameter matches the saved size. For example, a saved
-1.778 mm capital has 1.628 mm between its lowest and highest centerlines and a 0.1524 mm
-exported stroke. Its nominal 8 percent stroke is 0.14224 mm; the compared circular
-apertures are multiples of 0.0254 mm. We have not established a general rounding rule. At saved size 1.27 mm, the centerline height is about 1.168 mm and the
-exported pen is 0.1016 mm. These are dimensions, not copied letter shapes.
+In the same legends, the height between the centerlines of capitals and digits plus the pen is
+the saved size: 1112 texts, all within 0.005 mm. The pen is the saved size times `ratio` percent,
+drawn with a round aperture rounded to a multiple of 0.0254 mm (0.1219 mm becomes 0.127 mm).
+All of these texts have ratio 15, so other ratios are an assumption. We keep the unrounded pen.
 
-We now use `size - size * ratio / 100` for the substitute's capital centerline height and
-`size * ratio / 100` for its pen. We remove the neutral model's extra box padding with a
-local anchor offset, then mirror and turn that offset with the text. A lower-left capital's
-first centerline is half a pen inside its saved box; the top and center alignments use the
-same box height. These offsets adapt the measured box to the neutral model; alignments
-other than bottom-left still need our own exported references. The compensated model
-anchor can differ from the saved XML coordinate.
+The box of a text reaches 0.2 of its saved size past the ink of its last letter. We measured this
+at both right and center alignments (`MAX31855K`, `FreeSoc2`, `Qwiic_Magnetometer_MLX90393`,
+`CCS811`, `Qwiic_Hat_for_Raspberry_Pi`, and `Qwiic_IMU_BNO080`): upright right-aligned ink ends
+0.20 to 0.21 of the size before the anchor, and centered ink is 0.10 left of it. Left-aligned ink
+starts at the anchor. After a half turn the gap leads the first letter instead: turned
+right-aligned texts end at the anchor, and turned centered ones are 0.10 to the right. No turned
+left-aligned text without spin is in these legends; the same box puts its gap before the first
+letter.
 
-The measured capital width is about two thirds of the centerline height; successive ordinary
-capitals start about one centerline height apart. Our existing grid substitute approximates
-those dimensions. A measured three-capital line spans about 4.36 mm between its leftmost
-and rightmost centerlines at saved size 1.778 mm. Different glyphs, narrow characters,
-spacing, multiline layout, and descenders remain approximate; we claim no general width
-error bound. We do not copy Eagle's letter shapes. We still need a CC0 export matrix of
-capitals, narrow letters, digits, punctuation, lower case, and multiline text, at several
-sizes and explicit ratios, with matching aligned boxes. A zero pen or a pen consuming the
-whole height cannot be drawn and receives the existing invalid-text note.
+We use `size - size * ratio / 100` for the substitute's capital centerline height and
+`size * ratio / 100` for its pen. We remove the neutral model's extra box padding with a local
+anchor offset, include the trailing gap, then mirror and turn the offset with the text. Bottom
+and center alignments are measured. Top alignment uses the same box height and is not measured.
+The compensated model anchor can differ from the saved XML coordinate.
 
-## Offset pad fallback
-
-We retain an offset pad's plated round drill, its saved diameter as a round copper ring,
-its signal, its number, its owner, and its mask settings. The hole stays at the saved pad
-position after the part transform. Inner rings use the same measured inner-annulus rule
-as other through pads. The warning names the missing copper extension, direction, and
-elongation. This keeps the known material and drill even when the full outer shape is unknown.
-
-The published boards with the Gerber files that the program wrote do not provide an offset
-pad reference. A saved `psElongationOffset` value alone cannot prove how far copper reaches
-or which direction it extends. We do not apply that setting or borrow the centered long-pad
-rule. We still need our own CC0 offset-pad export, with a nondefault elongation, asymmetric
-placement, pad rotation, part rotation, both faces, and distinct top and bottom annulus rules.
-
-## Rotated rectangles
-
-We compared rectangles in published boards with the Gerber files that the program wrote.
-After aligning the routed geometry, a saved rectangle spanning local x -8.6106 to -4.8514
-and y -4.0386 to -2.0574 mm, with `R90`, flashes as a 1.9812 by 3.7592 mm rectangle.
-Its center stays at the transformed midpoint of its saved corners. Rectangles with `R180`
-likewise keep their midpoint and saved dimensions before the part's turn. Rotating the
-corners about the origin would place these flashes elsewhere.
-
-We rotate each rectangle about that midpoint before applying the package's turn, mirror,
-and translation. This shared shape path serves silkscreen, copper, mask, paste, and mapped
-drawings. The neutral model supports four straight edges at any angle, so oblique turns
-use the same transform. The oblique path is a geometric extension, not a measured export
-claim. Missing rotations keep the previous path exactly. An unreadable or mirrored rectangle
-rotation receives a counted omission note; we have no measured mirror-flag reference.
-
-We still need our own CC0 rectangle export at zero, 90, 180, and 270 degrees, and an
-oblique angle, with an off-origin nonsquare rectangle, on both faces and inside a turned
-part. The hand-written regression fixture checks the transform without copying artwork.
+The measured capitals and digits are about two thirds as wide as their centerline height, and
+successive ones start about 1.08 heights apart. Our grid substitute approximates those
+dimensions. Narrow characters, spacing, multiline layout, and descenders remain approximate; we
+claim no general width error bound, and we copy no Eagle letter shapes. A zero pen or a pen
+consuming the whole height cannot be drawn and receives the existing invalid-text note.
