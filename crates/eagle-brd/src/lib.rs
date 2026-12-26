@@ -575,7 +575,7 @@ fn read_with_options(
                         return Err(ReadError::NotYet(format!("Eagle version {v}")));
                     }
                     saved_copper.keeps_saved_rings = copper::keeps_saved_rings(v);
-                    saved_copper.unsaid_islands = copper::Islands::unsaid(v);
+                    saved_copper.pour_settings = pour::Settings::new(v);
                 }
                 let parent = path.last().map(String::as_str);
                 if name == "board" && path == ["eagle", "drawing"] {

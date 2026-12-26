@@ -1,4 +1,6 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
+mod pen;
+
 use super::{
     copper::{Attrs, Islands},
     *,
@@ -78,6 +80,23 @@ impl Grown {
     }
 }
 
+/// Version-dependent pour behavior, kept together so the fill has one policy argument.
+#[derive(Default)]
+pub(super) struct Settings {
+    islands: Islands,
+    pen: bool,
+    version: String,
+}
+impl Settings {
+    pub(super) fn new(version: &str) -> Self {
+        Self {
+            islands: Islands::unsaid(version),
+            pen: pen::measured_version(version),
+            version: version.chars().take(80).collect(),
+        }
+    }
+}
+
 /// Why a filled polygon stays fixed copper. The order is the order of the notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Fixed {
@@ -123,6 +142,9 @@ struct Drawn {
     /// The same edge as one boundary with sharp corners, for the zone.
     boundary: Option<Contour>,
     fill: Area,
+    /// Copper before fitting the pen, only when fitting removed measurable copper.
+    before_pen: Option<Area>,
+    fit_pen: bool,
     /// The fill in `Board::copper`.
     items: Vec<usize>,
     fixed: Option<Fixed>,
@@ -647,14 +669,14 @@ pub(super) fn draw(
     saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
-    unsaid: Islands,
+    settings: Settings,
     copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     if saved.is_empty() {
         return Ok(());
     }
-    fill(saved, ids, rules, unsaid, copied, out)
+    fill(saved, ids, rules, settings, copied, out)
 }
 /// Whether a polygon loses its islands without a connection: as its `orphans` says, or as the
 /// program did when it says nothing.
@@ -665,10 +687,18 @@ fn fill(
     mut saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
-    unsaid: Islands,
+    settings: Settings,
     copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
+    let unsaid = settings.islands;
+    if !settings.pen {
+        note(
+            &mut out.notes,
+            Severity::Warning,
+            format!("Polygon fill pen behavior is unmeasured for saved Eagle version {}; we keep the previous fill without removing places narrower than its pen", settings.version),
+        );
+    }
     let mut clearance: f64 = 0.0;
     for key in [
         "mdWireWire",
@@ -946,6 +976,34 @@ fn fill(
             if !obstacles.is_empty() {
                 result = checked(result.difference(&batch(obstacles)?))?;
             }
+            let before_pen = if settings.pen
+                && style == "solid"
+                && width > 0.0
+                && pen.unsigned_area() - result.unsigned_area() > SHARED
+            {
+                let fitted = pen::fit(&result, width)?;
+                let lost = (result.unsigned_area() - fitted.unsigned_area()).max(0.0);
+                if lost > SHARED {
+                    note(
+                        &mut out.notes,
+                        Severity::Info,
+                        format!("Polygon net {net} on layer {id}: {lost:.6} mm2 omitted where the {width:.6} mm fill pen does not fit"),
+                    );
+                    for p in &result.0 {
+                        for ring in std::iter::once(p.exterior()).chain(p.interiors()) {
+                            spent = spent.saturating_add(ring.0.len());
+                        }
+                    }
+                    if spent > TOTAL_VERTICES {
+                        return Err(invalid("vertex limit of all pours together exceeded"));
+                    }
+                    Some(std::mem::replace(&mut result, fitted))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             if remove_islands {
                 let anchors = batch(anchors)?;
                 let earlier: Vec<_> = earlier
@@ -985,9 +1043,9 @@ fn fill(
             {
                 note(&mut out.notes,Severity::Warning,format!("Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid"));
             }
-            Ok((result, pen, boundary))
+            Ok((result, pen, boundary, before_pen))
         }));
-        let (result, pen, boundary) = match computed {
+        let (result, pen, boundary, before_pen) = match computed {
             Ok(Ok(computed)) => computed,
             failure => {
                 let reason = match failure {
@@ -1026,10 +1084,13 @@ fn fill(
             pen,
             boundary,
             fill: result,
+            before_pen,
+            fit_pen: settings.pen && style == "solid",
             items: Vec::new(),
             fixed,
         });
     }
+    pen::connections(&mut drawn, &out.board, &mut out.notes);
     keep_apart(&mut drawn, ids, &out.board, &mut out.notes);
     for d in &mut drawn {
         for p in &d.fill.0 {
@@ -2145,7 +2206,7 @@ fn narrow_zones(drawn: &mut [Drawn], floor: f64) {
     // One budget for all zones: a zone past it keeps the polygon's edge width.
     let work = Work::new();
     for d in drawn {
-        if d.fixed.is_some() || d.boundary.is_none() || d.items.is_empty() {
+        if d.fit_pen || d.fixed.is_some() || d.boundary.is_none() || d.items.is_empty() {
             continue;
         }
         let width = catch_unwind(AssertUnwindSafe(|| {
@@ -2260,7 +2321,11 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, (floor, ruled): (f64, bool), out: &mu
             .layers
             .get(d.layer)
             .map_or("", |l| l.name.as_str());
-        let refill = refill_words(&d.net, on, d.min_width, d.width, ruled);
+        let refill = if d.fit_pen {
+            format!("The copper zone(s) of net {} on {} use the polygon fill pen width, {:.3} mm, as minimum width; computed copper excludes places where that pen does not fit", printable(&d.net), printable(on), d.width)
+        } else {
+            refill_words(&d.net, on, d.min_width, d.width, ruled)
+        };
         note(
             out.board
                 .zone_settings
