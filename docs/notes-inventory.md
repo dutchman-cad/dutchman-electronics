@@ -727,8 +727,9 @@ The selection note appears once when something leaves; hidden or empty texts do 
 
 | Source | Note kind |
 |---|---|
-| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer instead of the normal layers, with omitted drawings counted separately on 21/25/27 or 22/26/28; extra drawings, readable drawings, and covered/total parts are counted. This is our choice by layer name and coverage, not an Eagle rule or proof of the exported print. Use --silk-from auto\|drawing\|made. |
-| `crates/eagle-brd/src/made_silk.rs` | Info: We keep editable normal layers; the named extra layer stays out of the print. Counts and coverage explain why; --silk-from made can force it. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer instead of the normal layers, with omitted drawings counted separately on 21/25/27 or 22/26/28; extra drawings, readable drawings, and covered/total parts are counted. This is our choice by layer name and coverage, not an Eagle rule or proof of the exported print. Use --silk-from auto\|drawing\|made\|both. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer together with the normal layers; when it writes at least half of the part names itself, except for the name layer 25 or 26. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We keep the editable normal layers; the named extra layer stays out of the print, by choice (drawing), because nothing on it can be read, or at the comparison cap. |
 | `crates/eagle-brd/src/made_silk.rs` | Info: We use the explicit --layer mapping instead of our automatic choice for this side. |
 | `crates/eagle-brd/src/made_silk.rs` | Info: We print no top/bottom silkscreen because there are no readable drawings on a layer named _tsilk/_bsilk; --silk-from changes our choice by name. |
 | `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: The coverage comparison cap was reached; auto keeps the normal layers. |

@@ -50,7 +50,7 @@ pub struct Look {
 }
 
 /// Choices advertised for `read --silk-from`. Absence means `auto`.
-pub const SILK_FROM: [&str; 3] = ["auto", "drawing", "made"];
+pub const SILK_FROM: [&str; 4] = ["auto", "drawing", "made", "both"];
 
 /// Choices advertised for `read --part-text`. Absence means `names`.
 pub const PART_TEXT: [&str; 3] = ["all", "names", "none"];
@@ -129,7 +129,7 @@ impl Look {
                         .iter()
                         .copied()
                         .find(|name| Some(*name) == value)
-                        .ok_or("--silk-from needs auto, drawing, or made")?,
+                        .ok_or("--silk-from needs auto, drawing, made, or both")?,
                 );
             }
             "--part-text" => {

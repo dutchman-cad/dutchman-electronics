@@ -23,6 +23,11 @@ other-number.brd: 121 becomes 203 named _TSILK; still qualifies.
 half.brd: omit the extra lines at x=30 and 40; top coverage exactly 2/4.
 partial.brd: replace all extra top drawings by one disc at (55,35), radius 1;
 top coverage 0/4. The bottom remains full.
+labels.brd: partial.brd with the disc replaced by three texts of size 1 on 121:
+VBB (10,10), GND (20,10), 5V (30,10). They lie on parts A, B, and C, but no
+outline is drawn again: coverage 0/4, and no part name is written.
+own-names.brd: the texts are A (10,12), B (20,12), and 5V (30,10): 2 of the 4
+part names, coverage 0/4.
 no-parts.brd: full.brd with no placements; top extra/normal counts 5/1.
 no-parts-partial.brd: add five normal top discs at (1,1), (3,1), (5,1),
 (7,1), (9,1), radius 1; top extra/normal counts 5/6.

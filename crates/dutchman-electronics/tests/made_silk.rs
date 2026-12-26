@@ -23,7 +23,7 @@ fn build(word: Option<&str>) -> package::Package {
 }
 #[test]
 fn switches_validate_and_convert_refuses_them() {
-    for word in ["auto", "drawing", "made"] {
+    for word in ["auto", "drawing", "made", "both"] {
         let mut look = Look::default();
         assert!(look.option("--silk-from", || Some(word)).unwrap());
         let args = [
@@ -40,10 +40,10 @@ fn switches_validate_and_convert_refuses_them() {
             "unknown option --silk-from"
         );
     }
-    for word in [None, Some("both"), Some("AUTO")] {
+    for word in [None, Some("neither"), Some("AUTO")] {
         assert_eq!(
             Look::default().option("--silk-from", || word).unwrap_err(),
-            "--silk-from needs auto, drawing, or made"
+            "--silk-from needs auto, drawing, made, or both"
         );
     }
 }

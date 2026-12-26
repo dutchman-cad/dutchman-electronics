@@ -113,17 +113,66 @@ fn empty_extra_layers_change_nothing() {
         .any(|n| n.severity == Severity::Info && n.message.contains("no readable drawings")));
 }
 #[test]
-fn a_small_logo_keeps_normal_ink_but_made_forces_it() {
+fn a_small_logo_joins_the_normal_ink_and_made_prints_it_alone() {
     let auto = read(PARTIAL, SilkFrom::Auto);
     assert!(contents(&auto, Side::Top).contains(&"REV-DRAWING-TOP"));
     assert!(choice(&auto, "_tsilk").contains("0/4 parts"));
-    assert!(choice(&auto, "_tsilk").contains("stays out of the print"));
+    assert!(choice(&auto, "_tsilk").contains("together with the normal layers"));
+    assert!(auto.board.graphics.iter().any(
+        |g| matches!(g, Graphic::Area {layer, ..} if auto.board.layers[*layer].kind == LayerKind::Silkscreen)
+    ));
     let made = read(PARTIAL, SilkFrom::Made);
     assert!(contents(&made, Side::Top).is_empty()); // The extra layer is just a disc.
     assert!(choice(&made, "_tsilk").contains("We print _tsilk"));
     assert!(made.board.graphics.iter().any(
         |g| matches!(g, Graphic::Area {layer, ..} if made.board.layers[*layer].name == "_tsilk")
     ));
+}
+#[test]
+fn labels_join_the_normal_layers_and_own_part_names_replace_the_name_layer() {
+    let bytes = include_bytes!("written-boards/made-silk/labels.brd");
+    let labels = read(bytes, SilkFrom::Auto);
+    let texts = contents(&labels, Side::Top);
+    for text in ["VBB", "GND", "5V", "A", "B", "C", "D", "REV-DRAWING-TOP"] {
+        assert_eq!(texts.iter().filter(|t| **t == text).count(), 1, "{text}");
+    }
+    let note = choice(&labels, "_tsilk");
+    assert!(note.contains("0/4 parts") && note.contains("together with the normal layers"));
+    let drawing = contents(&read(bytes, SilkFrom::Drawing), Side::Top).len();
+    assert_eq!(texts.len(), drawing + 3);
+
+    let bytes = include_bytes!("written-boards/made-silk/own-names.brd");
+    let own = read(bytes, SilkFrom::Auto);
+    let texts = contents(&own, Side::Top);
+    for (text, count) in [("A", 1), ("B", 1), ("C", 0), ("D", 0), ("5V", 1)] {
+        assert_eq!(
+            texts.iter().filter(|t| **t == text).count(),
+            count,
+            "{text}"
+        );
+    }
+    assert!(texts.contains(&"REV-DRAWING-TOP") && texts.contains(&"value-A"));
+    assert!(choice(&own, "_tsilk").contains("writes 2 part names itself"));
+    // The outlines on layer 21 stay.
+    let outlines = |out: &ReadOutcome| {
+        let on = |l: usize| out.board.layers[l].name == "tPlace";
+        let lines = out.board.graphics.iter();
+        lines
+            .filter(|g| matches!(g, Graphic::Line {layer, ..} if on(*layer)))
+            .count()
+    };
+    assert_eq!(outlines(&own), 4);
+}
+#[test]
+fn both_adds_the_extra_layer_where_auto_would_print_it_alone() {
+    let both = read(FULL, SilkFrom::Both);
+    for (side, new, old) in [
+        (Side::Top, "REV-MADE-TOP", "REV-DRAWING-TOP"),
+        (Side::Bottom, "REV-MADE-BOTTOM", "REV-DRAWING-BOTTOM"),
+    ] {
+        let texts = contents(&both, side);
+        assert!(texts.contains(&new) && texts.contains(&old));
+    }
 }
 #[test]
 fn half_is_enough_and_no_parts_uses_drawing_counts() {
@@ -143,7 +192,8 @@ fn half_is_enough_and_no_parts_uses_drawing_counts() {
         include_bytes!("written-boards/made-silk/no-parts-partial.brd"),
         SilkFrom::Auto,
     );
-    assert_eq!(contents(&partial, Side::Top), ["REV-DRAWING-TOP"]);
+    assert!(contents(&partial, Side::Top).contains(&"REV-DRAWING-TOP"));
+    assert!(contents(&partial, Side::Top).contains(&"REV-MADE-TOP"));
     assert!(choice(&partial, "_tsilk").contains("6 normal place/name drawings"));
 }
 #[test]

@@ -78,8 +78,8 @@ CC0 declaration and known numbers in
 [the fixture README](../../crates/eagle-brd/tests/written-boards/part-text/README.txt).
 
 For `_tsilk` and `_bsilk`, we use no export evidence. Selecting finished
-silkscreen by these exact names, ignoring case, and requiring coverage of at
-least half the normal parts are our choices. We have no licensed artwork that
+silkscreen by these exact names, ignoring case, and replacing the
+normal layers only when it draws half the parts again, or adding to them, are our choices. We have no licensed artwork that
 proves such a layer was printed. We do not infer a pairing rule for custom
 layers; mirrored packages keep the named side as an assumption. The format
 syntax stays as documented here; policy tests use only
