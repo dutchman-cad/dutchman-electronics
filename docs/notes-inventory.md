@@ -722,3 +722,20 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
 | `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
+
+## Typical component bodies
+
+We report assumptions and omitted details on the generated part.
+
+| Source | Message |
+|---|---|
+| `crates/dutchman-electronics/src/standard/families/xt30.rs` | We use a typical XT30 housing and simplified contacts without spring slots. |
+| `crates/dutchman-electronics/src/standard/families/xt30.rs` | We assume the opening faces the negative side of the pad row. |
+| `crates/dutchman-electronics/src/standard/families/value.rs` | We use the screw terminal value and assume a typical wire entry side. |
+| `crates/dutchman-electronics/src/standard/families/card.rs` | We show the typical microSD shell without the internal ejector. |
+| `crates/dutchman-electronics/src/standard/families/opto.rs` | We use a typical wide DIP-4 case with simplified lead bends. |
+| `crates/dutchman-electronics/src/standard/families/opto.rs` | We assume pin 1 is at the upper left of the case. |
+| `crates/dutchman-electronics/src/standard/families/sh.rs` | We use a typical side-entry housing without latch details. |
+| `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
+| `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
+| `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |

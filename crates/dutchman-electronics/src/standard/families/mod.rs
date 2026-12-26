@@ -8,11 +8,23 @@
 //! What they cannot say is left out and named in a note.
 
 mod bare;
+mod card;
+mod cell;
 mod connect;
 mod control;
 mod flat;
+mod opto;
+mod power_tab;
 mod radial;
+mod relay;
+mod sh;
+mod value;
 mod wired;
+mod xt30;
+pub(super) use value::{from_value, pin_one};
+pub(super) use xt30::named as named_xt30;
+#[cfg(test)]
+mod package_tests;
 
 use board_model::{Contour, Placement, Point, Segment};
 use board_step::{Axis, Solid};
@@ -92,13 +104,21 @@ fn letters(designator: &str) -> String {
     }
 }
 
+fn valid_pad(p: &StdPad) -> bool {
+    [p.x, p.y, p.w, p.h, p.drill].iter().all(|v| v.is_finite())
+}
+
 /// The body of a part whose family we know.
-pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
-    let finite = |p: &StdPad| [p.x, p.y, p.w, p.h, p.drill].iter().all(|v| v.is_finite());
-    if !part.pads.iter().all(finite) {
+pub(super) fn recognize(part: &Part<'_>, one: Option<StdPad>) -> Option<Standard> {
+    if !part.pads.iter().all(valid_pad) {
         return None;
     }
-    radial::recognize(part)
+    relay::recognize(part)
+        .or_else(|| cell::recognize(part))
+        .or_else(|| sh::recognize(part, one))
+        .or_else(|| opto::recognize(part, one))
+        .or_else(|| xt30::recognize(part, one))
+        .or_else(|| radial::recognize(part))
         .or_else(|| flat::recognize(part))
         .or_else(|| wired::recognize(part))
         .or_else(|| connect::recognize(part))
