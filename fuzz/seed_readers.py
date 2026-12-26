@@ -19,6 +19,7 @@ def seed(root, corpus, cap):
     for crate, target, pattern in (
         ("eagle-brd", "eagle_brd", "*.brd"),
         ("ipc2581", "ipc2581", "*.xml"),
+        ("gencad", "gencad", "*.cad"),
     ):
         base = root / "crates" / crate / "tests"
         for path in sorted(base.rglob(pattern)):

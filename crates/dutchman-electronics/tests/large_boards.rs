@@ -69,12 +69,13 @@ fn largest_board_of_each_format_reads_within_ten_seconds() -> Result<(), Box<dyn
 {
     let mut slow = Vec::new();
     let mut seen = 0;
-    let single_files: [(&str, &[&str]); 5] = [
+    let single_files: [(&str, &[&str]); 6] = [
         ("altium-pcbdoc", &[".pcbdoc"]),
         ("kicad-pcb", &[".kicad_pcb"]),
         ("eagle-brd", &[".brd"]),
         ("tscircuit-json", &[".circuit.json"]),
         ("ipc2581", &[".xml"]),
+        ("gencad", &[".cad"]),
     ];
     for (crate_dir, suffixes) in single_files {
         let Some(path) = largest(crate_dir, suffixes) else {

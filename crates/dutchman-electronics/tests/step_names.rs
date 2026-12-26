@@ -184,6 +184,12 @@ fn cc0_formats_follow_step_naming_rule() -> Result<()> {
             "k10-model-placements.README.txt",
         ),
         (
+            cfg!(feature = "gencad"),
+            "gencad",
+            "k10-one-resistor.cad",
+            "README.txt",
+        ),
+        (
             cfg!(feature = "odbpp"),
             "odbpp",
             "k10-model-placements",

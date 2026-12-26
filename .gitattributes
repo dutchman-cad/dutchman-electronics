@@ -32,3 +32,5 @@ crates/odbpp/tests/inches/** -text
 *.md text eol=lf
 # The generated neutral-format schema is compared byte for byte with the generator output.
 board-format/schema/*.json -text
+# GenCAD exports of our own boards: their README.txt has their SHA-256.
+*.cad        -text
