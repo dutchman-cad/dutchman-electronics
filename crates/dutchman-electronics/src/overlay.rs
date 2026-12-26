@@ -927,9 +927,13 @@ fn faces(shape: &MultiPolygon) -> usize {
     })
 }
 
-/// Draws the largest overlays flat (no `thickness`) until the solids of the rest have at most
+/// Draws the largest overlay flat (no `thickness`) until the solids of the rest have at most
 /// `budget` faces together. Returns the names of the overlays drawn flat, in the order they were
 /// dropped.
+///
+/// The flat sheets sit a hair off the face, inside the solids' thickness, so a flat sheet beside
+/// a solid one would be hidden by it (a flat mask under solid copper). One flat overlay therefore
+/// takes all others of its side along, and their faces count as gone before we look at the next.
 fn fit_faces(built: &mut [Built], budget: usize) -> Vec<String> {
     let mut sizes: Vec<(usize, usize)> = built
         .iter()
@@ -941,34 +945,27 @@ fn fit_faces(built: &mut [Built], budget: usize) -> Vec<String> {
     // Largest first; the earlier overlay first among equals.
     sizes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut flat = Vec::new();
-    for (n, i) in sizes {
+    for &(_, largest) in &sizes {
         if total <= budget {
             break;
         }
-        if let Some(b) = built.get_mut(i) {
-            b.thickness = None;
-            b.z = b.flat_z;
-            total = total.saturating_sub(n);
-            flat.push(b.name.clone());
-        }
-    }
-    // The flat sheets sit a hair off the face, inside the solids' thickness, so a flat sheet
-    // beside a solid one would be hidden by it (a flat mask under solid copper). A side with
-    // any flat overlay is therefore flat throughout.
-    for side in ["top", "bottom"] {
-        if !built
-            .iter()
-            .any(|b| b.side == side && b.thickness.is_none())
-        {
+        let Some(side) = built
+            .get(largest)
+            .filter(|b| b.thickness.is_some())
+            .map(|b| b.side)
+        else {
             continue;
-        }
-        for b in built
-            .iter_mut()
-            .filter(|b| b.side == side && b.thickness.is_some())
-        {
-            b.thickness = None;
-            b.z = b.flat_z;
-            flat.push(b.name.clone());
+        };
+        for &(n, i) in &sizes {
+            let whole_side = side == "top" || side == "bottom";
+            if let Some(b) = built.get_mut(i).filter(|b| {
+                b.thickness.is_some() && (i == largest || (whole_side && b.side == side))
+            }) {
+                b.thickness = None;
+                b.z = b.flat_z;
+                total = total.saturating_sub(n);
+                flat.push(b.name.clone());
+            }
         }
     }
     flat
