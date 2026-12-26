@@ -7,7 +7,6 @@ mod layers;
 mod mapping;
 mod mask;
 mod offset_pads;
-mod outline;
 mod pour;
 mod rectangles;
 mod rules;

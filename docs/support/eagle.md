@@ -243,7 +243,7 @@ name or a saved value alone does not establish its effect on geometry.
 | `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | 0, 0mil, 0mil | Unused, named in the rule omission Note. Nonzero expansion and the multiplier's reference dimension are unsourced. f13 has no SMDs, and its paste CAM files contain no flashes or draws; they cannot establish paste sizing. Zero settings alone do not establish a general cream rule. |
 | `psTop`, `psBottom`, `psFirst` | -1 | Unused, named in the rule omission Note. Shape overrides and the meaning of other values are unsourced; no board varies these settings. We retain supported explicit pad shapes. |
 | `psElongationLong` | 100 | Already used. f04's STEP draws the explicit long pad about 0.12192 mm by 0.060959 mm for XML diameter 0.060959375 mm, consistent with twice the diameter. See [long-pad observations](../eagle/fusion.md#pour-reference-measurements). Other elongations have no independent measurement here. |
-| `psElongationOffset` | 100 | Unused, named in the rule omission Note. No saved offset pad in these boards supplies geometry to measure; offset elongation is unsourced. |
+| `psElongationOffset` | 100 | Read: the copper of an offset pad extends by this percentage of its diameter ([Offset pads](../eagle/format-notes.md#offset-pads)). Measured at 100 only. |
 
 We leave the reader unchanged: every additional effect above is either already
 handled within its documented limits or lacks an independent geometry reference.

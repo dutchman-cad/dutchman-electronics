@@ -17,7 +17,7 @@ fn starts(c: &Contour) -> Vec<Point> {
 fn rectangles_turn_about_their_midpoint_before_the_part_transform() {
     let out = Eagle
         .read(include_bytes!(
-            "boards/rotated-rectangles/rotated-rectangles.brd"
+            "written-boards/rotated-rectangles/rotated-rectangles.brd"
         ))
         .unwrap();
     assert_eq!(out.board.graphics.len(), 6);
