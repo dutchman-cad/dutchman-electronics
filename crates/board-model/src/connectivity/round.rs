@@ -10,6 +10,7 @@ use std::f64::consts::{PI, TAU};
 use geo::{Contains, Coord, Intersects, Line, Polygon};
 use rstar::{Envelope, RTreeObject, SelectionFunction, AABB};
 
+use super::holes::{copper, Unmerged};
 use super::{coord, Budget, Edge, Shape, CHORD_ERROR, MAX_COORDINATE};
 use crate::{Contour, Hole, PadShape, Point, Segment};
 
@@ -335,6 +336,8 @@ enum Core {
 pub(super) struct Body {
     core: Core,
     radius: f64,
+    /// How far merging its holes may have moved an edge: copper that near still touches.
+    moved: f64,
     pub(super) bounds: AABB<[f64; 2]>,
 }
 impl Body {
@@ -356,6 +359,7 @@ impl Body {
         Ok(Self {
             core: Core::Curve(curve),
             radius,
+            moved: 0.0,
             bounds: grown(bounds, TOUCH),
         })
     }
@@ -364,6 +368,7 @@ impl Body {
         Self {
             core: Core::Area(shape),
             radius,
+            moved: 0.0,
             bounds,
         }
     }
@@ -502,6 +507,34 @@ impl Body {
         let polygon: Polygon<f64> = budget.polygon(contour, holes)?;
         Ok(Self::area(Shape::new(polygon), 0.0))
     }
+    /// The pieces of copper of an area with holes, which may overlap.
+    pub(super) fn areas(
+        contour: &Contour,
+        holes: &[Contour],
+        budget: &mut Budget,
+    ) -> Result<Vec<Self>, &'static str> {
+        if holes.is_empty() {
+            return Ok(vec![Self::contour(contour, holes, budget)?]);
+        }
+        let polygon = budget.polygon(contour, holes)?;
+        match copper(&polygon, budget) {
+            Ok(None) => Ok(vec![Self::area(Shape::new(polygon), 0.0)]),
+            Ok(Some(merged)) => Ok(merged
+                .parts
+                .into_iter()
+                .map(|part| {
+                    let area = Self::area(Shape::new(part), 0.0);
+                    Self {
+                        moved: merged.moved,
+                        bounds: grown(area.bounds, merged.moved),
+                        ..area
+                    }
+                })
+                .collect()),
+            Err(Unmerged::Stopped(reason)) => Err(reason),
+            Err(Unmerged::Failed) => Err("the overlapping holes of an area could not be merged"),
+        }
+    }
 
     /// Whether two bodies are no farther apart than `gap`; below zero, whether they overlap by
     /// that much.
@@ -511,7 +544,8 @@ impl Body {
         gap: f64,
         budget: &mut Budget,
     ) -> Result<bool, &'static str> {
-        let reach = self.radius + other.radius + gap;
+        let round = self.radius + other.radius + self.moved + other.moved;
+        let reach = round + gap;
         match (&self.core, &other.core) {
             (Core::Curve(a), Core::Curve(b)) => {
                 budget.work(1)?;
@@ -521,9 +555,7 @@ impl Body {
                 Ok(area.near(curve, reach, budget)? || area.holds_point(curve.start(), budget)?)
             }
             // Areas without a radius state their edges, so those are compared exactly.
-            (Core::Area(a), Core::Area(b)) if self.radius + other.radius <= 0.0 => {
-                a.touches(b, budget)
-            }
+            (Core::Area(a), Core::Area(b)) if round <= 0.0 => a.touches(b, budget),
             (Core::Area(a), Core::Area(b)) => {
                 Ok(a.edges_near(b, reach, budget)? || a.holds(b, budget)? || b.holds(a, budget)?)
             }

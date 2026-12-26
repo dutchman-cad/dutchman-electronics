@@ -436,3 +436,54 @@ fn a_used_up_budget_is_said() {
         .message
         .starts_with("Shorts in the source file itself were not checked completely"));
 }
+
+/// Overlapping holes stay holes here too, and the halves of an area that its holes cut in two
+/// join nothing with each other.
+#[test]
+fn overlapping_holes_of_an_area_stay_holes() {
+    let area = |net: Option<&str>, holes| CopperItem::Region {
+        layer: 0,
+        contour: square(0.0, 5.0),
+        holes,
+        net: net.map(str::to_owned),
+    };
+    let inside = track(0, "B", (-0.1, 0.0), (0.1, 0.0));
+    for holes in [
+        vec![square(-0.5, 1.0), square(0.5, 1.0)],
+        vec![square(0.0, 1.0); 2],
+        vec![square(0.0, 1.0), square(0.0, 2.0)],
+    ] {
+        let clear = board(vec![area(Some("A"), holes.clone()), inside.clone()]);
+        assert_eq!(said(&clear), Vec::<String>::new());
+        let mut short = clear;
+        short.copper.push(track(0, "B", (4.0, 0.0), (4.5, 0.0)));
+        assert_eq!(said(&short).len(), 1);
+    }
+    // Outside the outline, in a hole that reaches past it.
+    let past = board(vec![
+        area(Some("A"), vec![square(5.0, 2.0)]),
+        track(0, "B", (6.0, 0.0), (6.5, 0.0)),
+    ]);
+    assert_eq!(said(&past), Vec::<String>::new());
+    // Copper without a net joins A and B, but not across a cut.
+    let ends = |holes| {
+        board(vec![
+            area(None, holes),
+            track(0, "A", (-4.0, 0.0), (-3.0, 0.0)),
+            track(0, "B", (3.0, 0.0), (4.0, 0.0)),
+        ])
+    };
+    let slit = |low: f64, high: f64| {
+        let corners = [at(-0.5, low), at(0.5, low), at(0.5, high), at(-0.5, high)];
+        Contour {
+            segments: corners
+                .iter()
+                .zip(corners.iter().cycle().skip(1))
+                .map(|(&from, &to)| Segment::Line { from, to })
+                .collect(),
+        }
+    };
+    assert_eq!(said(&ends(vec![slit(-6.0, 1.0)])).len(), 1);
+    let cut = ends(vec![slit(-6.0, 1.0), slit(0.0, 6.0)]);
+    assert_eq!(said(&cut), Vec::<String>::new());
+}

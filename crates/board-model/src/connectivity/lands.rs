@@ -246,7 +246,16 @@ pub(super) fn geometry(
             if holes.len() > MAX_VERTICES || contour.segments.len() > MAX_VERTICES {
                 return Err("more than 1,000,000 region segments or holes");
             }
-            return single(*layer, Body::contour(contour, holes, budget)?, budget);
+            return Body::areas(contour, holes, budget)?
+                .into_iter()
+                .map(|body| {
+                    make(Rc::new(body), None, budget).map(|made| Placed {
+                        layer: *layer,
+                        made,
+                        implied: false,
+                    })
+                })
+                .collect();
         }
         CopperItem::Via { .. } => return via(board, item, layers, budget),
         CopperItem::Pad {
