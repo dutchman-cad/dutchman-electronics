@@ -91,6 +91,66 @@ fn preserves(before: &[usize], after: &[usize]) -> bool {
 
 type Kept = Vec<(usize, f64, Coord<f64>)>;
 
+/// Which patches join copper that is apart without them: from the last, the smallest, to the
+/// first, each one that still brings two pieces together. Those give the same connections as all
+/// of them, since every patch left out touched only copper that was one piece already.
+fn joining(
+    contacts: &Contacts<'_>,
+    after: &[Filled<'_>],
+    patches: &[Filled<'_>],
+) -> Result<Vec<bool>, ReadError> {
+    let mut joined = contacts.joined.clone();
+    let mut touched: Vec<Vec<usize>> = patches
+        .iter()
+        .map(|p| p.under.iter().flatten().copied().collect())
+        .collect();
+    // Each piece of the fitted fills gets a number after those of the net's items.
+    let mut firsts = Vec::new();
+    for fill in after {
+        firsts.push(joined.len());
+        for under in &fill.under {
+            let piece = joined.len();
+            joined.push(piece);
+            for &item in under {
+                join(&mut joined, piece, item);
+            }
+        }
+    }
+    let all: Vec<&Filled<'_>> = patches.iter().collect();
+    for (i, (fill, &first)) in after.iter().zip(&firsts).enumerate() {
+        let later: Vec<&Filled<'_>> = after.iter().skip(i.saturating_add(1)).collect();
+        contacts.compare(fill, &later)?;
+        contacts.compare(fill, &all)?;
+        let met = contacts.met.borrow();
+        for (other, &start) in after.iter().zip(&firsts).skip(i.saturating_add(1)) {
+            for &(a, b) in met.get(&(fill.id, other.id)).into_iter().flatten() {
+                join(
+                    &mut joined,
+                    first.saturating_add(a),
+                    start.saturating_add(b),
+                );
+            }
+        }
+        for (patch, touched) in patches.iter().zip(&mut touched) {
+            let found = met.get(&(fill.id, patch.id)).into_iter().flatten();
+            touched.extend(found.map(|&(a, _)| first.saturating_add(a)));
+        }
+    }
+    let mut keep = vec![false; patches.len()];
+    for (keep, touched) in keep.iter_mut().zip(&touched).rev() {
+        let Some((&first, rest)) = touched.split_first() else {
+            continue;
+        };
+        for &other in rest {
+            if root(&mut joined, first) != root(&mut joined, other) {
+                join(&mut joined, first, other);
+                *keep = true;
+            }
+        }
+    }
+    Ok(keep)
+}
+
 fn preserve(drawn: &mut [Drawn], board: &Board, net: &str, work: &Work) -> Result<Kept, ReadError> {
     if changed(drawn, board, net, work)?.is_empty() {
         return Ok(Vec::new());
@@ -128,7 +188,8 @@ fn preserve(drawn: &mut [Drawn], board: &Board, net: &str, work: &Work) -> Resul
         .map(|(_, layer, area)| Filled::new(&contacts, *layer, area))
         .collect::<Result<_, _>>()?;
     let before = roots(&contacts, &before.iter().collect::<Vec<_>>())?;
-    let mut keep = vec![true; patches.len()];
+    // The full check below is made once a patch, so it only sees those that join something.
+    let mut keep = joining(&contacts, &after, &candidates)?;
     let joined = |keep: &[bool]| -> Result<bool, ReadError> {
         let fills: Vec<_> = after
             .iter()
@@ -145,6 +206,9 @@ fn preserve(drawn: &mut [Drawn], board: &Board, net: &str, work: &Work) -> Resul
         return Err(invalid("earlier fill connections could not be restored"));
     }
     for index in 0..keep.len() {
+        if !keep.get(index).copied().unwrap_or(false) {
+            continue;
+        }
         if let Some(value) = keep.get_mut(index) {
             *value = false;
         }

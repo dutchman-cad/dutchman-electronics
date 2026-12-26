@@ -1204,7 +1204,8 @@ A separate track or another pour can keep a connection without retaining a neck.
 
 When fitting would split a previously joined group, we compute the connected
 patches of earlier fill minus fitted fill. Starting with those patches available,
-we discard each patch if all the earlier contact groups remain joined without it.
+we first keep, from the smallest on, each one that brings separate copper together.
+Of those we discard each patch if all the earlier contact groups remain joined without it.
 We try large patches first. Every retained patch is necessary at the granularity
 of these connected patches; this is not a shortest-path search within a patch.
 We union only the retained patches with the fitted copper. We check the resulting
