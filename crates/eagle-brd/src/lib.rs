@@ -574,6 +574,7 @@ fn read_with_map(
                             | "mtIsolate"
                             | "layerSetup"
                             | "psElongationLong"
+                            | "psElongationOffset"
                             | "rvViaOuter"
                             | "rlMinViaOuter"
                             | "rlMaxViaOuter"

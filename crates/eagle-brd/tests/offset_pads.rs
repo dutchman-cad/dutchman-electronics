@@ -45,6 +45,21 @@ fn offset_pads_reach_from_the_hole_along_their_own_x_axis() {
 }
 
 #[test]
+fn the_boards_own_offset_rule_sets_the_length() {
+    let source = include_str!("written-boards/offset-pads/offset-pads.brd");
+    let xml = source.replace(
+        r#"name="psElongationOffset" value="100""#,
+        r#"name="psElongationOffset" value="50""#,
+    );
+    let out = Eagle.read(xml.as_bytes()).unwrap();
+    let CopperItem::PolygonPad { shapes, .. } = &out.board.copper[1] else {
+        panic!("expected an outlined pad");
+    };
+    let [x0, _, x1, _] = bounds(&shapes[0]);
+    assert!((x0 - 10.9).abs() < 0.001 && (x1 - 14.2).abs() < 0.001);
+}
+
+#[test]
 fn an_offset_rule_of_zero_leaves_a_round_pad() {
     let source = include_str!("written-boards/offset-pads/offset-pads.brd");
     let xml = source.replace(
