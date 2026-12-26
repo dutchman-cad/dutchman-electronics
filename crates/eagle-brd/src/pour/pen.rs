@@ -6,6 +6,11 @@ pub(super) fn measured_version(version: &str) -> bool {
     matches!(version, "6.1" | "6.6.0" | "7.6.0" | "7.7.0" | "9.6.2")
 }
 
+/// How much farther the pen sweeps than it is wide. The offsets approximate arcs, so without this
+/// the swept edge would cross the edge it comes from again and again, and every crossing would
+/// add points. With it the edge stays as it was wherever the pen reaches it.
+const REACH: f64 = 3.0 * TOLERANCE;
+
 /// Centers where the pen fits, followed by the copper swept by that pen. The final intersection
 /// prevents approximated offsets from adding copper inside an obstacle's clearance. The caller
 /// owns the geometry panic boundary; every intermediate result has the pour's vertex limit.
@@ -35,7 +40,7 @@ pub(super) fn fit(fill: &Area, width: f64) -> Result<Area, ReadError> {
         checked(fill.buffer_with_style(BufferStyle::new(distance).line_join(LineJoin::Round(step))))
     };
     let centers = offset(fill, -radius)?;
-    let swept = offset(&centers, radius)?;
+    let swept = offset(&centers, radius + REACH)?;
     checked(swept.intersection(fill))
 }
 

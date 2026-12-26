@@ -191,6 +191,51 @@ fn another_pour_can_keep_the_connection_without_retaining_the_cut_neck() {
 }
 
 #[test]
+fn the_edge_stays_exactly_where_the_pen_reaches_it() {
+    // A round obstacle in the open pour: the pen reaches all of its curved clearance, so only
+    // the two rectangles' corners change, and the hole keeps every point it had.
+    let xml = BOARD.replace(
+        "</plain>",
+        "<circle x=\"9\" y=\"2\" radius=\"0.1\" width=\"0.4\" layer=\"1\"/></plain>",
+    );
+    let points = |xml: &str| {
+        let near = |c: &&Coord<f64>| (c.x - 9.0).hypot(c.y - 2.0) < 0.6;
+        let fill = fill(&read(xml));
+        let mut points: Vec<_> = fill
+            .0
+            .iter()
+            .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+            .flat_map(|r| r.0.iter())
+            .filter(near)
+            .copied()
+            .collect();
+        points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        points.dedup();
+        points
+    };
+    let thin = points(&xml.replace("width=\"0.6\"", "width=\"0.01\""));
+    let wide = points(&xml);
+    assert!(thin.len() > 8);
+    assert_eq!(wide.len(), thin.len());
+    // Whatever order the points come in, each has its twin within the drawing's rounding.
+    assert!(wide
+        .iter()
+        .all(|a| thin.iter().any(|b| (a.x - b.x).hypot(a.y - b.y) < 1e-6)));
+}
+
+#[test]
+fn copper_that_the_pen_leaves_out_does_not_hold_a_loose_piece() {
+    // A second GND polygon lies between the two rectangles only. It touches the first one's
+    // fill in the neck, which its pen does not reach, and no pad.
+    let loose = "<polygon width=\"0.1\" layer=\"1\" isolate=\"0.1\" thermals=\"no\" orphans=\"no\"><vertex x=\"5.6\" y=\"3.97\"/><vertex x=\"6.4\" y=\"3.97\"/><vertex x=\"6.4\" y=\"4.03\"/><vertex x=\"5.6\" y=\"4.03\"/></polygon></signal>";
+    // Without the pad J2 the neck joins nothing, so it is not kept.
+    let alone = BOARD.replace("x=\"9\" y=\"4\"", "x=\"3.5\" y=\"4\"");
+    let out = read(&alone.replace("</signal>", loose));
+    assert!(!said(&out, "preserve a connection through a neck"));
+    assert!(!covers(&out, 6.0, 4.0));
+}
+
+#[test]
 fn a_later_rank_cannot_occupy_a_neck_that_may_need_retaining() {
     let xml = BOARD.replace(
         "</signals>",
