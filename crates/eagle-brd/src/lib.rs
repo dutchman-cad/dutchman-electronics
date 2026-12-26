@@ -5,9 +5,13 @@ mod dimensions;
 mod layers;
 mod mapping;
 mod mask;
+mod offset_pads;
 mod pour;
+mod rectangles;
 mod rules;
 mod silk;
+mod text_metrics;
+mod text_readability;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -474,6 +478,7 @@ fn read_with_map(
                             | "mtIsolate"
                             | "layerSetup"
                             | "psElongationLong"
+                            | "psElongationOffset"
                             | "rvViaOuter"
                             | "rlMinViaOuter"
                             | "rlMaxViaOuter"

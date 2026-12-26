@@ -90,6 +90,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/layer.rs:1341` | {n} draw(s) or arc(s) with an aperture that cannot draw them were left out |
 | `crates/gerber/src/layer.rs:1376` | {n} ComponentMain flash(es) were left out: inside a block or step and repeat,  or past the {MAX_COMPONENTS} a file may give |
 | `crates/tscircuit-json/src/mapping.rs:147` | A copper pour's net was omitted when its layer was mapped away from copper. |
+| `crates/eagle-brd/src/silk.rs` | {n} rectangle on {layer} omitted: its rectangle turn is unreadable or uses an unmeasured mirror flag |
 | `crates/eagle-brd/src/copper.rs:365` | {unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep) |
 | `crates/eagle-brd/src/copper.rs:509` | vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent |
 | `crates/eagle-brd/src/copper.rs:611` | {owner}: missing saved package {}/{}; pads omitted |
@@ -260,7 +261,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/design.rs` | dashed note drawing(s): drawn solid |
 | `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
-| `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings of bottom parts stay on {layer}: whether a mirrored part moves them to a layer of the other side is not known |
 | `crates/ipc2581/src/lib.rs:702` | no stack-up: default stack-up assumed; inner copper placed evenly |
 | `crates/ipc2581/src/lib.rs:726` | stack-up adds up to {total:.3} mm; using the sum instead of overallThickness |
@@ -644,6 +644,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs:261` | invalid |
 | `crates/eagle-brd/src/silk.rs:307` | content |
 | `crates/eagle-brd/src/silk.rs:405` | We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection. |
+| `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
+| `crates/eagle-brd/src/silk.rs` | We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation. |
 | `crates/ipc2581/src/copper.rs:133` | negative polarity (Layer) |
 | `crates/ipc2581/src/copper.rs:141` | fromLayer |
 | `crates/ipc2581/src/copper.rs:141` | toLayer |
