@@ -62,7 +62,7 @@ fn explicit_shroud_names_and_values_select_the_keyed_box() {
                     board_step::solids(solids, "header", "header").unwrap();
                 }
                 // The split long wall leaves a 2.0 mm keying slot up to the rim.
-                let plastic = |u, v, z| {
+                let plastic = |u: f64, v: f64, z: f64| {
                     let (x, y) = if turned {
                         (-v, 2.54 + u)
                     } else {
