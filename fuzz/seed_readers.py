@@ -18,6 +18,7 @@ def seed(root, corpus, cap):
 
     for crate, target, pattern in (
         ("eagle-brd", "eagle_brd", "*.brd"),
+        ("fritzing", "fritzing", "*.fz"),
         ("ipc2581", "ipc2581", "*.xml"),
         ("gencad", "gencad", "*.cad"),
     ):
@@ -25,6 +26,16 @@ def seed(root, corpus, cap):
         for path in sorted(base.rglob(pattern)):
             if path.stat().st_size <= cap:
                 put(target, path.relative_to(base).as_posix().replace("/", "_"), path.read_bytes())
+
+    # A sketch with its parts is one archive, which the repository keeps unpacked.
+    base = root / "crates/fritzing/tests/boards"
+    for sketch in sorted(base.glob("*/sketch.fz")):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+            for path in sorted(sketch.parent.iterdir()):
+                if path.suffix in (".fz", ".fzp", ".svg"):
+                    out.writestr(zipfile.ZipInfo(path.name), path.read_bytes())
+        put("fritzing", sketch.parent.name + ".fzz", archive.getvalue())
 
     base = root / "crates/odbpp/tests"
     for path in sorted(base.rglob("*")):

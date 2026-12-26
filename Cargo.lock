@@ -299,6 +299,7 @@ dependencies = [
  "dutchman-board-model",
  "eagle-brd",
  "easyeda",
+ "fritzing",
  "gencad",
  "geo",
  "gerber",
@@ -395,6 +396,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fritzing"
+version = "0.5.0"
+dependencies = [
+ "board-model",
+ "miniz_oxide 0.9.1",
+ "quick-xml",
 ]
 
 [[package]]
