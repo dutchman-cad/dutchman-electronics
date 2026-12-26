@@ -7078,8 +7078,9 @@ fn a_logo_with_a_hairline_border_is_drawn_whole() {
         !messages(&notes).iter().any(|m| m.contains("left out")),
         "{notes:?}"
     );
-    let mask = area(&whole(&list, "Solder mask top"));
-    assert!((mask - (400.0 - PI * 5.005 * 5.005)).abs() < 0.02, "{mask}");
+    // The copper that shows: the polygon and the outer half of its border.
+    let finish = area(named(&list, "Finish top"));
+    assert!((finish - PI * 5.005 * 5.005).abs() < 0.02, "{finish}");
 }
 
 #[test]
