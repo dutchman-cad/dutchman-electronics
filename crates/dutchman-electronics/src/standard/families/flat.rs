@@ -862,7 +862,8 @@ mod tests {
             let got = found("RN", name, &pads).unwrap();
             assert_eq!(got.package, "4 x 0603 chip resistor array");
             assert_eq!(got.leads.len(), 8);
-            assert!((got.height() - 0.55).abs() < 1e-9);
+            // The ceramic ends 0.02 mm below the metal ends, as on every chip.
+            assert!((got.height() - 0.53).abs() < 1e-9);
             let (x0, y0, x1, y1) = super::super::footprint(&got.body);
             let (long, short) = if turned {
                 (y1 - y0, x1 - x0)
