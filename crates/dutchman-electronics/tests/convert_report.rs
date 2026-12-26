@@ -87,7 +87,13 @@ fn the_report_has_every_note_of_the_document_and_of_the_writer() {
         // The document's notes first, then the writer's, and the file has them all.
         assert!(notes.len() > document.len(), "no note of the writer");
         assert_eq!(notes[..document.len()], document[..]);
-        assert_eq!(report.notes, notes);
+        // What the board data leaves unknown comes last.
+        let (converted, data) = report.notes.split_at(notes.len());
+        assert_eq!(converted, notes);
+        assert!(
+            data.iter().all(|n| n.message.starts_with("Board data: ")),
+            "{data:?}"
+        );
         // What a note without an object says is printed, and so is what a note only tells.
         for note in &notes {
             if note.field_paths.is_empty() || note.severity == Severity::Info {
