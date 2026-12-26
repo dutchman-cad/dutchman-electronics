@@ -231,7 +231,8 @@ see-through is hidden. Keep that folder with the board.
 We replace a different file of the same name only with `--force`. Even then we never replace a file
 that the conversion reads, a 3D model file that a KiCad or Circuit JSON board names, in whatever
 way it writes the path, or a project or rules file beside `--out` when the board itself is not
-there, and a conversion that fails leaves the old files as they were.
+there, and a conversion that fails leaves the old files as they were. A board-data or model file
+that already holds exactly what we would write stays as it is, without `--force`.
 
 A tscircuit Circuit JSON file gets the same folder, and links each file by a path from its own
 folder, so keep them together. A tool has to be told that folder, or run in it, to load them.
@@ -425,6 +426,38 @@ references, ring validity, and arc indices still need geometric or semantic chec
 `info --json` also advertises supported read choices in top-level `read_options`: `{"bodies":{"values":["standard","file","none"],"default":"standard"},"copper":{"values":["outer","all"],"default":"outer"},"mask":{"values":["conformal","flat"],"default":"conformal"},"accept_overlay":{"values":["laminate"]}}`. Loaders can use these choices to offer supported options.
 
 `--mask-color`, `--silk-color`, and `--finish` set the look of the board, whatever its file says, in both `read` and `convert`. A color is `green`, `black`, `matte-black`, `blue`, `red`, `purple`, `white`, `yellow`, or numbers such as `"#101010"` (keep the quotes: many shells take a bare `#` as a comment). The finish of the bare pads is `gold`, `tin`, or `copper`. Both sides of the board get the same look, and an Info note says that it was given by the user. A KiCad file keeps the colors in its layer stack, so a board without one loses them on the way there, and a note says so. For example: `dutchman-electronics convert board.brd --to kicad --out board.kicad_pcb --mask-color black --finish tin`.
+
+`read --part-text all|names|none` chooses which part layers of an Eagle / Fusion Electronics
+board we print. The default is `names`: names on layers 25/26 stay, and values on 27/28
+leave. `all` keeps both, as before; `none` leaves both out. This applies to package
+placeholders, smashed attributes, free texts, and lines on those layers, on both sides.
+On sides using the ordinary drawing layers, 21/22 stay as they are, including any `>NAME` or `>VALUE` text there. A single Info
+note counts omitted name texts, value texts, and drawings, explains that the file does not
+say which layers were printed, and names the option. There is no omission note when
+nothing leaves. This is our printing choice; the part values, model-map matching, and
+bodies stay unchanged. `convert` keeps every part text and value because a design file
+should retain them; it does not accept `--part-text`. On another format, an explicitly
+given `--part-text` changes nothing and receives an Info note: those formats state what
+is printed. See [the measured export choices](docs/eagle/format-notes.md#which-part-texts-are-printed).
+
+`read --silk-from auto|drawing|made|both` chooses Eagle silkscreen artwork. With `auto`
+(the default), we consider layers named `_tsilk` and `_bsilk`, ignoring case and
+using any layer number. We replace a side's ordinary layers only when the extra
+lines and areas draw at least half its placed parts again, within
+0.5 mm of each part's normal drawing box. With no such parts, the extra layer needs at
+least as many readable drawings as that side's place and name layers together.
+Otherwise, as with a layer of connector labels or a logo, we print both, and leave out
+the ordinary name layer when the extra one writes half the names itself. This is our choice by name and coverage,
+not proof of the printed export. `drawing` keeps the ordinary layers; `made`
+prints only the extra layers, even when partial, with an Info note if absent; `both`
+prints the two together.
+Each side decides separately. One Info note per side names the layers and counts,
+the coverage, and the option. An explicit `--layer` mapping involving that side
+wins. `--part-text` has no effect on a side using only the extra layer; the note says
+so when given. `convert` keeps editable drawing layers and the extra artwork,
+and names the extra layer in a note; it does not accept `--silk-from`. Stored
+values, bodies, and model matching stay unchanged. See
+[our coverage policy and limits](docs/eagle/format-notes.md#finished-silkscreen-layers).
 
 #### Your own table of 3D models
 
