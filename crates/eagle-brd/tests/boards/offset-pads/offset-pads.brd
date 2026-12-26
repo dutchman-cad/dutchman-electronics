@@ -1,0 +1,12 @@
+<eagle version="9"><drawing><layers>
+<layer number="1" name="Top" active="yes"/>
+<layer number="16" name="Bottom" active="yes"/>
+</layers><board><plain/><libraries><library name="L"><packages><package name="P">
+<pad name="1" x="1" y="2" drill="0.8" diameter="2.2" shape="offset" rot="R90" stop="no"/>
+</package></packages></library></libraries><elements>
+<element name="T" library="L" package="P" x="10" y="20" rot="R90"/>
+<element name="B" library="L" package="P" x="10" y="20" rot="MR90"/>
+</elements><signals><signal name="N"><contactref element="T" pad="1"/>
+<contactref element="B" pad="1"/></signal></signals>
+<designrules><param name="psElongationOffset" value="75"/></designrules>
+</board></drawing></eagle>

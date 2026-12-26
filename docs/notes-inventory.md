@@ -733,3 +733,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/diptrace/src/read.rs` | DipTrace: {without_copper} copper pour(s) come without their filled copper, which is not in the file: fill the zones |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+| `crates/eagle-brd/src/silk.rs` | We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; mirrored and oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation. |
+
+| `crates/eagle-brd/src/offset_pads.rs` | {owner}: offset pad {number} retains its plated hole and round ring; the offset copper extension, its direction, and its elongation are omitted because no measured export establishes them |
+
+| `crates/eagle-brd/src/silk.rs` | {n} rectangle on {layer} omitted: its rectangle turn is unreadable or uses an unmeasured mirror flag |

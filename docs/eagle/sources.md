@@ -94,3 +94,18 @@ scripting. A builder can supply coordinates and export a board; its API or ULP
 implementation cannot become a format specification. We will write our own
 builder, copy no vendor sample, and derive reader behavior only from the saved
 CC0 board and its recorded numbers.
+
+## Legend and pad measurements
+
+We also inspected published boards with the Gerber files that the program wrote, supplied
+locally for measurement only. We copied no boards, artwork, or letter shapes. We matched
+routed geometry after allowing for CAM translation and checked text positions against the
+export rather than treating a file name as proof of the same saved state. The measurements
+and the CC0 exports still needed are in [the format notes](format-notes.md#readable-right-angle-text).
+
+The paired exports did not establish the offset pad's extension. Its fallback and the
+CC0 reference still needed are in [the offset pad notes](format-notes.md#offset-pad-fallback).
+
+The paired mask artwork establishes a rectangle's midpoint pivot at right angles.
+[The rectangle notes](format-notes.md#rotated-rectangles) distinguish that measurement from
+the general-angle geometric extension and list the CC0 exports still needed.
