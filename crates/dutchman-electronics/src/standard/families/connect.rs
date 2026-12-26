@@ -20,7 +20,7 @@ pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
         return None;
     }
     if part.is_flat() {
-        return super::smd_shroud::recognize(part).or_else(|| smd_pins(part));
+        return smd_pins(part);
     }
     if holes.len() < 2 {
         return None;
