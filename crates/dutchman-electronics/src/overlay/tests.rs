@@ -2887,7 +2887,7 @@ fn unusable_and_over_budget_areas_are_noted() {
     // Four line points exceed zero budget: one budget drop. The empty opening
     // needs zero points but has no polygon: one unusable item, counted separately.
     assert_eq!(messages(&notes), [
-        "1 drawn area(s) left out: the drawing budget of 0 points is used up",
+        "1 drawn area(s) left out, the smallest first: the drawing budget of 0 points is used up (1 on \"Top Overlay\")",
         "1 copper, silkscreen, graphic, or mask opening item(s) have unusable sizes or layers and were left out",
     ]);
     assert!(notes.iter().all(|n| n["severity"] == "Dropped"));
@@ -3700,7 +3700,7 @@ fn flat_mask_covers_copper_with_one_coat_and_one_ink_height() {
             Copper::Outer,
             Mask::Flat,
             MAX_TEXT_SEGMENTS,
-            MAX_HOLE_VERTICES,
+            POINTS,
             0,
         );
         assert!(!notes.is_empty());
@@ -3936,7 +3936,7 @@ fn pad_area(
         Copper::Outer,
         Mask::Conformal,
         MAX_TEXT_SEGMENTS,
-        MAX_HOLE_VERTICES,
+        POINTS,
         MAX_SOLID_FACES,
         false,
         true,
@@ -6095,7 +6095,7 @@ fn kicad_table_text_on_mask_cuts_an_opening() {
             Copper::Outer,
             Mask::Flat,
             MAX_TEXT_SEGMENTS,
-            MAX_HOLE_VERTICES,
+            POINTS,
             MAX_SOLID_FACES,
             kicad,
             false,
@@ -7058,4 +7058,121 @@ fn a_via_that_ends_on_a_layer_with_no_known_place_has_no_inner_ring() {
     let b = stack_with_an_unplaced_layer(vec![via], vec![]);
     let (list, _) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
     assert_eq!(area_or_zero(&list, "Copper In1.Cu"), 0.0);
+}
+
+/// The band a 0.01 mm wide line covers, as the KiCad reader states it.
+fn hairline_stadium(a: Point, b: Point) -> Contour {
+    let h = 0.005;
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (x, y) = (-dy / dx.hypot(dy) * h, dx / dx.hypot(dy) * h);
+    let left = y.atan2(x).to_degrees();
+    let cap = |center, from: f64| Segment::Arc {
+        center,
+        radius: h,
+        start_deg: from.rem_euclid(360.0),
+        end_deg: (from - 180.0).rem_euclid(360.0),
+        clockwise: true,
+    };
+    Contour {
+        segments: vec![
+            Segment::Line {
+                from: p(a.x + x, a.y + y),
+                to: p(b.x + x, b.y + y),
+            },
+            cap(b, left),
+            Segment::Line {
+                from: p(b.x - x, b.y - y),
+                to: p(a.x - x, a.y - y),
+            },
+            cap(a, left - 180.0),
+        ],
+    }
+}
+
+#[test]
+fn a_logo_with_a_hairline_border_is_drawn_whole() {
+    // A polygon of 6,000 points over copper, opened in the mask with a 0.01 mm border: 216,000
+    // points with 32-sided round ends, so more than the budget for copper holes.
+    let n = 6000;
+    let at = |k: usize| {
+        let a = 2.0 * PI * (k % n) as f64 / n as f64;
+        p(10.0 + 5.0 * a.cos(), 10.0 + 5.0 * a.sin())
+    };
+    let opening = |contour| board_model::MaskOpening {
+        side: Side::Top,
+        contour,
+        holes: vec![],
+    };
+    let mut b = board(
+        vec![CopperItem::Region {
+            layer: 0,
+            contour: square(2.0, 2.0, 18.0, 18.0),
+            holes: vec![],
+            net: None,
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
+    // The border first, as the reader states it.
+    b.mask_openings = (0..n)
+        .map(|k| opening(hairline_stadium(at(k), at(k + 1))))
+        .collect();
+    b.mask_openings.push(opening(Contour {
+        segments: (0..n)
+            .map(|k| Segment::Line {
+                from: at(k),
+                to: at(k + 1),
+            })
+            .collect(),
+    }));
+    let (list, notes) = overlays(&b, 1.6, "Board");
+    assert!(
+        !messages(&notes).iter().any(|m| m.contains("left out")),
+        "{notes:?}"
+    );
+    // The copper that shows: the polygon and the outer half of its border.
+    let finish = area(named(&list, "Finish top"));
+    assert!((finish - PI * 5.005 * 5.005).abs() < 0.02, "{finish}");
+}
+
+#[test]
+fn a_used_up_area_budget_keeps_the_largest_and_names_the_layer() {
+    let mut graphics: Vec<Graphic> = (0..20)
+        .map(|i| {
+            let x = f64::from(i) * 0.3;
+            Graphic::Area {
+                layer: 3,
+                contour: square(x, 0.0, x + 0.2, 0.2),
+                holes: vec![],
+                owner: None,
+            }
+        })
+        .collect();
+    graphics.push(Graphic::Area {
+        layer: 3,
+        contour: square(1.0, 1.0, 9.0, 9.0),
+        holes: vec![],
+        owner: None,
+    });
+    let mut b = board(vec![], graphics);
+    b.outline.outer = square(0.0, 0.0, 10.0, 10.0);
+    let (list, notes) = super::overlays_within_mask(
+        &b,
+        &[],
+        1.6,
+        "Board",
+        Copper::Outer,
+        Mask::Conformal,
+        100,
+        PointBudgets {
+            holes: 8,
+            areas: 12,
+        },
+        MAX_SOLID_FACES,
+    );
+    assert_eq!(
+        messages(&notes),
+        ["18 drawn area(s) left out, the smallest first: the drawing budget of 12 points is used up (18 on \"Top Overlay\")"]
+    );
+    assert!((area(named(&list, "Silkscreen top")) - (64.0 + 2.0 * 0.04)).abs() < 0.001);
 }

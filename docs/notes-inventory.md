@@ -284,6 +284,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs` | the folder also holds another board's files, and nothing says which board these drill files are for, so their holes were read into this one: {} |
 | `crates/gerber/src/assemble.rs:1561` | the set has no drill file in Gerber form: the holes are as the drill files give them, so a square hole is read as a round one |
 | `crates/tscircuit-json/src/via_span.rs:8` | {count} drill layer pairs of vias that name no span on this board (the vias are read as through) |
+| `crates/dutchman-electronics/src/overlay/area_budget.rs` | {count} drawn area(s) left out, the smallest first: the drawing budget of {budget} points is used up ({layers}) |
+| `crates/dutchman-electronics/src/overlay/area_budget.rs` | {count} drawn area(s) left out, the smallest first: their edges cross or crowd too much to draw more than {budget} points ({layers}) |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | Circuit JSON does not say which point of a text its anchor is. We place these texts so that their letters stand where the original has them when a program puts the outer edges of the drawn letters on the anchor. A program that reads the anchor in another way can draw them up to {far:.3} mm from there. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | The letters of Circuit JSON are wider than the original's. To hold the length of these texts, we made their letters lower than on the original board, by up to {short:.3} mm. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
