@@ -676,3 +676,136 @@ fn parts_do_not_lie_in_each_other() {
     assert_eq!(outer.exterior(), area.exterior());
     assert!(!outer.contains(inner) && !outer.intersects(inner));
 }
+
+mod holes_probe {
+    use super::*;
+    use geo::{Area, BooleanOps, MultiPolygon};
+
+    type Way = fn(&Polygon<f64>, &[LineString<f64>]) -> MultiPolygon<f64>;
+
+    fn clean(ring: &LineString<f64>) -> MultiPolygon<f64> {
+        Polygon::new(ring.clone(), Vec::new()).union(&MultiPolygon::<f64>::new(Vec::new()))
+    }
+    /// Today's way.
+    fn unary(solid: &Polygon<f64>, holes: &[LineString<f64>]) -> MultiPolygon<f64> {
+        let all: Vec<Polygon<f64>> = holes.iter().flat_map(|h| clean(h).0).collect();
+        solid.difference(&geo::unary_union(&all))
+    }
+    fn united_in_pairs(holes: &[LineString<f64>]) -> MultiPolygon<f64> {
+        let mut level: Vec<MultiPolygon<f64>> = holes.iter().map(clean).collect();
+        while level.len() > 1 {
+            level = level
+                .chunks(2)
+                .map(|pair| match pair {
+                    [a, b] => a.union(b),
+                    _ => pair[0].clone(),
+                })
+                .collect();
+        }
+        level.pop().unwrap_or(MultiPolygon::new(Vec::new()))
+    }
+    fn pairs(solid: &Polygon<f64>, holes: &[LineString<f64>]) -> MultiPolygon<f64> {
+        solid.difference(&united_in_pairs(holes))
+    }
+    fn one_by_one(solid: &Polygon<f64>, holes: &[LineString<f64>]) -> MultiPolygon<f64> {
+        let mut left = solid.union(&MultiPolygon::<f64>::new(Vec::new()));
+        for hole in holes {
+            left = left.difference(&Polygon::new(hole.clone(), Vec::new()));
+        }
+        left
+    }
+    fn count(parts: &MultiPolygon<f64>, p: Coord<f64>) -> usize {
+        parts
+            .iter()
+            .filter(|part| {
+                let holes = part.interiors().iter().filter(|h| inside(h, p)).count();
+                (usize::from(inside(part.exterior(), p)) + holes) % 2 == 1
+            })
+            .count()
+    }
+
+    #[test]
+    fn holes_probe_one_case() {
+        let ring = |points: &[(f64, f64)]| {
+            LineString::new(points.iter().map(|&(x, y)| Coord { x, y }).collect())
+        };
+        let solid = ring(&[(7., 1.), (7., 6.), (1., 6.), (1., 1.), (7., 1.)]);
+        let holes = [
+            ring(&[(3., 4.), (4., 5.), (2., 4.), (2., 1.), (7., 7.), (0., 7.), (3., 4.)]),
+            ring(&[(6., 3.), (2., 1.), (7., 1.), (7., 6.), (3., 7.), (5., 2.), (3., 7.), (6., 3.)]),
+            ring(&[(7., 1.), (6., 5.), (7., 1.)]),
+            ring(&[(3., 4.), (2., 5.), (5., 7.), (3., 4.)]),
+            ring(&[(1., 6.), (6., 1.), (4., 6.), (5., 3.), (1., 6.)]),
+        ];
+        let p = Coord { x: 3.9689101401591556, y: 4.97279840452036 };
+        for h in &holes {
+            println!("CLEAN at p {} {:?}", count(&clean(h), p), clean(h));
+        }
+        let all: Vec<Polygon<f64>> = holes.iter().flat_map(|h| clean(h).0).collect();
+        let a = geo::unary_union(&all);
+        let b = united_in_pairs(&holes);
+        println!("UNARY at p {} area {} {a:?}", count(&a, p), a.unsigned_area());
+        println!("PAIRS at p {} area {} {b:?}", count(&b, p), b.unsigned_area());
+        let solid = Polygon::new(solid, Vec::new());
+        for (name, way) in [("unary", unary as Way), ("pairs", pairs), ("one", one_by_one)] {
+            let left = way(&solid, &holes);
+            println!("LEFT {name} at p {} {left:?}", count(&left, p));
+        }
+    }
+
+    #[test]
+    fn holes_probe_many_cases() {
+        let mut r = Random(0x5eed_cafe_f00d_0104);
+        let mut bad = [0usize; 3];
+        let mut bad_cases = [0usize; 3];
+        for case in 0..20_000u64 {
+            let mut ring = |corners: u64| {
+                let mut points: Vec<Coord<f64>> = (0..corners)
+                    .map(|_| Coord { x: r.below(8) as f64, y: r.below(8) as f64 })
+                    .collect();
+                points.push(points[0]);
+                LineString::new(points)
+            };
+            let holes: Vec<_> = (0..1 + case % 6).map(|i| ring(2 + (case + i) % 6)).collect();
+            let solid = Polygon::new(
+                if case % 3 == 0 {
+                    ring(6)
+                } else {
+                    ring_of_box()
+                },
+                Vec::new(),
+            );
+            let ways: [Way; 3] = [unary, pairs, one_by_one];
+            let left = ways.map(|way| way(&solid, &holes));
+            let mut hit = [false; 3];
+            for _ in 0..60 {
+                let p = Coord { x: r.between(-0.5, 8.5), y: r.between(-0.5, 8.5) };
+                let lo = Coord { x: p.x - 1e-4, y: p.y - 1e-4 };
+                let hi = Coord { x: p.x + 1e-4, y: p.y + 1e-4 };
+                let spot = geo::Rect::new(lo, hi);
+                let near = |ring: &LineString<f64>| ring.lines().any(|l| spot.intersects(&l));
+                if near(solid.exterior()) || holes.iter().any(near) {
+                    continue;
+                }
+                let copper = inside(solid.exterior(), p) && !holes.iter().any(|h| inside(h, p));
+                for k in 0..3 {
+                    if count(&left[k], p) != usize::from(copper) {
+                        bad[k] += 1;
+                        hit[k] = true;
+                    }
+                }
+            }
+            for k in 0..3 {
+                bad_cases[k] += usize::from(hit[k]);
+            }
+        }
+        println!("MANY wrong points {bad:?} wrong cases {bad_cases:?} (unary, pairs, one by one)");
+    }
+
+    fn ring_of_box() -> LineString<f64> {
+        geo::Rect::new(Coord { x: 1.0, y: 1.0 }, Coord { x: 7.0, y: 6.0 })
+            .to_polygon()
+            .exterior()
+            .clone()
+    }
+}
