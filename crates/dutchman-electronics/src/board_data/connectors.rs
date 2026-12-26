@@ -69,7 +69,7 @@ fn words(name: &str) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty())
 }
 
-fn connector_name(name: &str) -> bool {
+pub(super) fn connector_name(name: &str) -> bool {
     words(&name.to_ascii_lowercase()).any(|word| {
         matches!(
             word,

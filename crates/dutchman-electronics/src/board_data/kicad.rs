@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
-use board_model::circuit::{CircuitFacts, PartFacts, PinFact, MAX_FACT_PARTS, MAX_FACT_PINS};
+use board_model::circuit::{
+    CircuitFacts, PartFacts, PinFact, MAX_FACT_BYTES, MAX_FACT_FIELDS, MAX_FACT_PARTS,
+    MAX_FACT_PINS,
+};
 use kicad_sch::{field, Schematic};
 
 /// The facts of the schematic at `path`, and the names of the files that were read.
@@ -31,6 +34,17 @@ pub(super) fn read(path: &Path) -> Result<(CircuitFacts, Vec<String>), String> {
                 name.contains("color") || name.contains("colour")
             })
             .map(|f| f.value.clone())
+            .collect();
+        found.fields = part
+            .fields
+            .iter()
+            .filter(|f| f.name.len() <= MAX_FACT_BYTES && f.value.len() <= MAX_FACT_BYTES)
+            .filter(|f| {
+                let text = format!("{} {}", f.name, f.value).to_ascii_lowercase();
+                ["detent", "pulse", "ppr"].iter().any(|w| text.contains(w))
+            })
+            .take(MAX_FACT_FIELDS)
+            .map(|f| (f.name.clone(), f.value.clone()))
             .collect();
         facts.parts.insert(part.reference.clone(), found);
     }

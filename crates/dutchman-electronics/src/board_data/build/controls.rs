@@ -5,15 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use board_model::{Board, CopperItem, Placement, Point, Side};
 use serde_json::json;
 
-use super::{part_facts, Facts, Notes, Pads, Request, Source, MAX_PADS};
+use super::{knobs, part_facts, Facts, Notes, Pads, Request, Source, MAX_PADS};
 use crate::board_data::{model::number, Controls};
 
 const MAX_CONTROLS: usize = 10_000;
 
 /// Keep the first source (layout first), but never settle a disagreement by order.
-struct Evidence<T> {
-    first: Option<(T, Source)>,
-    conflict: bool,
+pub(super) struct Evidence<T> {
+    pub(super) first: Option<(T, Source)>,
+    pub(super) conflict: bool,
 }
 
 impl<T> Default for Evidence<T> {
@@ -26,11 +26,11 @@ impl<T> Default for Evidence<T> {
 }
 
 impl<T: Copy + Eq> Evidence<T> {
-    fn add(&mut self, value: T, source: Source) {
+    pub(super) fn add(&mut self, value: T, source: Source) {
         self.conflict |= self.first.get_or_insert((value, source)).0 != value;
     }
 
-    fn known(&self) -> Option<(T, Source)> {
+    pub(super) fn known(&self) -> Option<(T, Source)> {
         self.first.filter(|_| !self.conflict)
     }
 }
@@ -114,7 +114,8 @@ impl Description {
         }
     }
 
-    fn read(part: &Placement, facts: &Facts, shared: bool) -> Self {
+    /// What the part's own names say: its reference, footprint, and value.
+    fn own(part: &Placement) -> Self {
         let mut d = Self::default();
         let reference = part.designator.trim().to_ascii_uppercase();
         let prefix = reference.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -132,6 +133,11 @@ impl Description {
         }
         d.scan(&part.footprint, Source::Layout);
         d.scan(&part.comment, Source::Layout);
+        d
+    }
+
+    fn read(part: &Placement, facts: &Facts, shared: bool) -> Self {
+        let mut d = Self::own(part);
         if !shared {
             for (found, source) in part_facts(facts, &part.designator) {
                 if let Some(found) = found {
@@ -143,6 +149,22 @@ impl Description {
         }
         d
     }
+}
+
+/// Whether the part's own names call it a test point, a button, or a jumper. A library's name does
+/// not: one library can hold buttons and slide switches.
+pub(super) fn claims(part: &Placement, facts: &Facts, shared: bool) -> bool {
+    let mut d = Description::own(part);
+    let found = part_facts(facts, &part.designator);
+    for (found, source) in found.iter().filter(|_| !shared) {
+        let Some(found) = found else { continue };
+        // The first name is the library's.
+        let names = found.names.iter().skip(1).chain(&found.symbols);
+        for name in names.chain(&found.value) {
+            d.scan(name, *source);
+        }
+    }
+    d.point.or(d.button).or(d.jumper).is_some()
 }
 
 #[derive(Default)]
@@ -324,6 +346,9 @@ pub(super) fn read(
     for (index, part) in request.board.components.iter().enumerate() {
         let r = part.designator.as_str();
         let duplicate = shared.contains(r);
+        if knobs::takes(part, facts, duplicate) {
+            continue;
+        }
         let d = Description::read(part, facts, duplicate);
         let sources = [d.point, d.button, d.jumper];
         let Some(source) = sources.into_iter().flatten().next() else {
