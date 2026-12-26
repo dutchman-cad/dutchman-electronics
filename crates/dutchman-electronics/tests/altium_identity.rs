@@ -20,6 +20,12 @@
 //! A pour track gets the net of its polygon, which changes the three manifests of `pour-modes`:
 //! `/connectivity/nets` gains GND with 3 islands, and `/notes` the note "OPEN: net GND has 3 copper
 //! islands", one for each pour made of tracks. STEP files stay identical.
+//! Pale gold (`#d6bd78` instead of `#d4af37`) changes 219 manifests: only 336 color fields of
+//! finishes and gold parts differ; STEP files stay identical.
+//! The LED of `dense-board` takes the 0.600 mm height of the file's own body instead of a chip
+//! resistor's 0.45 mm. In its three packages, `D1` and `D1 leads` get model files of their own, and
+//! `D1` a note with the height; 12 other parts point to renumbered files with the same content,
+//! compared by checksum with `tools/altium-diff/renumbered_models.py`.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh
