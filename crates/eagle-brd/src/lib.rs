@@ -8,6 +8,8 @@ mod mask;
 mod pour;
 mod rules;
 mod silk;
+mod text_metrics;
+mod text_readability;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -247,8 +247,8 @@ OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gaug
 top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
 bottom-left these cover all nine anchors. We map their names to model anchors;
 font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
-MicroMod saves SMR90: we retain the saved angle and mirror, ignoring automatic
-readability adjustment, without claiming spin fidelity.
+MicroMod saves SMR90: we retain spin text's saved angle and mirror. The measured right-angle
+readability adjustment is described below.
 A text turns and then mirrors X, as parts do. Inside a part the two compose:
 turning past a mirror reverses the turn, so a mirrored text in a mirrored part
 reads unmirrored at its own angle minus the part's. The model mirrors a text
@@ -256,7 +256,8 @@ before turning it, so a mirrored result reports the negative angle: board text
 MR90 is a mirrored text turned 270 degrees.
 All boards mix absent and explicit ratio; these bytes do not prove the absent
 default. We use 8 percent as an explicitly disclosed approximation, not a format
-fact. Explicit ratio is interpreted as percent of size. We use our existing
+fact. Explicit ratio is interpreted as percent of size; the measured stroke-size correction
+is described below. We use our existing
 Roman Simplex substitute, never Eagle font data. No glyph-width error bound is
 established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
 attributes use saved board positions; package >NAME/>VALUE use the part frame.
@@ -811,3 +812,52 @@ as the lock of the part (`Marks::locked`), and `no` and an absent attribute as n
 value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
 meaning rests on the attribute's name and value.
 
+## Readable right-angle text
+
+We compared published boards with the Gerber files that the program wrote. We matched
+routed segments after accounting for the CAM translation, then inspected the legend strokes.
+Unmirrored text at 90 degrees keeps its turn; at 180 and 270 degrees it turns another
+180 degrees within the saved box. The saved anchor remains the reference point: reversing
+both the horizontal and vertical anchors retains the box when the turn changes. This is
+not a rotation of the anchor about the board origin. We apply this after composing the
+package and text frames; attributes already have board coordinates.
+
+In the inspected legend, four 180-degree attribute values support the half-turn, two
+90-degree attribute values support retaining that boundary, and one 270-degree package
+label supports the half-turn at that boundary. We observed no opposing case in those
+comparisons. These counts describe text cases, not independent proof of every alignment.
+
+The measured legend includes package text and attributes. Free text in the matching exports
+has only zero and 90-degree turns. Spin text in those exports has a zero total turn, and the
+mirrored legend has a zero turn. We preserve their saved frames. We still need our own CC0
+board and matching legend exports with free, package, and attribute text just below, at,
+and just above 90 and 270 degrees; 180-degree text; every alignment; bottom text; double
+mirroring; and nonzero spin text. We do not infer the oblique or mirrored readability rule
+from photographs. Those cases keep the saved turn, with the limitation in the font note.
+
+## Vector text size and stroke
+
+In published boards with the Gerber files that the program wrote, the capital centerline
+height plus the circular stroke diameter matches the saved size. For example, a saved
+1.778 mm capital has 1.628 mm between its lowest and highest centerlines and a 0.1524 mm
+exported stroke. Its nominal 8 percent stroke is 0.14224 mm; the compared circular
+apertures are multiples of 0.0254 mm. We have not established a general rounding rule. At saved
+size 1.27 mm, the centerline height is about 1.168 mm and the exported pen is 0.1016 mm. These are dimensions, not copied letter shapes.
+
+We now use `size - size * ratio / 100` for the substitute's capital centerline height and
+`size * ratio / 100` for its pen. We remove the neutral model's extra box padding with a
+local anchor offset, then mirror and turn that offset with the text. A lower-left capital's
+first centerline is half a pen inside its saved box; the top and center alignments use the
+same box height. These offsets adapt the measured box to the neutral model; alignments
+other than bottom-left still need our own exported references. The compensated model
+anchor can differ from the saved XML coordinate.
+
+The measured capital width is about two thirds of the centerline height; successive ordinary
+capitals start about one centerline height apart. Our existing grid substitute approximates
+those dimensions. A measured three-capital line spans about 4.36 mm between its leftmost
+and rightmost centerlines at saved size 1.778 mm. Different glyphs, narrow characters,
+spacing, multiline layout, and descenders remain approximate; we claim no general width
+error bound. We do not copy Eagle's letter shapes. We still need a CC0 export matrix of
+capitals, narrow letters, digits, punctuation, lower case, and multiline text, at several
+sizes and explicit ratios, with matching aligned boxes. A zero pen or a pen consuming the
+whole height cannot be drawn and receives the existing invalid-text note.

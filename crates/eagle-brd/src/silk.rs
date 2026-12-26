@@ -234,8 +234,12 @@ fn draw_on(
     if tag == "text" || tag == "attribute" {
         let height = number("size")?;
         let ratio = a.get("ratio").map(|v| num(v)).transpose()?.unwrap_or(8.0);
-        if height <= 0.0 || !(0.0..=100.0).contains(&ratio) {
+        if height <= 0.0 || !(0.0..100.0).contains(&ratio) || ratio == 0.0 {
             return Err(invalid("invalid text dimensions"));
+        }
+        let pen = height * ratio / 100.0;
+        if pen <= 0.0 || height <= pen {
+            return Err(invalid("invalid text stroke"));
         }
         let align = a.get("align").map(String::as_str).unwrap_or("bottom-left");
         let (v, h) = if align == "center" {
@@ -256,7 +260,7 @@ fn draw_on(
             _ => return Err(invalid("alignment")),
         };
         let (m, r) = rot(a)?;
-        out.board.texts.push(Text {
+        let mut text = Text {
             layer,
             at: transform(point(a)?, origin, angle, mirror),
             content: a.get("content").cloned().unwrap_or_default(),
@@ -269,7 +273,7 @@ fn draw_on(
                 vertical,
             },
             font: TextFont::Stroke {
-                width: height * ratio / 100.0,
+                width: pen,
                 font: StrokeFont::Default,
             },
             component: owner,
@@ -279,7 +283,11 @@ fn draw_on(
             knockout_frame: None,
             line_pitch: None,
             wrap_width: None,
-        });
+        };
+        let spin = a.get("rot").is_some_and(|v| v.starts_with('S'));
+        crate::text_readability::adjust(&mut text, spin);
+        crate::text_metrics::calibrate(&mut text);
+        out.board.texts.push(text);
         return Ok(());
     }
     let name = owner
@@ -580,7 +588,7 @@ pub(super) fn draw(
     }
     tally.notes(ids, out);
     if !out.board.texts.is_empty() {
-        note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation.");
+        note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; mirrored and oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation.");
     }
     if DRAW_NAMES_VALUES {
         note(&mut out.notes,Severity::Info,"We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection.");
