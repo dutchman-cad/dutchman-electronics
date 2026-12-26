@@ -848,7 +848,7 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
-    /// Include LED data on Altium boards. Off by default to keep existing package hashes.
+    /// Include the board data file for Altium boards. Off by default to keep existing package hashes.
     pub altium_board_data: bool,
     /// One-based tscircuit panel board index.
     pub board: Option<&'a str>,

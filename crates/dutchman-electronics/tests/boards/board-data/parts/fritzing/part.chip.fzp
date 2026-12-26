@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Released under CC0 1.0. See README.txt. -->
+<module moduleId="chip" fritzingVersion="1.0.0">
+  <title>chip</title>
+  <views><pcbView><layers image="pcb/chip.svg">
+    <layer layerId="copper0"/><layer layerId="copper1"/>
+  </layers></pcbView></views>
+  <connectors>
+    <connector id="connector0" name="1" type="male"><views><pcbView><p layer="copper1" svgId="connector0pin"/></pcbView></views></connector>
+  </connectors>
+</module>

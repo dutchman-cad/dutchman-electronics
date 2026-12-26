@@ -376,6 +376,7 @@ pub(crate) fn read(
         notes: Notes::default(),
         board: Board {
             thickness: Some(BOARD_THICKNESS),
+            thickness_assumed: true,
             layers: layers(),
             ..Board::default()
         },

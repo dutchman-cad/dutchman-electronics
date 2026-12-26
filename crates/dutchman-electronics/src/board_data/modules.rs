@@ -126,9 +126,9 @@ type PartPads<'a> = BTreeMap<&'a str, Vec<(&'a str, Point, Option<&'a str>)>>;
 
 /// The numbered pads of the wanted parts, by reference. One more than the limit is kept, so that
 /// a part over it is known.
-fn pads_of<'a>(request: &Request<'a>, wanted: &BTreeSet<&str>, notes: &mut Notes) -> PartPads<'a> {
+fn pads_of<'a>(own: &[&'a CopperItem], wanted: &BTreeSet<&str>, notes: &mut Notes) -> PartPads<'a> {
     let mut parts = PartPads::new();
-    for item in &request.board.copper {
+    for &item in own {
         let (owner, number, at, net) = match item {
             CopperItem::Pad {
                 owner,
@@ -580,9 +580,10 @@ fn group_pads<'a>(
 }
 
 /// Finds the sockets and plugs that the user's table names. `lines` gets what is true of the
-/// whole table, `notes` what is true of a part.
+/// whole table, `notes` what is true of a part. `own` has the pads of the parts, each pad once.
 pub(super) fn collect(
     request: &Request<'_>,
+    own: &[&CopperItem],
     map: &ModuleMap,
     facts: &Facts,
     shared: &BTreeSet<&str>,
@@ -599,7 +600,7 @@ pub(super) fn collect(
     let left = map.leftovers(&rows, &used);
     lines.extend(left.into_iter().map(|line| format!("Board data: {line}")));
     let wanted: BTreeSet<&str> = groups.iter().flat_map(|g| g.references()).collect();
-    let parts = pads_of(request, &wanted, notes);
+    let parts = pads_of(own, &wanted, notes);
     let known = Known {
         request,
         facts,

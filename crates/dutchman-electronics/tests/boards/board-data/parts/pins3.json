@@ -1,0 +1,10 @@
+{
+  "interface": "PINS3",
+  "units": "mm",
+  "seen": "looking down onto the socket",
+  "positions": {
+    "A": {"at": [0, 0]},
+    "B": {"at": [0, -2.54]},
+    "C": {"at": [0, -5.08]}
+  }
+}

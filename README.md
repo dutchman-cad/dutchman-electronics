@@ -429,7 +429,7 @@ references, ring validity, and arc indices still need geometric or semantic chec
 
 #### Your own table of heat sinks
 
-`--heatsink-map FILE.csv` names the chips that take a heat sink, in both `read` and `convert`, for KiCad and Eagle or Fusion Electronics boards. The board data then says where each sink can sit: its center, direction, and size, and for copper also the net, the solder mask, and the nets beside it. The first line names the columns, in any order:
+`--heatsink-map FILE.csv` names the chips that take a heat sink, in both `read` and `convert`, for KiCad, Eagle, Fusion Electronics, Altium, IPC-2581, ODB++, LibrePCB, and tscircuit boards. The board data then says where each sink can sit: its center, direction, and size, and for copper also the net, the solder mask, and the nets beside it. The first line names the columns, in any order:
 
 ```csv
 board,reference,footprint,value,kind
@@ -457,7 +457,7 @@ old-board.brd,X1,,,usb-b.step,1.5,0,0,,,
 
 #### Sockets and plugs
 
-`--module-map FILE.csv` adds the sockets and plugs of a KiCad or Eagle board to its [board data file](docs/board-data.md#sockets-plugs-and-thickness), in both `read` and `convert`, so that a program can put one board into another. Your table says which parts are sockets or plugs, and a small JSON file names the places of their contacts:
+`--module-map FILE.csv` adds the sockets and plugs of a board to its [board data file](docs/board-data.md#sockets-plugs-and-thickness), in both `read` and `convert`, so that a program can put one board into another. Your table says which parts are sockets or plugs, and a small JSON file names the places of their contacts:
 
 ```csv
 board,reference,footprint,kind,interface,group,anchor,side
@@ -466,7 +466,7 @@ printer.*,J2,,socket,driver.json,X,,
 driver.*,J1,,plug,driver.json,,1=EN,
 ```
 
-We find the position of each pad by its place alone. When the pads fit in more than one way, or do not fit, we write no socket, and a note says why. Without the option the output stays the same.
+This works for every format whose parts and pads we read, so not for EasyEDA and Gerber files. We find the position of each pad by its place alone. When the pads fit in more than one way, or do not fit, we write no socket, and a note says why. Without the option the output stays the same.
 
 `read --fail-on-boxes` writes nothing and fails while any part has no real 3D body: only a plain box over its footprint, or nothing. With `--json`, the reply then lists these parts in `without_model`, each with its `designator`, `footprint`, `value`, and `body` (`box` or `none`).
 

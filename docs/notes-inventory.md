@@ -819,7 +819,7 @@ affected references. A reason stands after "is written, since".
 | `crates/dutchman-electronics/src/module_map.rs` | No row of the user's module map matches a part of this board |
 | `crates/dutchman-electronics/src/module_map.rs` | {count} row(s) of the user's module map were used for no part of this board, at line(s) {lines} |
 | `crates/dutchman-electronics/src/module_map.rs` | Columns of the user's module map that we do not use: {names} |
-| `crates/dutchman-electronics/src/module_map.rs` | The user's module map is not used: we look for sockets and plugs in KiCad and Eagle boards only |
+| `crates/dutchman-electronics/src/module_map.rs` | The user's module map is not used: files of this format do not give us the parts with their pads |
 
 ## Heat sink surfaces in board data
 
@@ -829,7 +829,7 @@ data.
 
 | Source | Message or dynamic fragment |
 |---|---|
-| `crates/dutchman-electronics/src/heatsink_map.rs` | The user's heat sink map is not used: we look for heat sink surfaces in KiCad and Eagle boards only |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | The user's heat sink map is not used: files of this format do not give us both the parts with their pads and the pours with their nets |
 | `crates/dutchman-electronics/src/heatsink_map.rs` | No row of the user's heat sink map matches a part of this board |
 | `crates/dutchman-electronics/src/heatsink_map.rs` | {count} row(s) of the user's heat sink map were used for no part of this board, at line(s) {lines} |
 | `crates/dutchman-electronics/src/heatsink_map.rs` | Columns of the user's heat sink map that we do not use: {names} |
@@ -854,6 +854,7 @@ data.
 | `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the solder mask is open over a part of the heat sink surface only |
 | `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the file does not say whether the solder mask covers the vias in the heat sink surface |
 | `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | nets beside the heat sink surface after the first 100 are left out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | a pour whose fill is not in the file may lie beside the heat sink surface, so the nets beside it are not known |
 
 ## LED board data
 

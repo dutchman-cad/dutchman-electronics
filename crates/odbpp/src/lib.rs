@@ -420,6 +420,7 @@ impl Job {
 
         let built = stack::read(self, tree, &step);
         board.thickness = Some(built.thickness);
+        board.thickness_assumed = built.stack.assumed;
         board.stack = Some(built.stack);
         board.layers = self.board_layers(built.copper, outline_layer);
         notes.extend(built.notes);

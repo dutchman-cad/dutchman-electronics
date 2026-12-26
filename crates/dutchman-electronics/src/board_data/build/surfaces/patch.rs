@@ -14,6 +14,7 @@ use geo::{
 
 use super::super::controls;
 use super::{Notes, Request};
+use crate::board_data::{formats, pads::Pad};
 use crate::overlay::face_shapes::{touch, FaceShapes, Opening, Spent};
 
 /// How far past the thermal pad a surface may reach, in mm.
@@ -46,6 +47,9 @@ pub(super) struct ThermalPad<'a> {
     bounds: Rect,
     /// Each hole's index in the board's copper, its center in the chip's frame, and its radius.
     holes: Vec<(usize, Coord, f64)>,
+    /// The same holes again, by index into the board's copper: a reader may give a pad with a
+    /// hole as one item for each layer.
+    again: Vec<usize>,
 }
 
 /// The surface that was found.
@@ -53,7 +57,8 @@ pub(super) struct Patch {
     pub center: [f64; 2],
     pub size: [f64; 2],
     pub bare: Option<bool>,
-    pub beside: BTreeSet<String>,
+    /// `None` when copper that the file does not hold may lie there.
+    pub beside: Option<BTreeSet<String>>,
     /// A pad of the surface's copper lies under it, so it stands as high as pads do.
     on_pad: bool,
 }
@@ -161,6 +166,16 @@ struct Joint {
     index: usize,
     at: Point,
     radius: f64,
+    /// Another layer of the pad of a joint before it.
+    again: bool,
+}
+
+/// Whether two items are two layers of one drilled pad.
+fn layers_of_one_pad(a: &CopperItem, b: &CopperItem) -> bool {
+    let (Some(a), Some(b)) = (Pad::of(a), Pad::of(b)) else {
+        return false;
+    };
+    a.drilled && b.drilled && a.layer != b.layer && a.key().is_some() && a.key() == b.key()
 }
 
 /// The board's copper, ready to be asked about one chip after another.
@@ -172,6 +187,8 @@ pub(super) struct Copper<'a> {
     /// The pads of each part, by index into the board's copper.
     pads: BTreeMap<&'a str, Vec<usize>>,
     joints: BTreeMap<&'a str, Vec<Joint>>,
+    /// The reader may give a pad that goes through the board as one item for each layer.
+    by_layer: bool,
     tests: usize,
 }
 
@@ -184,9 +201,11 @@ impl<'a> Copper<'a> {
             faces: [Vec::new(), Vec::new()],
             pads: BTreeMap::new(),
             joints: BTreeMap::new(),
+            by_layer: !formats::is_first(request.format),
             tests: MAX_TESTS,
             shapes,
         };
+        let mut seen = BTreeMap::new();
         for (index, item) in board.copper.iter().enumerate() {
             let Some(bounds) = FaceShapes::bounds(item) else {
                 continue;
@@ -210,10 +229,15 @@ impl<'a> Copper<'a> {
             let through = [Side::Top, Side::Bottom].map(|side| out.shapes.drill(item, side));
             if let (Some(net), [Some(hole), Some(_)]) = (item.net(), through) {
                 if hole.plated {
+                    let pad = Pad::of(item).filter(|_| out.by_layer);
+                    let first = pad.and_then(|p| Some((p.key()?, p.layer)));
+                    let again = first
+                        .is_some_and(|(key, layer)| *seen.entry(key).or_insert(layer) != layer);
                     out.joints.entry(net).or_default().push(Joint {
                         index,
                         at: hole.at,
                         radius: hole.reach / 2.0,
+                        again,
                     });
                 }
             }
@@ -254,27 +278,69 @@ impl<'a> Copper<'a> {
             let near: Vec<&Joint> = joints
                 .iter()
                 .filter(|j| j.index != index && bounds.intersects(&at(j.at)))
+                .filter(|j| !(self.by_layer && self.same_pad(item, j.index)))
                 .collect();
             if near.is_empty() {
                 continue;
             }
             let shape = self.shapes.copper(item, part.side, &bounds);
             let shape = united(shape.map_err(|Spent| TOO_MUCH)?, &grown(&bounds, 1.0))?;
-            let holes: Vec<_> = near
-                .iter()
+            let (again, inside): (Vec<&Joint>, Vec<&Joint>) = near
+                .into_iter()
                 .filter(|j| shape.iter().any(|p| p.intersects(&at(j.at))))
+                .partition(|j| j.again);
+            let holes: Vec<_> = inside
+                .iter()
                 .map(|j| (j.index, frame.local(at(j.at)), j.radius))
                 .collect();
+            let again = again.iter().map(|j| j.index).collect();
             let area = shape.unsigned_area();
             if holes.is_empty() || best.as_ref().is_some_and(|(most, _)| *most >= area) {
                 continue;
             }
             let turned = shape.map_coords(|c| frame.local(c));
             if let Some(bounds) = turned.bounding_rect() {
-                best = Some((area, ThermalPad { net, bounds, holes }));
+                best = Some((
+                    area,
+                    ThermalPad {
+                        net,
+                        bounds,
+                        holes,
+                        again,
+                    },
+                ));
             }
         }
         best.map(|(_, pad)| pad).ok_or(NONE)
+    }
+
+    fn same_pad(&self, item: &CopperItem, other: usize) -> bool {
+        let other = self.request.board.copper.get(other);
+        other.is_some_and(|other| layers_of_one_pad(item, other))
+    }
+
+    /// Whether the net has a pour whose copper the file does not hold.
+    fn unfilled(&self, net: &str) -> bool {
+        let board = self.request.board;
+        board.zone_settings.unfilled_nets.contains(net)
+            || (formats::never_saves_fills(self.request.format)
+                && board.pours.iter().any(|p| p.net.as_deref() == Some(net)))
+    }
+
+    /// Whether a pour of another net, whose copper the file does not hold, may lie near the
+    /// surface on this side.
+    fn unfilled_beside(&self, frame: &Frame, surface: &Rect, own: &str, side: Side) -> bool {
+        let board = self.request.board;
+        let near = frame.around(&grown(surface, NEAR));
+        formats::never_saves_fills(self.request.format)
+            && board.pours.iter().any(|pour| {
+                pour.net.as_deref() != Some(own)
+                    && pour.layers.iter().any(|&i| {
+                        let layer = board.layers.get(i);
+                        layer.is_some_and(|l| l.side == Some(side))
+                    })
+                    && FaceShapes::contour_bounds(&pour.outline).is_some_and(|b| touch(&b, &near))
+            })
     }
 
     /// The surface behind a thermal pad, or why there is none.
@@ -285,8 +351,7 @@ impl<'a> Copper<'a> {
         side: Side,
         notes: &mut Notes,
     ) -> Result<Patch, &'static str> {
-        let unfilled = &self.request.board.zone_settings.unfilled_nets;
-        if unfilled.contains(pad.net) {
+        if self.unfilled(pad.net) {
             return Err("a pour of its net has no fill in the file");
         }
         let frame = Frame::of(part);
@@ -307,7 +372,12 @@ impl<'a> Copper<'a> {
             );
             items.truncate(MAX_SHAPES);
         }
-        let joined: BTreeSet<usize> = pad.holes.iter().map(|(index, ..)| *index).collect();
+        let joined: BTreeSet<usize> = pad
+            .holes
+            .iter()
+            .map(|(index, ..)| *index)
+            .chain(pad.again.iter().copied())
+            .collect();
         // The rings of the vias alone are no place for a heat sink.
         let (mut rings, mut solid, mut drills) = (Vec::new(), Vec::new(), Vec::new());
         for &(item, index) in &items {
@@ -374,6 +444,16 @@ impl<'a> Copper<'a> {
             );
             beside = beside.into_iter().take(MAX_BESIDE).collect();
         }
+        let beside = if self.unfilled_beside(&frame, &found, pad.net, side) {
+            notes.add(
+                "a pour whose fill is not in the file may lie beside the heat sink surface, so \
+                 the nets beside it are not known",
+                &part.designator,
+            );
+            None
+        } else {
+            Some(beside)
+        };
         let on_pad = self.on_pad(&frame, &found, pad.net, &items, side)?;
         let at = frame.on_board(found.center());
         Ok(Patch {

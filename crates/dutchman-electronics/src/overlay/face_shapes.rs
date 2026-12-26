@@ -217,7 +217,11 @@ impl<'a> FaceShapes<'a> {
     }
 
     pub fn opening_bounds(opening: &MaskOpening) -> Option<Rect> {
-        around(std::iter::once(&opening.contour))
+        Self::contour_bounds(&opening.contour)
+    }
+
+    pub fn contour_bounds(contour: &Contour) -> Option<Rect> {
+        around(std::iter::once(contour))
     }
 
     fn spend(&mut self, outline: &Contour, holes: &[Contour]) -> Result<(), Spent> {

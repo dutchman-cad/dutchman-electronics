@@ -140,7 +140,7 @@ impl Sinks<'_, '_> {
         match &found {
             Ok(patch) => {
                 bare = patch.bare;
-                beside = patch.beside.iter().map(String::as_str).collect();
+                beside = patch.beside.iter().flatten().map(String::as_str).collect();
             }
             Err(why) => notes.add(
                 &format!("the copper for the chip's heat sink is not known, since {why}"),
@@ -156,7 +156,10 @@ impl Sinks<'_, '_> {
                 let layout = |known: bool| json!(known.then_some("layout"));
                 from.insert("net".into(), layout(net.is_some()));
                 from.insert("bare".into(), layout(bare.is_some()));
-                from.insert("beside".into(), layout(found.is_ok()));
+                from.insert(
+                    "beside".into(),
+                    layout(found.as_ref().is_ok_and(|p| p.beside.is_some())),
+                );
             }
         }
         entry

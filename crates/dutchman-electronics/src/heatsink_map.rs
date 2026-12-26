@@ -61,15 +61,15 @@ pub struct HeatsinkMap {
 
 /// Do we look for heat sink surfaces in this format?
 pub(crate) fn applies_to(format: &str) -> bool {
-    matches!(format, "kicad_pcb" | "eagle_brd")
+    crate::board_data::finds_surfaces(format)
 }
 
 /// What to say when the table is given for a board of another format.
 pub(crate) fn unused_note(format: &str) -> Option<Note> {
     (!applies_to(format)).then(|| Note {
         severity: Severity::Info,
-        message: "The user's heat sink map is not used: we look for heat sink surfaces in KiCad \
-                  and Eagle boards only"
+        message: "The user's heat sink map is not used: files of this format do not give us both \
+                  the parts with their pads and the pours with their nets"
             .into(),
     })
 }
