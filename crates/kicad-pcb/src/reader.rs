@@ -5419,7 +5419,8 @@ pub(crate) fn read(
             .map_or_else(String::new, |at| {
                 format!(
                     " The widest gap is near X {:.3}, Y {:.3} in KiCad.",
-                    at.x, -at.y
+                    at.x,
+                    0.0 - at.y
                 )
             });
         r.tally.add(

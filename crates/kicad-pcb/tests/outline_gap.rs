@@ -194,7 +194,7 @@ fn the_existing_repair_without_closed_contours_keeps_its_warning() {
         .filter(|n| n.message.contains("closed gaps"))
         .collect();
     assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].message, "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to 0.020 mm, because nothing on that layer closes without that. Check the outline in KiCad");
+    assert_eq!(warnings[0].message, "1 board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to 0.020 mm, because nothing on that layer closes without that. Check the outline in KiCad");
 }
 
 #[test]
