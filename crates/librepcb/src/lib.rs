@@ -162,6 +162,16 @@ fn choose(tree: &dyn Tree, wanted: Option<&str>) -> Result<Vec<u8>, ReadError> {
     }))
 }
 
+/// The selected board's own name, separate from the project's name.
+pub fn board_name(tree: &dyn Tree, wanted: Option<&str>) -> Result<String, ReadError> {
+    let bytes = choose(tree, wanted)?;
+    let root = parse(&bytes, "librepcb_board", "board.lp")?;
+    root.get("name")
+        .map(circuit::short)
+        .transpose()
+        .map(|n| n.unwrap_or_default())
+}
+
 /// Reads one board of a project. `wanted` names it when the project has more than one.
 pub fn read_project(tree: &dyn Tree, wanted: Option<&str>) -> Result<ReadOutcome, ReadError> {
     let line = tree
