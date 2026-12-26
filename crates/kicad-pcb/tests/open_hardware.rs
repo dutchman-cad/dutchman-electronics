@@ -167,8 +167,8 @@ fn all_copper_layers(o: &ReadOutcome) -> usize {
 #[test]
 fn savitar_v2_is_a_four_layer_board_1_6_thick_with_two_outlines_in_one_file() {
     // KiCad 10 wrote this file. Its Edge.Cuts form two closed contours (a main board and a long
-    // sensor board). The reader keeps the main board, whose box is bigger, as the outline and
-    // notes that it omitted the sensor board.
+    // sensor board). The main board, whose box is bigger, is the outline, and the sensor board is
+    // a further board.
     let o = board("savitar-v2", "SAVITAR_V2");
     let b = &o.board;
     assert!(near(b.thickness.unwrap(), 1.6));
@@ -183,7 +183,7 @@ fn savitar_v2_is_a_four_layer_board_1_6_thick_with_two_outlines_in_one_file() {
     assert!(
         o.notes
             .iter()
-            .any(|n| n.message.contains("outside the outline were omitted")),
+            .any(|n| n.message.starts_with("1 further board(s)")),
         "{:?}",
         o.notes
     );

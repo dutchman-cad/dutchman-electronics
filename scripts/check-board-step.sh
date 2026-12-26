@@ -103,10 +103,13 @@ for board in "${boards[@]}"; do
   # board thickness less 0.07 mm and 0.01 mm per mask layer present when there is no stack-up.
   # Mixed groups take the core from kicad-step-sizes.json: it depends on each board's mask layers.
   z_from_sizes() { python3 scripts/kicad-step-size.py "$1" | awk '{print $3}'; }
+  # A file with several boards names the size of each further one in `more`, as "width height".
+  more=()
   case "$name" in
     altium-four-layer|altium-four-layer-planes|altium-plane-polygon-connect|altium-all-features|altium-vias-blind-buried) width=50; height=30; thickness=1.8122 ;;
     altium-flex) width=50; height=30; thickness=0.19 ;;
     kicad-four-layer|kicad-k10-four-layer) width=50; height=30; thickness=1.11 ;;
+    kicad-k10-two-boards) width=40; height=30; more=("20 15"); thickness=1.51 ;;
     kicad-text-justify) width=96; height=432; thickness=1.51 ;;
     kicad-text-strings) width=96; height=144; thickness=1.51 ;;
     kicad-text-justify-probe) width=72; height=168; thickness=1.53 ;;
@@ -142,9 +145,9 @@ for board in "${boards[@]}"; do
       read -r width height thickness <<< "$size" ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
     open-Franzininho-DIY) width=51.0675; height=30.03; thickness=1.51 ;;
-    # SAVITAR V2 draws two outlines; the board body is the one with the bigger box (83.602 x
-    # 45.9903 from its lines and arcs). Four layers with a stack-up: 0.1 + 0.035 + 1.24 + 0.035 + 0.1.
-    open-SAVITAR_V2) width=83.602; height=45.9903; thickness=1.51 ;;
+    # SAVITAR V2 draws two boards: 83.602 x 45.9903, and a long one of 128.8341 x 24.8336, both from
+    # their lines and arcs. Four layers with a stack-up: 0.1 + 0.035 + 1.24 + 0.035 + 0.1.
+    open-SAVITAR_V2) width=83.602; height=45.9903; more=("128.8341 24.8336"); thickness=1.51 ;;
     # Six copper layers with a stack-up: five dielectrics (0.1, 0.535, 0.1, 0.535, 0.1) and four
     # inner copper layers of 0.035.
     open-tuxkeychain) width=50; height=60; thickness=1.51 ;;
@@ -163,24 +166,29 @@ for board in "${boards[@]}"; do
   "$solidcraft" run --in "$dir/board.step" --save "$dir/board.sc" --quiet
   "$solidcraft" eval --in "$dir/board.sc" --json-out "$work/$name.reopened.json"
   for report in "$work/$name.solidcraft.json" "$work/$name.reopened.json"; do
-  if ! python3 - "$report" "$name" "$width" "$height" "$thickness" <<'PY'
+  if ! python3 - "$report" "$name" "$thickness" "$width $height" "${more[@]}" <<'PY'
 import json, sys
 report, name = json.load(open(sys.argv[1])), sys.argv[2]
-width, height, thickness = (float(v) for v in sys.argv[3:6])
+thickness = float(sys.argv[3])
+wanted = [[float(v) for v in size.split()] + [thickness] for size in sys.argv[4:]]
 errors = [t.get("error") for t in report.get("timeline", []) if t.get("error")]
 bodies = report.get("bodies", [])
 problems = [f"feature error: {e}" for e in errors]
-if len(bodies) != 1:
-    problems.append(f"{len(bodies)} bodies, expected 1")
+if len(bodies) != len(wanted):
+    problems.append(f"{len(bodies)} bodies, expected {len(wanted)}")
 for b in bodies:
     if not b.get("closed"):
         problems.append("the body is not closed")
     lo, hi = b["bbox"]["min"], b["bbox"]["max"]
-    for axis, want in zip("xyz", (width, height, thickness)):
-        i = "xyz".index(axis)
-        size = hi[i] - lo[i]
-        if abs(size - want) > 0.001:
-            problems.append(f"{axis} size {size:.4f} mm, expected {want}")
+    box = [hi[i] - lo[i] for i in range(3)]
+    # Each body takes the size nearest to its own, and each size serves one body.
+    want = min(wanted, key=lambda w: sum(abs(a - c) for a, c in zip(box, w)), default=None)
+    if want is None:
+        continue
+    wanted.remove(want)
+    for axis, size, expected in zip("xyz", box, want):
+        if abs(size - expected) > 0.001:
+            problems.append(f"{axis} size {size:.4f} mm, expected {expected}")
     print(f"SolidCraft ({sys.argv[1].rsplit('.', 2)[-2]}): closed={b.get('closed')} faces={b.get('faces')} volume={b.get('volume_mm3', 0):.3f} mm3")
 if problems:
     print(f"::error::SolidCraft on {name}: " + "; ".join(problems))

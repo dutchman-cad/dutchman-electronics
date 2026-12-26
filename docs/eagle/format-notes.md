@@ -490,8 +490,9 @@ Attribute handling and the limits of this reconstruction:
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
   for this reader uses smaller ranks first (1–6, absent rank treated as 1),
   subtracts only strictly higher-priority other-net polygons, and drops
-  islands without a same-net copper intersection only for explicit
-  `orphans="no"`. These policies are covered by synthetic XML tests; the
+  islands without a same-net copper intersection for explicit
+  `orphans="no"`, and for an absent `orphans` as described under
+  [Islands of a pour](#islands-of-a-pour). These policies are covered by synthetic XML tests; the
   existing Fusion boards do not independently measure either attribute.
   Equal ranks retain their boundaries; no tie-breaking order is invented.
   Where the fills of two such polygons overlap or touch, the copper would short the two
@@ -562,7 +563,7 @@ What a zone says, and where each value comes from:
   as in our fill.
 - Pad connections: solid, as in our fill, also when the polygon asks for thermal
   reliefs, whose gap and spokes are not established (a Warning says so).
-- Islands: removed only for `orphans="no"`, as in our fill.
+- Islands: removed as in our fill, see [Islands of a pour](#islands-of-a-pour).
 - Priority: the smaller rank first, as in our fill. No test board shows the order of
   ranks.
 
@@ -793,6 +794,32 @@ on we give it the inner rule, because both of its ends are on inner layers.
 
 The model holds one diameter per via. We store the outer ring and add a counted
 warning when the inner ring differs.
+
+## Islands of a pour
+
+An island is a piece of a filled polygon that touches no pad, via, or track of its net on its
+layer. A via that does not reach the layer does not count. We compared our fill of SparkFun
+boards with the Gerber files beside them ([the measured boards](../../fixtures/eagle/MEASURED.md)),
+after matching pads and tracks, and looked up every such island in the export. For polygons
+without `orphans`:
+
+| Saved version | Boards | Islands missing from the export | Islands in it |
+|---|---|---|---|
+| 6 | `LilyTiny_PB` | 27 | 0 |
+| 7 | `CCS811`, `Qwiic_Hat_for_Raspberry_Pi`, `Qwiic_GRIDEye`, `Qwiic_Magnetometer_MLX90393`, `Qwiic_Flex_Glove_Controller`, `Qwiic_Proximity_Sensor`, and `SAMD51_Thing_Plus` | 42 | 0 |
+| 9.2 and 9.6 | `SparkFun_Edge` and `u-blox MAX-M10S` | 32 | 0 |
+
+Copper that is drawn as such (rectangles and texts on a copper layer) is in the export and is not
+counted. On the `u-blox MAX-M10S` one more piece of our fill touches nothing, but the export
+joins it to the rest of the pour, so it is not an island there. So for versions 6, 7, and 9.0 to
+9.6 an absent `orphans` means the same as `no`.
+
+We have no export of a version 8 file. We assume the same rule for it and say so in a note. Files
+of version 9.7 and later, which Fusion writes, keep their islands until an export shows otherwise.
+An explicit `yes` keeps the islands in every version: the `BlackBoard` panel (9.5) saves it, and
+its export has 32 such islands and lacks one. An explicit `no` removes them; no measured board
+saves it. We still need our own CC0 board with one island for each of the three spellings, saved
+and exported by each version.
 
 ## Part attributes
 
