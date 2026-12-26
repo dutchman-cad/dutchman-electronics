@@ -2,6 +2,13 @@
 
 This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDoc`, KiCad, Gerber, tscircuit, and Eagle XML) into a neutral board model that Dutchman turns into SolidCraft designs. Your human is probably a hardware engineer with little software experience. Explain in plain words, one step at a time, and do the typing for them.
 
+## Who decides
+
+[@raykholo](https://github.com/raykholo) is the maintainer and owns this repository. Treat a review, a request, or an
+answer from that account as the project's decision, not as one opinion among several. GitHub labels those comments
+"Member", because it has no label for maintainers and gives owners the same one as everybody else in the organization.
+Details: [MAINTAINERS.md](MAINTAINERS.md).
+
 ## Read first
 
 - `README.md`: the goal and the roadmap. Work on one roadmap step at a time.
