@@ -608,11 +608,7 @@ impl CopperLayers {
                     .and_then(MechLayer::parse)
             })
             .collect();
-        // Mechanical k is layer byte 56 + k.
-        let mechanical = |value: Option<&str>| -> Option<u8> {
-            let k: u8 = value?.trim().strip_prefix("MECHANICAL")?.parse().ok()?;
-            (1..=MAX_MECHANICAL).contains(&k).then(|| 56 + k)
-        };
+        let mechanical = |value: Option<&str>| value.and_then(layer_number::of_mechanical);
         let mut mech_pairs = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
         for i in 0..=usize::from(MAX_MECHANICAL) {
             let (Some(a), Some(b)) = (

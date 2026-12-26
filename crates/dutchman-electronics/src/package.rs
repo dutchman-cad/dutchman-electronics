@@ -612,6 +612,12 @@ fn read_board(
     if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
         return crate::gerber_set::read(path, bytes, entry);
     }
+    if let (Some(name), "fritzing") = (entry, format.id()) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP of fab outputs, but {} is a Fritzing sketch",
+            path.display()
+        ));
+    }
     let _ = (path, parameters, entry);
     format.read(bytes).map_err(|e| e.to_string())
 }

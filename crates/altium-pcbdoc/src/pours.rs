@@ -506,9 +506,9 @@ fn layer_of(
         }
     }
     let layer = found?;
-    let side = match record.get("LAYER")?.trim() {
-        "TOP" => Some(Side::Top),
-        "BOTTOM" => Some(Side::Bottom),
+    let side = match crate::layer_name::normalized(record.get("LAYER")?).as_str() {
+        "TOP" | "TOPLAYER" => Some(Side::Top),
+        "BOTTOM" | "BOTTOMLAYER" => Some(Side::Bottom),
         _ => None,
     };
     (layers.layers.get(layer)?.side == side).then_some(layer)
@@ -761,3 +761,7 @@ mod tests {
         assert_eq!(designed_outline(&record(&vertices)), Err(Left::NotWhole));
     }
 }
+
+#[cfg(test)]
+#[path = "layer_name/pour_tests.rs"]
+mod layer_name_tests;

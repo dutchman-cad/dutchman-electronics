@@ -28,6 +28,10 @@ The KiCad reader (`.kicad_pcb`) is derived only from KiCad's published file-form
 
 The planned Eagle XML reader (`.brd`) is derived only from openly licensed open-hardware boards published by their makers (CC0 1.0, CC BY 4.0 or CC BY-SA 4.0, as CONTRIBUTING.md accepts), and from public vendor documentation with no restriction on use. We commit none of those boards: `fixtures/eagle/fetch.sh` downloads them, pinned by commit and SHA-256, with attribution in `fixtures/eagle/ATTRIBUTION.md`. Never from the DTD or any other file of an Eagle or Fusion installation, and never from another tool's Eagle importer (see below). See [the plan](docs/eagle/plan.md).
 
+### Fritzing
+
+The Fritzing reader (`.fzz`, `.fz`) is derived only from published sketches with an open license (CC0 1.0, CC BY 4.0, or CC BY-SA 4.0), pinned by commit and SHA-256 in [docs/fritzing/sources.md](docs/fritzing/sources.md), and from the W3C's SVG 1.1 and CSS 2.1 Recommendations. We commit none of those sketches. Never from Fritzing's program code (GPL), and never from another program that reads the format. Its parts library (CC BY-SA 3.0) is not used, and no part of it is committed.
+
 ### ODB++
 
 The planned ODB++ reader is derived only from ODB++ exports we make ourselves from our own CC0 test boards, with KiCad used as a program. The ODB++ specification is offered by Siemens under terms that limit its use, so we do not use it; [docs/odbpp/sources.md](docs/odbpp/sources.md) records what we checked. Never from KiCad's ODB++ exporter source or any other ODB++ reader's or writer's code.

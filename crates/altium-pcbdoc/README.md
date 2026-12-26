@@ -24,6 +24,16 @@ Read `src/lib.rs`:
 
 Anything in the file that the reader does not retain is reported as a `Note`.
 
+We compare layer names in text properties without regard to ASCII case or spaces
+through one [shared function](src/layer_name.rs). For example, `TOPOVERLAY`,
+`Top Overlay`, and `topoverlay` have the same comparison key. Component records
+on Top or Bottom Overlay take that side for placement. Unknown component sides
+and plane names keep their spelling in a note. Layer bytes still decide where
+drawings and text belong: a component on Top Overlay can have its designator on
+a mechanical layer, which a plain read reports as omitted. A read that keeps
+mechanical drawings retains that text on its mechanical layer. We preserve
+display names and explicit layer mappings as written.
+
 ## What is supported
 
 See [Altium support](../../docs/support/altium.md).

@@ -8,7 +8,8 @@
     feature = "eagle",
     feature = "ipc2581",
     feature = "odbpp",
-    feature = "gencad"
+    feature = "gencad",
+    feature = "fritzing"
 ))]
 
 use board_model::{ReadError, ReadOutcome};
@@ -258,6 +259,7 @@ fn every_test_board_survives_a_json_round_trip() -> Result<(), Failure> {
         "ipc2581",
         "odbpp",
         "gencad",
+        "fritzing",
     ] {
         let count = per_format.get(format).copied().unwrap_or(0);
         assert!(count > 0, "no {format} test board was read: {per_format:?}");
