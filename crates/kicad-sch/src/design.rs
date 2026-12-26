@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use board_model::{Note, ReadError, Severity, MAX_INPUT_BYTES};
 
+use crate::bus;
 use crate::file::read_file;
 use crate::model::{field, LibPin, LibSymbol, Sheet, SheetFile, SheetSymbol, Symbol};
 use crate::place::{drawn_symbol, unit_letters, unit_pins};
@@ -181,6 +182,7 @@ impl Design {
                 design.aliases.insert(name.clone(), members.clone());
             }
         }
+        bus::drop_hollow(&mut design.aliases);
         design.name_sheets(tally);
         design.place_symbols(notes)?;
         Ok(design)

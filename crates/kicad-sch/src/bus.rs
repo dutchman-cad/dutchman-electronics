@@ -5,7 +5,7 @@
 //! local label of a member's name loses the `/` in front exactly when it is a member. The forms
 //! we tried are in the tests below and in docs/support/kicad-schematic.md.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most nets one label may stand for.
 pub const MAX_MEMBERS: usize = 1024;
@@ -66,6 +66,22 @@ pub fn parse(text: &str, aliases: &BTreeMap<String, Vec<String>>) -> Option<Bus>
         })
         .collect();
     Some(Bus::Group(members))
+}
+
+/// Takes the names of aliases that stand for nothing out of the other aliases. Without them,
+/// each alias opened by [`add_member`] gives at least one name, so [`MAX_MEMBERS`] ends the work.
+pub fn drop_hollow(aliases: &mut BTreeMap<String, Vec<String>>) {
+    // An alias can turn hollow when its last member goes; deeper chains end at `MAX_ALIASES`.
+    for _ in 0..MAX_ALIASES {
+        let hollow: BTreeSet<String> = aliases
+            .iter()
+            .filter(|(_, members)| members.is_empty())
+            .map(|(name, _)| name.clone())
+            .collect();
+        for members in aliases.values_mut() {
+            members.retain(|m| vector(m).is_some() || !hollow.contains(m));
+        }
+    }
 }
 
 /// One word of a group: a vector, an alias (which may list vectors), or a name.
@@ -300,6 +316,20 @@ mod tests {
         assert_eq!(listed("CTRL"), None);
         // An alias of itself ends at the limits.
         assert!(parse("{LOOP}", &aliases).is_some_and(|b| b.nets().len() <= MAX_MEMBERS));
+    }
+
+    #[test]
+    fn aliases_of_nothing_end() {
+        // Eight layers of 1000 entries each, with nothing at the end.
+        let mut aliases: BTreeMap<String, Vec<String>> = (0..8)
+            .map(|i| (format!("A{i}"), vec![format!("A{}", i + 1); 1000]))
+            .collect();
+        aliases.insert("A8".into(), Vec::new());
+        aliases.insert("REAL".into(), vec!["A8".into(), "X".into()]);
+        drop_hollow(&mut aliases);
+        assert_eq!(parse("{A0}", &aliases), None);
+        let real = parse("{REAL}", &aliases).map(|b| b.nets().join(" "));
+        assert_eq!(real.as_deref(), Some("X"));
     }
 
     #[test]

@@ -132,6 +132,7 @@ Each of these gets a note with its count:
 | 32 sheets deep | The deeper ones are left out with a note |
 | 2,000,000 symbols, lines, and labels over all uses of sheets | Error |
 | 200,000,000 comparisons of a place with a wire | Error |
+| 2,000,000 pin numbers of all placed symbols, and 50,000,000 library pins looked at to find them | Error |
 | 1024 nets of one bus label | The others are left out with a note |
 | 1,000,000 nets of all bus labels | Error |
 | Text variables 10 deep, 16,384 bytes a text, and 200,000 in all | The variable stays as it is written, with a note |
