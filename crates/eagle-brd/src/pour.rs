@@ -2331,7 +2331,7 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, (floor, ruled): (f64, bool), out: &mu
             .get(d.layer)
             .map_or("", |l| l.name.as_str());
         let refill = if d.fit_pen {
-            format!("The copper zone(s) of net {} on {} use the polygon fill pen width, {:.3} mm, as minimum width; computed copper excludes places where that pen does not fit", printable(&d.net), printable(on), d.width)
+            format!("The copper zone(s) of net {} on {} use the polygon fill pen width, {:.3} mm, as minimum width; computed copper excludes places where that pen does not fit; KiCad leaves out copper narrower than that when it fills them again", printable(&d.net), printable(on), d.width)
         } else {
             refill_words(&d.net, on, d.min_width, d.width, ruled)
         };
