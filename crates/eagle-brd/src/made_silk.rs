@@ -11,6 +11,16 @@ pub enum SilkFrom {
     #[default]
     Drawing,
     Made,
+    Both,
+}
+
+/// What one side prints: its normal layers, those and the extra ones, or the extra ones alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Print {
+    #[default]
+    Normal,
+    Both,
+    Extra,
 }
 
 /// Our coverage threshold, not a rule of Eagle: at least one part in two.
@@ -216,7 +226,9 @@ struct Face {
     parts: BTreeMap<usize, Bounds>,
     ink: Vec<Ink>,
     mirrored: usize,
-    selected: bool,
+    print: Print,
+    /// The extra layers write at least half of the parts' names themselves.
+    names: bool,
 }
 /// Observations are made once per placed source drawing, before part-text filtering.
 pub(super) struct Selection {
@@ -259,7 +271,7 @@ impl Selection {
         id.is_some_and(|id| {
             self.faces
                 .iter()
-                .any(|f| f.selected && f.layers.contains(&id))
+                .any(|f| f.print != Print::Normal && f.layers.contains(&id))
         })
     }
     pub(super) fn observe(
@@ -340,11 +352,13 @@ impl Selection {
             if face.total == 0 {
                 if options.silk_from == SilkFrom::Made && !face.explicit {
                     note(&mut out.notes, Severity::Info, format!(
-                        "We print no {} silkscreen: no readable drawings on a layer named {}. Use --silk-from auto|drawing|made to change our choice by layer name.",
+                        "We print no {} silkscreen: no readable drawings on a layer named {}. Use --silk-from auto|drawing|made|both to change our choice by layer name.",
                         if side == 0 { "top" } else { "bottom" }, if side == 0 { "_tsilk" } else { "_bsilk" }
                     ));
                 }
-                face.selected = options.silk_from == SilkFrom::Made && !face.explicit;
+                if options.silk_from == SilkFrom::Made && !face.explicit {
+                    face.print = Print::Extra;
+                }
                 continue;
             }
             let (covered, capped) = coverage(face, &out.board, MAX_COVERAGE_COMPARISONS);
@@ -358,12 +372,19 @@ impl Selection {
             } else {
                 covered.saturating_mul(COVERAGE_DENOMINATOR) >= face.parts.len()
             };
-            face.selected = !face.explicit
-                && match options.silk_from {
-                    SilkFrom::Auto => face.readable > 0 && plausible && !capped,
-                    SilkFrom::Drawing => false,
-                    SilkFrom::Made => true,
-                };
+            face.print = match options.silk_from {
+                _ if face.explicit => Print::Normal,
+                SilkFrom::Made => Print::Extra,
+                SilkFrom::Drawing => Print::Normal,
+                _ if face.readable == 0 => Print::Normal,
+                SilkFrom::Both => Print::Both,
+                SilkFrom::Auto if capped => Print::Normal,
+                SilkFrom::Auto if plausible => Print::Extra,
+                SilkFrom::Auto => Print::Both,
+            };
+            let named = named(face, &out.board);
+            face.names =
+                named > 0 && named.saturating_mul(COVERAGE_DENOMINATOR) >= face.parts.len();
             let names = face
                 .layers
                 .iter()
@@ -396,8 +417,16 @@ impl Selection {
                 .join(", ");
             let result = if face.explicit {
                 "We use the explicit --layer mapping instead of our automatic choice".to_string()
-            } else if face.selected {
+            } else if face.print == Print::Extra {
                 format!("We print {names} instead of the normal layers, leaving out {counts}")
+            } else if face.print == Print::Both && face.names {
+                format!(
+                    "We print {names} together with the normal layers ({counts}), except for the \
+                     name layer {}, since {names} writes {named} part names itself",
+                    if side == 0 { 25 } else { 26 }
+                )
+            } else if face.print == Print::Both {
+                format!("We print {names} together with the normal layers ({counts})")
             } else {
                 format!(
                     "We keep the editable normal layers ({counts}); {names} stays out of the print"
@@ -408,7 +437,7 @@ impl Selection {
             } else {
                 ""
             };
-            let text = if face.selected && options.part_text_given {
+            let text = if face.print == Print::Extra && options.part_text_given {
                 " --part-text was given and has no effect on this side."
             } else {
                 ""
@@ -419,10 +448,10 @@ impl Selection {
                 ""
             };
             note(&mut out.notes, Severity::Info, format!(
-                "{result}: {names} holds {} drawings, {} readable; {covered}/{} parts covered within 0.5 mm; {normal} normal place/name drawings. This is our choice by layer name, with a threshold of at least half the parts, not an Eagle rule or proof of the exported print. Use --silk-from auto|drawing|made to change it.{cap}{text}{assumption}",
+                "{result}: {names} holds {} drawings, {} readable; {covered}/{} parts drawn again within 0.5 mm; {normal} normal place/name drawings. This is our choice by layer name, with a threshold of at least half the parts, not an Eagle rule or proof of the exported print. Use --silk-from auto|drawing|made|both to change it.{cap}{text}{assumption}",
                 face.total, face.readable, face.parts.len()
             ));
-            if face.selected {
+            if face.print != Print::Normal {
                 for id in &face.layers {
                     if let Some(layer) = self
                         .ids
@@ -443,7 +472,7 @@ impl Selection {
                 return !out.board.layers.get(layer).is_some_and(|l| {
                     l.kind == LayerKind::Silkscreen
                         && self.faces.iter().enumerate().any(|(side, f)| {
-                            f.selected
+                            f.print == Print::Extra
                                 && l.side == Some(if side == 0 { Side::Top } else { Side::Bottom })
                         })
                 });
@@ -453,10 +482,15 @@ impl Selection {
                     continue;
                 }
                 if face.layers.contains(id) {
-                    return face.selected || options.silk_from == SilkFrom::Drawing;
+                    return face.print != Print::Normal || options.silk_from == SilkFrom::Drawing;
                 }
-                if normal_side(*id) == Some(side) && face.selected {
-                    return false;
+                if normal_side(*id) == Some(side) {
+                    let twice = face.names && matches!(id, 25 | 26);
+                    return match face.print {
+                        Print::Normal => true,
+                        Print::Both => !twice,
+                        Print::Extra => false,
+                    };
                 }
             }
             true
@@ -471,9 +505,25 @@ impl Selection {
         }
         out.board.graphics = retained;
         out.board.texts.retain(|text| keep(text.layer));
-        self.faces.each_ref().map(|f| f.selected)
+        self.faces.each_ref().map(|f| f.print == Print::Extra)
     }
 }
+/// How many of the side's parts have their name as a text on its extra layers.
+fn named(face: &Face, board: &Board) -> usize {
+    let texts: BTreeSet<&str> = face
+        .ink
+        .iter()
+        .flat_map(|ink| board.texts.get(ink.texts.clone()).unwrap_or_default())
+        .map(|text| text.content.trim())
+        .collect();
+    face.parts
+        .keys()
+        .filter_map(|owner| board.components.get(*owner))
+        .filter(|part| texts.contains(part.designator.trim()))
+        .count()
+}
+/// Counts the parts that the extra layers draw again. Texts do not count: a layer that only
+/// labels connectors and pins leaves the parts' outlines to the normal layers.
 /// Sorted X boxes bound the candidate search; the cap also bounds dense overlaps.
 fn coverage(face: &mut Face, board: &Board, limit: usize) -> (usize, bool) {
     face.ink
@@ -532,14 +582,6 @@ fn coverage(face: &mut Face, board: &Board, limit: usize) -> (usize, bool) {
                     }
                     Some(false) => {}
                 }
-            }
-            if !hit {
-                hit = board
-                    .texts
-                    .get(ink.texts.clone())
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|text| bounds.overlaps(text_bounds(text)));
             }
             if hit {
                 covered = covered.saturating_add(1);

@@ -323,29 +323,35 @@ finished top and bottom silkscreen. Their numbers do not decide this: 121 or
 qualify. We have no licensed drawing or exported legend that proves these
 layers hold the finished print. This is our choice by name, not a format fact.
 
-`read --silk-from auto|drawing|made` defaults to `auto`. Each side decides
+`read --silk-from auto|drawing|made|both` defaults to `auto`. Each side decides
 independently. We place packages and smashed attributes first, then take each
 part of that side with readable place drawings on 21/22 or printed name text
 on 25/26. Its box surrounds its own normal place/name drawings. We count a part
-as covered when extra ink intersects that box expanded by 0.5 mm. At least half
-must be covered for replacement; `COVERAGE_DENOMINATOR` names that threshold in
+as drawn again when a line or an area of the extra layer meets that box expanded by
+0.5 mm. Texts do not count here: a layer that only labels connectors and pins leaves the
+outlines of the parts to the normal layers. At least half must be drawn again for replacement; `COVERAGE_DENOMINATOR` names that threshold in
 the code. Both the threshold and margin are our choices, not Eagle rules.
 With no qualifying parts, readable extra drawings must number at least as many
 as readable drawings on the side's place and name layers together. There must
 always be at least one readable extra drawing for `auto` to replace anything.
+
+Otherwise the extra layer adds to the normal layers, and we print both. When it writes the
+names of at least half of the side's parts itself, as texts that equal them, we leave out the
+name layer (25 or 26), so that no name is printed twice.
+
 Counts are source drawings after placement, so a polygon counts once even when
 its edge adds another graphic, and each placed part counts separately.
 
 We sort extra drawing boxes along X before checking nearby ink against part
 boxes. Lines, arcs, circles, filled areas, and polygon edges use their placed
-geometry; strokes expand the test box by half their width. Text uses a
-conservative rotated box for our approximate substitute font. Thus text boxes
-and stroke corners can slightly overestimate coverage. We cap box comparisons
+geometry; strokes expand the test box by half their width. A part's own name counts
+toward its box with a conservative rotated box for our approximate substitute font. Thus
+these boxes and stroke corners can slightly overestimate coverage. We cap box comparisons
 and geometry checks together at 1,000,000 per side. At the cap, `auto` keeps the
 normal layers and the side's Info note says the coverage check stopped.
 Existing expanded artwork and copied-text limits also bound storage and work.
 
-When selected, the extra layer replaces 21/25/27 on top, or 22/26/28 on bottom.
+When it is printed alone, the extra layer replaces 21/25/27 on top, or 22/26/28 on bottom.
 It supports the same board and package drawings as 21, including curved wires,
 texts, circles, rectangles, polygons, spin, and mirror. Existing limits still
 apply, including unreadable turned rectangles and fixed-font text. No source
@@ -353,7 +359,7 @@ of ours establishes pairing of these custom layers. We assume mirrored package
 drawings stay on the side the name states; the side's note says so when needed.
 
 `drawing` retains the editable drawing layers as before. `made` prints only
-the extra layers, even if partial, and reports missing readable artwork with an
+the extra layers, even if partial, `both` prints them with the normal ones; `made` reports missing readable artwork with an
 Info note rather than an error. An explicit mapping of any involved layer
 wins over this automatic policy for that side. For example,
 `--layer _tsilk=silkscreen-top --layer tPlace=left-out --layer tNames=left-out --layer tValues=left-out`
@@ -362,7 +368,7 @@ selects ordinary name/value layers on the other side; it has no effect on a
 side using finished artwork, which the note states if the option was given.
 
 One Info note per side with extra drawings names the layer, counts readable
-and omitted drawings by layer, gives covered/total parts, explains our choice
+and normal drawings by layer, gives the parts drawn again and their total, explains our choice
 by name, and names `--silk-from`. Unread artwork on an unselected extra layer
 is reported as an unread layer with its name, number, and count, rather than
 as broken geometry: layer selection is checked before geometry diagnostics.

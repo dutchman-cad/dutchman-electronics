@@ -32,6 +32,7 @@ pub(crate) fn read(
                         silk_from: match look.silk_from.unwrap_or("auto") {
                             "drawing" => eagle_brd::SilkFrom::Drawing,
                             "made" => eagle_brd::SilkFrom::Made,
+                            "both" => eagle_brd::SilkFrom::Both,
                             _ => eagle_brd::SilkFrom::Auto,
                         },
                     },

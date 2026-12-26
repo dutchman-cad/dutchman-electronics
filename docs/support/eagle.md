@@ -86,17 +86,18 @@ bodies stay unchanged. `convert` and existing reader callers keep all part texts
 Other formats ignore an explicit `--part-text` with an Info note. See
 [the export evidence](../eagle/format-notes.md#which-part-texts-are-printed).
 
-`read --silk-from auto|drawing|made` defaults to `auto`. We consider only names
-`_tsilk` and `_bsilk` (case ignored, any number). The extra ink replaces a side's
-normal place/name/value layers when at least half the parts with normal
-place/name drawings are covered within 0.5 mm of their own drawing boxes.
+`read --silk-from auto|drawing|made|both` defaults to `auto`. We consider only names
+`_tsilk` and `_bsilk` (case ignored, any number). The extra layer replaces a side's
+normal place/name/value layers when its lines and areas draw at least half the parts
+again, within 0.5 mm of their own normal drawing boxes.
 With no such parts, extra readable drawings must at least match that side's
-place/name drawing count. Small additions stay out. This is our choice by name
+place/name drawing count. Otherwise, as with labels or a logo, we print both, without the
+normal name layer when the extra one writes half the names itself. This is our choice by name
 and coverage; no source proves the exported print. `drawing` keeps the normal
-layers; `made` forces only the extra layers, even when partial, and reports
+layers; `made` prints only the extra layers, even when partial, `both` prints the two; `made` reports
 missing artwork without an error. Each side gets an Info note with the layer,
 omitted counts, coverage, and option. Explicit layer mappings win for their
-side. `--part-text` has no effect on a side using the extra layer; its note says
+side. `--part-text` has no effect on a side using only the extra layer; its note says
 so when given. Mirrored package drawings keep the custom layer's named side,
 an assumption stated in the note. The bounded coverage check keeps normal
 layers if its cap is reached. `convert` retains editable and extra artwork,
