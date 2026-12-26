@@ -541,8 +541,13 @@ pub(super) fn draw(
                     continue;
                 }
                 let content = a.get("content").map(String::as_str).unwrap_or("");
-                if matches!(content, ">NAME" | ">VALUE") {
-                    let field = if content == ">NAME" { "name" } else { "value" };
+                // Eagle takes `>Name` for the name too: see "Silkscreen and text" in format-notes.md.
+                let field = ["name", "value"].into_iter().find(|field| {
+                    content
+                        .strip_prefix('>')
+                        .is_some_and(|word| word.eq_ignore_ascii_case(field))
+                });
+                if let Some(field) = field {
                     // A smashed part saves its own name/value text as attributes, drawn below. An
                     // unsmashed part uses the package text, unless its attribute is switched off.
                     let hidden = attributes
