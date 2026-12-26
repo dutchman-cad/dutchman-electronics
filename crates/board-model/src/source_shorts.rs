@@ -7,9 +7,10 @@
 //! says when the bound was reached.
 use std::collections::{BTreeMap, BTreeSet};
 
-use geo::{Coord, Line};
+use geo::{Coord, Line, LineString, Polygon};
 use rstar::{RTree, RTreeObject, AABB};
 
+use crate::connectivity::holes::{self, Unmerged};
 use crate::connectivity::{join, root, Edge};
 use crate::{
     english_list, Board, Conjunction, Contour, CopperItem, Graphic, Hole, LayerKind, MarkedItem,
@@ -73,13 +74,15 @@ fn check_within(board: &Board, filled: Filled, y_down: bool, max_work: usize) ->
         return Vec::new();
     }
     let mut found = Found::default();
-    let mut work = Work {
+    let work = Work {
         done: 0,
         most: max_work,
     };
-    let mut copper = Copper::new(board, filled);
-    let complete = copper.collect().is_ok()
-        && compare(copper.layers, &copper.owners, &mut found, &mut work).is_ok();
+    let mut copper = Copper::new(board, filled, work);
+    let complete = copper.collect().is_ok() && {
+        let nodes = (copper.owners.as_slice(), copper.items.as_slice());
+        compare(copper.layers, nodes, &mut found, &mut copper.work).is_ok()
+    };
     let mut notes = pair_notes(board, &found, &copper.items, y_down);
     notes.extend(pad_notes(board).into_iter().map(general));
     if !complete || copper.unreadable {
@@ -128,6 +131,16 @@ struct Work {
 impl Work {
     fn spend(&mut self) -> Result<(), Full> {
         self.done = self.done.saturating_add(1);
+        if self.done > self.most {
+            return Err(Full);
+        }
+        Ok(())
+    }
+}
+impl holes::Cost for Work {
+    type Stop = Full;
+    fn charge(&mut self, amount: usize) -> Result<(), Full> {
+        self.done = self.done.saturating_add(amount);
         if self.done > self.most {
             return Err(Full);
         }
@@ -338,10 +351,11 @@ struct Copper<'a> {
     item: MarkedItem,
     /// Some copper has a shape that cannot be compared.
     unreadable: bool,
+    work: Work,
 }
 
 impl<'a> Copper<'a> {
-    fn new(board: &'a Board, filled: Filled) -> Self {
+    fn new(board: &'a Board, filled: Filled, work: Work) -> Self {
         let through = board
             .layers
             .iter()
@@ -364,6 +378,7 @@ impl<'a> Copper<'a> {
             items: Vec::new(),
             item: MarkedItem::Copper(0),
             unreadable: false,
+            work,
         }
     }
 
@@ -384,6 +399,16 @@ impl<'a> Copper<'a> {
         }
     }
 
+    /// Whether the copper of a layer is not the source's.
+    fn skips(&self, layer: usize) -> bool {
+        self.filled == Filled::Planes
+            && self
+                .board
+                .layers
+                .get(layer)
+                .is_some_and(|l| l.kind == LayerKind::Plane)
+    }
+
     fn inner(&self, layer: usize) -> bool {
         self.board
             .layers
@@ -399,12 +424,7 @@ impl<'a> Copper<'a> {
         shape: Option<Shape>,
         (ring, track): (bool, bool),
     ) -> Result<(), Full> {
-        let plane = self
-            .board
-            .layers
-            .get(layer)
-            .is_some_and(|l| l.kind == LayerKind::Plane);
-        if plane && self.filled == Filled::Planes {
+        if self.skips(layer) {
             return Ok(());
         }
         let Some(shape) = shape else {
@@ -485,9 +505,20 @@ impl<'a> Copper<'a> {
         Ok(Some(lines))
     }
 
-    /// A filled area: its outline and holes, each closed.
-    fn area(&mut self, contour: &Contour, holes: &[Contour]) -> Result<Option<Shape>, Full> {
-        let mut edges = Vec::new();
+    /// A filled area without holes, closed.
+    fn area(&mut self, contour: &Contour) -> Result<Option<Shape>, Full> {
+        Ok(self
+            .rings(contour, &[])?
+            .and_then(|rings| Shape::new(rings.concat(), 0.0, true)))
+    }
+
+    /// An area's outline and holes, each closed.
+    fn rings(
+        &mut self,
+        contour: &Contour,
+        holes: &[Contour],
+    ) -> Result<Option<Vec<Vec<Line<f64>>>>, Full> {
+        let mut rings = Vec::new();
         for ring in std::iter::once(contour).chain(holes) {
             let Some(mut lines) = self.chords(&ring.segments)? else {
                 return Ok(None);
@@ -497,9 +528,73 @@ impl<'a> Copper<'a> {
                 .zip(lines.last())
                 .map(|(first, last)| Line::new(last.end, first.start));
             lines.extend(ends.filter(|line| line.start != line.end));
-            edges.append(&mut lines);
+            rings.push(lines);
         }
-        Ok(Shape::new(edges, 0.0, true))
+        Ok(Some(rings))
+    }
+
+    /// The pieces of copper of an area whose holes may overlap; `None` when it cannot be read.
+    fn parts(&mut self, contour: &Contour, holes: &[Contour]) -> Result<Option<Vec<Shape>>, Full> {
+        let Some(rings) = self.rings(contour, holes)? else {
+            return Ok(None);
+        };
+        let finite = |c: Coord<f64>| c.x.is_finite() && c.y.is_finite();
+        let mut lines = rings.iter().flatten();
+        if !holes.is_empty() && lines.all(|line| finite(line.start) && finite(line.end)) {
+            let mut closed = rings.iter().map(|ring| {
+                let mut points: Vec<Coord<f64>> = ring
+                    .iter()
+                    .flat_map(|line| [line.start, line.end])
+                    .collect();
+                points.dedup();
+                LineString::new(points)
+            });
+            let outline = closed.next().unwrap_or_else(|| LineString::new(Vec::new()));
+            let area = Polygon::new(outline, closed.collect());
+            match holes::copper(&area, &mut self.work) {
+                Ok(None) => {}
+                Ok(Some(merged)) => {
+                    return Ok(merged
+                        .parts
+                        .iter()
+                        .map(|part| {
+                            let rings = std::iter::once(part.exterior()).chain(part.interiors());
+                            Shape::new(rings.flat_map(LineString::lines).collect(), 0.0, true)
+                        })
+                        .collect());
+                }
+                Err(Unmerged::Stopped(full)) => return Err(full),
+                Err(Unmerged::Failed) => return Ok(None),
+            }
+        }
+        Ok(Shape::new(rings.concat(), 0.0, true).map(|shape| vec![shape]))
+    }
+
+    /// Adds an area on each of its layers. The parts that its holes cut it into are nodes of
+    /// their own: nothing joins them.
+    fn add_area(
+        &mut self,
+        targets: &[usize],
+        net: Option<&'a str>,
+        (contour, holes): (&Contour, &[Contour]),
+    ) -> Result<(), Full> {
+        let mut nodes = vec![self.node()];
+        for &target in targets {
+            if self.skips(target) {
+                continue;
+            }
+            let Some(parts) = self.parts(contour, holes)? else {
+                self.unreadable = true;
+                continue;
+            };
+            while nodes.len() < parts.len() {
+                nodes.push(self.node());
+            }
+            for (part, &node) in parts.into_iter().zip(&nodes) {
+                self.add(target, node, net, Some(part), (false, false))?;
+            }
+        }
+        Ok(())
     }
 
     /// The copper of a line or arc with round ends.
@@ -551,10 +646,13 @@ impl<'a> Copper<'a> {
         if targets.is_empty() || empty {
             return Ok(());
         }
+        if let Graphic::Area { contour, holes, .. } = graphic {
+            return self.add_area(&targets, None, (contour, holes));
+        }
         let node = self.node();
         for target in targets {
             let shape = match graphic {
-                Graphic::Area { contour, holes, .. } => self.area(contour, holes)?,
+                Graphic::Area { .. } => continue,
                 Graphic::Path { contour, width, .. } => {
                     if *width <= 0.0 {
                         continue;
@@ -650,11 +748,7 @@ impl<'a> Copper<'a> {
                 if self.filled == Filled::Regions || contour.segments.is_empty() {
                     return Ok(());
                 }
-                let node = self.node();
-                for target in self.targets(*layer) {
-                    let shape = self.area(contour, holes)?;
-                    self.add(target, node, net, shape, (false, false))?;
-                }
+                self.add_area(&self.targets(*layer), net, (contour, holes))?;
             }
             CopperItem::Via {
                 at,
@@ -714,7 +808,7 @@ impl<'a> Copper<'a> {
                     }
                     if let Some((_, contours)) = inner.iter().find(|(l, _)| *l == target) {
                         for contour in contours.iter().filter(|c| !c.segments.is_empty()) {
-                            let land = self.area(contour, &[])?;
+                            let land = self.area(contour)?;
                             self.add(target, node, net, land, (false, false))?;
                         }
                         continue;
@@ -768,7 +862,7 @@ impl<'a> Copper<'a> {
                     });
                     let ring = stated.is_none() && hole.is_some() && self.inner(target);
                     for contour in contours.iter().filter(|c| !c.segments.is_empty()) {
-                        let land = self.area(contour, &[])?;
+                        let land = self.area(contour)?;
                         self.add(target, node, net, land, (ring, false))?;
                     }
                 }
@@ -780,7 +874,7 @@ impl<'a> Copper<'a> {
     fn hole(&mut self, hole: Hole, at: Point, turn: f64) -> Result<Option<Shape>, Full> {
         Ok(match hole {
             Hole::Round { diameter } => Shape::disc(at, diameter / 2.0),
-            Hole::Square { .. } => self.area(&hole.outline(at, turn), &[])?,
+            Hole::Square { .. } => self.area(&hole.outline(at, turn))?,
             Hole::Slot {
                 width,
                 length,
@@ -925,7 +1019,7 @@ type Met<'a> = ([usize; 2], &'a str, usize, Coord<f64>, bool);
 
 fn compare<'a>(
     layers: BTreeMap<usize, Vec<Piece<'a>>>,
-    owners: &[Option<&str>],
+    (owners, items): (&[Option<&str>], &[MarkedItem]),
     found: &mut Found<'a>,
     work: &mut Work,
 ) -> Result<(), Full> {
@@ -938,6 +1032,11 @@ fn compare<'a>(
     let same_part = |a: usize, b: usize| {
         let part = |node: usize| owners.get(node.saturating_sub(1)).copied().flatten();
         part(a).is_some_and(|name| !name.is_empty() && part(b) == Some(name))
+    };
+    // On one layer, only the parts of an area are nodes of one item.
+    let one_area = |a: usize, b: usize| {
+        let item = |node: usize| items.get(node.saturating_sub(1));
+        item(a).is_some() && item(a) == item(b)
     };
     let mut full = false;
     for (layer, mut pieces) in layers {
@@ -956,7 +1055,10 @@ fn compare<'a>(
                     let Some(other) = pieces.get(near.piece) else {
                         continue;
                     };
-                    if other.node == piece.node || (piece.net.is_some() && other.net == piece.net) {
+                    if other.node == piece.node || one_area(piece.node, other.node) {
+                        continue;
+                    }
+                    if piece.net.is_some() && other.net == piece.net {
                         continue;
                     }
                     if piece.net.is_none()
