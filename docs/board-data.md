@@ -222,3 +222,7 @@ board's. A part whose `Footprint` field names another footprint than the board's
 another part. A power symbol makes the net of its value a supply: on every sheet for a global
 symbol, and on its own sheet for a local one. The name rules for ground and for negative supplies
 still hold.
+
+Standard 0603, 0805, and 1206 chip LEDs use a typical height of 0.7 mm. Their `at`
+position follows the top of that body above the top part plane, or the mirrored
+point below the bottom part plane. Other sizes keep their previous heights.

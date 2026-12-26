@@ -103,7 +103,11 @@ fn chip(part: &Part<'_>) -> Option<Standard> {
     } else if letters == "L" || letters == "FB" || name.starts_with('l') && !part.led {
         ("chip inductor", high, FERRITE)
     } else if letters == "LED" || part.led {
-        ("chip LED", low.max(0.6), super::LIGHT)
+        (
+            "chip LED",
+            super::super::chip_led::height(size, low.max(0.6)),
+            super::LIGHT,
+        )
     } else if letters.starts_with('D') || name.starts_with('d') {
         ("chip diode", low.max(0.6), MOLD)
     } else {
@@ -113,12 +117,17 @@ fn chip(part: &Part<'_>) -> Option<Standard> {
     let end = (0.16 * l).min(0.8);
     let (half, side) = (l / 2.0, w / 2.0);
     let p = view.place;
+    let body_top = if what == "chip LED" {
+        super::super::chip_led::height(size, h - 0.02)
+    } else {
+        h - 0.02
+    };
     Some(made(
         format!("{size} {what}"),
         vec![p.boxed(
             (-half + end, half - end),
             (-side + 0.01, side - 0.01),
-            (0.02, h - 0.02),
+            (0.02, body_top),
         )],
         look,
         vec![
@@ -1004,3 +1013,7 @@ mod tests {
         assert!((x0 + 9.9).abs() < 0.01, "{x0}");
     }
 }
+
+#[cfg(test)]
+#[path = "flat_led_tests.rs"]
+mod led_tests;

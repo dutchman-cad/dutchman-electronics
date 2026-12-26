@@ -17,6 +17,7 @@
 //! leads or terminations (tin gray; gold for pins), which `package` writes as a second part
 //! named "<designator> leads" beside the first.
 
+mod chip_led;
 mod families;
 mod jst;
 mod tall;
@@ -1153,6 +1154,7 @@ fn chip(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<Standard> 
     let kind = kind_of(designator, footprint)?;
     let h = match kind {
         Kind::Capacitor => size.h_capacitor,
+        Kind::Led => chip_led::height(size.imperial, size.h_resistor),
         _ => size.h_resistor,
     };
     let (cx, cy) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
