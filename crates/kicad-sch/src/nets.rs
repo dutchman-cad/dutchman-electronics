@@ -26,6 +26,11 @@ const MAX_CHECKS: usize = 200_000_000;
 /// The most nets that bus labels may stand for in one schematic.
 const MAX_BUS_NETS: usize = 1_000_000;
 
+/// The most pin numbers of all placed symbols together.
+const MAX_PINS: usize = 2_000_000;
+/// The most library pins looked at to find those of the placed units.
+const MAX_PIN_CHECKS: usize = 50_000_000;
+
 /// What gives a net its name, strongest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Class {
@@ -229,7 +234,7 @@ pub fn nets(
     tally: &mut Tally,
 ) -> Result<Vec<Net>, ReadError> {
     let mut joiner = Joiner::new(design);
-    joiner.collect_pins(tally);
+    joiner.collect_pins(tally)?;
     for sheet in 0..design.sheets.len() {
         joiner.sheet(sheet, tally)?;
     }
@@ -239,6 +244,10 @@ pub fn nets(
     let nets = joiner.name_nets();
     joiner.report(notes);
     Ok(nets)
+}
+
+fn too_many_pins() -> ReadError {
+    ReadError::Invalid("the placed symbols have too many pins in all".into())
 }
 
 struct Joiner<'a> {
@@ -280,7 +289,8 @@ impl<'a> Joiner<'a> {
     }
 
     /// Lists the pins of every placed unit with their places.
-    fn collect_pins(&mut self, tally: &mut Tally) {
+    fn collect_pins(&mut self, tally: &mut Tally) -> Result<(), ReadError> {
+        let (mut looked, mut listed) = (0usize, 0usize);
         self.on_sheet
             .resize_with(self.design.sheets.len(), Vec::new);
         for (index, placed) in self.design.placed.iter().enumerate() {
@@ -295,6 +305,10 @@ impl<'a> Joiner<'a> {
             } else {
                 placed.reference.clone()
             };
+            looked = looked.saturating_add(drawn.pins.len());
+            if looked > MAX_PIN_CHECKS {
+                return Err(too_many_pins());
+            }
             let pins = self.design.pins(placed);
             // Which names stand on pins with different numbers.
             let mut first_number: HashMap<&str, &str> = HashMap::new();
@@ -341,13 +355,18 @@ impl<'a> Joiner<'a> {
                     }
                     _ => None,
                 };
+                let numbers = stacked_numbers(&pin.number);
+                listed = listed.saturating_add(numbers.len());
+                if listed > MAX_PINS {
+                    return Err(too_many_pins());
+                }
                 let place = on_sheet(symbol, pin.at);
                 if let Some(sheet) = self.on_sheet.get_mut(placed.sheet) {
                     sheet.push((self.pins.len(), place, given));
                 }
                 self.pins.push(Pin {
                     placed: index,
-                    numbers: stacked_numbers(&pin.number),
+                    numbers,
                     name_repeats: repeated.contains(pin.name.as_str()),
                     name,
                     function: function.replace(' ', "_"),
@@ -358,6 +377,7 @@ impl<'a> Joiner<'a> {
                 });
             }
         }
+        Ok(())
     }
 
     /// Joins what connects by place on one sheet.
@@ -750,14 +770,21 @@ impl<'a> Joiner<'a> {
                 pin_name(&pins, marked)
             });
             // Two nets never share a name: KiCad 10.0.9 writes `_1` behind the second one.
-            let count = taken.entry(name.clone()).or_default();
-            let name = if *count == 0 {
-                name
-            } else {
-                self.renamed = self.renamed.saturating_add(1);
-                format!("{name}_{count}")
+            let name = match taken.get(&name).copied() {
+                None => name,
+                Some(mut number) => {
+                    self.renamed = self.renamed.saturating_add(1);
+                    // The number goes up past a net that has such a name of its own.
+                    let mut free = format!("{name}_{number}");
+                    while taken.contains_key(&free) {
+                        number = number.saturating_add(1);
+                        free = format!("{name}_{number}");
+                    }
+                    taken.insert(name, number.saturating_add(1));
+                    free
+                }
             };
-            *count = count.saturating_add(1);
+            taken.insert(name.clone(), 1);
             nets.push(Net {
                 name,
                 pins: listed.into_values().collect(),

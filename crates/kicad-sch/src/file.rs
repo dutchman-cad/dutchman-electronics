@@ -375,10 +375,12 @@ impl Reader {
                 .add("placed symbol that is not turned by 0, 90, 180, or 270 degrees");
             return;
         };
+        // KiCad 10.0.9 saves it (the schematic `saved-by-kicad`).
         let Some(lib_id) = node.child("lib_id").and_then(|l| l.str_at(0)) else {
             self.losses.add("placed symbol without a library symbol");
             return;
         };
+        // KiCad 10.0.9 reads it: its netlist for the schematic `turns` changes with it.
         let mirror = match node.child("mirror").and_then(|m| m.str_at(0)) {
             None => Mirror::None,
             Some("x") => Mirror::X,
