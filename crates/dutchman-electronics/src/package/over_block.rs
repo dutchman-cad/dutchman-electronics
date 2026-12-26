@@ -233,6 +233,7 @@ mod tests {
             roughness: 0.5,
         };
         let extras = (1..pieces).map(|_| Extra {
+            motion: None,
             name: "lid",
             solids: vec![solid(1.5, 2.0)],
             look,

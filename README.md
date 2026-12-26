@@ -567,8 +567,16 @@ We also draw these typical bodies when the name and pads agree. We use the compo
 | JST SH side-entry header | Surface contacts at 1.0 mm pitch and two hold-downs | Light plastic housing opening toward the hold-downs |
 | 12 mm coin-cell holder | Two outer surface pads with an optional center pad | Empty round recess with a retaining spring |
 | Through-hole power relay | A pair of pins across one end and separate contact pins | Plastic case with a raised lid and a dark base |
+| Vertical rotary encoder | Three signal holes in a row, optional opposite push pair, two wide case tabs, and an encoder name | Typical 12 mm metal-topped case, threaded bush suggested by bands, and a separate slotted 6 mm shaft |
+| Slide switch | Three contacts in one row or two aligned rows, through-hole or surface-mount, and a slide-switch name | Plastic base, open metal shell, and a separate plastic lever |
+| DIP switch, 2 to 12 ways | Two aligned rows at 2.54 or 1.27 mm pitch and a DIP-switch name | Red case with white sliders and index marks; each lever is separate, and the unknown ON side is reported |
+| Toggle switch | Three drilled contacts in one row or two aligned rows and a toggle-switch name | Plastic case, metal shell, threaded bush, and a separate metal lever |
 
 We give the typical dimensions in `crates/dutchman-electronics/src/standard/families/`.
+Moving standard pieces have stable names such as `SW1 cap`, `SW2 shaft`, or
+`SW3 lever 3`, with [motion in the manifest](docs/manifest.md#moving-standard-pieces).
+Existing push buttons get a separate moving cap; Altium keeps its historical
+key or housing output for package byte compatibility.
 
 The numbers are in the doc comments in `crates/dutchman-electronics/src/standard.rs`, `standard/jst.rs`, and `standard/tall.rs`.
 

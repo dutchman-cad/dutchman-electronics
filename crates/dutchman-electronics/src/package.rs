@@ -31,6 +31,7 @@ pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Bare, Recognizer, Standard};
 
+mod motion;
 mod over_block;
 
 /// Schema of the package manifest.
@@ -1441,7 +1442,8 @@ fn build_outcome_with_artwork(
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
         let recognizer = Recognizer::new(body_board.as_ref().unwrap_or(&board))
             .with_tscircuit(format.id() == "tscircuit_circuit_json")
-            .with_kicad(format.id() == "kicad_pcb");
+            .with_kicad(format.id() == "kicad_pcb")
+            .with_legacy_buttons(format.id().starts_with("altium"));
         let mut placed = components_accepting(
             &board.components,
             &outcome.models,
@@ -2949,13 +2951,18 @@ fn standard_parts(
     let mut ids: Vec<String> = Vec::new();
     let mut fresh: Vec<(String, String, Vec<u8>)> = Vec::new();
     let mut pieces = vec![
-        (&found.body, found.body_look, "body"),
-        (&found.leads, found.leads_look, "leads"),
+        (&found.body, found.body_look, "body", None),
+        (&found.leads, found.leads_look, "leads", None),
     ];
-    pieces.extend(found.extras.iter().map(|e| (&e.solids, e.look, e.name)));
+    pieces.extend(
+        found
+            .extras
+            .iter()
+            .map(|e| (&e.solids, e.look, e.name, e.motion)),
+    );
     // A part without leads of its own, such as a mounting hole's spacer, has no second model.
-    pieces.retain(|(solids, _, what)| *what == "body" || !solids.is_empty());
-    for (solids, _, what) in &pieces {
+    pieces.retain(|(solids, _, what, _)| *what == "body" || !solids.is_empty());
+    for (solids, _, what, _) in &pieces {
         let key = format!("{solids:?}");
         let cached = models.get(&key).cloned().or_else(|| {
             fresh
@@ -2993,7 +3000,7 @@ fn standard_parts(
         Side::Bottom => GROUP_BOTTOM,
     };
     let transform = part_frame(p, thickness);
-    for (model, (_, look, what)) in ids.iter().zip(&pieces) {
+    for (model, (_, look, what, motion)) in ids.iter().zip(&pieces) {
         let mut part = name.to_string();
         if *what != "body" {
             part = format!("{name} {what}");
@@ -3020,7 +3027,7 @@ fn standard_parts(
         if let (Some(note), "body") = (height_note, *what) {
             notes.push(note.clone());
         }
-        placed.parts.push(json!({
+        let mut entry = json!({
             "name": part,
             "model_source": "standard",
             "model": model,
@@ -3031,7 +3038,11 @@ fn standard_parts(
             "metallic": BODY_FINISH.metallic,
             "roughness": look.roughness,
             "notes": notes,
-        }));
+        });
+        if let Some(motion) = motion {
+            entry["motion"] = self::motion::in_board(*motion, &transform);
+        }
+        placed.parts.push(entry);
     }
     Ok(())
 }

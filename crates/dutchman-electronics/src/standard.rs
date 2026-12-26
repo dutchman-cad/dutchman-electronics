@@ -20,6 +20,8 @@
 pub(crate) mod chip_led;
 mod families;
 mod jst;
+pub(crate) mod moving;
+pub use moving::Motion;
 mod tall;
 
 pub(crate) use families::Bare;
@@ -90,6 +92,8 @@ pub struct Extra {
     pub name: &'static str,
     pub solids: Vec<Solid>,
     pub look: Look,
+    /// Motion in the component frame; absent on fixed pieces.
+    pub motion: Option<Motion>,
 }
 
 /// The body of a recognized package, in the part's own frame (z up from the board face).
@@ -242,6 +246,7 @@ pub struct Recognizer<'a> {
     board: &'a Board,
     tscircuit: bool,
     kicad: bool,
+    legacy_buttons: bool,
     pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
     /// Designators that more than one part has: their pads cannot be told apart.
     shared: BTreeSet<&'a str>,
@@ -273,6 +278,7 @@ impl<'a> Recognizer<'a> {
             shared,
             tscircuit: false,
             kicad: false,
+            legacy_buttons: false,
         }
     }
 
@@ -459,6 +465,12 @@ impl<'a> Recognizer<'a> {
         self
     }
 
+    /// Keeps historical Altium button geometry and names for package byte compatibility.
+    pub fn with_legacy_buttons(mut self, enabled: bool) -> Self {
+        self.legacy_buttons = enabled;
+        self
+    }
+
     /// Explains a refused JST body instead of silently dropping its geometry.
     pub fn rejection_note(&self, part: &Placement) -> Option<String> {
         if !self.kicad || !part.footprint.to_ascii_lowercase().contains("jst_") {
@@ -568,7 +580,17 @@ impl<'a> Recognizer<'a> {
             }
             return family();
         }
-        recognize(&part.designator, &part.footprint, &pads).or_else(family)
+        // Controls use the conservative family/block comparison, even when their pad grid
+        // also resembles an older chip or header package.
+        if let Some(found) = families::switches(&families::Part::new(part, &pads, None)) {
+            return families.then_some(found);
+        }
+        let found = recognize(&part.designator, &part.footprint, &pads).or_else(family)?;
+        Some(if self.legacy_buttons {
+            found
+        } else {
+            moving::buttons(found, &pads)
+        })
     }
 }
 
