@@ -27,6 +27,11 @@ layer numbers are in each file. We learn the format only from:
 
 Each claim the reader relies on names the board (or boards) it was observed on.
 
+For rotated rectangles and offset pads we compared SparkFun boards (CC BY-SA 4.0) with the Gerber
+files beside them; [the measured boards](../../fixtures/eagle/MEASURED.md) lists each with its
+commit and SHA-256, and [the rectangle](format-notes.md#rotated-rectangles) and
+[offset pad](format-notes.md#offset-pads) notes name the board for each claim.
+
 ## Parser dependency and forbidden sources
 
 We propose [quick-xml](https://crates.io/crates/quick-xml), published by the

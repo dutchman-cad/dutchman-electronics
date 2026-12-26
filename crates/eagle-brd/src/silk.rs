@@ -206,7 +206,7 @@ fn draw_one(
         Why::Geometry(if is_text {
             "its size, stroke, alignment, place, or turn is missing or cannot be read"
         } else if tag == "rectangle" && a.contains_key("rot") {
-            "it is a turned rectangle, and we do not read the turn"
+            "its rectangle turn is unreadable or uses an unmeasured mirror flag"
         } else if tag == "wire" && a.get("width").and_then(|v| num(v).ok()) == Some(0.0) {
             "its line has no width"
         } else {
