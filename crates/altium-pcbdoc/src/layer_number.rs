@@ -75,12 +75,22 @@ pub(crate) fn copper_words(number: u8) -> Option<String> {
 
 /// The layer byte of `PLANEn` in a record of `/Polygons6/Data`.
 pub(crate) fn of_plane(name: &str) -> Option<u8> {
-    name.trim()
+    crate::layer_name::normalized(name)
         .strip_prefix("PLANE")?
         .parse::<u8>()
         .ok()?
         .checked_add(BEFORE_PLANES)
         .filter(|byte| INTERNAL_PLANES.contains(byte))
+}
+
+/// The layer byte of `MECHANICALn` in a text property, for Mechanical 1 to 16.
+pub(crate) fn of_mechanical(name: &str) -> Option<u8> {
+    crate::layer_name::normalized(name)
+        .strip_prefix("MECHANICAL")?
+        .parse::<u8>()
+        .ok()?
+        .checked_add(56)
+        .filter(|&byte| is_mechanical(byte))
 }
 
 /// The side of a silkscreen layer.
