@@ -416,6 +416,14 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 ## Retained information
 
+Printed Eagle part layers are a choice of ours, rather than an export setting saved in the file.
+The selection note appears once when something leaves; hidden or empty texts do not count.
+
+| Source | Note |
+|---|---|
+| `crates/eagle-brd/src/part_text.rs` | We left out {names} name texts, {values} value texts, and {drawings} drawings on part-text layers 25–28. The Eagle file does not say which of these layers are printed; this is our choice. Use --part-text {choices} to change it (read defaults to names). The parts' stored values are unchanged. |
+| `crates/dutchman-electronics/src/part_text.rs` | We ignored --part-text for {format}: this format states what is printed. The option only chooses printed part layers in Eagle / Fusion Electronics boards. |
+
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |

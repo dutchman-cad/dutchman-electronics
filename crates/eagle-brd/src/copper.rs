@@ -461,6 +461,7 @@ impl Saved {
         legend_ids: &[u8],
         drawings: &BTreeSet<usize>,
         rules: &Attrs,
+        print: (&crate::ReadOptions, &mut Vec<Graphic>),
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
         // XML and capture limits bound both collections. URNs are identifiers, never paths.
@@ -615,16 +616,16 @@ impl Saved {
         let mut hatches = Hatches::default();
         let mut copied = crate::NameCopies::default();
         super::silk::draw(
-            &self.plain,
-            &self.packages,
-            &self.elements,
-            &owners,
-            &self.attributes,
-            legend_ids,
-            drawings,
-            &mut unkept,
-            &mut hatches,
-            &mut copied,
+            super::silk::Artwork {
+                plain: &self.plain,
+                packages: &self.packages,
+                elements: &self.elements,
+                owners: &owners,
+                attributes: &self.attributes,
+            },
+            (legend_ids, drawings),
+            (print.0.part_text, print.1),
+            (&mut unkept, &mut hatches, &mut copied),
             out,
         )?;
         let mut omitted = BTreeMap::<String, usize>::new();
