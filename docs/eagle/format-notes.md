@@ -315,6 +315,66 @@ the reader's options. `convert` uses the original behavior so a design file
 keeps values. Other formats ignore an explicit choice with an Info note because
 they state what is printed.
 
+### Finished silkscreen layers
+
+We choose layers named `_tsilk` and `_bsilk`, ignoring case, as candidates for
+finished top and bottom silkscreen. Their numbers do not decide this: 121 or
+122 with another name, and `tSilk` or `bSilk` without the underscore, do not
+qualify. We have no licensed drawing or exported legend that proves these
+layers hold the finished print. This is our choice by name, not a format fact.
+
+`read --silk-from auto|drawing|made` defaults to `auto`. Each side decides
+independently. We place packages and smashed attributes first, then take each
+part of that side with readable place drawings on 21/22 or printed name text
+on 25/26. Its box surrounds its own normal place/name drawings. We count a part
+as covered when extra ink intersects that box expanded by 0.5 mm. At least half
+must be covered for replacement; `COVERAGE_DENOMINATOR` names that threshold in
+the code. Both the threshold and margin are our choices, not Eagle rules.
+With no qualifying parts, readable extra drawings must number at least as many
+as readable drawings on the side's place and name layers together. There must
+always be at least one readable extra drawing for `auto` to replace anything.
+Counts are source drawings after placement, so a polygon counts once even when
+its edge adds another graphic, and each placed part counts separately.
+
+We sort extra drawing boxes along X before checking nearby ink against part
+boxes. Lines, arcs, circles, filled areas, and polygon edges use their placed
+geometry; strokes expand the test box by half their width. Text uses a
+conservative rotated box for our approximate substitute font. Thus text boxes
+and stroke corners can slightly overestimate coverage. We cap box comparisons
+and geometry checks together at 1,000,000 per side. At the cap, `auto` keeps the
+normal layers and the side's Info note says the coverage check stopped.
+Existing expanded artwork and copied-text limits also bound storage and work.
+
+When selected, the extra layer replaces 21/25/27 on top, or 22/26/28 on bottom.
+It supports the same board and package drawings as 21, including curved wires,
+texts, circles, rectangles, polygons, spin, and mirror. Existing limits still
+apply, including unreadable turned rectangles and fixed-font text. No source
+of ours establishes pairing of these custom layers. We assume mirrored package
+drawings stay on the side the name states; the side's note says so when needed.
+
+`drawing` retains the editable drawing layers as before. `made` prints only
+the extra layers, even if partial, and reports missing readable artwork with an
+Info note rather than an error. An explicit mapping of any involved layer
+wins over this automatic policy for that side. For example,
+`--layer _tsilk=silkscreen-top --layer tPlace=left-out --layer tNames=left-out --layer tValues=left-out`
+can give the same picture as automatic top replacement. `--part-text` still
+selects ordinary name/value layers on the other side; it has no effect on a
+side using finished artwork, which the note states if the option was given.
+
+One Info note per side with extra drawings names the layer, counts readable
+and omitted drawings by layer, gives covered/total parts, explains our choice
+by name, and names `--silk-from`. Unread artwork on an unselected extra layer
+is reported as an unread layer with its name, number, and count, rather than
+as broken geometry: layer selection is checked before geometry diagnostics.
+When the layer is selected, actual geometry failures still receive their
+ordinary reasons. Empty declared layers leave the default output unchanged.
+
+`convert` and ordinary reader callers keep the original editable drawing layers
+and extra documentation artwork. A note names any extra layer holding drawings.
+Print choices do not change stored values, fields, model matching, bodies,
+sizes, or board data. We test this policy only with
+[our hand-written CC0 boards](../../crates/eagle-brd/tests/written-boards/made-silk/README.txt).
+
 ## Stop mask and cream (step 7)
 
 We inspected the ten pinned SparkFun CC BY-SA 4.0 files again. All save
@@ -382,8 +442,9 @@ from mask openings. Mirrored packages exchange those faces.
 We compared the layer declarations and drawings of ten openly licensed boards. All declare 1 to
 52 under the standard names (some numbers missing); layers above 52 have names of their own,
 which differ from board to board, so we take them as layers a user or a program made, and as
-documentation: we keep their drawings on a layer of the same name, never as copper, mask, paste,
-silkscreen, or a cut. So are Measures, Document, and Reference. Names that start with `t` or `b`
+documentation: we keep their drawings on a layer of the same name. The finished-silkscreen
+printing choice above is an exception by name; other user layers never become copper, mask,
+paste, silkscreen, or a cut without an explicit mapping. So are Measures, Document, and Reference. Names that start with `t` or `b`
 before a capital letter follow the standard names' way of stating a side, and we take that side.
 A mirrored part's drawing stays on the saved user layer, with a warning when the layer has a
 side: no board of ours shows whether it moves to a partner layer. A test board with one bottom

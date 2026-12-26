@@ -461,7 +461,7 @@ impl Saved {
         legend_ids: &[u8],
         drawings: &BTreeSet<usize>,
         rules: &Attrs,
-        print: (&crate::ReadOptions, &mut Vec<Graphic>),
+        print: (&crate::ReadOptions, &mut Vec<Graphic>, &BTreeSet<usize>),
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
         // XML and capture limits bound both collections. URNs are identifiers, never paths.
@@ -624,7 +624,7 @@ impl Saved {
                 attributes: &self.attributes,
             },
             (legend_ids, drawings),
-            (print.0.part_text, print.1),
+            print,
             (&mut unkept, &mut hatches, &mut copied),
             out,
         )?;
