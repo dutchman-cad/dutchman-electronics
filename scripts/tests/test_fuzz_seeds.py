@@ -23,7 +23,11 @@ class FuzzSeeds(unittest.TestCase):
             fixtures = {
                 "eagle-brd/tests/boards/fusion/a/board.brd": b"fusion",
                 "eagle-brd/tests/boards/b/board.brd": b"eagle",
+                "fritzing/tests/boards/one/sketch.fz": b"sketch",
+                "fritzing/tests/boards/one/part.a.fzp": b"part",
+                "fritzing/tests/boards/one/README.txt": b"words",
                 "ipc2581/tests/boards/board.xml": b"ipc",
+                "gencad/tests/boards/board.cad": b"cad",
                 "odbpp/tests/boards/job/misc/info": b"info",
                 "odbpp/tests/boards/job/matrix/matrix": b"matrix",
                 "odbpp/tests/boards/job/steps/pcb/profile": b"profile",
@@ -38,7 +42,12 @@ class FuzzSeeds(unittest.TestCase):
             out = root / "corpus"
             SEEDS.seed(root, out, 200000)
             self.assertEqual(len(list((out / "eagle_brd").iterdir())), 2)
+            self.assertEqual((out / "fritzing/boards_one_sketch.fz").read_bytes(), b"sketch")
+            with zipfile.ZipFile(out / "fritzing/one.fzz") as archive:
+                packed = {name: archive.read(name) for name in archive.namelist()}
+            self.assertEqual(packed, {"part.a.fzp": b"part", "sketch.fz": b"sketch"})
             self.assertEqual((out / "ipc2581/boards_board.xml").read_bytes(), b"ipc")
+            self.assertEqual((out / "gencad/boards_board.cad").read_bytes(), b"cad")
             self.assertEqual((out / "odbpp/boards_archive.tgz").read_bytes(), b"archive bytes")
             frame = (out / "odbpp/boards_job.files").read_bytes()
             count, = struct.unpack_from("<H", frame)

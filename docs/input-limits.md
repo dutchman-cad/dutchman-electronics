@@ -23,6 +23,27 @@ We use only existing reader code and inline synthetic input for this audit. No
 format layouts or external implementation sources are introduced. Test-board
 README files and the Altium package checksum manifest are unchanged.
 
+## Drawn areas
+
+Drawn areas and mask openings of a board share a budget of points, the points of their chords
+(`dutchman-electronics/src/overlay/area_budget.rs`). It is apart from the 200,000-vertex budget for
+the holes of copper regions.
+
+- Up to 200,000 points, we draw every area with round ends of 32 sides.
+- Past that, lines up to 0.02 mm wide get round ends of 8 sides, the budget is 2,000,000 points
+  (`MAX_AREA_POINTS`), and the largest areas are kept. A note counts the areas left out by layer.
+- The higher budget is given only while the edges of the kept areas meet in at most 20,000,000
+  pairs of bounding boxes (`MAX_AREA_CROWDING`; counting stops there). Otherwise the budget stays
+  200,000 points. The time to unite polygons grows with the places where edges meet, so crossing or
+  stacked artwork cannot take ten times the work it could before.
+
+The check that a large outline of the result does not cross itself compares only edges whose
+bounding boxes touch (`overlay/validity.rs`); comparing every edge with every other took most of a
+conversion's time for large drawings.
+
+Memory grows in proportion to the points. To time a made-up board just under the budget, and one
+whose edges pile up, run `scripts/art-budget-board.py`.
+
 ## Gaps closed
 
 | Previously unbounded resource | Guard and failure behavior | Regression input |
@@ -39,6 +60,7 @@ README files and the Altium package checksum manifest are unchanged.
 | Macro output accumulated across primitives | `MAX_MACRO_SEGMENTS`; checked aggregate charge before extending the macro's parts; parse error becomes `ReadError` | Two inline circle primitives with a shared five-unit budget |
 | Aperture definitions and object point-cache amplification | `MAX_APERTURE_SEGMENTS` across definitions and `MAX_FLATTENED_POINTS` across objects, charged before caching/retention; parse error becomes `ReadError` | Two calls to one inline circle macro and one rectangular flash under small shared budgets |
 | Gerber boolean tessellation and reused output | `MAX_BOOLEAN_POINTS`; charge before input tessellation, check each boolean result before reuse or neutral-model conversion; existing callers return errors or report dropped geometry | A single large-radius arc under a small budget and repeated arcs exceeding the production budget |
+| GenCAD lines, words, pieces of drawings, and what parts and tracks copy | `MAX_BYTES` (64 MiB), `MAX_LINES`, `MAX_LINE_BYTES`, `MAX_NAME_BYTES`, `MAX_PIECES` for each drawing, `MAX_JOIN_TESTS` while pieces are joined, `MAX_PINS`, `MAX_SEGMENTS`, `MAX_COPPER`, and `MAX_COPIED_BYTES` over all copied names; `ReadError`. `MAX_LAYERS`, `MAX_INNER`, and `MAX_KINDS` (layers of a padstack, inner layers, kinds of notes) drop what is past them, with a note | 3,000 parts with a shape of 3,000 pins, 200 lines from one point with a small budget, and a name and a line one byte too long |
 | ODB++ root-search path iterator | `MAX_TREE_ENTRIES` and `MAX_LINE_BYTES` before inserting each entry, including duplicate entries; error returned to the caller | Three duplicate paths under a two-entry budget, an oversized path, and an infinite duplicate iterator |
 | ODB++ files read again for layers whose names differ only in case | One folder for each layer name in `matrix::parse`; `ReadError` | Two layers named `F.CU` and `f.cu` |
 | ODB++ pads, vias, hits, and protection records at one position | `MAX_PAD_TESTS` and `MAX_VIA_TESTS`, spent for each pad or via looked at; `ReadError` | 4,500 pads and 4,500 hits at one point, and 4,500 vias and 4,500 plugging records at one point |

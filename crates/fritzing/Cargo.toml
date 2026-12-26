@@ -1,0 +1,20 @@
+[package]
+name = "fritzing"
+description = "Reads the board view of a Fritzing sketch into the neutral board model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+board-model = { path = "../board-model" }
+# Generic streaming XML tokenizer, MIT (verified in 0.41.0 Cargo metadata), as in eagle-brd.
+quick-xml = { version = "=0.41.0", default-features = false }
+# Inflates the deflate entries of a .fzz file; the archive itself is read by our own code
+# (src/zip.rs). Already used by the command. MIT, Zlib, or Apache-2.0.
+miniz_oxide = "0.9"
+
+[lints]
+workspace = true

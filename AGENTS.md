@@ -12,6 +12,8 @@ This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDo
 - `crates/tscircuit-json/src/lib.rs`: the tscircuit Circuit JSON reader.
 - `crates/eagle-brd/src/lib.rs`: the Eagle XML (`.brd`) reader, in progress (`docs/eagle/plan.md`).
 - `crates/librepcb/src/lib.rs`: the LibrePCB project reader, in progress (`docs/librepcb/plan.md`).
+- `crates/gencad/src/lib.rs`: the GenCAD 1.4 (`.cad`) reader (`docs/gencad/format-notes.md` has the proof of each fact).
+- `crates/fritzing/src/lib.rs`: the Fritzing sketch (`.fzz`, `.fz`) reader (`docs/fritzing/plan.md`).
 - `crates/board-step/src/lib.rs`: writes a board's substrate as a STEP solid; it reads no format.
 - `crates/board-text/src/lib.rs`: the letter outlines of text in an embedded TrueType font; it reads no format.
 - `crates/dutchman-electronics/`: the command Dutchman runs; it only lists the formats and calls them.

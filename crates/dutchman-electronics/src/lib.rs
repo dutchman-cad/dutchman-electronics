@@ -124,6 +124,28 @@ fn easyeda() -> Option<Box<dyn InputFormat>> {
     None
 }
 
+fn gencad() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "gencad")]
+    return Some(Box::new(::gencad::Gencad));
+    #[cfg(not(feature = "gencad"))]
+    None
+}
+
+/// The Fritzing sketch, when this build includes it.
+fn fritzing() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "fritzing")]
+    return Some(Box::new(::fritzing::Fritzing));
+    #[cfg(not(feature = "fritzing"))]
+    None
+}
+
+/// True when a ZIP archive is a Fritzing sketch (`.fzz`), by its first file or by its name, and
+/// this build reads those.
+pub fn is_fritzing_archive(head: &[u8], extension: Option<&str>) -> bool {
+    is_archive(head)
+        && fritzing().is_some_and(|format| format.detect(head, extension) == Detection::Yes)
+}
+
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
     [
         altium(),
@@ -135,6 +157,8 @@ pub fn formats() -> Vec<Box<dyn InputFormat>> {
         odbpp(),
         easyeda(),
         librepcb(),
+        gencad(),
+        fritzing(),
     ]
     .into_iter()
     .flatten()
@@ -180,8 +204,11 @@ pub const DETECT_HEAD_BYTES: usize = 64 * 1024;
 
 /// Picks the format for a file: the first that says [`Detection::Yes`], else the first that
 /// says [`Detection::MaybeByName`]. A ZIP goes to the Gerber reader, which says whether it holds
-/// a Gerber set.
+/// a Gerber set, unless it is a Fritzing sketch.
 pub fn detect(head: &[u8], extension: Option<&str>) -> Option<Box<dyn InputFormat>> {
+    if is_fritzing_archive(head, extension) {
+        return fritzing();
+    }
     if is_archive(head) {
         return gerber_x2();
     }
@@ -229,7 +256,9 @@ mod tests {
         feature = "ipc2581",
         feature = "odbpp",
         feature = "easyeda",
-        feature = "librepcb"
+        feature = "librepcb",
+        feature = "gencad",
+        feature = "fritzing"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -245,13 +274,34 @@ mod tests {
                 "ipc2581",
                 "odbpp",
                 "easyeda_std",
-                "librepcb"
+                "librepcb",
+                "gencad",
+                "fritzing"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
         assert_eq!(picked, Some("altium_pcbdoc"));
         let picked = detect(b"anything", Some("kicad_pcb")).map(|f| f.id());
         assert_eq!(picked, Some("kicad_pcb"));
+    }
+
+    #[cfg(feature = "fritzing")]
+    #[test]
+    fn a_fritzing_archive_does_not_go_to_the_gerber_reader() {
+        // The start of a ZIP archive whose first file has the name of a sketch or of a layer.
+        let head = |name: &str| {
+            let mut head = b"PK\x03\x04".to_vec();
+            head.extend([0; 22]);
+            head.extend([u8::try_from(name.len()).unwrap_or(0), 0, 0, 0]);
+            head.extend(name.as_bytes());
+            head
+        };
+        let picked = |name: &str, ext: &str| detect(&head(name), Some(ext)).map(|f| f.id());
+        assert_eq!(picked("Blink.fz", "zip"), Some("fritzing"));
+        assert_eq!(picked("board.gtl", "fzz"), Some("fritzing"));
+        assert_ne!(picked("board.gtl", "zip"), Some("fritzing"));
+        let part = b"<module fritzingVersion='1' moduleId='a'>";
+        assert!(detect(part, Some("fzp")).is_none());
     }
 
     #[cfg(feature = "kicad")]

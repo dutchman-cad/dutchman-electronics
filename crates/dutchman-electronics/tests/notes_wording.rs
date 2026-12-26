@@ -7,7 +7,9 @@
     feature = "eagle",
     feature = "ipc2581",
     feature = "odbpp",
-    feature = "librepcb"
+    feature = "librepcb",
+    feature = "gencad",
+    feature = "fritzing"
 ))]
 #![allow(
     clippy::unwrap_used,
@@ -281,6 +283,8 @@ fn cc0_board_notes_follow_documented_wording() -> Result {
         ("tscircuit-json", "json", &tscircuit_json::CircuitJson),
         ("eagle-brd", "brd", &eagle_brd::Eagle),
         ("ipc2581", "xml", &ipc2581::Ipc2581),
+        ("gencad", "cad", &gencad::Gencad),
+        ("fritzing", "fz", &fritzing::Fritzing),
     ];
     for &(name, extension, reader) in readers {
         let root = crates.join(name).join("tests/boards");
