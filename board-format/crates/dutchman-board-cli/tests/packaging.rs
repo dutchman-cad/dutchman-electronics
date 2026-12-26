@@ -24,7 +24,7 @@ const FORMAT_CRATES: [&str; 6] = [
 ];
 
 /// The other crates of this repository, which the format crates must never depend on.
-const REPOSITORY_CRATES: [&str; 10] = [
+const REPOSITORY_CRATES: [&str; 11] = [
     "board-model",
     "board-step",
     "altium-pcbdoc",
@@ -34,6 +34,7 @@ const REPOSITORY_CRATES: [&str; 10] = [
     "eagle-brd",
     "ipc2581",
     "odbpp",
+    "gencad",
     "dutchman-electronics",
 ];
 

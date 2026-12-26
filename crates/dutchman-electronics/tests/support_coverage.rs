@@ -23,6 +23,7 @@ const READERS: &[(&str, &str)] = &[
     ("IPC-2581", "ipc2581"),
     ("ODB++", "odbpp"),
     ("LibrePCB", "librepcb"),
+    ("GenCAD", "gencad"),
 ];
 
 fn table(document: &str) -> Result<Table> {
