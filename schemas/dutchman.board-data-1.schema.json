@@ -20,6 +20,14 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/led_type" }
     },
+    "connectors": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/connector" },
+      "maxItems": 10000
+    },
+    "test_points": {"type": "array", "items": {"$ref": "#/$defs/test_point"}, "maxItems": 10000},
+    "buttons": {"type": "array", "items": {"$ref": "#/$defs/button"}, "maxItems": 10000},
+    "jumpers": {"type": "array", "items": {"$ref": "#/$defs/jumper"}, "maxItems": 10000},
     "leds": {
       "type": "array",
       "items": { "$ref": "#/$defs/led" },
@@ -32,6 +40,137 @@
     "text_or_null": { "type": ["string", "null"] },
     "color": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
     "from": { "enum": ["schematic", "parts list", "layout", null] },
+    "point_or_null": {
+      "type": ["array", "null"],
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "connector": {
+      "type": "object",
+      "properties": {
+        "body": { "$ref": "#/$defs/text_or_null" },
+        "ref": { "type": "string" },
+        "at": { "$ref": "#/$defs/point_or_null" },
+        "rotation_deg": { "type": "number" },
+        "side": { "enum": ["top", "bottom"] },
+        "facing": { "enum": ["up", "down", "horizontal", "unknown"] },
+        "from": {
+          "type": "object",
+          "properties": {
+            "connector": { "enum": ["layout", "schematic"] },
+            "facing": { "$ref": "#/$defs/from" }
+          },
+          "required": ["connector", "facing"],
+          "additionalProperties": false
+        },
+        "pins": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/connector_pin" },
+          "maxItems": 512
+        }
+      },
+      "required": ["body", "ref", "at", "rotation_deg", "side", "facing", "from", "pins"],
+      "additionalProperties": false
+    },
+    "connector_pin": {
+      "type": "object",
+      "properties": {
+        "number": { "type": "string", "minLength": 1 },
+        "name": { "$ref": "#/$defs/text_or_null" },
+        "net": { "$ref": "#/$defs/text_or_null" },
+        "at": { "$ref": "#/$defs/point_or_null" },
+        "from": {
+          "type": "object",
+          "properties": {
+            "name": { "$ref": "#/$defs/from" },
+            "net": { "$ref": "#/$defs/from" }
+          },
+          "required": ["name", "net"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["number", "name", "net", "at", "from"],
+      "additionalProperties": false
+    },
+    "control_pin": {
+      "type": "object",
+      "properties": {"pin": {"type": "string"}, "net": {"$ref": "#/$defs/text_or_null"}},
+      "required": ["pin", "net"],
+      "additionalProperties": false
+    },
+    "control_pair": {"type": "array", "items": {"type": "string"}, "maxItems": 2, "minItems": 2},
+    "test_point": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "body": {"$ref": "#/$defs/text_or_null"},
+        "copper": {"$ref": "#/$defs/text_or_null"},
+        "net": {"$ref": "#/$defs/text_or_null"},
+        "at": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+        "side": {"enum": ["top", "bottom"]},
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {"$ref": "#/$defs/from"},
+            "net": {"$ref": "#/$defs/from"},
+            "at": {"$ref": "#/$defs/from"}
+          },
+          "required": ["part", "net", "at"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "body", "copper", "net", "at", "side", "from"],
+      "additionalProperties": false
+    },
+    "button": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "body": {"$ref": "#/$defs/text_or_null"},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/control_pin"}, "maxItems": 512},
+        "closes": {"oneOf": [{"$ref": "#/$defs/control_pair"}, {"const": "unknown"}]},
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {"$ref": "#/$defs/from"},
+            "pins": {"$ref": "#/$defs/from"},
+            "closes": {"$ref": "#/$defs/from"}
+          },
+          "required": ["part", "pins", "closes"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "body", "pins", "closes", "from"],
+      "additionalProperties": false
+    },
+    "jumper": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "body": {"$ref": "#/$defs/text_or_null"},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/control_pin"}, "maxItems": 512},
+        "kind": {"enum": ["header", "solder", "unknown"]},
+        "positions": {
+          "oneOf": [{"type": "array", "items": {"$ref": "#/$defs/control_pair"}, "maxItems": 2, "minItems": 1}, {"const": "unknown"}]
+        },
+        "state": {"enum": ["open", "closed", "unknown"]},
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {"$ref": "#/$defs/from"},
+            "pins": {"$ref": "#/$defs/from"},
+            "kind": {"$ref": "#/$defs/from"},
+            "positions": {"$ref": "#/$defs/from"},
+            "state": {"$ref": "#/$defs/from"}
+          },
+          "required": ["part", "pins", "kind", "positions", "state"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "body", "pins", "kind", "positions", "state", "from"],
+      "additionalProperties": false
+    },
     "led_type": {
       "type": "object",
       "properties": {

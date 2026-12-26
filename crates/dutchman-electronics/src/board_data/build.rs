@@ -1,5 +1,7 @@
 //! Fills [`BoardData`] from a board that was read.
 
+mod controls;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -11,6 +13,7 @@ use board_model::{
 };
 
 use super::detect::{self, Colors, Words};
+use super::evidence::Evidence;
 use super::lens;
 use super::nets::{self, Graph, Kind, Node, Role, Walk};
 use super::pins::{self, Light, Pad, PadNames};
@@ -48,12 +51,12 @@ pub(crate) struct Built {
     pub notes: Vec<String>,
 }
 
-/// Notes about LEDs, each reason once with the parts it is true of.
+/// Notes about parts, each reason once with the parts it is true of.
 #[derive(Default)]
-struct Notes(BTreeMap<String, Vec<String>>);
+pub(super) struct Notes(BTreeMap<String, Vec<String>>);
 
 impl Notes {
-    fn add(&mut self, why: &str, reference: &str) {
+    pub(super) fn add(&mut self, why: &str, reference: &str) {
         let parts = self.0.entry(why.to_string()).or_default();
         if parts.last().is_none_or(|last| last != reference) {
             parts.push(reference.to_string());
@@ -114,9 +117,10 @@ fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
 
 /// The facts of the board file and of its schematic.
 #[derive(Default)]
-struct Facts {
-    layout: CircuitFacts,
-    schematic: CircuitFacts,
+pub(super) struct Facts {
+    evidence: Evidence,
+    pub(super) layout: CircuitFacts,
+    pub(super) schematic: CircuitFacts,
     /// The names of the files that were read.
     files: Vec<String>,
 }
@@ -125,14 +129,6 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// Whether the file's bytes could name an LED anywhere.
-fn may_name_leds(bytes: &[u8]) -> bool {
-    bytes.windows(3).any(|w| w.eq_ignore_ascii_case(b"led"))
-        || bytes
-            .windows(6)
-            .any(|w| w.eq_ignore_ascii_case(b"ws2812") || w.eq_ignore_ascii_case(b"sk6812"))
 }
 
 fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
@@ -178,6 +174,7 @@ fn schematic_facts(format: &str, path: &Path) -> Result<(CircuitFacts, Vec<Strin
 fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
     let mut out = Facts {
         files: vec![file_name(request.path)],
+        evidence: Evidence::for_format(request.format),
         ..Facts::default()
     };
     match layout_facts(request.format, request.bytes) {
@@ -238,44 +235,23 @@ fn part_facts<'a>(facts: &'a Facts, reference: &str) -> [(Option<&'a PartFacts>,
 }
 
 fn words<'a>(part: &'a Placement, facts: &'a Facts) -> Words<'a> {
-    let mut words = Words {
-        names: vec![&part.footprint],
-        values: vec![&part.comment],
-        colors: Vec::new(),
-    };
+    let mut words = facts.evidence.words(part);
     for (found, _) in part_facts(facts, &part.designator) {
         let Some(found) = found else { continue };
         words.names.extend(found.names.iter().map(String::as_str));
         words.values.extend(found.value.as_deref());
-    }
-    words.colors = part
-        .properties
-        .iter()
-        .filter(|(name, _)| {
-            let name = name.to_ascii_lowercase();
-            name.contains("color") || name.contains("colour")
-        })
-        .map(|(_, value)| value.as_str())
-        .collect();
-    for (found, _) in part_facts(facts, &part.designator) {
-        let colors = found.into_iter().flat_map(|f| &f.colors);
-        words.colors.extend(colors.map(String::as_str));
+        words.colors.extend(found.colors.iter().map(String::as_str));
     }
     words
 }
 
 /// The file that the part's colors come from: the schematic only when the board names none.
-fn color_source(part: &Placement, facts: &Facts) -> Source {
-    let none = Facts::default();
-    let mut alone = words(part, &none);
+fn color_source(part: &Placement, facts: &Facts, proves: impl Fn(&Words<'_>) -> bool) -> Source {
+    let mut alone = facts.evidence.words(part);
     if let Some(found) = facts.layout.parts.get(&part.designator) {
         alone.names.extend(found.names.iter().map(String::as_str));
     }
-    if detect::colors(&alone) == Colors::None {
-        Source::Schematic
-    } else {
-        Source::Layout
-    }
+    facts.evidence.color_source(alone, proves)
 }
 
 /// Each pad's names: its number, and what the files call its pin.
@@ -308,7 +284,7 @@ fn resistance(part: &Placement, facts: &Facts) -> Option<(f64, Source)> {
         .and_then(nets::ohms);
     match (board, schematic) {
         (Some(a), Some(b)) if a != b => None,
-        (Some(a), _) => Some((a, Source::Layout)),
+        (Some(a), _) => Some((a, facts.evidence.value_source())),
         (None, Some(b)) if part.comment.trim().is_empty() => Some((b, Source::Schematic)),
         _ => None,
     }
@@ -552,15 +528,7 @@ fn addressable(
     let rail = net_named(&names, pads, &["VDD", "VCC", "5V", "+5V"])
         .filter(|(net, _)| !nets::is_ground(net));
     // The colors come with the protocol, from the file whose texts name it.
-    let none = Facts::default();
-    let mut alone = self::words(part, &none);
-    if let Some(found) = facts.layout.parts.get(&part.designator) {
-        alone.names.extend(found.names.iter().map(String::as_str));
-    }
-    let color_from = match detect::protocol(&alone) {
-        Some(_) => Source::Layout,
-        None => Source::Schematic,
-    };
+    let color_from = color_source(part, facts, |w| detect::protocol(w).is_some());
     let mut colors = vec![LedColor::Red, LedColor::Green, LedColor::Blue];
     if matches!(detect::colors(words), Colors::Named(c) if c.contains(&LedColor::White)) {
         colors.push(LedColor::White);
@@ -653,15 +621,20 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
-/// The board's LEDs, or `None` when we find none or the format is not one we look in. `body`
-/// gives the name of a component's body in the design, by its index.
+/// Do we look for connectors, test points, buttons, and jumpers in this format?
+fn looks_beyond_leds(format: &str) -> bool {
+    matches!(format, "kicad_pcb" | "eagle_brd")
+}
+
+/// The board's LEDs, connectors, and controls, or `None` when we find none of them. We look up
+/// each component's body name in the design by its index.
 pub(crate) fn build(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
 ) -> Option<Built> {
     let board = request.board;
     let kicad = request.format == "kicad_pcb";
-    if !kicad && request.format != "eagle_brd" {
+    if board.components.is_empty() || request.format == "gerber_x2" {
         return None;
     }
     let pads = pads_by_part(board);
@@ -698,19 +671,36 @@ pub(crate) fn build(
             && detect::is_led(&part.designator, &words(part, facts), count)
     };
     let mut lines = Vec::new();
-    let none = Facts::default();
-    if !may_name_leds(request.bytes)
-        && schematic_path(request).is_none()
-        && !board.components.iter().any(|p| is_led(p, &none))
-    {
-        return None;
-    }
-    let facts = facts(request, &mut lines);
+    let mut facts = facts(request, &mut lines);
     let mut found: Vec<usize> = (0..board.components.len())
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
-    if found.is_empty() {
+    let mut notes = Notes::default();
+    // We have no test boards with these parts in the other formats yet, so we do not look there.
+    let (connectors, controls) = if looks_beyond_leds(request.format) {
+        (
+            Some(super::connectors::collect(
+                request, &facts, &shared, body, &mut notes,
+            )),
+            controls::read(request, body, &facts, &pads, &shared, &mut notes),
+        )
+    } else {
+        Default::default()
+    };
+    if found.is_empty() && connectors.as_ref().is_none_or(Vec::is_empty) && controls.is_empty() {
         return None;
+    }
+    let mut data = BoardData {
+        board: request.name.to_string(),
+        format: request.format.to_string(),
+        files: std::mem::take(&mut facts.files),
+        connectors,
+        controls,
+        ..BoardData::default()
+    };
+    if found.is_empty() {
+        lines.extend(notes.lines());
+        return Some(Built { data, notes: lines });
     }
     if found.len() > MAX_LEDS {
         lines.push(format!(
@@ -768,7 +758,6 @@ pub(crate) fn build(
             texts.entry(component).or_default().push(text);
         }
     }
-    let mut notes = Notes::default();
     let mut types = BTreeMap::new();
     let mut leds = Vec::new();
     for index in found {
@@ -799,7 +788,7 @@ pub(crate) fn build(
                     })
                     .collect()
             });
-            let from = color_source(part, &facts);
+            let from = color_source(part, &facts, |w| detect::colors(w) != Colors::None);
             let lights = lights(&pads, &words, from, reference, &mut notes);
             let channels: Vec<Channel> = lights.iter().map(|l| channel(l, own, &graph)).collect();
             if channels.iter().any(|c| c.lit_when == LitWhen::Unknown) {
@@ -848,14 +837,7 @@ pub(crate) fn build(
     }
     number_chains(&mut leds, &graph);
     lines.extend(notes.lines());
-    Some(Built {
-        data: BoardData {
-            board: request.name.to_string(),
-            format: request.format.to_string(),
-            files: facts.files,
-            led_types: types,
-            leds,
-        },
-        notes: lines,
-    })
+    data.led_types = types;
+    data.leds = leds;
+    Some(Built { data, notes: lines })
 }

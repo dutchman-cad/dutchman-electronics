@@ -12,6 +12,7 @@ pub(super) fn read(path: &Path) -> Result<(CircuitFacts, Vec<String>), String> {
     let mut facts = CircuitFacts::default();
     for part in schematic.parts.iter().take(MAX_FACT_PARTS) {
         let mut found = PartFacts {
+            symbols: [part.symbol.clone()].into(),
             names: vec![part.library.clone(), part.symbol.clone()],
             value: Some(part.value.clone()),
             // `library:name`; a board's footprint is the name alone.
