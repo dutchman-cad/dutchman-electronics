@@ -18,8 +18,8 @@ pub(super) struct Saved {
     vias: Vec<(String, Attrs)>,
     /// The program that saved the board makes outer via rings at their saved diameter.
     pub(super) keeps_saved_rings: bool,
-    /// What the program did with a pour's loose islands when the polygon doesn't say.
-    pub(super) unsaid_islands: Islands,
+    /// Version-dependent island removal and circular fill-pen behavior.
+    pub(super) pour_settings: super::pour::Settings,
     /// Each pad's signal, empty when the board names more than one for it.
     contacts: BTreeMap<(String, String), String>,
     contested_contacts: usize,
@@ -1286,14 +1286,7 @@ impl Saved {
                 ),
             );
         }
-        super::pour::draw(
-            self.pours,
-            ids,
-            rules,
-            self.unsaid_islands,
-            &mut copied,
-            out,
-        )?;
+        super::pour::draw(self.pours, ids, rules, self.pour_settings, &mut copied, out)?;
         unused_signals(&self.signals, out);
         Ok(())
     }

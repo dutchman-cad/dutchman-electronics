@@ -55,3 +55,21 @@ scripting. A builder can supply coordinates and export a board; its API or ULP
 implementation cannot become a format specification. We will write our own
 builder, copy no vendor sample, and derive reader behavior only from the saved
 CC0 board and its recorded numbers.
+
+
+## Circular pour pens and thermal screening
+
+We use only XML and copper Gerber files whose SHA-256 matches
+[fixtures/eagle/MEASURED.md](../../fixtures/eagle/MEASURED.md), under its stated
+CC BY-SA 4.0 terms. We read local files without downloading anything and commit
+none of them. No installation files, SDKs, importers, or vendor program code
+supply these rules. The [pen observations](format-notes.md#circular-fill-pens)
+state the saved-version scope. They report agreement, disagreement, and
+projected area differences. They also state the limits of the thermal screening. Individual hashes and
+measurements remain in the local hand-off.
+
+The tests are original CC0 XML written by hand, with exact dimensions in
+[their README](../../crates/eagle-brd/tests/written-boards/pen-fit/README.txt).
+They check the geometry and warnings, and do not serve as export evidence.
+The circular opening uses the existing permissively licensed `geo` dependency;
+we add no dependency or external source code.
