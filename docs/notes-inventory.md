@@ -752,3 +752,21 @@ We report assumptions and omitted details on the generated part.
 | `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
 | `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
 | `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
+## LED board data
+
+We use the same notes for all board formats. In `crates/dutchman-electronics/src/board_data/build.rs`
+we group the affected references after each reason. We include the notes in the package
+manifest and in the conversion report.
+
+| Missing fact | Message or dynamic fragment |
+| Color | its color is not stated |
+| Color | its texts name different colors, so none is taken |
+| Color | its pin names and its texts name different colors |
+| Color | two colors are named on a part with two pads |
+| Connections | which pads drive which of its colors is not proven |
+| Connections | its pin names contradict each other |
+| Connections | several parts have this reference, so its pads are not told apart |
+| Switching | what lights it is not proven |
+| Position | the place of its light is left out, since {reason} |
+| LED count limit | {count} LEDs after the first {limit} are left out |
+| Label | we could not check the LED labels ({error}) |

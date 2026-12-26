@@ -74,3 +74,48 @@ fn supplies(schematic: &Schematic, facts: &mut CircuitFacts) {
         }
     }
 }
+
+/// The STEP view detaches text so that unfitted parts still have silkscreen.
+/// Recover only links that agree with the design on both the text and the part.
+pub(super) fn text_owners(
+    board: &board_model::Board,
+    bytes: &[u8],
+    notes: &mut Vec<String>,
+) -> Vec<Option<usize>> {
+    if board.texts.iter().any(|t| t.component.is_some())
+        || !board.texts.iter().any(|t| {
+            board
+                .layers
+                .get(t.layer)
+                .is_some_and(|l| l.kind == board_model::LayerKind::Silkscreen)
+        })
+    {
+        return Vec::new();
+    }
+    let design = match kicad_pcb::read_for_design(bytes, &Default::default()) {
+        Ok(outcome) => outcome.board,
+        Err(error) => {
+            notes.push(format!(
+                "Board data: we could not check the LED labels ({error})"
+            ));
+            return Vec::new();
+        }
+    };
+    board
+        .texts
+        .iter()
+        .zip(&design.texts)
+        .map(|(shown, original)| {
+            let index = original.component?;
+            let part = board.components.get(index)?;
+            let owner = design.components.get(index)?;
+            (shown.at == original.at
+                && shown.content == original.content
+                && shown.layer == original.layer
+                && part.designator == owner.designator
+                && part.footprint == owner.footprint
+                && part.at == owner.at)
+                .then_some(index)
+        })
+        .collect()
+}

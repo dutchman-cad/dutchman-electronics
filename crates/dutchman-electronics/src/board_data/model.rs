@@ -61,11 +61,11 @@ impl LedColor {
     }
 }
 
-/// Which file an answer comes from. A parts list is named by the format, but this version
-/// reads none.
+/// Where we found the evidence for an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Schematic,
+    PartsList,
     Layout,
 }
 
@@ -74,6 +74,7 @@ impl Source {
         match self {
             Self::Schematic => "schematic",
             Self::Layout => "layout",
+            Self::PartsList => "parts list",
         }
     }
 }
