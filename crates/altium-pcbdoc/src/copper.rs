@@ -1394,6 +1394,7 @@ pub(crate) fn pads(
     let mut shapes_elsewhere = 0usize;
     let mut unknown_paste = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
+    let mut below_zero: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
     let mut own_masks = OwnMasks::default();
@@ -1493,6 +1494,12 @@ pub(crate) fn pads(
             (length(g, 29)?, length(g, 33)?),
             (length(g, 37)?, length(g, 41)?),
         ];
+        // No copper has a size below zero, so such a pad keeps its hole and nothing else.
+        let negative = |(x, y): (f64, f64)| x < 0.0 || y < 0.0;
+        if sizes.into_iter().any(negative) {
+            below_zero.push(format!("({:.3}, {:.3})", at_point.x, at_point.y));
+        }
+        let sizes = sizes.map(|size| if negative(size) { (0.0, 0.0) } else { size });
         let hole = length(g, 45)?;
         let pad_hole = (hole > 0.0).then(|| {
             let (shaped, swapped, unread) = hole_of(layer_table, hole);
@@ -1753,22 +1760,23 @@ pub(crate) fn pads(
         });
     }
     if !swapped_slots.is_empty() {
-        let more = swapped_slots.len().saturating_sub(MAX_NAMED_HOLES);
-        let mut shown = swapped_slots
-            .iter()
-            .take(MAX_NAMED_HOLES)
-            .cloned()
-            .collect::<Vec<_>>();
-        if more > 0 {
-            shown.push(format!("{more} more"));
-        }
-        let at = board_model::english_list(&shown, board_model::Conjunction::And);
+        let at = some_places(&swapped_slots);
         notes.push(Note {
             severity: Severity::Info,
             message: format!(
                 "{} pad(s) have a slot hole stored shorter than it is wide, read as the same slot \
                  turned 90 degrees: at {at}",
                 swapped_slots.len()
+            ),
+        });
+    }
+    if !below_zero.is_empty() {
+        let at = some_places(&below_zero);
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{} pad(s) have a copper size below zero, which is omitted; a hole is kept: at {at}",
+                below_zero.len()
             ),
         });
     }
@@ -1859,6 +1867,16 @@ pub(crate) fn draw_pads(
             message: format!("{count} pad(s) on {layer} not read yet"),
         });
     }
+}
+
+/// The first few of a list of places, and how many more there are.
+fn some_places(places: &[String]) -> String {
+    let more = places.len().saturating_sub(MAX_NAMED_HOLES);
+    let mut shown: Vec<String> = places.iter().take(MAX_NAMED_HOLES).cloned().collect();
+    if more > 0 {
+        shown.push(format!("{more} more"));
+    }
+    board_model::english_list(&shown, board_model::Conjunction::And)
 }
 
 /// The corner radius of a rounded rectangle, in percent of half the shorter side, from block 5.
@@ -2753,6 +2771,69 @@ fn point(data: &[u8], at: usize) -> Result<Point, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pad whose copper has a size below zero keeps its hole, has no copper, and is named.
+    #[test]
+    fn a_pad_with_a_size_below_zero_keeps_only_its_hole() {
+        let l = CopperLayers::new(&board(
+            "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER1_NAME=Bottom Layer|V9_STACK_LAYER1_COPTHICK=1.4mil\
+             |V9_STACK_LAYER0_LAYERID=16777217|V9_STACK_LAYER1_LAYERID=16842751\
+             |LAYER1NAME=Top Layer|LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
+        ));
+        let pad = |size: f64| {
+            let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
+            let mut g = vec![0u8; 130];
+            g[0] = MULTI_LAYER;
+            g[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+            g[7..9].copy_from_slice(&NO_COMPONENT_INDEX.to_le_bytes());
+            g[13..17].copy_from_slice(&units(20.0));
+            g[17..21].copy_from_slice(&units(15.0));
+            for at in (21..45).step_by(4) {
+                g[at..at + 4].copy_from_slice(&units(size));
+            }
+            g[45..49].copy_from_slice(&units(3.0));
+            g[49..52].copy_from_slice(&[1, 1, 1]);
+            g[PAD_PASTE_MODE_AT] = PASTE_BY_RULE;
+            let mut data = vec![PAD_RECORD];
+            for block in 0..PAD_BLOCKS {
+                let body: &[u8] = if block == PAD_GEOMETRY_BLOCK { &g } else { &[] };
+                data.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+                data.extend_from_slice(body);
+            }
+            let mut notes = Vec::new();
+            let items = pads(
+                &data,
+                &l,
+                &Components::default(),
+                &[],
+                &mut Default::default(),
+                &mut Vec::new(),
+                &mut notes,
+            )
+            .unwrap()
+            .items;
+            (items, notes)
+        };
+        for (size, kept) in [(4.0, 4.0), (0.0, 0.0), (-1.0, 0.0)] {
+            let (items, notes) = pad(size);
+            let [CopperItem::Pad {
+                size_x,
+                size_y,
+                hole: Some(Hole::Round { diameter }),
+                ..
+            }] = items.as_slice()
+            else {
+                panic!("{items:?}");
+            };
+            assert!((size_x - kept).abs() < 0.001 && (size_y - kept).abs() < 0.001);
+            assert!((diameter - 3.0).abs() < 0.001);
+            let named = notes.iter().any(|n| {
+                n.message.contains("size below zero") && n.message.contains("(20.000, 15.000)")
+            });
+            assert_eq!(named, size < 0.0, "{notes:?}");
+        }
+    }
 
     #[test]
     fn a_pad_name_is_kept_as_written_or_reported() {
