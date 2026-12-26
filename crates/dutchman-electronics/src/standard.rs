@@ -548,7 +548,9 @@ impl<'a> Recognizer<'a> {
                 return None;
             }
             let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
-            families::recognize(&families::Part::new(part, &pads, drawn))
+            let candidate = families::Part::new(part, &pads, drawn);
+            families::recognize(&candidate, families::pin_one(self, part))
+                .or_else(|| families::from_value(&candidate, &part.comment))
         };
         if part.footprint.to_ascii_lowercase().contains("jst") {
             // A name that says exactly which header it is gives its exact body.

@@ -28,6 +28,11 @@ for f in "$root"/crates/kicad-pcb/tests/boards/*.kicad_pcb \
     put package_build "$f"
 done
 
+# Schematics: one file each, which stands for the first file and for every sheet it names.
+find "$root/crates/kicad-sch/tests/schematics" -name '*.kicad_sch' | sort | while read -r f; do
+    put kicad_sch "$f"
+done
+
 for f in "$root"/crates/tscircuit-json/tests/boards/*.json; do
     put tscircuit_json "$f"
 done
