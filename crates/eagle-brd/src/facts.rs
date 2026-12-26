@@ -75,7 +75,14 @@ pub(crate) fn walk(bytes: &[u8], visit: &mut Visit<'_>) -> Result<(), ReadError>
 
 pub(crate) fn board(bytes: &[u8]) -> Result<CircuitFacts, ReadError> {
     let mut facts = CircuitFacts::default();
+    // The design rules that the reader adds up to the board's thickness.
+    let (mut copper, mut isolate) = (false, false);
     walk(bytes, &mut |path, tag, a| {
+        if tag == "param" && path == ["eagle", "drawing", "board", "designrules"] {
+            let name = a.get("name").map(String::as_str);
+            copper |= name == Some("mtCopper");
+            isolate |= name == Some("mtIsolate");
+        }
         if tag != "element" || path != ["eagle", "drawing", "board", "elements"] {
             return;
         }
@@ -89,5 +96,6 @@ pub(crate) fn board(bytes: &[u8]) -> Result<CircuitFacts, ReadError> {
             });
         }
     })?;
+    facts.thickness_stated = copper && isolate;
     Ok(facts)
 }

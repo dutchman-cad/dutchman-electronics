@@ -12,6 +12,10 @@
 //!
 //! The reader crates never touch the file system; this is the command's step after reading.
 
+mod box_shape;
+pub(crate) mod plain_block;
+pub(crate) use box_shape::step_is_box;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;

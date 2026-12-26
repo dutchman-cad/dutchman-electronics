@@ -56,7 +56,7 @@ fn standard_top(found: &Standard) -> Option<(f64, f64, f64)> {
 }
 
 /// A point turned about X, then Y, then Z, by whole quarter turns.
-fn turned(mut p: [f64; 3], degrees: [f64; 3]) -> Option<[f64; 3]> {
+pub(super) fn turned(mut p: [f64; 3], degrees: [f64; 3]) -> Option<[f64; 3]> {
     for (axis, angle) in degrees.into_iter().enumerate() {
         let quarters = angle / 90.0;
         if !quarters.is_finite() || (quarters - quarters.round()).abs() > 1e-6 {
@@ -131,22 +131,31 @@ fn model_top(model: &ModelRef, embedded: &[EmbeddedModel]) -> Option<(f64, f64, 
     }
 }
 
-/// The body that a package draws for a part, chosen as the package writer chooses it.
-pub(super) fn body(
-    part: &Placement,
+/// What a package draws for a part.
+pub(super) enum Drawn<'a> {
+    Standard(Box<Standard>),
+    /// A box over the footprint, of an assumed height.
+    Assumed,
+    /// The part's own models.
+    Models(Vec<&'a ModelRef>),
+}
+
+/// What we say of [`Drawn::Assumed`].
+pub(super) const ASSUMED: &str = "its body is a box over the footprint, of an assumed height";
+
+/// The body that a package draws for a part, chosen as the package writer chooses it, or why
+/// there is none.
+pub(super) fn drawn<'a>(
+    part: &'a Placement,
     embedded: &[EmbeddedModel],
     recognizer: &Recognizer<'_>,
     (bodies, accepted): (Bodies, AcceptModels),
-) -> Body {
-    let none = |why| Body {
-        top: Err(why),
-        off: None,
-    };
+) -> Result<Drawn<'a>, &'static str> {
     if bodies == Bodies::None {
-        return none("the design has no bodies (--bodies none)");
+        return Err("the design has no bodies (--bodies none)");
     }
     if part.models_hidden && part.models.is_empty() {
-        return none("the file hides its body");
+        return Err("the file hides its body");
     }
     let usable = |m: &ModelRef| match &m.source {
         ModelSource::External { .. } => false,
@@ -164,10 +173,7 @@ pub(super) fn body(
             .all(|m| matches!(m.source, ModelSource::Extruded { .. }));
     if no_file || (extruded && bodies == Bodies::Standard) {
         if let Some((found, _, _)) = crate::package::standard_body(recognizer, part, extruded) {
-            return Body {
-                top: standard_top(&found).ok_or("the height of its standard body is not known"),
-                off: Some((found.body_look.color.to_string(), 1.0)),
-            };
+            return Ok(Drawn::Standard(Box::new(found)));
         }
         if no_file {
             // The package writer draws a box only for `--bodies standard`, and none for a part
@@ -176,25 +182,50 @@ pub(super) fn body(
                 && !(part.models.is_empty() && recognizer.bare(part).is_some())
                 && recognizer.footprint_box(part).is_some();
             return if boxed {
-                Body {
-                    top: Err("its body is a box over the footprint, of an assumed height"),
-                    off: Some(("#26262a".to_string(), 1.0)),
-                }
+                Ok(Drawn::Assumed)
             } else {
-                none("it has no body")
+                Err("it has no body")
             };
         }
     }
+    Ok(Drawn::Models(
+        part.models.iter().filter(|m| usable(m)).collect(),
+    ))
+}
+
+/// The top and the look of the body that a package draws for a part.
+pub(super) fn body(
+    part: &Placement,
+    embedded: &[EmbeddedModel],
+    recognizer: &Recognizer<'_>,
+    how: (Bodies, AcceptModels),
+) -> Body {
+    let models = match drawn(part, embedded, recognizer, how) {
+        Err(why) => {
+            return Body {
+                top: Err(why),
+                off: None,
+            }
+        }
+        Ok(Drawn::Standard(found)) => {
+            return Body {
+                top: standard_top(&found).ok_or("the height of its standard body is not known"),
+                off: Some((found.body_look.color.to_string(), 1.0)),
+            }
+        }
+        Ok(Drawn::Assumed) => {
+            return Body {
+                top: Err(ASSUMED),
+                off: Some(("#26262a".to_string(), 1.0)),
+            }
+        }
+        Ok(Drawn::Models(models)) => models,
+    };
     let off = part.models.first().and_then(|m| {
         let color = m.color.as_ref()?;
         Some((crate::colors::hex(color), m.opacity.unwrap_or(1.0)))
     });
-    let tops: Option<Vec<_>> = part
-        .models
-        .iter()
-        .filter(|m| usable(m))
-        .map(|m| model_top(m, embedded))
-        .collect();
+    let tops: Option<Vec<_>> = models.iter().map(|m| model_top(m, embedded)).collect();
     let top = tops
         .and_then(|tops| tops.into_iter().max_by(|a, b| a.2.total_cmp(&b.2)))
         .ok_or("the height of its 3D model cannot be measured");

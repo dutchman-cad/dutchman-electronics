@@ -44,7 +44,7 @@ A dash in the units column means no physical unit.
 | `source` | object | — | Input format identification. |
 | `source.format` | string | — | Input format identifier. |
 | `source.format_name` | string | — | Display name of the input format. |
-| `board_data` | object | — | The [board data](board-data.md) file of a board with LEDs; absent otherwise. |
+| `board_data` | object | — | The [board data](board-data.md) file, when there is something to write in it; absent otherwise. |
 | `board_data.schema` | string | — | `dutchman.board-data/1`. |
 | `board_data.file` | string | — | `board-data.json`, relative to the package folder. |
 | `models` | array | — | Unique geometry files. |

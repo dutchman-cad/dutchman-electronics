@@ -3686,6 +3686,7 @@ fn overlays_with_system_fonts_and_budget(
     (out, notes)
 }
 
+pub(crate) mod face_shapes;
 mod newstroke;
 mod system_fonts;
 pub use system_fonts::SystemFonts;

@@ -78,6 +78,7 @@ fn at(led: &Value, expected: [f64; 3]) {
 #[test]
 fn kicad_leds_have_the_answers_of_the_readme() {
     let data = of("leds.kicad_pcb");
+    assert_eq!(data["connectors"], json!([]));
     assert_eq!(data["schema"], "dutchman.board-data/1");
     assert_eq!(
         data["source"],
@@ -182,6 +183,7 @@ fn eagle_leds_have_the_answers_of_the_readme() {
 #[test]
 fn an_eagle_schematic_beside_the_board_names_the_pins() {
     let data = of("eagle-sch.brd");
+    assert_eq!(data["connectors"][0]["ref"], "J1");
     assert_eq!(
         data["source"]["files"],
         json!(["eagle-sch.brd", "eagle-sch.sch"])
@@ -271,6 +273,8 @@ fn convert_writes_the_file_beside_its_output() {
         entry: None,
         look: Default::default(),
         model_map: None,
+        module_map: None,
+        heatsink_map: None,
     };
     let outcome = convert::run(&request);
     assert!(outcome.written.unwrap().contains(&words[2]));
@@ -297,6 +301,8 @@ fn convert_keeps_the_same_data_file_and_refuses_a_different_one() {
         entry: None,
         look: Default::default(),
         model_map: None,
+        module_map: None,
+        heatsink_map: None,
     };
     let first = convert::run(&request(Target::Kicad, "out.kicad_pcb"));
     assert!(first.written.unwrap().contains(&data));

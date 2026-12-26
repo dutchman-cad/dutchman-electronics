@@ -849,6 +849,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// Include LED data on Altium boards. Off by default to keep existing package hashes.
+    pub altium_board_data: bool,
     /// One-based tscircuit panel board index.
     pub board: Option<&'a str>,
     /// None follows saved dist output when present, otherwise exports temporarily.
@@ -872,6 +874,10 @@ pub struct Selection<'a> {
     pub look: Option<&'a crate::look::Look>,
     /// The person's own table of the parts' 3D models, which wins over the file's.
     pub model_map: Option<&'a crate::model_map::ModelMap>,
+    /// The person's own table of the sockets and plugs on the board.
+    pub module_map: Option<&'a crate::module_map::ModuleMap>,
+    /// The person's own table of the chips that take a heat sink, for the board data.
+    pub heatsink_map: Option<&'a crate::heatsink_map::HeatsinkMap>,
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
     /// and reads no cache: such a model keeps its generic body.
     #[cfg(feature = "tscircuit")]
@@ -1156,6 +1162,15 @@ pub fn build_selected(
         .map(|map| map.apply_path(path, selection.board, &mut outcome))
         .transpose()?
         .unwrap_or_default();
+    if selection.module_map.is_some() {
+        let unused = crate::module_map::ModuleMap::not_looked_for(format.id());
+        outcome.notes.extend(unused);
+    }
+    if selection.heatsink_map.is_some() {
+        outcome
+            .notes
+            .extend(crate::heatsink_map::unused_note(format.id()));
+    }
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
         let notes = altium_pcbdoc::special_strings::resolve_texts(&mut outcome.board, parameters);
@@ -1491,6 +1506,9 @@ fn build_outcome_with_artwork(
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
         let board_data = source.and_then(|(path, bytes)| {
+            if format.id() == "altium_pcbdoc" && !selection.altium_board_data {
+                return None;
+            }
             let planes = board
                 .stack
                 .as_ref()
@@ -1517,6 +1535,8 @@ fn build_outcome_with_artwork(
                     bytes,
                     bodies: (bodies, selection.accept_models),
                     planes,
+                    modules: selection.module_map,
+                    heatsinks: selection.heatsink_map,
                 },
                 &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
             )

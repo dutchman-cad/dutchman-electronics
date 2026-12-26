@@ -1,0 +1,4 @@
+board,reference,footprint,value,kind
+,,*HEAT*,,copper
+,U11,,,chip
+,U12,,,chip

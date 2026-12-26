@@ -767,6 +767,132 @@ We report assumptions and omitted details on the generated part.
 | `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
 | `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
 | `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+## Connector notes in board data
+
+We group these messages by reason under `Board data` and name the affected references.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | unnumbered connector pads are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | long connector net names are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | one connector pin has several positions |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | one connector pin has conflicting nets |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pins beyond the size or count limit are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | schematic connector pins without matching pads are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pin names disagree |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | a connector pin name is unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connectors beyond the count limit are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connectors sharing a reference have no pin assignments |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pin heights are unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector footprint center is unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector facing is unknown |
+
+## Board data for controls
+
+We group these messages by reason and list the affected references.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | controls after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the control has conflicting names or no reference and is left out |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the test point's net or position is unknown |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | some control pins or nets are missing or ambiguous |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | which pins close when pressed is unknown |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the jumper's kind, positions, or drawn state is unknown |
+
+## Sockets and plugs in board data
+
+We write these only with `--module-map`. We group the messages about parts by reason and list the
+affected references. A reason stands after "is written, since".
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/modules.rs` | sockets and plugs after the first 1000 are left out |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | pads without a number take no part in a socket or plug |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | long net names of socket and plug pins are left out |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | pads of one number at the same place count as one pad |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | such pads are on different nets, so none is given |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | several pads share a number, and each needs a position of its own |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | names of a socket's or plug's pins disagree |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | {count} position(s) of {interface} have no pad here ({names}) |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the heights of a socket's or plug's pins are unknown |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | we could not check the labels of the sockets |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | no {socket or plug} is written, since {reason} |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the anchor on line {line} of the module map names no pad here |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the anchor on line {line} of the module map names more than one pad here |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | {interface} has {count} positions, fewer than the pads here |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | matching the pads to the positions of {interface} takes too long |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads fit the positions of {interface} in more than one way, and the module map gives no anchor |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads fit the positions of {interface} in more than one way, and the anchor in the module map does not settle it |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads fit the positions of {interface}, but not with the anchor in the module map |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the pads do not all lie on positions of {interface}, seen from the side that the socket is seen from |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | a part without a reference has no pads that we can tell are its own |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | several parts have this reference, so its pads are not told apart |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | the parts of one group are on different sides |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | a part has no numbered pads |
+| `crates/dutchman-electronics/src/board_data/modules.rs` | it has more than {limit} pads |
+| `crates/dutchman-electronics/src/module_map.rs` | No row of the user's module map matches a part of this board |
+| `crates/dutchman-electronics/src/module_map.rs` | {count} row(s) of the user's module map were used for no part of this board, at line(s) {lines} |
+| `crates/dutchman-electronics/src/module_map.rs` | Columns of the user's module map that we do not use: {names} |
+| `crates/dutchman-electronics/src/module_map.rs` | The user's module map is not used: we look for sockets and plugs in KiCad and Eagle boards only |
+
+## Heat sink surfaces in board data
+
+We write these only with `--heatsink-map`. We group those of the board data by reason and name the
+affected references. A body that we cannot measure also gives the reasons listed under LED board
+data.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/heatsink_map.rs` | The user's heat sink map is not used: we look for heat sink surfaces in KiCad and Eagle boards only |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | No row of the user's heat sink map matches a part of this board |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | {count} row(s) of the user's heat sink map were used for no part of this board, at line(s) {lines} |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | Columns of the user's heat sink map that we do not use: {names} |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the text printed for the chip is not known |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | heat sink surfaces after the first 1000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the height of its heat sink surface is not known, since the board's thickness is not known |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the heat sink surface on the chip is not known, since {reason} |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the part is not fitted |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | the copper for the chip's heat sink is not known, since {reason} |
+| `crates/dutchman-electronics/src/board_data/build/surfaces.rs` | its pads are not told apart from another part's |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/lid.rs` | its body is not one simple box |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | its copper is too detailed for our limits |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | its copper could not be worked out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | no pad of the chip has a via of its own net in it that goes through the board |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | a pour of its net has no fill in the file |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | its net has no copper behind it on the board's other face |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | no copper of its net covers the middle of its vias on the other face |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the copper at the middle of its vias is not joined to them there |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the copper at the middle of its vias has no room for a surface |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | copper shapes near the chip after the first 20000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the copper for the chip's heat sink has more edges than we follow, so its surface may be a little larger |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the solder mask is open over a part of the heat sink surface only |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the file does not say whether the solder mask covers the vias in the heat sink surface |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | nets beside the heat sink surface after the first 100 are left out |
+
+## LED board data
+
+We use the same notes for all board formats. In `crates/dutchman-electronics/src/board_data/build.rs`
+we group the affected references after each reason. We include the notes in the package
+manifest and in the conversion report.
+
+| Missing fact | Message or dynamic fragment |
+|---|---|
+| Color | its color is not stated |
+| Color | its texts name different colors, so none is taken |
+| Color | its pin names and its texts name different colors |
+| Color | two colors are named on a part with two pads |
+| Connections | which pads drive which of its colors is not proven |
+| Connections | its pin names contradict each other |
+| Connections | several parts have this reference, so its pads are not told apart |
+| Switching | what lights it is not proven |
+| Position | the place of its light is left out, since {reason} |
+| LED count limit | {count} LEDs after the first {limit} are left out |
+| Label | we could not check the LED labels ({error}) |
+
 
 ## Eagle finished silkscreen choices
 
