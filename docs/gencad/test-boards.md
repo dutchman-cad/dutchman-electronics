@@ -1,5 +1,7 @@
 # GenCAD test boards
 
+**Status, December 24, 2026:** the exports are made. We used the command line of KiCad 10.0.9 in place of its dialog; the files lie in one folder, and [its README.txt](../../crates/gencad/tests/boards/README.txt) has the command, the options, and the SHA-256 of each. `fixtures/gencad/export.sh` makes them again. What follows is the plan as it was.
+
 A later step needs paired files: a KiCad board with numbers its maker wrote down, and the GenCAD export of that same board. We export from our own CC0 boards so the files are ours to share under CC0. Nothing here changes a board or its README.txt.
 
 ## Boards to export
@@ -9,7 +11,7 @@ All are in `crates/kicad-pcb/tests/boards/`. Each README.txt has the numbers to 
 | Board | Used for roadmap step |
 |---|---|
 | `k10-outline-shapes.kicad_pcb` | 1: outline lines and arcs |
-| `k10-empty-outline.kicad_pcb` | 1: empty `$BOARD` |
+| `k10-empty-outline.kicad_pcb` | 1: a plain rectangle (the export has its four lines) |
 | `k10-pad-shapes.kicad_pcb` | 2: pad shapes |
 | `k10-pad-shapes-turned.kicad_pcb` | 2 and 4: rotated pads and rotation direction |
 | `k10-oval-drills.kicad_pcb` | 2: drills |

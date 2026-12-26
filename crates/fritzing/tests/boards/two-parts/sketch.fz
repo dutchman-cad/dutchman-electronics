@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Released under CC0 1.0. See README.txt. -->
+<module fritzingVersion="1.0.0">
+  <boards><board moduleId="TwoLayerRectanglePCBModuleID" title="PCB1" instance="PCB1" width="1in" height="0.5in"/></boards>
+  <views><view name="breadboardView"/><view name="schematicView"/><view name="pcbView"/></views>
+  <instances>
+    <instance moduleIdRef="TwoLayerRectanglePCBModuleID" modelIndex="1">
+      <property name="layers" value="2"/>
+      <property name="width" value="25.4"/>
+      <property name="height" value="12.7"/>
+      <title>PCB1</title>
+      <views><pcbView layer="board"><geometry z="1" x="9" y="18"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="demo-part" modelIndex="2">
+      <property name="value" value="demo"/>
+      <title>U1</title>
+      <views><pcbView layer="copper0"><geometry z="2" x="27" y="27"/>
+        <titleGeometry visible="true" x="30" y="20"/>
+        <connectors>
+          <connector connectorId="connector0" layer="copper0"/>
+          <connector connectorId="connector1" layer="copper0"><connects>
+            <connect connectorId="connector0" modelIndex="5" layer="copper1trace"/>
+          </connects></connector>
+          <connector connectorId="connector2" layer="copper1"/>
+        </connectors></pcbView></views>
+    </instance>
+    <instance moduleIdRef="demo-part" modelIndex="3">
+      <title>U2</title>
+      <views><pcbView layer="copper0" bottom="true"><geometry z="2" x="63" y="27"/>
+        <connectors>
+          <connector connectorId="connector1" layer="copper0"><connects>
+            <connect connectorId="connector1" modelIndex="6" layer="copper0trace"/>
+          </connects></connector>
+        </connectors></pcbView></views>
+    </instance>
+    <instance moduleIdRef="demo-part" modelIndex="4">
+      <title>U3</title>
+      <views><pcbView layer="copper0"><geometry z="2" x="36" y="34">
+        <transform m11="0" m12="1" m13="0" m21="-1" m22="0" m23="0" m31="18" m32="0" m33="1"/>
+      </geometry></pcbView></views>
+    </instance>
+    <instance moduleIdRef="WireModuleID" modelIndex="5">
+      <title>Wire1</title>
+      <views><pcbView layer="copper1trace">
+        <geometry z="3" x="49.5" y="36" x1="0" y1="0" x2="10.5" y2="0" wireFlags="4"/>
+        <wireExtras mils="24" color="#f2c600" opacity="1" banded="0"/>
+        <connectors>
+          <connector connectorId="connector1" layer="copper1trace"><connects>
+            <connect connectorId="connector0" modelIndex="7" layer="copper0"/>
+          </connects></connector>
+        </connectors></pcbView></views>
+    </instance>
+    <instance moduleIdRef="WireModuleID" modelIndex="6">
+      <title>Wire2</title>
+      <views><pcbView layer="copper0trace" bottom="true">
+        <geometry z="3" x="60" y="36" x1="0" y1="0" x2="7.5" y2="0" wireFlags="36"/>
+        <wireExtras mils="80" color="#f28a00" opacity="1" banded="0"/>
+        <connectors>
+          <connector connectorId="connector0" layer="copper0trace"><connects>
+            <connect connectorId="connector0" modelIndex="7" layer="copper0"/>
+          </connects></connector>
+        </connectors></pcbView></views>
+    </instance>
+    <instance moduleIdRef="ViaModuleID" modelIndex="7">
+      <property name="hole size" value="0.4mm,0.3mm"/>
+      <title>Via1</title>
+      <views><pcbView layer="copper0"><geometry z="3" x="56.2283465" y="32.2283465"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="HoleModuleID" modelIndex="8">
+      <property name="hole size" value="3.2mm,1mm"/>
+      <title>Hole1</title>
+      <views><pcbView layer="copper0"><geometry z="3" x="6.7874016" y="15.7874016"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="GroundPlaneModuleID" modelIndex="9">
+      <property name="svg" value='&lt;svg xmlns="http://www.w3.org/2000/svg" width="0.5in" height="0.2in" viewBox="0 0 500 200">&lt;g id="groundplane">&lt;path fill="#f9a435" stroke="none" stroke-width="0" d="M0 0L500 0 500 200 0 200zM100 50L100 150 200 150 200 50z"/>&lt;/g>&lt;/svg>'/>
+      <title>Copper Fill1</title>
+      <views><pcbView layer="groundplane"><geometry z="1" x="12" y="21"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="LogoTextModuleID" modelIndex="10">
+      <property name="shape" value='&lt;svg xmlns="http://www.w3.org/2000/svg" width="0.4in" height="0.13in" viewBox="0 0 40 13">&lt;g id="silkscreen">&lt;text x="20" y="9" font-size="10" text-anchor="middle" fill="#000000" stroke-width="0">TOP&lt;/text>&lt;/g>&lt;/svg>'/>
+      <title>TXT1</title>
+      <views><pcbView layer="silkscreen"><geometry z="4" x="20" y="20"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="Silkscreen0LogoTextModuleID" modelIndex="11">
+      <property name="shape" value='&lt;svg xmlns="http://www.w3.org/2000/svg" width="0.4in" height="0.13in" viewBox="0 0 40 13">&lt;g id="silkscreen0" transform="matrix(-1, 0, 0, 1, 40, 0)">&lt;text x="20" y="9" font-size="10" text-anchor="middle" fill="#444444" stroke-width="0">LOW&lt;/text>&lt;/g>&lt;/svg>'/>
+      <title>TXT2</title>
+      <views><pcbView layer="silkscreen0" bottom="true"><geometry z="4" x="20" y="20"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="newLogoImageModuleID" modelIndex="12">
+      <property name="shape" value='&lt;svg xmlns="http://www.w3.org/2000/svg" width="0.1in" height="0.1in" viewBox="0 0 10 10">&lt;g id="silkscreen">&lt;polygon points="0,0 0,10 10,10" fill="#000000" stroke="none"/>&lt;/g>&lt;/svg>'/>
+      <title>IMG1</title>
+      <views><pcbView layer="silkscreen"><geometry z="4" x="81" y="18"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="library-resistor" modelIndex="13">
+      <property name="resistance" value="10k"/>
+      <title>R1</title>
+      <views><pcbView layer="copper0"><geometry z="2" x="70" y="50"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="NetLabelModuleID" modelIndex="14">
+      <property name="label" value="SDA"/>
+      <title>Net1</title>
+      <views>
+        <pcbView layer="schematic"><geometry z="0" x="0" y="0"/></pcbView>
+        <schematicView layer="schematic"><geometry z="0" x="0" y="0"/>
+          <connectors><connector connectorId="connector0" layer="schematic"><connects>
+            <connect connectorId="connector0" modelIndex="15" layer="schematicTrace"/>
+          </connects></connector></connectors></schematicView>
+      </views>
+    </instance>
+    <instance moduleIdRef="WireModuleID" modelIndex="15">
+      <title>Wire3</title>
+      <views>
+        <pcbView layer="copper0trace"><geometry z="0" x="500" y="500" x1="0" y1="0" x2="9" y2="9" wireFlags="128"/><wireExtras mils="24"/></pcbView>
+        <schematicView layer="schematicTrace"><geometry z="0" x="0" y="0" x1="0" y1="0" x2="9" y2="0" wireFlags="128"/>
+          <connectors><connector connectorId="connector1" layer="schematicTrace"><connects>
+            <connect connectorId="connector1" modelIndex="2" layer="schematic"/>
+          </connects></connector></connectors></schematicView>
+      </views>
+    </instance>
+    <instance moduleIdRef="demo-part" modelIndex="2"><title>U1</title><views/></instance>
+    <instance moduleIdRef="Copper0BlockerModuleID" modelIndex="16">
+      <title>Blocker1</title>
+      <views><pcbView layer="copper0"><geometry z="1" x="80" y="50"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="MiniBreadboardModuleID" modelIndex="17">
+      <title>Breadboard1</title>
+      <views><pcbView layer="breadboardbreadboard"><geometry z="1" x="0" y="0"/></pcbView></views>
+    </instance>
+  </instances>
+</module>

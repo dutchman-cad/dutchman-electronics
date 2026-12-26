@@ -208,6 +208,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "diptrace"
+version = "0.5.0"
+dependencies = [
+ "board-model",
+ "miniz_oxide 0.9.1",
+ "quick-xml",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -292,6 +301,7 @@ dependencies = [
  "board-neutral",
  "board-step",
  "board-text",
+ "diptrace",
  "dutchman-board-core",
  "dutchman-board-format-kicad",
  "dutchman-board-format-neutral",
@@ -299,11 +309,15 @@ dependencies = [
  "dutchman-board-model",
  "eagle-brd",
  "easyeda",
+ "fritzing",
+ "gencad",
  "geo",
  "gerber",
  "image",
  "ipc2581",
  "kicad-pcb",
+ "kicad-sch",
+ "librepcb",
  "miniz_oxide 0.9.1",
  "odbpp",
  "rstar",
@@ -396,6 +410,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fritzing"
+version = "0.5.0"
+dependencies = [
+ "board-model",
+ "miniz_oxide 0.9.1",
+ "quick-xml",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -417,6 +440,14 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gencad"
+version = "0.5.0"
+dependencies = [
+ "board-model",
+ "kicad-pcb",
 ]
 
 [[package]]
@@ -703,11 +734,24 @@ name = "kicad-pcb"
 version = "0.5.0"
 dependencies = [
  "board-model",
- "geo",
+ "kicad-sexpr",
  "qrcodegen",
  "ruzstd",
  "serde_json",
 ]
+
+[[package]]
+name = "kicad-sch"
+version = "0.5.0"
+dependencies = [
+ "board-model",
+ "kicad-sexpr",
+ "serde_json",
+]
+
+[[package]]
+name = "kicad-sexpr"
+version = "0.5.0"
 
 [[package]]
 name = "libc"
@@ -720,6 +764,13 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "librepcb"
+version = "0.5.0"
+dependencies = [
+ "board-model",
+]
 
 [[package]]
 name = "litemap"

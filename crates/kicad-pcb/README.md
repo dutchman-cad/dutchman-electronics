@@ -179,9 +179,10 @@ and the note says so only when every member is a track of the board. A filled
 shape whose line width is below zero by no more than 0.00001 mm, as real boards have it, is its
 area with no border.
 
-One board is read from a file: the closed shape on `Edge.Cuts` with the biggest box is the
-outline, and the closed shapes inside that box are its cutouts. A closed shape outside it (another
-board of a panel, or a stray shape) is left out with a note that gives its size and place. A line
+The closed shape on `Edge.Cuts` with the biggest box is the outline, and the closed shapes inside
+that box are its cutouts. A closed shape beside it, whose box touches no other board's box, is a
+further board of the file (`Board::more_outlines`) with cutouts of its own, up to 64 boards. Any
+other closed shape outside is left out with a note that gives its size and place. A line
 of no length on `Edge.Cuts` cuts nothing and gets a note of its own.
 
 ## Frames

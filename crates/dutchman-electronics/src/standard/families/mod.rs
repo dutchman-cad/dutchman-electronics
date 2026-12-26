@@ -17,7 +17,7 @@ mod wired;
 use board_model::{Contour, Placement, Point, Segment};
 use board_step::{Axis, Solid};
 
-use super::{boxed, Extra, Look, Standard, StdPad};
+use super::{boxed, names_led, Extra, Look, Standard, StdPad};
 
 pub(crate) use bare::Bare;
 pub(super) use bare::{bare, is_named_bare};
@@ -29,6 +29,8 @@ pub(super) struct Part<'a> {
     pub letters: String,
     /// The footprint's name in lower case, without the library in front of it.
     pub footprint: String,
+    /// Whether the footprint's name, as the file writes it, says that the part is an LED.
+    pub led: bool,
     pub pads: &'a [StdPad],
     /// The corners (x0, y0, x1, y1) of the box around the courtyard, or else around the pads,
     /// the silkscreen, and the assembly drawing.
@@ -45,6 +47,7 @@ impl<'a> Part<'a> {
         Part {
             letters: letters(&part.designator),
             footprint: name.rsplit(':').next().unwrap_or_default().to_string(),
+            led: names_led(part.footprint.rsplit(':').next().unwrap_or_default()),
             pads,
             drawn,
         }
@@ -518,6 +521,7 @@ mod tests {
             Part {
                 letters: String::new(),
                 footprint: footprint.into(),
+                led: false,
                 pads: &[],
                 drawn: None,
             }
@@ -574,6 +578,7 @@ mod tests {
             Part {
                 letters: String::new(),
                 footprint: name.into(),
+                led: false,
                 pads: &[],
                 drawn: None,
             }

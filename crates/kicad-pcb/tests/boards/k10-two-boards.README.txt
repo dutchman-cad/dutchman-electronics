@@ -1,0 +1,13 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Made with KiCad 10.0.9 by fixtures/kicad/build_k10_two_boards.py. One file holds two boards side by
+side. Coordinates are millimeters from the first board's top left corner at page (100, 100), with Y
+down as KiCad shows it. 2 copper layers, nets A and B.
+
+- First board: a rectangle from (0, 0) to (40, 30) with a rectangular cutout from (28, 18) to (34, 24).
+- Second board: a rectangle from (50, 5) to (70, 20), without a cutout.
+- J1 on the first board: a plated round pad 2.0, drill 1.0, at (10, 10), and a 2 x 1 pad at (18, 10),
+  both net A, joined by a 0.5 wide track on F.Cu.
+- J2 on the second board: the same pads at (55, 12) and (63, 12), net B, joined by the same track.
+
+KiCad's own STEP export holds two solids, one for each board. Around both is a box of 70 x 30.

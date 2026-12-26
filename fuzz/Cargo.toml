@@ -10,12 +10,17 @@ cargo-fuzz = true
 [dependencies]
 ipc2581 = { path = "../crates/ipc2581" }
 odbpp = { path = "../crates/odbpp" }
+librepcb = { path = "../crates/librepcb" }
+gencad = { path = "../crates/gencad" }
 libfuzzer-sys = "0.4"
 board-model = { path = "../crates/board-model" }
 altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
 gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
+kicad-sch = { path = "../crates/kicad-sch" }
 eagle-brd = { path = "../crates/eagle-brd" }
+fritzing = { path = "../crates/fritzing" }
+diptrace = { path = "../crates/diptrace" }
 tscircuit-json = { path = "../crates/tscircuit-json" }
 dutchman-electronics = { path = "../crates/dutchman-electronics" }
 
@@ -47,8 +52,29 @@ doc = false
 bench = false
 
 [[bin]]
+name = "fritzing"
+path = "fuzz_targets/fritzing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diptrace"
+path = "fuzz_targets/diptrace.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "kicad_pcb"
 path = "fuzz_targets/kicad_pcb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kicad_sch"
+path = "fuzz_targets/kicad_sch.rs"
 test = false
 doc = false
 bench = false
@@ -91,6 +117,20 @@ bench = false
 [[bin]]
 name = "odbpp"
 path = "fuzz_targets/odbpp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "librepcb"
+path = "fuzz_targets/librepcb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gencad"
+path = "fuzz_targets/gencad.rs"
 test = false
 doc = false
 bench = false

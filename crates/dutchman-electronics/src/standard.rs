@@ -878,14 +878,40 @@ fn has(name: &str, words: &[&str]) -> bool {
 }
 
 /// Whether a name says that its part is a light-emitting diode: a word of it starts with "led",
-/// as "led3" and "ledchip" do, or with a usual compound such as "chipled". The letters inside a
-/// word say nothing: "filled", "sealed", "controlled", "pulled", and "oled" name no LED.
+/// as "led3" and "ledchip" do, or with a usual compound such as "chipled". In a name of mixed
+/// case, "Led" or "LED" after a small letter also starts a word ("PowerLed", "StatusLED"), and
+/// so it does after a digit ("0603LED"). Other letters inside a word say nothing: "filled",
+/// "FILLED", "sealed", "controlled", "pulled", "oled", and "oLED" name no LED. Give the name as
+/// the file writes it, not in lower case.
 pub(crate) fn names_led(name: &str) -> bool {
     const STARTS: [&str; 6] = ["led", "chipled", "smdled", "smtled", "smartled", "rgbled"];
     let lower = name.to_ascii_lowercase();
     lower
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| STARTS.iter().any(|start| word.starts_with(start)))
+        || starts_led_inside(name)
+}
+
+/// Whether "Led" or "LED" starts a word inside a run of letters and digits.
+fn starts_led_inside(name: &str) -> bool {
+    let mut before = name.chars();
+    let mut two_before = None;
+    for (at, c) in name.char_indices().skip(1) {
+        let Some(previous) = before.next() else {
+            return false;
+        };
+        let rest = name.get(at..).unwrap_or_default();
+        // "oLED" and "AMoLED" are displays; "MicroLED" is not.
+        let display = previous == 'o' && !two_before.is_some_and(|p: char| p.is_ascii_lowercase());
+        if c == 'L'
+            && (rest.starts_with("Led") || rest.starts_with("LED"))
+            && (previous.is_ascii_digit() || (previous.is_ascii_lowercase() && !display))
+        {
+            return true;
+        }
+        two_before = Some(previous);
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -904,12 +930,13 @@ pub fn recognize(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<S
         return None;
     }
     if pads.iter().any(|p| p.through) {
-        return tall::through(designator, &name, pads).or_else(|| header(designator, &name, pads));
+        return tall::through(designator, footprint, pads)
+            .or_else(|| header(designator, footprint, pads));
     }
     let (perimeter, exposed) = split_exposed(pads);
     match perimeter.len() {
-        2 => chip(designator, &name, &perimeter)
-            .or_else(|| tall::power_inductor(designator, &name, &perimeter)),
+        2 => chip(designator, footprint, &perimeter)
+            .or_else(|| tall::power_inductor(designator, footprint, &perimeter)),
         3 | 5 | 6 => sot23(&perimeter).or_else(|| dual(&name, &perimeter, exposed.as_ref())),
         _ => dual(&name, &perimeter, exposed.as_ref())
             .or_else(|| quad(&name, &perimeter, exposed.as_ref())),
@@ -971,7 +998,7 @@ fn kind_of(designator: &str, name: &str) -> Option<Kind> {
         .filter(|w| !w.is_empty())
         .collect();
     let word = |prefix: &str| words.iter().any(|w| w.starts_with(prefix));
-    let led = names_led(&lower) || letters == "LED";
+    let led = names_led(name) || letters == "LED";
     if numbered {
         match letters.as_str() {
             "CN" | "CON" | "J" | "P" | "SW" | "TP" | "Y" | "X" | "U" | "Q" | "T" => return None,
@@ -1074,8 +1101,9 @@ const CHIPS: [ChipSize; 5] = [
 /// Two pads on one line: a chip resistor, capacitor, inductor or LED of an EIA size, a dark or
 /// tan body between two tin end terminations. A diode package (SOD, SMA...) or a tantalum, whose
 /// pads can look the same, is refused by its name.
-fn chip(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
+fn chip(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<Standard> {
     let [a, b] = pads else { return None };
+    let name = &footprint.to_ascii_lowercase();
     if has(
         name,
         &[
@@ -1113,7 +1141,7 @@ fn chip(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
                 && d < c.pitch.1 * 1.25
         })
         .unwrap_or(by_pads);
-    let kind = kind_of(designator, name)?;
+    let kind = kind_of(designator, footprint)?;
     let h = match kind {
         Kind::Capacitor => size.h_capacitor,
         _ => size.h_resistor,
@@ -1714,7 +1742,8 @@ const HEADER_LOOKALIKES: &[&str] = &[
 /// says it is a connector, unless its footprint names another connector family. We allow only
 /// 0.02 mm of variation in the pitch and two-row spacing: 2.50 mm connectors (JST XH and
 /// others) are 0.04 mm away from 2.54 mm.
-fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
+fn header(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<Standard> {
+    let name = &footprint.to_ascii_lowercase();
     let d = designator.trim().to_ascii_uppercase();
     let by_designator = ["J", "P", "H", "X", "CN", "CON", "JP"]
         .iter()
@@ -1722,7 +1751,7 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
     let by_name = has(name, &["header", "hdr", "pin", "conn", "socket"]);
     if !(by_designator || by_name)
         || has(name, &["dip", "cap", "res", "xtal"])
-        || names_led(name)
+        || names_led(footprint)
         || HEADER_LOOKALIKES.iter().any(|family| name.contains(family))
     {
         return None;
@@ -2440,6 +2469,11 @@ pub(crate) mod tests {
             "smtled0603",
             "x_smartled",
             "RGBLED-5050",
+            "PowerLed",
+            "StatusLED",
+            "0603LED",
+            "Status0603Led",
+            "MicroLED_0402",
         ] {
             assert!(names_led(name), "{name}");
         }
@@ -2451,6 +2485,11 @@ pub(crate) mod tests {
             "OLED_128x64",
             "SOLEDAD",
             "angled",
+            "FILLED",
+            "redled",
+            "0603led",
+            "oLED_128x64",
+            "AMoLED",
             "",
         ] {
             assert!(!names_led(name), "{name}");
@@ -2460,6 +2499,11 @@ pub(crate) mod tests {
             "0603 chip LED"
         );
         assert!(recognize("D1", "SOLEDAD", &pads).is_none());
+        // The name reaches the check as the file writes it.
+        assert_eq!(
+            recognize("D1", "PowerLed_0603", &pads).unwrap().package,
+            "0603 chip LED"
+        );
         // The name stands in for a designator that says nothing.
         assert_eq!(
             recognize("Z1", "CAPC1608X90", &pads).unwrap().package,

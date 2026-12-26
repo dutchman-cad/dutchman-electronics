@@ -1,0 +1,20 @@
+[package]
+name = "kicad-sch"
+description = "Reads KiCad .kicad_sch schematics: symbols, wires, labels, and sheets, and the parts and nets they make"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The errors, the notes, and the size limit every reader shares.
+board-model = { path = "../board-model" }
+# The text form of KiCad files, shared with the board reader; it reads no format itself.
+kicad-sexpr = { path = "../kicad-sexpr" }
+# Reads the text variables of a KiCad project file (.kicad_pro, JSON). MIT or Apache-2.0.
+serde_json = "1"
+
+[lints]
+workspace = true

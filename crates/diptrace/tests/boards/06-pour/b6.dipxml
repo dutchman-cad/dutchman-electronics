@@ -1,0 +1,365 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Source Type="DipTrace-PCB" Version="5.3.5.1" Units="mm">
+<Library Type="DipTrace-ComponentLibrary" Version="5.3.5.1" Units="mm">
+<Library Type="DipTrace-PatternLibrary" Version="5.3.5.1" Units="mm">
+<PadStyles>
+<PadStyle Name="PadT0" Type="Through" HoleType="Round" Hole="0.16667">
+<MainStack Shape="Ellipse" Width="-0.33333" Height="-0.33333" XOff="0" YOff="0" />
+</PadStyle>
+<PadStyle Name="PadT1" Type="Through" HoleType="Round" Hole="1">
+<MainStack Shape="Ellipse" Width="1.8" Height="1.8" XOff="0" YOff="0" />
+</PadStyle>
+<PadStyle Name="PadT2" Type="Surface">
+<MainStack Shape="Rectangle" Width="1.2" Height="1.4" Corner="0" />
+</PadStyle>
+</PadStyles>
+<Patterns>
+<Pattern PatternStyle="PatType0" Id="0" RefDes="J" Mounting="Through" Width="4.34" Height="1.8" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>TWO_THT</Name>
+<Value>HDR</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT1" DefStyle="N" X="-1.27" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT1" DefStyle="N" X="1.27" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+<Pattern PatternStyle="PatType1" Id="1" RefDes="R" Mounting="SMD" Width="4" Height="2.4" Orientation="0" LockTypeChange="N" Type="Free" Float1="0" Float2="0" Float3="0" Int1="0" Int2="0">
+<Name>TWO_SMD</Name>
+<Value>10k</Value>
+<Origin X="0" Y="0" Cross="N" Circle="N" Common="Hide" Courtyard="Show" />
+<DefPad Style="PadT0" />
+<Pads>
+<Pad Id="1" Style="PadT2" DefStyle="N" X="-1" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>1</Number>
+</Pad>
+<Pad Id="2" Style="PadT2" DefStyle="N" X="1" Y="0" Angle="0" Locked="N" Side="Top">
+<Number>2</Number>
+</Pad>
+</Pads>
+<Shapes>
+<Shape Id="1" Type="Line" Locked="N" Layer="Top Silk" LineWidth="0.15" AllLayers="N">
+<Points>
+<Point X="-2" Y="1.2" />
+<Point X="2" Y="1.2" />
+</Points>
+</Shape>
+<Shape Id="2" Type="Line" Locked="N" Layer="Top Silk" LineWidth="0.15" AllLayers="N">
+<Points>
+<Point X="-2" Y="-1.2" />
+<Point X="-2" Y="0.5" />
+</Points>
+</Shape>
+</Shapes>
+<Model3D Mirror="N" NoSearch="N" Units="Wings" IPC_XOff="0" IPC_YOff="0" AutoHeight="0" AutoColor="4934475" Type="File" KeepPins="N">
+<Rotate X="0" Y="0" Z="0" />
+<Offset X="0" Y="0" Z="0" />
+<Zoom X="1" Y="1" Z="1" />
+</Model3D>
+</Pattern>
+</Patterns>
+</Library>
+<Components />
+</Library>
+<Board>
+<BoardOutline>
+<Points>
+<Point X="0" Y="0" Arc="N" />
+<Point X="50" Y="0" Arc="N" />
+<Point X="50" Y="30" Arc="N" />
+<Point X="0" Y="30" Arc="N" />
+</Points>
+</BoardOutline>
+<Panel Type="V-Scoring" Columns="1" Rows="1" ColumnSpacing="2.4" RowSpacing="2.4" PanelizeSingle="N" RailShow="N" RailLeft="0" RailRight="0" RailTop="0" RailBottom="0" LeftGap="2.4" RightGap="2.4" TopGap="2.4" BottomGap="2.4" TabWidth="4.5" TabRadius="1.2" TabStep="75" HoleDiam="0.8" HoleStep="1.2" HoleInset="0.01" HoleKeepout="1" TabsDone="N" CombinedRadius="1.2" KeepMaterial="N" BorderTabs="0" />
+<SheetSettings>
+<DisplayTitles>N</DisplayTitles>
+<DisplaySheet>N</DisplaySheet>
+<Xpos>0</Xpos>
+<Ypos>0</Ypos>
+<Scale>200</Scale>
+<SheetWidth>297</SheetWidth>
+<SheetHeight>210</SheetHeight>
+<LeftMargin>20</LeftMargin>
+<TopMargin>5</TopMargin>
+<RightMargin>5</RightMargin>
+<BottomMargin>5</BottomMargin>
+<BorderZones>
+<Visible>N</Visible>
+<HorzZones>4</HorzZones>
+<VertZones>4</VertZones>
+<Standard>0</Standard>
+<FontName>Tahoma</FontName>
+<FontSize>10</FontSize>
+<FontLineWidth>-2</FontLineWidth>
+<Border>N</Border>
+<HorzBorderSize>5</HorzBorderSize>
+<VertBorderSize>5</VertBorderSize>
+</BorderZones>
+</SheetSettings>
+<Settings>
+<Markings>
+<CompRotate>N</CompRotate>
+<FontVector>Y</FontVector>
+<FontMono>N</FontMono>
+<FontName>Tahoma</FontName>
+<FontSize>5</FontSize>
+<FontSizeFloat>5</FontSizeFloat>
+<FontWidth>-2</FontWidth>
+<FontScale>1</FontScale>
+<RefDesGlobal SilkShow="Show" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<NameGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<ValueGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<PatternGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<ManufacturerGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<DatasheetGlobal SilkShow="Common" SilkAlign="Auto" AssyShow="Common" AssyAlign="Auto" />
+<AddFieldsGlobal />
+</Markings>
+<Grid>
+<Visible>N</Visible>
+<Snap>Y</Snap>
+<Size>0.635</Size>
+<YSize>0.635</YSize>
+<YIdentical>Y</YIdentical>
+</Grid>
+<Origin>
+<Visible>N</Visible>
+<AxisColor>16711680</AxisColor>
+<X>0</X>
+<Y>0</Y>
+</Origin>
+<Assembly>
+<Pads>N</Pads>
+<Silk>N</Silk>
+<CompBorders>N</CompBorders>
+<BoardOutline>N</BoardOutline>
+</Assembly>
+<LayerDisplayMode>Contrast</LayerDisplayMode>
+<EditInactiveLayer>N</EditInactiveLayer>
+<LineWidth>
+<Silk>0.127</Silk>
+<Table>0.25</Table>
+<Titles>0.25</Titles>
+<BoardOutline>0.127</BoardOutline>
+<Assembly>0.127</Assembly>
+<CompOutline>0.05</CompOutline>
+<Courtyard>0.05</Courtyard>
+</LineWidth>
+<Routing>
+<Router>Shape</Router>
+<TraceWidth>0.3</TraceWidth>
+<TraceClearance>0.2</TraceClearance>
+<BoardClearance>0.762</BoardClearance>
+<ViaSize>1</ViaSize>
+<ViaHole>0.5</ViaHole>
+<FanoutLength>0.33867</FanoutLength>
+</Routing>
+<StackLength>N</StackLength>
+<SignalDelayLength>N</SignalDelayLength>
+<SolderMaskSwell>0.05</SolderMaskSwell>
+<PasteMaskShrink>0.05</PasteMaskShrink>
+<ShowCompFiducials>N</ShowCompFiducials>
+<LayerPanel TopAssy="Y" TopMask="N" TopPaste="N" BotAssy="Y" BotMask="N" BotPaste="N" TopTerminals="N" BotTerminals="N" TopCourtyard="N" BotCourtyard="N" TopOutline="N" BotOutline="N" TopDimensions="Y" BotDimensions="Y" />
+<RelatedSchem>
+<Path/>
+<Var/>
+</RelatedSchem>
+<SchemNetClasses>N</SchemNetClasses>
+<TopComponentLock>N</TopComponentLock>
+<BottomComponentLock>N</BottomComponentLock>
+<LockNetStructure>N</LockNetStructure>
+<FlipTextAuto>Y</FlipTextAuto>
+<JumperLayer>Silk</JumperLayer>
+<ProjectDir>C:\DipTraceWork\out\b6</ProjectDir>
+</Settings>
+<ProjectLibs Sorted="N" />
+<CopperLayers>
+<Lay Id="0" Type="Signal" PlanePad="By Pads" PlaneRing="0.2" Color="11206655">
+<Name>Top</Name>
+</Lay>
+<Lay Id="1" Type="Signal" PlanePad="By Pads" PlaneRing="0.2" Color="11206655">
+<Name>Bottom</Name>
+</Lay>
+</CopperLayers>
+<LayerStackName>2 Layers Default Stackup</LayerStackName>
+<LayerStackItems>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="0.01" Constant="3.5" TraceWidth="0">
+<Name>Solder Resist</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="0">
+<Material Type="Conductor" VariableThickness="N" Thickness="0.0348" Constant="0" TraceWidth="0.2">
+<Name>Copper 1 Oz</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="1.5" Constant="4.6" TraceWidth="0">
+<Name>FR-4</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="1">
+<Material Type="Conductor" VariableThickness="N" Thickness="0.0348" Constant="0" TraceWidth="0.2">
+<Name>Copper 1 Oz</Name>
+</Material>
+</LayerStackItem>
+<LayerStackItem Lay="-1">
+<Material Type="Dielectric" VariableThickness="Y" Thickness="0.01" Constant="3.5" TraceWidth="0">
+<Name>Solder Resist</Name>
+</Material>
+</LayerStackItem>
+</LayerStackItems>
+<ViaStyles>
+<ViaStyle Id="0" Size="1" HoleSize="0.5">
+<Name>Default</Name>
+</ViaStyle>
+</ViaStyles>
+<NetClasses>
+<NetClass Id="0" UpdateId="0" Type="Normal" AllLayers="Y" CheckLength="N" AllVias="Y" PerformDRC="Y" Phase="0" Phase_ErrorLength="0" LengthDelta="0" MaxUncoupledLength="0" Tolerance="0">
+<Name>Default</Name>
+<LayProperties>
+<LayProperty Width="0.3" MinWidth="0.1" MaxWidth="5" Clearance="0.2">
+<ClearanceDetails />
+</LayProperty>
+</LayProperties>
+<AllowedVias>
+<ViaStyle>0</ViaStyle>
+</AllowedVias>
+<Autorouting RoutePriority="N" PriorityValue="1" RouteMaxVias="N" MaxViasValue="10000" RouteMaxIncorrectWay="N" MaxIncorrectWayValue="30000" RouteAllLayers="Y" />
+</NetClass>
+</NetClasses>
+<ClassToClass Enabled="N" />
+<DRC Name="" AllLayers="Y" CheckClearance="Y" CheckSize="N" CheckJumpers="N" CheckCopperPours="Y" CheckClassToClass="Y" CheckSilk="N" CheckLength="Y" CheckKeepouts="N" CheckSameNet="N" CheckSameComponentPads="Y" CheckCourtyard="N" SilkClearance="0.127">
+<ShowList>Y</ShowList>
+<RealTimeMode>1</RealTimeMode>
+<DRCDone>N</DRCDone>
+<LayClearances>
+<LayClearance Lay="0" SameTraceToTrace="0" SameSmdToVia="0" SameSmdToPad="0" SameSmdToSmd="0">
+<ClearanceDetails TraceToTrace="0.15233" TraceToVia="0.15233" TraceToPad="0.15233" TraceToSmd="0.15233" TraceToCopper="0.15233" TraceToDrill="0.15233" TraceToBoard="0.635" ViaToVia="0.15233" ViaToPad="0.15233" ViaToSmd="0.15233" ViaToCopper="0.15233" ViaToDrill="0.15233" ViaToBoard="0.635" PadToPad="0.15233" PadToSmd="0.15233" PadToCopper="0.15233" PadToDrill="0.15233" PadToBoard="0.635" SmdToSmd="0.15233" SmdToCopper="0.15233" SmdToDrill="0.15233" SmdToBoard="0.635" CopperToCopper="0.15233" CopperToDrill="0.15233" CopperToBoard="0.635" DrillToDrill="0.15233" DrillToBoard="0.635" />
+</LayClearance>
+</LayClearances>
+<LaySizes>
+<LaySize Lay="0" MinTrace="0.203" MinDrill="0.30467" MinRing="0.127" MaxRing="50.83333" MaxPlatedHole="5.08" MaxNonPlatedHole="5.08" />
+</LaySizes>
+</DRC>
+<LastDRC Name="" AllLayers="N" CheckClearance="N" CheckSize="N" CheckJumpers="N" CheckCopperPours="N" CheckClassToClass="N" CheckSilk="N" CheckLength="N" CheckKeepouts="N" CheckSameNet="N" CheckSameComponentPads="N" CheckCourtyard="N" SilkClearance="0" />
+<ConnectivityCheck Traces="Y" Shapes="Y" CopperPours="Y" />
+<MainLengthRule Type="By User" Delta="0" AnyError="N" NetClass="-1">
+<Name/>
+</MainLengthRule>
+<Components>
+<Component Id="0" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType0" X="35" Y="20" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>J1</RefDes>
+<Name>TWO_THT</Name>
+<Value>HDR</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="0" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="-1" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+<Component Id="1" UpdateId="-1" OriginCommon="Hide" OriginCourtyard="Show" PatternStyle="PatType1" X="15" Y="10" Side="Top" MarkingFontSize="5" MarkingFontSizeFloat="5" GridAlign="Origin">
+<RefDes>R1</RefDes>
+<Name>TWO_SMD</Name>
+<Value>10k</Value>
+<LibPath>
+<Path/>
+<Var/>
+</LibPath>
+<RefDesMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</RefDesMarking>
+<NameMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</NameMarking>
+<ValueMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ValueMarking>
+<PatternMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</PatternMarking>
+<ManufacturerMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</ManufacturerMarking>
+<DatasheetMarking>
+<Silk Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+<Assy Show="Common" Align="Common" Horz="Center" Vert="Center" X="0" Y="0" Angle="0" />
+</DatasheetMarking>
+<Pads>
+<Pad Id="1" NetId="-1" DefStyle="N" InternalConnection="-1" />
+<Pad Id="2" NetId="0" DefStyle="N" InternalConnection="-1" />
+</Pads>
+</Component>
+</Components>
+<Ratlines>
+<Ratline Id="0" Hidden="N" X1="16" Y1="10" X2="33.73" Y2="20" Comp1="1" Pad1="2" Comp2="0" Pad2="1" />
+</Ratlines>
+<Nets>
+<Net Id="0" HiddenId="0" NetClass="0">
+<Name>GND</Name>
+</Net>
+<Net Id="1" HiddenId="1" NetClass="0">
+<Name>SIG</Name>
+<Traces>
+<Trace Id="0" Connected1="Free" Object1="-1" SubObject1="-1" Point1="-1" Connected2="Free" Object2="-1" SubObject2="-1" Point2="-1" PairSeparateTrace="-1">
+<Points>
+<Point Id="0" X="26" Y="3" Lay="0" Width="0.5" ShieldGroup="-1" PairPoint="-1" PairSubPoint="-1" />
+<Point Id="1" X="26" Y="27" Lay="0" Width="0.5" ShieldGroup="-1" PairPoint="-1" PairSubPoint="-1" />
+</Points>
+</Trace>
+</Traces>
+</Net>
+</Nets>
+<CopperPours>
+<CopperPour Id="0" NetId="0" Lay="0" Priority="0" Poured="Y" Type="Solid" Clearance="0.3" UseNetClearance="N" BoardClearance="0.5" LineWidth="0.25" LineSpacing="0.25" MinimumArea="0" Spoke="4 spoke" SpokeWidth="0.4" ViaDirect="Y" SMD_Separate="N" SMD_Spoke="4 spoke" SMD_SpokeWidth="0.4" RatlineMode="Automaticaly" SnapToBoard="N" IslandRegion="N" IslandInternal="N" IslandConnection="N" RegionsDone="Y">
+<Points>
+<Point X="5" Y="3" />
+<Point X="45" Y="3" />
+<Point X="45" Y="27" />
+<Point X="5" Y="27" />
+</Points>
+</CopperPour>
+</CopperPours>
+<CopperPourFillsZ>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</CopperPourFillsZ>
+</Board>
+</Source>

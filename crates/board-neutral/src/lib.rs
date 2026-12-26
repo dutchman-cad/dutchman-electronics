@@ -1193,6 +1193,9 @@ fn build(
     if !board.outline.outer.segments.is_empty() {
         out.boundary
             .push(region(&board.outline.outer, &board.outline.cutouts));
+        for further in &board.more_outlines {
+            out.boundary.push(region(&further.outer, &further.cutouts));
+        }
     } else if !board.outline.cutouts.is_empty() {
         dropped(
             &mut doc,
