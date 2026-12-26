@@ -1,5 +1,6 @@
 //! Board data: a file beside the design that says what its parts do, beyond their shape. This
-//! version looks for LEDs, using the parts and pads we read. docs/board-data.md says what counts as
+//! version looks for LEDs in every format with parts, and for controls in KiCad and Eagle boards.
+//! docs/board-data.md says what counts as
 //! proof; a fact without proof stays unknown.
 
 mod build;

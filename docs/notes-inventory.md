@@ -770,3 +770,14 @@ manifest and in the conversion report.
 | Position | the place of its light is left out, since {reason} |
 | LED count limit | {count} LEDs after the first {limit} are left out |
 | Label | we could not check the LED labels ({error}) |
+## Board data for controls
+
+We group these messages by reason and list the affected references.
+
+| Source | Message or dynamic fragment |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | controls after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the control has conflicting names or no reference and is left out |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the test point's net or position is unknown |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | some control pins or nets are missing or ambiguous |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | which pins close when pressed is unknown |
+| `crates/dutchman-electronics/src/board_data/build/controls.rs` | the jumper's kind, positions, or drawn state is unknown |
