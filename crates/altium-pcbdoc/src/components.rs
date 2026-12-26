@@ -223,9 +223,11 @@ fn placement(record: &Properties, designator: String) -> Result<Placement, Strin
         None => return Err("it has no ROTATION".into()),
     };
     let side = match record.get("LAYER").map(str::trim) {
-        Some("TOP") => Side::Top,
-        Some("BOTTOM") => Side::Bottom,
-        Some(other) => return Err(format!("LAYER={other} is not a side this reader knows")),
+        Some(name) => match crate::layer_name::normalized(name).as_str() {
+            "TOP" | "TOPLAYER" | "TOPOVERLAY" => Side::Top,
+            "BOTTOM" | "BOTTOMLAYER" | "BOTTOMOVERLAY" => Side::Bottom,
+            _ => return Err(format!("LAYER={name} is not a side this reader knows")),
+        },
         None => return Err("it has no LAYER".into()),
     };
     Ok(Placement {
