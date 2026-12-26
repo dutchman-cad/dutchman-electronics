@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.7.0">
+<drawing>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="4" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="40" y2="0" width="0" layer="20"/>
+<wire x1="40" y1="0" x2="40" y2="30" width="0" layer="20"/>
+<wire x1="40" y1="30" x2="0" y2="30" width="0" layer="20"/>
+<wire x1="0" y1="30" x2="0" y2="0" width="0" layer="20"/>
+</plain>
+<libraries>
+<library name="parts">
+<packages>
+<package name="CHIPLED_0603">
+<smd name="A" x="-0.8" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="C" x="0.8" y="0" dx="0.9" dy="0.95" layer="1"/>
+</package>
+<package name="LED0603">
+<smd name="1" x="-0.8" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="2" x="0.8" y="0" dx="0.9" dy="0.95" layer="1"/>
+</package>
+<package name="R0603">
+<smd name="1" x="-0.8" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="2" x="0.8" y="0" dx="0.9" dy="0.95" layer="1"/>
+</package>
+<package name="SOT23">
+<smd name="1" x="-1.3" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="2" x="0.0" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="3" x="1.3" y="0" dx="0.9" dy="0.95" layer="1"/>
+</package>
+<package name="CONN4">
+<smd name="1" x="-3.0" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="2" x="-1.0" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="3" x="1.0" y="0" dx="0.9" dy="0.95" layer="1"/>
+<smd name="4" x="3.0" y="0" dx="0.9" dy="0.95" layer="1"/>
+</package>
+</packages>
+</library>
+</libraries>
+<elements>
+<element name="D1" library="parts" package="CHIPLED_0603" value="RED" x="10" y="10" rot="R0"/>
+<element name="R1" library="parts" package="R0603" value="330" x="14" y="10" rot="R0"/>
+<element name="D2" library="parts" package="CHIPLED_0603" value="GREEN" x="10" y="14" rot="R0"/>
+<element name="R2" library="parts" package="R0603" value="1k" x="14" y="14" rot="R0"/>
+<element name="D3" library="parts" package="CHIPLED_0603" value="" x="10" y="18" rot="MR0"/>
+<element name="D4" library="parts" package="LED0603" value="RED" x="10" y="22" rot="R90"/>
+<element name="R4" library="parts" package="R0603" value="220" x="14" y="22" rot="R0"/>
+<element name="J1" library="parts" package="CONN4" value="" x="30" y="10" rot="R0"/>
+</elements>
+<signals>
+<signal name="GND">
+<contactref element="D2" pad="C"/>
+<contactref element="D3" pad="C"/>
+<contactref element="D4" pad="2"/>
+<contactref element="J1" pad="4"/>
+</signal>
+<signal name="+3V3">
+<contactref element="R1" pad="2"/>
+<contactref element="D3" pad="A"/>
+<contactref element="R4" pad="2"/>
+</signal>
+<signal name="LED1">
+<contactref element="D1" pad="C"/>
+<contactref element="J1" pad="1"/>
+</signal>
+<signal name="LED2">
+<contactref element="R2" pad="2"/>
+<contactref element="J1" pad="2"/>
+</signal>
+<signal name="N1">
+<contactref element="D1" pad="A"/>
+<contactref element="R1" pad="1"/>
+</signal>
+<signal name="N2">
+<contactref element="D2" pad="A"/>
+<contactref element="R2" pad="1"/>
+</signal>
+<signal name="N4">
+<contactref element="D4" pad="1"/>
+<contactref element="R4" pad="1"/>
+</signal>
+</signals>
+</board>
+</drawing>
+</eagle>

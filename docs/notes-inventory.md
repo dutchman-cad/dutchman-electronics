@@ -730,6 +730,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
 | `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
 
 ## Typical component bodies
 
