@@ -1150,9 +1150,11 @@ pub fn build_selected(
         look.apply(&mut outcome);
     }
     crate::part_text::note_ignored(format.as_ref(), selection.look, &mut outcome);
-    if let Some(map) = selection.model_map {
-        map.apply(&crate::model_map::file_name(path), &mut outcome)?;
-    }
+    let colors = selection
+        .model_map
+        .map(|map| map.apply_path(path, selection.board, &mut outcome))
+        .transpose()?
+        .unwrap_or_default();
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
         let notes = altium_pcbdoc::special_strings::resolve_texts(&mut outcome.board, parameters);
@@ -1198,6 +1200,7 @@ pub fn build_selected(
         );
         outcome.notes.extend(linked_notes);
     }
+    let colored_styles = colors.apply_for(&mut outcome, selection.bodies, format.id());
     let name = if outcome.board.name.trim().is_empty() {
         {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
@@ -1223,6 +1226,7 @@ pub fn build_selected(
         body_artwork,
         Some((path, bytes)),
     )?;
+    colored_styles.apply(&mut package);
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         let (source, saved) = crate::tsx::source(path, selection.tscircuit_mode)?;
@@ -2818,7 +2822,7 @@ fn body_footprint(model: &ModelRef) -> Option<geo::Polygon<f64>> {
 /// Keeps an extra body's geometry and placement, lifting only an upright body whose base
 /// matched the old upright body's top within 0.001 mm and is below the standard body's top.
 /// Both old and new footprints must overlap the extra's footprint.
-fn retained_body(
+pub(crate) fn retained_body(
     model: &ModelRef,
     main: &ModelRef,
     found: &Standard,

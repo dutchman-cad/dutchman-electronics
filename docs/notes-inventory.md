@@ -286,7 +286,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay/fit.rs` | The letters of Circuit JSON are wider than the original's. To hold the length of these texts, we made their letters lower than on the original board, by up to {short:.3} mm. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the letter shapes of this text's font, so we kept the size we wrote before. Its letters in Circuit JSON can be lower than on the original board |
-| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at  line(s) {lines} |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at line(s) {lines} (including rows naming another or nonexistent board) |
 | `crates/librepcb/src/rules.rs` | {n} rule(s) for pads on outer layers that no file explains: each pad keeps its own shape |
 | `crates/librepcb/src/texts.rs` | {n} field(s) of texts and values that we cannot fill in: kept as written |
 | `crates/librepcb/src/texts.rs` | {n} text(s) too long with their fields: kept as written |
@@ -424,6 +424,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
 | `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
+| `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color was not changed: {reason} (several STEP colors, an unreadable color scheme, no usable body, or the color copy size limit) |
 
 ## Retained information
 
@@ -745,6 +746,8 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+| `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color is {color} |
+| `crates/dutchman-electronics/src/model_map_color.rs` | {part}: standard {package} body with a color from the model map; standard sizing and retained-body placement notes stay with the board |
 
 ## Typical component bodies
 

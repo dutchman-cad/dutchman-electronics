@@ -1,11 +1,12 @@
 //! `--model-map FILE.csv`: a person's own table of which STEP file each part gets.
 //!
 //! The first line names the columns, in any order: `board`, `reference`, `footprint`, `value`,
-//! `model`, `dx`, `dy`, `dz`, `rx`, `ry`, and `rz`. An empty cell in the first four matches every
+//! `model`, `color`, `dx`, `dy`, `dz`, `rx`, `ry`, and `rz`. An empty cell in the first four matches every
 //! part; `*` stands for any text, and case does not count. The first row that matches a part
 //! gives its model, whatever the board file says. Rows right after it with the same first four
 //! cells add further models to the same part. `model` is a STEP file, looked up from the
-//! table's own folder; `none`, or an empty cell, is for a part that has no body, such as a logo. The model is turned
+//! table's own folder; `none`, or an empty cell without a color, is for a part that has no body.
+//! An empty model with a color keeps the body and changes its main piece's color. The model is turned
 //! about its X, then Y, then Z axis (degrees, counter-clockwise), and then moved (mm), in the
 //! part's own frame: Z points away from the board.
 
@@ -78,8 +79,10 @@ struct Row {
     reference: Pattern,
     footprint: Pattern,
     value: Pattern,
-    /// `None` for a part without a body.
+    /// `None` for a part without a body, or a color-only row.
     model: Option<PathBuf>,
+    color: Option<board_model::Color>,
+    keep_body: bool,
     offset: [f64; 3],
     turn: [f64; 3],
 }
@@ -98,6 +101,26 @@ impl Row {
             [board, reference, footprint, value].map(|p| p.0.clone())
         };
         key(self) == key(other)
+    }
+}
+
+/// The color choices of matched rows, applied after linked models have been found.
+#[derive(Default)]
+pub struct ColorChanges(pub(crate) Vec<crate::model_map_color::Request>);
+
+impl ColorChanges {
+    /// Colors the selected bodies, keeping leads and extra pieces of standard bodies intact.
+    pub fn apply(self, outcome: &mut ReadOutcome, bodies: crate::standard::Bodies) {
+        let _ = self.apply_for(outcome, bodies, "");
+    }
+
+    pub(crate) fn apply_for(
+        self,
+        outcome: &mut ReadOutcome,
+        bodies: crate::standard::Bodies,
+        format: &str,
+    ) -> crate::model_map_color::Styles {
+        crate::model_map_color::apply(self.0, outcome, bodies, format)
     }
 }
 
@@ -189,7 +212,7 @@ impl ModelMap {
         let (_, header) = lines.next().ok_or("it is empty")?;
         let header: Vec<String> = header.iter().map(|c| c.trim().to_lowercase()).collect();
         let known = |name: &str| {
-            ["board", "reference", "footprint", "value", "model"].contains(&name)
+            ["board", "reference", "footprint", "value", "model", "color"].contains(&name)
                 || PLACES.contains(&name)
         };
         let mut seen = BTreeSet::new();
@@ -198,8 +221,8 @@ impl ModelMap {
                 return Err(format!("it has two columns named {name:?}"));
             }
         }
-        if !seen.contains("model") {
-            return Err("its first line names no column \"model\"".into());
+        if !seen.contains("model") && !seen.contains("color") {
+            return Err("its first line names neither column \"model\" nor \"color\"".into());
         }
         if !["reference", "footprint", "value"]
             .iter()
@@ -236,11 +259,45 @@ impl ModelMap {
     /// board file's own name, for the column `board`. A file that cannot be read is an error:
     /// the person asked for it by name.
     pub fn apply(&self, file: &str, outcome: &mut ReadOutcome) -> Result<(), String> {
+        self.apply_selected(file, None, outcome)?
+            .apply(outcome, crate::standard::Bodies::Standard);
+        Ok(())
+    }
+
+    /// Applies a table to an opened board, including its name within a project.
+    pub fn apply_path(
+        &self,
+        path: &Path,
+        choice: Option<&str>,
+        outcome: &mut ReadOutcome,
+    ) -> Result<ColorChanges, String> {
+        #[cfg(feature = "librepcb")]
+        let name = crate::librepcb_project::board_name(path, choice)?;
+        #[cfg(not(feature = "librepcb"))]
+        let name: Option<String> = None;
+        let name = name.or_else(|| {
+            (crate::extension_of(path).as_deref() == Some("pcbdoc"))
+                .then(|| path.file_stem().map(|n| n.to_string_lossy().into_owned()))
+                .flatten()
+        });
+        let _ = choice;
+        self.apply_selected(&file_name(path), name.as_deref(), outcome)
+    }
+
+    fn apply_selected(
+        &self,
+        file: &str,
+        board: Option<&str>,
+        outcome: &mut ReadOutcome,
+    ) -> Result<ColorChanges, String> {
         let file = file.to_lowercase();
+        let board = board.map(str::to_lowercase);
         let rows: Vec<&Row> = self
             .rows
             .iter()
-            .filter(|r| r.board.matches(&file))
+            .filter(|r| {
+                r.board.matches(&file) || board.as_ref().is_some_and(|b| r.board.matches(b))
+            })
             .collect();
         let mut budget = board_model::MAX_INPUT_BYTES;
         // The id and name of each file, so that it is read once.
@@ -248,7 +305,8 @@ impl ModelMap {
         let (mut given, mut bare) = (Vec::new(), Vec::new());
         // The lines of the table that some part took.
         let mut used = BTreeSet::new();
-        for part in &mut outcome.board.components {
+        let mut colors = Vec::new();
+        for (part_index, part) in outcome.board.components.iter_mut().enumerate() {
             let [reference, footprint, value] =
                 [&part.designator, &part.footprint, &part.comment].map(|t| t.trim().to_lowercase());
             let found = rows.iter().position(|r| {
@@ -264,19 +322,31 @@ impl ModelMap {
                 .next()
                 .unwrap_or_default();
             used.extend(same.iter().map(|row| row.line));
-            part.hidden_models.clear();
-            part.models.clear();
+            let keep_body = same.first().is_some_and(|r| r.keep_body);
+            if !keep_body {
+                part.hidden_models.clear();
+                part.models.clear();
+            }
             for (i, row) in same.iter().enumerate() {
-                let Some(path) = row.model.as_deref() else {
-                    continue;
+                let again = |r: &&Row| {
+                    (&r.model, r.offset, r.turn, r.color, r.keep_body)
+                        == (&row.model, row.offset, row.turn, row.color, row.keep_body)
                 };
-                // Two parts may share a reference, and each have its row: the same model at the
-                // same place is there once.
-                let again =
-                    |r: &&Row| (&r.model, r.offset, r.turn) == (&row.model, row.offset, row.turn);
                 if same.iter().take(i).any(again) {
                     continue;
                 }
+                let model_index = if row.keep_body { 0 } else { part.models.len() };
+                if let Some(color) = row.color {
+                    colors.push(crate::model_map_color::Request {
+                        part: part_index,
+                        model: model_index,
+                        color,
+                        line: row.line,
+                    });
+                }
+                let Some(path) = row.model.as_deref() else {
+                    continue;
+                };
                 let (id, name) = match files.get(path) {
                     Some(known) => known.clone(),
                     None => {
@@ -309,6 +379,12 @@ impl ModelMap {
                     opacity: None,
                 });
             }
+            if keep_body {
+                if !part.models.is_empty() {
+                    part.models_hidden = false;
+                }
+                continue;
+            }
             part.models_hidden = part.models.is_empty();
             if part.models_hidden {
                 bare.push(part.designator.clone());
@@ -336,30 +412,39 @@ impl ModelMap {
                 named(&bare)
             ));
         }
-        if given.is_empty() && bare.is_empty() {
+        if used.is_empty() {
             say("No row of the user's model map matches a part of this board".into());
-        } else {
-            let unused: Vec<String> = rows
-                .iter()
-                .filter(|row| !used.contains(&row.line))
-                .map(|row| row.line.to_string())
-                .collect();
-            if !unused.is_empty() {
-                say(format!(
+        }
+        let unused: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|row| !used.contains(&row.line))
+            .map(|row| row.line.to_string())
+            .collect();
+        if !unused.is_empty() {
+            outcome.notes.push(Note {
+                severity: Severity::Warning,
+                message: format!(
                     "{} row(s) of the user's model map were used for no part of this board, at \
                      line(s) {}",
                     unused.len(),
                     named(&unused)
-                ));
-            }
+                ),
+            });
         }
+        let mut say = |message| {
+            outcome.notes.push(Note {
+                severity: Severity::Info,
+                message,
+            })
+        };
         if !self.unused.is_empty() {
             say(format!(
                 "Columns of the user's model map that we do not use: {}",
                 named(&self.unused)
             ));
         }
-        Ok(())
+        Ok(ColorChanges(colors))
     }
 }
 
@@ -413,6 +498,8 @@ fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Resul
     {
         return Err("it names no reference, footprint, or value".into());
     }
+    let color = crate::model_map_color::parse(cell("color"))?;
+    let keep_body = color.is_some() && cell("model").is_empty();
     let model = match cell("model") {
         none if none.is_empty() || none.eq_ignore_ascii_case("none") => None,
         // A link in a board may name a mesh beside its STEP file. A line of this table names the
@@ -431,6 +518,8 @@ fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Resul
         footprint: Pattern::new(cell("footprint"))?,
         value: Pattern::new(cell("value"))?,
         model,
+        color,
+        keep_body,
         offset: [number(dx)?, number(dy)?, number(dz)?],
         turn: [number(rx)?, number(ry)?, number(rz)?],
     })
@@ -447,6 +536,103 @@ mod tests {
 
     fn matches(pattern: &str, text: &str) -> bool {
         Pattern::new(pattern).unwrap().matches(text)
+    }
+
+    #[cfg(feature = "librepcb")]
+    #[test]
+    fn librepcb_project_rows_name_the_selected_board() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../librepcb/tests/boards");
+        for (project, choice, name) in [
+            ("version-1", Some("first"), "first"),
+            ("version-1", Some("second"), "second"),
+            ("version-2", None, "main"),
+        ] {
+            let path = root.join(project);
+            let mut outcome = crate::librepcb_project::read(&path, choice)
+                .unwrap()
+                .unwrap();
+            // The project fixtures isolate board geometry; this part tests the table after reading.
+            outcome.board.components.push(part("TEST1", "test", ""));
+            let table = map(&format!(
+                "board,reference,model\n{name},TEST1,none\nmissing,TEST1,none\n"
+            ))
+            .unwrap();
+            table.apply_path(&path, choice, &mut outcome).unwrap();
+            assert!(outcome.board.components.last().unwrap().models_hidden);
+            assert!(outcome
+                .notes
+                .iter()
+                .any(|n| n.severity == Severity::Warning && n.message.ends_with("at line(s) 3")));
+            // A direct board.lp path still accepts its old file-name selector.
+            let own = path.join(format!("boards/{name}/board.lp"));
+            let table = map("board,reference,model\nboard.lp,TEST1,none\n").unwrap();
+            table.apply_path(&own, None, &mut outcome).unwrap();
+        }
+    }
+
+    #[cfg(feature = "altium")]
+    #[test]
+    fn altium_project_rows_name_the_selected_board() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../altium-pcbdoc/tests/boards/param-project/param-project.PrjPcb");
+        for name in ["param-board", "param-board-2"] {
+            let input = crate::package::open(
+                &path,
+                &crate::package::Open {
+                    board: Some(name),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let (_, mut outcome) = crate::package::read_design(&input, Some(name), None).unwrap();
+            outcome.board.components.push(part("TEST1", "test", ""));
+            let table = map(&format!(
+                "board,reference,model\n{name},TEST1,none\nmissing,TEST1,none\n"
+            ))
+            .unwrap();
+            table
+                .apply_path(&input.path, Some(name), &mut outcome)
+                .unwrap();
+            assert!(outcome.board.components.last().unwrap().models_hidden);
+            assert!(outcome
+                .notes
+                .iter()
+                .any(|n| n.severity == Severity::Warning && n.message.ends_with("at line(s) 3")));
+            let table = map(&format!(
+                "board,reference,model\n{name}.PcbDoc,TEST1,none\n"
+            ))
+            .unwrap();
+            table.apply_path(&input.path, None, &mut outcome).unwrap();
+        }
+    }
+
+    #[cfg(feature = "altium")]
+    #[test]
+    fn an_altium_projects_only_board_needs_no_choice() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../altium-pcbdoc/tests/boards/variants-project/variants-project.PrjPcb");
+        let input = crate::package::open(&path, &Default::default()).unwrap();
+        let (_, mut outcome) = crate::package::read_design(&input, None, None).unwrap();
+        let table = map("board,reference,model\nvariants-board,R1,none\n").unwrap();
+        table.apply_path(&input.path, None, &mut outcome).unwrap();
+        assert!(
+            outcome
+                .board
+                .components
+                .iter()
+                .find(|p| p.designator == "R1")
+                .unwrap()
+                .models_hidden
+        );
+        assert!(
+            !outcome
+                .board
+                .components
+                .iter()
+                .find(|p| p.designator == "R2")
+                .unwrap()
+                .models_hidden
+        );
     }
 
     #[test]
@@ -518,7 +704,7 @@ mod tests {
     fn a_wrong_table_is_refused_with_its_line() {
         for (text, wanted) in [
             ("", "it is empty"),
-            ("footprint,value\n", "no column \"model\""),
+            ("footprint,value\n", "neither column \"model\""),
             ("model,dx\n", "names none of the columns"),
             ("model,value,value\n", "two columns named \"value\""),
             ("model,value\na.step\n", "line 2: it names no reference"),
@@ -533,7 +719,7 @@ mod tests {
         }
     }
 
-    fn part(designator: &str, footprint: &str, value: &str) -> Placement {
+    pub(super) fn part(designator: &str, footprint: &str, value: &str) -> Placement {
         Placement {
             designator: designator.into(),
             footprint: footprint.into(),
@@ -590,7 +776,7 @@ mod tests {
         assert_eq!(outcome.models.len(), 1);
         // Two notes on the parts, and one on line 7, which no part used.
         assert_eq!(outcome.notes.len(), 3);
-        assert!(outcome.notes[2].message.ends_with("at line(s) 7"));
+        assert!(outcome.notes[2].message.ends_with("at line(s) 2 and 7"));
         // For the other board, the file is asked for by name and is not there.
         let error = map.apply("other.brd", &mut outcome).unwrap_err();
         assert!(error.contains("line 2"), "{error}");
@@ -608,11 +794,15 @@ mod tests {
         let mut outcome = ReadOutcome::default();
         outcome.board.components = vec![part("J1", "1X04", "")];
         table.apply("mine.brd", &mut outcome).unwrap();
-        // The line for another board says nothing about this one.
+        // Rows for an absent board are reported too.
         let said = |words: &str| outcome.notes.iter().any(|n| n.message.contains(words));
         assert!(said(
-            "2 row(s) of the user's model map were used for no part of this board, at line(s) 3 \
-             and 5"
+            "3 row(s) of the user's model map were used for no part of this board, at line(s) 3, \
+             4, and 5"
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "model_map_tests.rs"]
+mod color_tests;
