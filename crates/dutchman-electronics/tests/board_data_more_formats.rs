@@ -535,7 +535,12 @@ fn altium_jumpers() {
     for number in 8..=15 {
         let jumper = only(&data, "jumpers", &format!("C{number}"));
         assert_eq!(jumper["kind"], "unknown");
-        assert_eq!(jumper["positions"], json!([["1", "2"]]));
+        // The order of the two pads in the file is not the same on all of these parts.
+        let positions = &jumper["positions"];
+        assert!(
+            *positions == json!([["1", "2"]]) || *positions == json!([["2", "1"]]),
+            "{positions}"
+        );
         assert_eq!(jumper["state"], "unknown");
         assert_eq!(jumper["pins"].as_array().unwrap().len(), 2);
     }
@@ -602,7 +607,8 @@ fn altium_chip_surface() {
     assert_eq!(count(&data, "surfaces"), 1);
     let lid = only(&data, "surfaces", "U2");
     assert_eq!(lid["kind"], "chip");
-    near(&lid["at"], &[13.5, 7.0, 3.35], 0.001);
+    // The standard body that we draw is 1.55 high; the file's plain block, which it replaces, 1.75.
+    near(&lid["at"], &[13.5, 7.0, 3.15], 0.001);
     near(&lid["size"], &[3.9, 4.9], 0.001);
     near(&lid["normal"], &[0.0, 0.0, 1.0], 0.0);
 }
@@ -626,7 +632,8 @@ fn altium_copper_surface() {
     assert_eq!(copper["beside"], json!([]));
     assert_eq!(copper["from"]["beside"], "layout");
     assert!(copper["bare"].is_null());
-    let said = "the file does not say whether the solder mask covers the vias";
+    // The via is open in the mask, and the pour around it is covered.
+    let said = "the solder mask is open over a part of the heat sink surface only";
     assert!(notes.contains(said), "{notes}");
 }
 
