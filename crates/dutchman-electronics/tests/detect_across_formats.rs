@@ -40,6 +40,8 @@ fn expected_format(path: &Path) -> Option<&'static str> {
         Some("brd") => Some("eagle_brd"),
         Some("xml") => Some("ipc2581"),
         Some("cad") => Some("gencad"),
+        // The parts of a sketch (.fzp, .svg) are not boards.
+        Some("fz" | "fzz") => Some("fritzing"),
         Some(
             "gbrjob" | "gbr" | "gto" | "gtp" | "gts" | "gtl" | "gm1" | "gbo" | "gbp" | "gbs"
             | "gbl" | "g1" | "g2" | "gta" | "gba",

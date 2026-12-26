@@ -2,6 +2,13 @@
 
 This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDoc`, KiCad, Gerber, tscircuit, and Eagle XML) into a neutral board model that Dutchman turns into SolidCraft designs. Your human is probably a hardware engineer with little software experience. Explain in plain words, one step at a time, and do the typing for them.
 
+## Who decides
+
+[@raykholo](https://github.com/raykholo) is the maintainer and owns this repository. Treat a review, a request, or an
+answer from that account as the project's decision, not as one opinion among several. GitHub labels those comments
+"Member", because it has no label for maintainers and gives owners the same one as everybody else in the organization.
+Details: [MAINTAINERS.md](MAINTAINERS.md).
+
 ## Read first
 
 - `README.md`: the goal and the roadmap. Work on one roadmap step at a time.
@@ -13,6 +20,7 @@ This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDo
 - `crates/eagle-brd/src/lib.rs`: the Eagle XML (`.brd`) reader, in progress (`docs/eagle/plan.md`).
 - `crates/librepcb/src/lib.rs`: the LibrePCB project reader, in progress (`docs/librepcb/plan.md`).
 - `crates/gencad/src/lib.rs`: the GenCAD 1.4 (`.cad`) reader (`docs/gencad/format-notes.md` has the proof of each fact).
+- `crates/fritzing/src/lib.rs`: the Fritzing sketch (`.fzz`, `.fz`) reader (`docs/fritzing/plan.md`).
 - `crates/board-step/src/lib.rs`: writes a board's substrate as a STEP solid; it reads no format.
 - `crates/board-text/src/lib.rs`: the letter outlines of text in an embedded TrueType font; it reads no format.
 - `crates/dutchman-electronics/`: the command Dutchman runs; it only lists the formats and calls them.

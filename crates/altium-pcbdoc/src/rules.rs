@@ -141,7 +141,7 @@ fn says(record: &Properties, key: &str, value: &str) -> bool {
 fn has_own_value(record: &Properties, end: &str, mid_layers: &BTreeSet<u8>) -> bool {
     record.fields().keys().any(|key| {
         key.strip_suffix(end).is_some_and(|layer| {
-            layer
+            crate::layer_name::normalized(layer)
                 .strip_prefix("MIDLAYER")
                 .and_then(|number| number.parse::<u8>().ok())
                 .filter(|number| MID_LAYERS.contains(number))
@@ -460,7 +460,9 @@ mod tests {
         for (field, mid_layers, read) in [
             ("MIDLAYER1_MINWIDTH", &[][..], [true; 3]),
             ("MIDLAYER3_MINWIDTH", &[1, 2][..], [true; 3]),
+            ("mid layer3_MINWIDTH", &[1, 2][..], [true; 3]),
             ("MIDLAYER2_MINWIDTH", &[1, 2][..], [false, true, true]),
+            ("mid layer2_MINWIDTH", &[1, 2][..], [false, true, true]),
             ("MIDLAYER1_MAXWIDTH", &[1, 2][..], [true, true, false]),
             ("TOPLAYER_PREFWIDTH", &[][..], [true, false, true]),
             ("BOTTOMLAYER_MINWIDTH", &[][..], [false, true, true]),
