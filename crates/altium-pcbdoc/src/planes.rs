@@ -623,7 +623,10 @@ fn read_within(
         let number = record.get("LAYER").and_then(layer_number::of_plane);
         let Some(layer) = number.and_then(|byte| layers.plane_index(byte)) else {
             let named = number.map_or_else(
-                || "a plane without a number".to_string(),
+                || match record.get("LAYER") {
+                    Some(name) => format!("a plane with unknown LAYER={name}"),
+                    None => "a plane without a number".to_string(),
+                },
                 |byte| {
                     let label = layers.off_stack_label(byte);
                     label.unwrap_or_else(|| layers.name(byte))
