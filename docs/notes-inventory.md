@@ -286,7 +286,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay/fit.rs` | The letters of Circuit JSON are wider than the original's. To hold the length of these texts, we made their letters lower than on the original board, by up to {short:.3} mm. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the letter shapes of this text's font, so we kept the size we wrote before. Its letters in Circuit JSON can be lower than on the original board |
-| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at  line(s) {lines} |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at line(s) {lines} |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map name another board, at line(s) {lines} |
 | `crates/librepcb/src/rules.rs` | {n} rule(s) for pads on outer layers that no file explains: each pad keeps its own shape |
 | `crates/librepcb/src/texts.rs` | {n} field(s) of texts and values that we cannot fill in: kept as written |
 | `crates/librepcb/src/texts.rs` | {n} text(s) too long with their fields: kept as written |
@@ -424,16 +425,29 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
 | `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
+| `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color was not changed: {reason} (several STEP colors, an unreadable color scheme, no usable body, or the color copy size limit) |
 
 ## Retained information
+
+Printed Eagle part layers are a choice of ours, rather than an export setting saved in the file.
+The selection note appears once when something leaves; hidden or empty texts do not count.
+
+| Source | Note |
+|---|---|
+| `crates/eagle-brd/src/part_text.rs` | We left out {names} name texts, {values} value texts, and {drawings} drawings on part-text layers 25–28. The Eagle file does not say which of these layers are printed; this is our choice. Use --part-text {choices} to change it (read defaults to names). The parts' stored values are unchanged. |
+| `crates/dutchman-electronics/src/part_text.rs` | We ignored --part-text for {format}: this format states what is printed. The option only chooses printed part layers in Eagle / Fusion Electronics boards. |
 
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
+| `crates/dutchman-electronics/src/package/over_block.rs` | height {top} mm, as the file's own body of this part gives it, in place of the typical {height} mm |
 | `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
 | `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
 | `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
+| `crates/eagle-brd/src/pour.rs` | Polygon fill pen behavior is unmeasured for saved Eagle version {version}; we assume a round pen of the polygon's own width, as in measured versions |
+| `crates/eagle-brd/src/pour.rs` | Polygon net {net} on layer {id}: {area} mm2 omitted where the {width} mm fill pen does not fit |
+| `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} use the polygon fill pen width, {width} mm, as minimum width; computed copper excludes places where that pen does not fit; KiCad leaves out copper narrower than that when it fills them again |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take the polygon's edge width, {width} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take {least} mm as minimum width, less than the polygon's edge width of {width} mm, so that a refill keeps wide copper that only narrower copper joins{, and no narrower than the design rule msWidth, which we assume from its name is the board's smallest copper width}; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
 | `crates/board-model/src/source_shorts.rs` | Nets {a} and {b} touch on {layer} at ({x}, {y}) mm{and at {n} more places} in  the source file itself; kept as it is. Please check this place before making the board |
@@ -645,6 +659,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:552` | Polygon fills could not be clipped: no board outline |
 | `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
+| `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net} on copper layer index {layer}: kept {area} mm2 of earlier fill near ({x}, {y}) mm to preserve a connection through a neck narrower than the fill pen; our clearances may be larger than the export's; check this neck before making the board |
+| `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net}: safe fill pen connections could not be checked; kept the earlier fill for this net; check its necks before making the board |
 | `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
 | `crates/eagle-brd/src/pour.rs` | {count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {why}: a target program cannot fill them again |
 | `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: these two areas overlap in the source file. We left a gap of at least {distance} mm between them near ({x}, {y}) mm{ and at {n} more place(s)}, which takes {area} mm2 of copper out of the two; please check this place before making the board |
@@ -732,6 +748,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+| `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color is {color} |
+| `crates/dutchman-electronics/src/model_map_color.rs` | {part}: standard {package} body with a color from the model map; standard sizing and retained-body placement notes stay with the board |
 
 ## Typical component bodies
 
@@ -875,3 +893,26 @@ manifest and in the conversion report.
 | Position | the place of its light is left out, since {reason} |
 | LED count limit | {count} LEDs after the first {limit} are left out |
 | Label | we could not check the LED labels ({error}) |
+
+
+## Eagle finished silkscreen choices
+
+| Source | Note kind |
+|---|---|
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer instead of the normal layers, with omitted drawings counted separately on 21/25/27 or 22/26/28; extra drawings, readable drawings, and covered/total parts are counted. This is our choice by layer name and coverage, not an Eagle rule or proof of the exported print. Use --silk-from auto\|drawing\|made\|both. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer together with the normal layers; when it writes at least half of the part names itself, except for the name layer 25 or 26. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We keep the editable normal layers; the named extra layer stays out of the print, by choice (drawing), because nothing on it can be read, or at the comparison cap. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We use the explicit --layer mapping instead of our automatic choice for this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print no top/bottom silkscreen because there are no readable drawings on a layer named _tsilk/_bsilk; --silk-from changes our choice by name. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: The coverage comparison cap was reached; auto keeps the normal layers. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: --part-text was given and has no effect on this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: We assume drawings of mirrored packages stay on the side the custom layer's name states; no pairing rule is established. |
+| `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
+| `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |
+
+## Moving standard controls
+
+| Source | Reported assumption or omission |
+|---|---|
+| `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
+| `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |

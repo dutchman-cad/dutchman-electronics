@@ -8,6 +8,7 @@
 //! What they cannot say is left out and named in a note.
 
 mod bare;
+mod can_mark;
 mod card;
 mod cell;
 mod connect;
@@ -18,9 +19,13 @@ mod power_tab;
 mod radial;
 mod relay;
 mod sh;
+mod smd_shroud;
+mod switches;
+pub(super) use switches::recognize as switches;
 mod value;
 mod wired;
 mod xt30;
+pub(super) use smd_shroud::from_names as shrouded_smd;
 pub(super) use value::{from_value, pin_one};
 pub(super) use xt30::named as named_xt30;
 #[cfg(test)]
@@ -121,7 +126,7 @@ pub(super) fn recognize(part: &Part<'_>, one: Option<StdPad>) -> Option<Standard
         .or_else(|| sh::recognize(part, one))
         .or_else(|| opto::recognize(part, one))
         .or_else(|| xt30::recognize(part, one))
-        .or_else(|| radial::recognize(part))
+        .or_else(|| radial::recognize(part).map(|found| can_mark::apply(part, one, found)))
         .or_else(|| flat::recognize(part))
         .or_else(|| wired::recognize(part))
         .or_else(|| connect::recognize(part))
@@ -158,7 +163,12 @@ fn made(package: String, body: Vec<Solid>, look: Look, leads: Vec<Solid>) -> Sta
 impl Standard {
     fn and(mut self, name: &'static str, solids: Vec<Solid>, look: Look) -> Standard {
         if !solids.is_empty() {
-            self.extras.push(Extra { name, solids, look });
+            self.extras.push(Extra {
+                name,
+                solids,
+                look,
+                motion: None,
+            });
         }
         self
     }

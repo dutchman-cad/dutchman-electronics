@@ -432,6 +432,7 @@ fn convert_writes_the_same_sections_and_never_over_the_table() {
         entry: None,
         look: Default::default(),
         model_map: None,
+        heatsink_map: None,
         module_map: Some(table.path()),
     };
     let done = convert::run(&request(Target::Kicad, "new.kicad_pcb"));
