@@ -207,6 +207,8 @@ pub struct BoardData {
     pub controls: Controls,
     /// `None` without a module map, and in a format in which we do not look for sockets.
     pub modules: Option<super::Modules>,
+    /// Where heat sinks sit; `None` when no table asks for them.
+    pub surfaces: Option<Vec<Value>>,
 }
 
 /// A coordinate, rounded to a millionth of a millimeter, without a negative zero.
@@ -295,6 +297,9 @@ impl BoardData {
         }
         if let (Some(fields), Some(modules)) = (data.as_object_mut(), &self.modules) {
             modules.write(fields);
+        }
+        if let (Some(fields), Some(surfaces)) = (data.as_object_mut(), &self.surfaces) {
+            fields.insert("surfaces".into(), json!(surfaces));
         }
         data
     }

@@ -167,6 +167,7 @@ fn convert_writes_connector_data_without_leds() {
         look: Default::default(),
         model_map: None,
         module_map: None,
+        heatsink_map: None,
     });
     let path = folder.join("ports.board-data.json");
     assert!(result.written.unwrap().contains(&path));

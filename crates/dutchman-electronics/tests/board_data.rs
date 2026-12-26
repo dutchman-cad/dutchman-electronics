@@ -272,6 +272,7 @@ fn convert_writes_the_file_beside_its_output() {
         look: Default::default(),
         model_map: None,
         module_map: None,
+        heatsink_map: None,
     };
     let outcome = convert::run(&request);
     assert!(outcome.written.unwrap().contains(&words[2]));
@@ -299,6 +300,7 @@ fn convert_keeps_the_same_data_file_and_refuses_a_different_one() {
         look: Default::default(),
         model_map: None,
         module_map: None,
+        heatsink_map: None,
     };
     let first = convert::run(&request(Target::Kicad, "out.kicad_pcb"));
     assert!(first.written.unwrap().contains(&data));

@@ -156,6 +156,7 @@ fn run(
         look: Default::default(),
         model_map: None,
         module_map: None,
+        heatsink_map: None,
     };
     let altium = input
         .extension()
