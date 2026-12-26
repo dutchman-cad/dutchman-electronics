@@ -7,7 +7,14 @@ const BOARD: &[u8] = include_bytes!("written-boards/part-text/part-text.brd");
 
 fn read(part_text: PartText) -> ReadOutcome {
     Eagle
-        .read_with_options(BOARD, &LayerMap::default(), &ReadOptions { part_text })
+        .read_with_options(
+            BOARD,
+            &LayerMap::default(),
+            &ReadOptions {
+                part_text,
+                ..Default::default()
+            },
+        )
         .unwrap()
 }
 
@@ -135,7 +142,14 @@ fn empty_or_hidden_texts_do_not_count_as_a_printing_omission() {
     let all = Eagle.read(xml).unwrap();
     for part_text in [PartText::Names, PartText::None] {
         let out = Eagle
-            .read_with_options(xml, &LayerMap::default(), &ReadOptions { part_text })
+            .read_with_options(
+                xml,
+                &LayerMap::default(),
+                &ReadOptions {
+                    part_text,
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(out, all);
         assert!(selection_notes(&out).is_empty());
@@ -152,6 +166,7 @@ fn the_choice_follows_source_layers_even_with_explicit_layer_mapping() {
             &map,
             &ReadOptions {
                 part_text: PartText::Names,
+                ..Default::default()
             },
         )
         .unwrap();

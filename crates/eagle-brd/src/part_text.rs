@@ -17,6 +17,10 @@ pub enum PartText {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReadOptions {
     pub part_text: PartText,
+    /// Drawing preserves editable layers; print callers normally select Auto.
+    pub silk_from: crate::SilkFrom,
+    /// Whether the caller explicitly supplied --part-text.
+    pub part_text_given: bool,
 }
 
 /// Counts source items, before one text or polygon becomes several drawing primitives.
@@ -51,6 +55,12 @@ impl Omitted {
         };
         *count = count.saturating_add(1);
         true
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        self.names = self.names.saturating_add(other.names);
+        self.values = self.values.saturating_add(other.values);
+        self.drawings = self.drawings.saturating_add(other.drawings);
     }
 
     /// Returns whether the selection omitted anything, so we report the choice only once.

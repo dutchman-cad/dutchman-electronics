@@ -757,5 +757,18 @@ We report assumptions and omitted details on the generated part.
 | `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
 | `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
 | `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
-| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
-| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+## Eagle finished silkscreen choices
+
+| Source | Note kind |
+|---|---|
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer instead of the normal layers, with omitted drawings counted separately on 21/25/27 or 22/26/28; extra drawings, readable drawings, and covered/total parts are counted. This is our choice by layer name and coverage, not an Eagle rule or proof of the exported print. Use --silk-from auto\|drawing\|made\|both. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print the named extra layer together with the normal layers; when it writes at least half of the part names itself, except for the name layer 25 or 26. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We keep the editable normal layers; the named extra layer stays out of the print, by choice (drawing), because nothing on it can be read, or at the comparison cap. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We use the explicit --layer mapping instead of our automatic choice for this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Info: We print no top/bottom silkscreen because there are no readable drawings on a layer named _tsilk/_bsilk; --silk-from changes our choice by name. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: The coverage comparison cap was reached; auto keeps the normal layers. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: --part-text was given and has no effect on this side. |
+| `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: We assume drawings of mirrored packages stay on the side the custom layer's name states; no pairing rule is established. |
+| `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
+| `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |
