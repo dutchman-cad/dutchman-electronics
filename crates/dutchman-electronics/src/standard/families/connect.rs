@@ -165,7 +165,10 @@ fn smd_pins(part: &Part<'_>) -> Option<Standard> {
         "socket",
         "female",
     ];
-    if !is_header(part) || has(name, &other) {
+    if (!is_header(part) && !part.word(&["swd"]))
+        || has(name, &other)
+        || super::smd_shroud::named(part)
+    {
         return None;
     }
     // A header of two or three positions is wider than it is long, so both directions are asked.
