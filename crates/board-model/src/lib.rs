@@ -374,6 +374,9 @@ pub struct Appearance {
     /// JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub view_colors: bool,
+    /// True when the solder mask is matte. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub matte_mask: bool,
 }
 
 /// A line pattern that is not solid. The lengths of its dashes and gaps are the drawing

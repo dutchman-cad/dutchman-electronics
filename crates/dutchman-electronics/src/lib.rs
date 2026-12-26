@@ -17,7 +17,9 @@ mod kicad_project;
 #[cfg(feature = "librepcb")]
 mod librepcb_project;
 pub mod linked;
+pub mod look;
 mod model_format;
+pub mod model_map;
 mod model_names;
 pub mod module;
 #[cfg(feature = "odbpp")]

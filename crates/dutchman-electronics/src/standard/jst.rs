@@ -195,6 +195,7 @@ impl Header {
             body, leads, body_look: Look { color: "#f2eee3", roughness: 0.6 }, leads_look: TIN,
             notes: vec![format!("JST {family} Connector datasheet (e{family}.pdf); approximate wall {wall} mm, floor 1 mm, end slot 0.8 x {notch} mm, pin-1 rim notch 0.4 x {wall} x 0.2 mm, contact tip 0.8 mm short of mouth; natural/white #f2eee3, tin pins; straight solder tails omit clinching and taper"),
                 "approximate internal contact geometry and horizontal XH rear-to-row offset 1.6 mm / contact height 4.5 mm, PH contact height 1.7 mm and 0.5 mm square posts; floor pin bores, molded lettering, draft, ribs, and fillets omitted".into()],
+                  extras: Vec::new(),
         }
     }
 }

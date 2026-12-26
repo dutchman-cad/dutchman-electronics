@@ -5388,6 +5388,18 @@ pub(crate) fn read(
             joined.open_chains,
         );
     }
+    // A smaller gap is rounding, and says nothing about the drawing.
+    if joined.widest_gap > crate::geom::JOIN_TOLERANCE {
+        r.tally.add(
+            Severity::Warning,
+            format!(
+                "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up \
+                 to {:.3} mm, because nothing on that layer closes without that. Check the \
+                 outline in KiCad",
+                joined.widest_gap
+            ),
+        );
+    }
     if joined.outside > 0 {
         let (x0, y0, x1, y1) = joined.outside_box.unwrap_or_default();
         // In KiCad's own coordinates, Y down, so that the shape can be found there.

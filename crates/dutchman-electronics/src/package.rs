@@ -29,7 +29,9 @@ use serde_json::{json, Value};
 use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH, TSCIRCUIT_EDGE_COLOR};
 pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
-use crate::standard::{Recognizer, Standard};
+use crate::standard::{Bare, Recognizer, Standard};
+
+mod over_block;
 
 /// Schema of the package manifest.
 pub const PARTS_SCHEMA: &str = "dutchman.parts/1";
@@ -75,6 +77,10 @@ pub struct Package {
     pub manifest: Value,
     /// (file name relative to the package folder, contents)
     pub files: Vec<(String, Vec<u8>)>,
+    /// The parts without a real 3D body: each `{designator, footprint, value, body}`, where
+    /// `body` is `box` for a plain box over the footprint and `none` for no body at all. They
+    /// are not in the manifest, whose notes say the same in words.
+    pub without_model: Vec<Value>,
 }
 
 impl Package {
@@ -855,6 +861,10 @@ pub struct Selection<'a> {
     pub entry: Option<&'a str>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
+    /// The colors the person asks for, which win over the file's.
+    pub look: Option<&'a crate::look::Look>,
+    /// The person's own table of the parts' 3D models, which wins over the file's.
+    pub model_map: Option<&'a crate::model_map::ModelMap>,
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
     /// and reads no cache: such a model keeps its generic body.
     #[cfg(feature = "tscircuit")]
@@ -1125,6 +1135,12 @@ pub fn build_selected(
     }
     let selected_notes = crate::variant::apply(&mut outcome.board, selection.variant)?;
     outcome.notes.extend(selected_notes);
+    if let Some(look) = selection.look {
+        look.apply(&mut outcome);
+    }
+    if let Some(map) = selection.model_map {
+        map.apply(&crate::model_map::file_name(path), &mut outcome)?;
+    }
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
         let notes = altium_pcbdoc::special_strings::resolve_texts(&mut outcome.board, parameters);
@@ -1493,7 +1509,11 @@ fn build_outcome_selected(
             map.insert("overlays".into(), Value::Array(overlays));
             map.insert("notes".into(), Value::Array(notes));
         }
-        Ok(Package { manifest, files })
+        Ok(Package {
+            manifest,
+            files,
+            without_model: placed.without_model,
+        })
     })
 }
 
@@ -2028,6 +2048,7 @@ struct Placed {
     missing_models: Vec<Value>,
     missing_more: usize,
     kicad_version: Option<String>,
+    without_model: Vec<Value>,
 }
 
 fn saved_version(head: &[u8]) -> Option<String> {
@@ -2035,6 +2056,11 @@ fn saved_version(head: &[u8]) -> Option<String> {
         .split_once("(generator_version")
         .and_then(|(_, s)| s.split(')').next())
         .map(|s| s.trim().trim_matches('"').to_string())
+}
+
+/// A part without a real 3D body, for [`Package::without_model`].
+fn bare_part(p: &Placement, body: &str) -> Value {
+    json!({"designator": p.designator, "footprint": p.footprint, "value": p.comment, "body": body})
 }
 
 fn record_component(placed: &mut Placed, p: &Placement, source: Option<&str>) {
@@ -2054,6 +2080,9 @@ fn record_component_status(
     }
     let label = source.split('/').next().unwrap_or(source);
     *placed.sources.entry(label.into()).or_default() += 1;
+    if label == "missing" {
+        placed.without_model.push(bare_part(p, "none"));
+    }
     let links: Vec<_> = p
         .models
         .iter()
@@ -2142,6 +2171,8 @@ fn components_accepting(
     let mut generic: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     // The same, for parts whose plain extruded body the standard one replaced.
     let mut replaced: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    // The same, for parts whose extruded body could not be built.
+    let mut stood_in: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     let mut used =
         std::collections::BTreeSet::from([BOARD_PART.to_string(), PLATING_PART.to_string()]);
     // Equal extruded bodies share one model file; so do parts naming the same embedded model.
@@ -2151,6 +2182,10 @@ fn components_accepting(
     };
     let (mut no_model, mut missing, mut external, mut failed) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // Test points, solder jumpers, logos, and the like.
+    let mut bare = Vec::new();
+    // Parts with one pad or none whose names tell nothing.
+    let mut untold = Vec::new();
     let mut bodies_placed = 0usize;
     let mut over_part = Vec::new();
     let mut total_over = 0usize;
@@ -2223,19 +2258,41 @@ fn components_accepting(
                     .notes
                     .push(json!({"severity": "Degraded", "message": message}));
             }
-            if let Some(found) = recognizer.recognize(p) {
-                // Sized once, so that the extra bodies below sit on the body as written.
-                let (found, height_note) = sized(p, found);
+            // Sized once, so that the extra bodies below sit on the body as written. A body
+            // comes with what its note says about its size, and whether it stands in for one
+            // that could not be built.
+            let older = |found| {
+                let (found, note) = sized(p, found);
+                (found, note, false)
+            };
+            let found = if extruded_body {
+                recognizer.recognize_over_body(p).map(older).or_else(|| {
+                    let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
+                    Some((chosen.found, Some(chosen.note), chosen.stands_in))
+                })
+            } else {
+                recognizer.recognize(p).map(older)
+            };
+            if let Some((found, height_note, stands_in)) = found {
+                let origin = if stands_in {
+                    "standing in for the board's extruded body, which could not be built"
+                } else if extruded_body {
+                    "replacing the board's plain extruded body (--bodies standard)"
+                } else {
+                    "no usable 3D model in the file"
+                };
                 match standard_parts(
                     &name,
                     (p, thickness),
-                    (&found, extruded_body, height_note.as_ref()),
+                    (&found, origin, height_note.as_ref()),
                     &mut standard_models,
                     &mut placed,
                     &mut used,
                 ) {
                     Ok(()) => {
-                        let list = if extruded_body {
+                        let list = if stands_in {
+                            &mut stood_in
+                        } else if extruded_body {
                             &mut replaced
                         } else {
                             &mut recognized
@@ -2243,7 +2300,7 @@ fn components_accepting(
                         list.entry(found.package.clone())
                             .or_default()
                             .push(name.clone());
-                        if !extruded_body || p.models.len() == 1 {
+                        if !extruded_body || stands_in || p.models.len() == 1 {
                             record_component_status(
                                 &mut placed,
                                 p,
@@ -2275,6 +2332,18 @@ fn components_accepting(
         }
         if all_external {
             if let Some((recognizer, Bodies::Standard)) = standard {
+                match recognizer.bare(p).filter(|_| p.models.is_empty()) {
+                    Some(Bare::Named) => {
+                        bare.push(name);
+                        continue;
+                    }
+                    Some(Bare::FewPads) => {
+                        untold.push(name);
+                        record_component(&mut placed, p, None);
+                        continue;
+                    }
+                    None => {}
+                }
                 if let Some(solid) = recognizer.footprint_box(p) {
                     let id = format!("model-{}", placed.models.len().saturating_add(1));
                     match board_step::solids(std::slice::from_ref(&solid), &id, "Footprint box") {
@@ -2287,6 +2356,7 @@ fn components_accepting(
                                 "color": "#26262a", "notes": [{ "severity": "Degraded",
                                     "message": format!("footprint box of assumed height {:.3} mm", solid.to) }],
                             }));
+                            placed.without_model.push(bare_part(p, "box"));
                             record_component_status(&mut placed, p, Some("standard"), false, !p.models.is_empty());
                             continue;
                         }
@@ -2424,6 +2494,28 @@ fn components_accepting(
             ),
         }));
     }
+    if !bare.is_empty() {
+        placed.notes.push(json!({
+            "severity": "Info",
+            "message": format!(
+                "{} component(s) are named as bare copper or print, such as a test point, a solder \
+                 jumper, or a logo, and have no 3D body: {}",
+                bare.len(),
+                named(&bare)
+            ),
+        }));
+    }
+    if !untold.is_empty() {
+        placed.notes.push(json!({
+            "severity": "Degraded",
+            "message": format!(
+                "{} component(s) have no body drawn: each footprint has one pad or none and its \
+                 name does not tell what it is: {}",
+                untold.len(),
+                named(&untold)
+            ),
+        }));
+    }
     for (package, parts) in &recognized {
         placed.notes.push(json!({
             "severity": "Info",
@@ -2453,6 +2545,17 @@ fn components_accepting(
             "message": format!(
                 "{} component(s) had a plain extruded body, replaced by a standard {package} \
                  body (--bodies standard): {}",
+                parts.len(),
+                named(parts)
+            ),
+        }));
+    }
+    for (package, parts) in &stood_in {
+        placed.notes.push(json!({
+            "severity": "Degraded",
+            "message": format!(
+                "{} component(s) have a 3D body in the file that could not be built; each got a \
+                 standard {package} body (recognized from its pads): {}",
                 parts.len(),
                 named(parts)
             ),
@@ -2729,7 +2832,7 @@ fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
 fn standard_parts(
     name: &str,
     (p, thickness): (&Placement, f64),
-    (found, replaces_extruded, height_note): (&Standard, bool, Option<&Value>),
+    (found, origin, height_note): (&Standard, &str, Option<&Value>),
     models: &mut std::collections::BTreeMap<String, String>,
     placed: &mut Placed,
     used: &mut std::collections::BTreeSet<String>,
@@ -2737,7 +2840,14 @@ fn standard_parts(
     // Write both models before adding either, so a failure leaves nothing behind.
     let mut ids: Vec<String> = Vec::new();
     let mut fresh: Vec<(String, String, Vec<u8>)> = Vec::new();
-    for (solids, what) in [(&found.body, "body"), (&found.leads, "leads")] {
+    let mut pieces = vec![
+        (&found.body, found.body_look, "body"),
+        (&found.leads, found.leads_look, "leads"),
+    ];
+    pieces.extend(found.extras.iter().map(|e| (&e.solids, e.look, e.name)));
+    // A part without leads of its own, such as a mounting hole's spacer, has no second model.
+    pieces.retain(|(solids, _, what)| *what == "body" || !solids.is_empty());
+    for (solids, _, what) in &pieces {
         let key = format!("{solids:?}");
         let cached = models.get(&key).cloned().or_else(|| {
             fresh
@@ -2770,30 +2880,22 @@ fn standard_parts(
             .push((id.clone(), format!("{id}.step"), bytes));
         models.insert(key, id);
     }
-    let (Some(body_id), Some(leads_id)) = (ids.first(), ids.get(1)) else {
-        return Err("no model ids".into());
-    };
-    let mut leads_name = format!("{name} leads");
-    let mut n = 2usize;
-    while used.contains(&leads_name) {
-        leads_name = format!("{name} leads ({n})");
-        n = n.saturating_add(1);
-    }
-    used.insert(leads_name.clone());
     let group = match p.side {
         Side::Top => GROUP_TOP,
         Side::Bottom => GROUP_BOTTOM,
     };
     let transform = part_frame(p, thickness);
-    let origin = if replaces_extruded {
-        "replacing the board's plain extruded body (--bodies standard)"
-    } else {
-        "no usable 3D model in the file"
-    };
-    for (part, model, look, what) in [
-        (name, body_id, found.body_look, "body"),
-        (leads_name.as_str(), leads_id, found.leads_look, "leads"),
-    ] {
+    for (model, (_, look, what)) in ids.iter().zip(&pieces) {
+        let mut part = name.to_string();
+        if *what != "body" {
+            part = format!("{name} {what}");
+            let mut n = 2usize;
+            while used.contains(&part) {
+                part = format!("{name} {what} ({n})");
+                n = n.saturating_add(1);
+            }
+            used.insert(part.clone());
+        }
         let mut notes = vec![json!({
             "severity": "Info",
             "message": format!(
@@ -2807,7 +2909,7 @@ fn standard_parts(
                 "message": format!("{}: {extra}", found.package),
             }));
         }
-        if let (Some(note), "body") = (height_note, what) {
+        if let (Some(note), "body") = (height_note, *what) {
             notes.push(note.clone());
         }
         placed.parts.push(json!({
@@ -3002,11 +3104,13 @@ mod tests {
         let bad = Package {
             manifest: Value::Null,
             files: vec![("../escape.step".into(), b"x".to_vec())],
+            without_model: Vec::new(),
         };
         let result = write(&dir, &bad);
         let clash = Package {
             manifest: Value::Null,
             files: vec![(MANIFEST_FILE.into(), b"x".to_vec())],
+            without_model: Vec::new(),
         };
         let clashed = write(&dir, &clash);
         std::fs::remove_dir_all(&dir).ok();
@@ -3023,6 +3127,7 @@ mod tests {
         let good = Package {
             manifest: Value::Null,
             files: vec![("board.step".into(), b"ISO".to_vec())],
+            without_model: Vec::new(),
         };
         let result = write(&dir, &good);
         let written = std::fs::read(dir.join("board.step"));
@@ -5259,6 +5364,97 @@ mod tests {
         }
     }
 
+    /// A family's typical body does not replace a block of the file that is of another size.
+    #[test]
+    fn a_family_body_does_not_replace_the_files_own_body() {
+        let own = part("SW1", 0.0, 0.0, 0.0, Side::Top);
+        let mut own = own;
+        own.footprint = "sw_tactile".into();
+        let board = Board {
+            components: vec![own.clone()],
+            copper: vec![smd_pad("SW1", -4.0, 0.0), smd_pad("SW1", 4.0, 0.0)],
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = |p: &Placement| {
+            components_with(
+                std::slice::from_ref(p),
+                &[],
+                1.6,
+                &[],
+                Some((&recognizer, Bodies::Standard)),
+            )
+        };
+        let kept = placed(&own);
+        assert_eq!(kept.parts.len(), 1, "{:?}", kept.parts);
+        assert_eq!(kept.parts[0]["model_source"], "board");
+        // Without a body of its own the part gets the family's.
+        let found = placed(&without_model(own));
+        assert!(found.parts.iter().all(|p| p["model_source"] == "standard"));
+        assert!(serde_json::Value::from(found.notes)
+            .to_string()
+            .contains("push button"),);
+    }
+
+    /// A family's body takes the place of one plain block that agrees with it, and of a block
+    /// that cannot be built.
+    #[test]
+    fn a_family_body_takes_the_place_of_a_plain_block_that_agrees_with_it() {
+        let block = |corners: [(f64, f64); 4]| {
+            let mut d = part("D1", 0.0, 0.0, 0.0, Side::Top);
+            d.footprint = "sma".into();
+            let point = |(x, y): (f64, f64)| Point { x, y };
+            let segments = (0..4).map(|i| Segment::Line {
+                from: point(corners[i]),
+                to: point(corners[(i + 1) % 4]),
+            });
+            d.models[0].source = ModelSource::Extruded {
+                outline: Contour {
+                    segments: segments.collect(),
+                },
+                standoff: 0.0,
+                height: 2.4,
+            };
+            d
+        };
+        let placed = |d: &Placement| {
+            let board = Board {
+                components: vec![d.clone()],
+                copper: vec![smd_pad("D1", -2.0, 0.0), smd_pad("D1", 2.0, 0.0)],
+                ..Board::default()
+            };
+            components_with(
+                std::slice::from_ref(d),
+                &[],
+                1.6,
+                &[],
+                Some((&Recognizer::new(&board), Bodies::Standard)),
+            )
+        };
+        let said = |placed: &Placed| serde_json::Value::from(placed.notes.clone()).to_string();
+        let body = |placed: &Placed| serde_json::Value::from(placed.parts.clone()).to_string();
+
+        let plain = placed(&block([(-2.2, -1.3), (2.2, -1.3), (2.2, 1.3), (-2.2, 1.3)]));
+        assert!(said(&plain).contains("replaced by a standard SMA diode body"));
+        assert!(body(&plain).contains("the height is the block's"));
+
+        let crossed = placed(&block([(-2.2, -1.3), (2.2, 1.3), (2.2, -1.3), (-2.2, 1.3)]));
+        assert!(
+            said(&crossed).contains("could not be built"),
+            "{}",
+            said(&crossed)
+        );
+        assert!(body(&crossed).contains("crosses itself"));
+        assert!(crossed
+            .parts
+            .iter()
+            .all(|p| p["model_source"] == "standard"));
+
+        let small = placed(&block([(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]));
+        assert_eq!(small.parts.len(), 1, "{:?}", small.parts);
+        assert_eq!(small.parts[0]["model_source"], "board");
+    }
+
     #[test]
     fn jst_names_generate_manifest_sources_on_both_sides_and_refuse_mismatches() {
         for (family, suffix, pitch) in [("XH", "XH-A", 2.5), ("PH", "PH-K", 2.0)] {
@@ -5306,8 +5502,11 @@ mod tests {
                             GROUP_BOTTOM
                         }
                     );
-                    // Recognition without the KiCad opt-in cannot alter Altium packages.
-                    assert!(Recognizer::new(&board).recognize(&p).is_none());
+                    // Without the KiCad opt-in the name gives a plain header of its family at
+                    // most, never the body of one exact part.
+                    assert!(Recognizer::new(&board)
+                        .recognize(&p)
+                        .is_none_or(|found| !found.package.starts_with("JST")));
                     board.copper.pop();
                     let r = Recognizer::new(&board).with_kicad(true);
                     assert!(r.recognize(&p).is_none());
@@ -5360,6 +5559,7 @@ mod tests {
                 smd_pad("C1", 10.0, 4.2),
                 smd_pad("C1", 10.0, 5.8),
                 smd_pad("U1", 20.0, 0.0),
+                smd_pad("U1", 23.7, 1.1),
             ],
             ..Board::default()
         };
@@ -6320,6 +6520,12 @@ mod model_resolution_tests {
             );
             assert_eq!(placed.parts.len(), 1);
             assert_eq!(placed.parts[0]["name"], "X1");
+            assert!(placed.parts[0]["notes"]
+                .to_string()
+                .contains("footprint box of assumed height 1.000 mm"));
+            let from_file =
+                components_with(&unknown.components, &[], 1.6, &[], Some((&r, Bodies::File)));
+            assert!(from_file.parts.is_empty());
             let text = std::str::from_utf8(&placed.models[0].2).unwrap();
             let (lo, hi) = crate::standard::tests::extent(text);
             for (actual, expected) in lo.into_iter().zip([-1.25, -0.475, 0.0]) {
@@ -6375,13 +6581,16 @@ mod model_resolution_tests {
                 &[],
                 Some((&recognizer, mode)),
             );
-            assert_eq!(placed.parts.len(), usize::from(mode == Bodies::Standard));
-            if mode == Bodies::Standard {
-                assert_eq!(placed.parts[0]["name"], "J1");
-                assert!(placed.parts[0]["notes"]
-                    .to_string()
-                    .contains("footprint box of assumed height 3.000 mm"));
-            }
+            // J1 has a single pad and a name that tells nothing: it gets no body, and we say so.
+            assert!(placed.parts.is_empty(), "{:?}", placed.parts);
+            assert_eq!(placed.without_model.len(), 1);
+            assert_eq!(placed.without_model[0]["body"], "none");
+            let notes = serde_json::Value::from(placed.notes.clone()).to_string();
+            assert_eq!(
+                notes.contains("has one pad or none"),
+                mode == Bodies::Standard,
+                "{notes}"
+            );
         }
     }
 
@@ -7188,6 +7397,7 @@ mod streaming_tests {
         let package = Package {
             manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
             files: vec![("board.step".into(), b"test solid".to_vec())],
+            without_model: Vec::new(),
         };
         let expected = serde_json::to_vec(&package.manifest)?;
         let result = write(&dir, &package).and_then(|()| {
