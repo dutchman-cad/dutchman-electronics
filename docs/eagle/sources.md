@@ -32,6 +32,10 @@ files beside them; [the measured boards](../../fixtures/eagle/MEASURED.md) lists
 commit and SHA-256, and [the rectangle](format-notes.md#rotated-rectangles) and
 [offset pad](format-notes.md#offset-pads) notes name the board for each claim.
 
+That we close an open board edge with a package's Dimension wires is a rule of our own, tested
+with boards that we wrote by hand
+([format notes](format-notes.md#board-edge-drawn-in-a-part)).
+
 ## Parser dependency and forbidden sources
 
 We propose [quick-xml](https://crates.io/crates/quick-xml), published by the

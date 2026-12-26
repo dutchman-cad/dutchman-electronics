@@ -1052,3 +1052,20 @@ successive ones start about 1.08 heights apart. Our grid substitute approximates
 dimensions. Narrow characters, spacing, multiline layout, and descenders remain approximate; we
 claim no general width error bound, and we copy no Eagle letter shapes. A zero pen or a pen
 consuming the whole height cannot be drawn and receives the existing invalid-text note.
+
+## Board edge drawn in a part
+
+A package can hold wires on layer 20 (Dimension). We place them like the package's other
+shapes: turned, mirrored for a bottom part, and moved to the element, with a mirrored arc's
+`curve` reversed. Where the `<plain>` wires of the board leave its edge open, we take those
+package wires that complete a closed loop with them, joining ends within 0.001 mm as we do for
+`<plain>`. This is our rule: we know of no published statement of what a package's Dimension
+wires mean. We test it with small boards that we wrote by hand
+(`crates/eagle-brd/tests/outline_parts.rs`).
+
+- The largest loop made this way must hold every contour that `<plain>` closes by itself, so a
+  package cannot replace a closed edge.
+- A wire with a free end, such as a mark on the edge, joins nothing and is not taken.
+- Where more than two lines meet at one point, we cannot tell which way the edge runs, so we
+  take none of that set.
+- Package wires that we do not take are counted in the note on Dimension drawings.
