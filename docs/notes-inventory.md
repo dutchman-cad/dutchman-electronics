@@ -67,6 +67,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/texts.rs:133` | /Texts6/Data: unknown record type {kind:#04x} at byte {at}; the texts after  it were not read |
 | `crates/altium-pcbdoc/src/texts.rs:248` | {n} text(s) on {layer} not read yet |
 | `crates/altium-pcbdoc/src/texts.rs:254` | {unreadable} text(s) could not be read |
+| `crates/altium-pcbdoc/src/planes.rs` | {count} split-plane region(s) on a plane with unknown LAYER={name} left out |
 | `crates/kicad-pcb/src/fonts.rs:67` | embedded file(s) that are neither fonts nor 3D models were not read |
 | `crates/kicad-pcb/src/reader.rs:778` | arc(s) on a mask layer whose stroke is wider than their diameter (not read) |
 | `crates/kicad-pcb/src/reader.rs:985` | barcode(s) on an unsupported layer |
