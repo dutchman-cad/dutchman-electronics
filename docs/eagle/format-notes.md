@@ -114,9 +114,8 @@ warning counts the pads. Two-layer boards are not affected.
 Not measured, so an assumption until a test board shows it:
 
 - Square, octagon, and long pads are also round inside, with the same diameter rule.
-  We requested a test board. An offset pad keeps its drill and a round outer ring; its inner
-  ring, too, lies
-  around the drill, not around the middle of its outer shape.
+  We requested a test board. An offset pad's inner ring, too, lies around the drill, not
+  around the middle of its outer shape.
 - A saved diameter below the inner rule also takes the rule, as vias do.
 - Fusion and Eagle 9.7 do the same as 9.2.2. They do for vias.
 
@@ -152,7 +151,7 @@ square and octagon pads, and RedBot has octagons. We use a regular octagon
 with the saved diameter across flats. No long or offset pad occurs in the ten
 boards; we omit unobserved shapes with a note rather than invent dimensions. The Fusion
 Electronics test boards add the long pad, which we read as an oval (see
-[Fusion Electronics](fusion.md)); an offset pad keeps its drill and a round ring, with a note for the omitted extension.
+[Fusion Electronics](fusion.md)); the offset pad is described under [Offset pads](#offset-pads).
 
 Tiny AVR Programmer, Qwiic Joystick, and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not
@@ -243,7 +242,7 @@ Package wires, rectangles, polygons, and circles occur on 21; plain wires and
 circles occur on 21/22. A zero-width circle is treated as a disc, positive width
 as a stroked ring. This is an interpretation, without a measured rendering bound.
 Rotated rectangles exist on other layers, but none on silkscreen 21/22 in any
-of the ten boards; the later mask-export measurement below establishes the center of rotation.
+of the ten boards; [Rotated rectangles](#rotated-rectangles) gives the point they turn about.
 OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gauge
 top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
 bottom-left these cover all nine anchors. We map their names to model anchors;
@@ -343,8 +342,8 @@ settle it.
 Not read, each left out with its note:
 
 - What the keepout and restrict layers keep out (39 to 43): no source of ours says.
-- A rectangle with a mirror flag in its own turn: no export establishes that flag. The
-  unmirrored center pivot is now read, as described below.
+- A rectangle with a mirror flag in its own turn: no export establishes that flag
+  ([Rotated rectangles](#rotated-rectangles)).
 - A line without a width on a documentation layer: we do not know how thin it is drawn.
 - A text with an empty value holds nothing to draw. The openly licensed boards save such texts
   as `VALUE` attributes, or `>VALUE` placeholders, of parts with an empty `value`.
@@ -804,39 +803,43 @@ have seen no name twice on one part; a second value under a name takes a number.
 a library's device sets are not in a board file, and `variant` children of an `element` are not
 read.
 
-## Offset pad fallback
+## Offset pads
 
-We retain an offset pad's plated round drill, its saved diameter as a round copper ring,
-its signal, its number, its owner, and its mask settings. The hole stays at the saved pad
-position after the part transform. Inner rings use the same measured inner-annulus rule
-as other through pads. The warning names the missing copper extension, direction, and
-elongation. This keeps the known material and drill even when the full outer shape is unknown.
+A through pad with `shape="offset"` has a stadium of copper as high as its saved diameter, with
+the hole at the center of one round end. It reaches along the pad's own x axis, after the pad's
+turn and then the part's turn and mirror, by `psElongationOffset` percent of the diameter. So at
+100 the pad is twice as long as it is high. Without an extension it is round.
 
-The published boards with the Gerber files that the program wrote do not provide an offset
-pad reference. A saved `psElongationOffset` value alone cannot prove how far copper reaches
-or which direction it extends. We do not apply that setting or borrow the centered long-pad
-rule. We still need our own CC0 offset-pad export, with a nondefault elongation, asymmetric
-placement, pad rotation, part rotation, both faces, and distinct top and bottom annulus rules.
+We measured this on SparkFun's LilyTiny programming jig (`LilyTiny_PB`, saved by Eagle 6.1; see
+[the measured boards](../../fixtures/eagle/MEASURED.md)) and the Gerber files beside it. Its 30
+offset pads have diameter 1.8796 mm and the board's rule is 100. All sit in mirrored parts, with
+pad turns of 90 and 270 degrees. On both sides each solder mask opening reaches 2.92 to 2.94 mm
+from the drill center toward the pad's +x, and 1.04 to 1.06 mm the other ways: the stadium plus
+the 0.1016 mm mask frame. All 30 point the way the rule above gives, 15 to the left and 15 to
+the right. The copper outline agrees where no track leaves the pad, and the drill file has the
+holes at the pads' saved positions.
+
+Assumptions, until a board shows otherwise: the extension for a value other than 100; 100 when
+the rule is missing; a pad without a saved diameter extends by the diameter we give it; inner
+layers keep a ring around the drill.
 
 ## Rotated rectangles
 
-We compared rectangles in published boards with the Gerber files that the program wrote.
-After aligning the routed geometry, a saved rectangle spanning local x -8.6106 to -4.8514
-and y -4.0386 to -2.0574 mm, with `R90`, flashes as a 1.9812 by 3.7592 mm rectangle.
-Its center stays at the transformed midpoint of its saved corners. Rectangles with `R180`
-likewise keep their midpoint and saved dimensions before the part's turn. Rotating the
-corners about the origin would place these flashes elsewhere.
+A rectangle's `rot` turns it about the midpoint of its saved corners, before the part's turn,
+mirror, and place. We compared two SparkFun boards with the Gerber files beside them
+([the measured boards](../../fixtures/eagle/MEASURED.md)):
 
-We rotate each rectangle about that midpoint before applying the package's turn, mirror,
-and translation. This shared shape path serves silkscreen, copper, mask, paste, and mapped
-drawings. The neutral model supports four straight edges at any angle, so oblique turns
-use the same transform. The oblique path is a geometric extension, not a measured export
-claim. Missing rotations keep the previous path exactly. An unreadable or mirrored rectangle
-rotation receives a counted omission note; we have no measured mirror-flag reference.
+- `BlackBoard` panel (Eagle 9.5.2): 1323 board rectangles with `R270` on layer 22. All lie in the
+  bottom legend turned about their midpoints, none turned about the origin, and only 477 are
+  fully covered without the turn.
+- `Qwiic_Flex_Glove_Controller` panel (Eagle 7.7.0): 27 board rectangles with `R180` on layer 1.
+  All lie in the top copper about their midpoints, none about the origin. Its mask and paste
+  rectangles with `R180` lie about their midpoints too.
 
-We still need our own CC0 rectangle export at zero, 90, 180, and 270 degrees, and an
-oblique angle, with an off-origin nonsquare rectangle, on both faces and inside a turned
-part. The hand-written regression fixture checks the transform without copying artwork.
+A half turn about the midpoint leaves a rectangle where it was, and 270 degrees draws what 90
+does. Oblique turns use the same transform: that is an extension by geometry, which no export of
+ours measured. A missing turn keeps the saved corners. A turn that cannot be read, or one with a
+mirror flag, leaves the rectangle out with a counted note: we have no board with that flag.
 
 ## Locked parts
 

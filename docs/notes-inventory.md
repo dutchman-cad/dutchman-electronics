@@ -88,7 +88,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/layer.rs:1341` | {n} draw(s) or arc(s) with an aperture that cannot draw them were left out |
 | `crates/gerber/src/layer.rs:1376` | {n} ComponentMain flash(es) were left out: inside a block or step and repeat,  or past the {MAX_COMPONENTS} a file may give |
 | `crates/tscircuit-json/src/mapping.rs:147` | A copper pour's net was omitted when its layer was mapped away from copper. |
-| `crates/eagle-brd/src/offset_pads.rs` | {owner}: offset pad {number} retains its plated hole and round ring; the offset copper extension, its direction, and its elongation are omitted because no measured export establishes them |
 | `crates/eagle-brd/src/silk.rs` | {n} rectangle on {layer} omitted: its rectangle turn is unreadable or uses an unmeasured mirror flag |
 | `crates/eagle-brd/src/copper.rs:365` | {unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep) |
 | `crates/eagle-brd/src/copper.rs:509` | vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent |

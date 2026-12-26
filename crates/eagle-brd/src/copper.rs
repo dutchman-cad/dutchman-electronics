@@ -964,10 +964,8 @@ impl Saved {
                     }
                     match a.get("shape").map(String::as_str).unwrap_or("round") {
                         "round" => (PadShape::Round, d, d, false),
-                        "offset" => {
-                            crate::offset_pads::report(&owner, number.as_deref(), &mut out.notes);
-                            (PadShape::Round, d, d, false)
-                        }
+                        // Round here; the copper beyond the round end is drawn below.
+                        "offset" => (PadShape::Round, d, d, false),
                         "square" => (PadShape::Rectangle, d, d, false),
                         "octagon" => (PadShape::Rectangle, d, d, true),
                         // A long pad is a stadium as high as its diameter and longer along
@@ -1064,7 +1062,8 @@ impl Saved {
                     if expanded > LIMIT {
                         return Err(invalid("expanded pad limit exceeded"));
                     }
-                    let item = if oct {
+                    // A pad that no plain shape describes is drawn as its outline.
+                    let outline = if oct {
                         let k = (2.0_f64.sqrt() - 1.0) * sx / 2.0;
                         let h = sx / 2.0;
                         let pts = [
@@ -1084,12 +1083,25 @@ impl Saved {
                                 to: transform(Point { x: b.0, y: b.1 }, at, rotation, false),
                             });
                         }
+                        Some(Contour { segments })
+                    } else if through && a.get("shape").is_some_and(|v| v == "offset") {
+                        crate::offset_pads::outline(
+                            point(a)?,
+                            pa,
+                            sx,
+                            rules,
+                            (origin, angle, mirror),
+                        )
+                    } else {
+                        None
+                    };
+                    let item = if let Some(outline) = outline {
                         CopperItem::PolygonPad {
                             number: number.clone(),
                             net: net.clone(),
                             layer,
                             at,
-                            shapes: vec![Contour { segments }],
+                            shapes: vec![outline],
                             bottom: None,
                             inner: inner.clone(),
                             hole: if through {
@@ -1497,7 +1509,7 @@ pub(super) fn shape(
 }
 
 // A pad-sized stencil opening, with the same rounded corners and placement as copper.
-fn paste_contour(at: Point, sx: f64, sy: f64, radius: f64, rotation: f64) -> Contour {
+pub(super) fn paste_contour(at: Point, sx: f64, sy: f64, radius: f64, rotation: f64) -> Contour {
     let x = sx / 2.0;
     let y = sy / 2.0;
     let mut segments = Vec::new();

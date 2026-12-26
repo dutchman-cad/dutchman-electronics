@@ -8,5 +8,5 @@
 <element name="B" library="L" package="P" x="10" y="20" rot="MR90"/>
 </elements><signals><signal name="N"><contactref element="T" pad="1"/>
 <contactref element="B" pad="1"/></signal></signals>
-<designrules><param name="psElongationOffset" value="75"/></designrules>
+<designrules><param name="psElongationOffset" value="100"/></designrules>
 </board></drawing></eagle>

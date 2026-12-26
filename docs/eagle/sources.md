@@ -27,12 +27,10 @@ layer numbers are in each file. We learn the format only from:
 
 Each claim the reader relies on names the board (or boards) it was observed on.
 
-We compared published boards with the Gerber files that the program wrote, after matching their
-routed geometry. Their mask artwork establishes that a rectangle turns about its midpoint at right
-angles. [The rectangle notes](format-notes.md#rotated-rectangles) distinguish that measurement from
-the general-angle geometric extension and list the CC0 exports still needed. The exports did not
-establish the offset pad's extension: its fallback and the CC0 reference still needed are in
-[the offset pad notes](format-notes.md#offset-pad-fallback).
+For rotated rectangles and offset pads we compared SparkFun boards (CC BY-SA 4.0) with the Gerber
+files beside them; [the measured boards](../../fixtures/eagle/MEASURED.md) lists each with its
+commit and SHA-256, and [the rectangle](format-notes.md#rotated-rectangles) and
+[offset pad](format-notes.md#offset-pads) notes name the board for each claim.
 
 ## Parser dependency and forbidden sources
 
