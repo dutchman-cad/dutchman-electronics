@@ -292,7 +292,7 @@ fn convert(
     let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
     request.look.apply(&mut outcome);
-    let colors = request
+    let mut colors = request
         .model_map
         .as_ref()
         .map(|table| {
@@ -304,6 +304,7 @@ fn convert(
         })
         .transpose()?
         .unwrap_or_default();
+    let lights = std::mem::take(&mut colors.1);
     outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
     // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
     // hold them for it.
@@ -346,6 +347,9 @@ fn convert(
             .unwrap_or_default();
         let _ = colors.apply_for(&mut outcome, package::Bodies::Standard, &format_id);
     }
+    let mut table_notes = Vec::new();
+    let board_data = board_data(&format, &outcome, &input, &lights, &mut table_notes);
+    outcome.notes.extend(table_notes);
     let budget = limits(request.target);
     // Only a target that takes model files gets the ones we make for bodies.
     let read = if keep_links {
@@ -428,7 +432,6 @@ fn convert(
         );
     }
 
-    let board_data = board_data(&format, &outcome, &input);
     if let Some(built) = &board_data {
         if !built.notes.is_empty() {
             losses.push_str("\nIn the board data:");
@@ -533,6 +536,8 @@ fn board_data(
     format: &str,
     outcome: &board_model::ReadOutcome,
     input: &package::Input,
+    lights: &[crate::model_map_light::Request],
+    table_notes: &mut Vec<board_model::Note>,
 ) -> Option<crate::board_data::Built> {
     let id = crate::formats()
         .into_iter()
@@ -554,6 +559,7 @@ fn board_data(
             bytes: &input.bytes,
             bodies: Default::default(),
             planes,
+            lights,
         },
         &|index| {
             let part = board.components.get(index)?;
@@ -562,6 +568,7 @@ fn board_data(
                 designator => designator.to_string(),
             })
         },
+        table_notes,
     )
 }
 

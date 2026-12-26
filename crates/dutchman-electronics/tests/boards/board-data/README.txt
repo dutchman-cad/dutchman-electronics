@@ -4,9 +4,9 @@ Boards for the board data file (docs/board-data.md), written by fixtures/board-d
 which holds every part, value, pad, pin name, and net. All lengths are mm. Boards are 1.6 mm
 thick. The KiCad boards' places are given as KiCad counts them, with Y down; in the board data
 Y is up, so y = 110 in the file is y = -110. Each plain LED on the KiCad board has a 0603 body
-0.45 mm high. With no stack-up in the file and both mask layers listed, the reader's default puts
-the planes that parts stand on at z = 1.595 and z = -0.085, so the top of a lens is at z = 2.045
-on the top face and z = -0.535 on the bottom face.
+0.7 mm high. With no stack-up in the file and both mask layers listed, the reader's default puts
+the planes that parts stand on at z = 1.595 and z = -0.085, so the top of a lens is at z = 2.295
+on the top face and z = -0.785 on the bottom face.
 
 leds.kicad_pcb
 

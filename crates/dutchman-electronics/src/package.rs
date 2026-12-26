@@ -1146,7 +1146,7 @@ pub fn build_selected(
     if let Some(look) = selection.look {
         look.apply(&mut outcome);
     }
-    let colors = selection
+    let mut colors = selection
         .model_map
         .map(|map| map.apply_path(path, selection.board, &mut outcome))
         .transpose()?
@@ -1196,6 +1196,7 @@ pub fn build_selected(
         );
         outcome.notes.extend(linked_notes);
     }
+    let lights = std::mem::take(&mut colors.1);
     let colored_styles = colors.apply_for(&mut outcome, selection.bodies, format.id());
     let name = if outcome.board.name.trim().is_empty() {
         {
@@ -1220,6 +1221,7 @@ pub fn build_selected(
         &name,
         selection,
         Some((path, bytes)),
+        &lights,
     )?;
     colored_styles.apply(&mut package);
     #[cfg(feature = "tscircuit")]
@@ -1295,6 +1297,7 @@ pub fn build_outcome(
             ..Selection::default()
         },
         None,
+        &[],
     )
 }
 
@@ -1306,6 +1309,7 @@ fn build_outcome_selected(
     name: &str,
     selection: &Selection<'_>,
     source: Option<(&Path, &[u8])>,
+    lights: &[crate::model_map_light::Request],
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1461,6 +1465,7 @@ fn build_outcome_selected(
         if placed.missing_more > 0 {
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
+        let mut table_notes = Vec::new();
         let board_data = source.and_then(|(path, bytes)| {
             if format.id() == "altium_pcbdoc" && !selection.altium_board_data {
                 return None;
@@ -1491,10 +1496,20 @@ fn build_outcome_selected(
                     bytes,
                     bodies: (bodies, selection.accept_models),
                     planes,
+                    lights,
                 },
                 &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
+                &mut table_notes,
             )
         });
+        if source.is_none() || (format.id() == "altium_pcbdoc" && !selection.altium_board_data) {
+            table_notes.extend(crate::model_map_light::unavailable(lights, &board));
+        }
+        notes.extend(
+            table_notes
+                .iter()
+                .map(|n| json!({"severity": format!("{:?}", n.severity), "message": n.message})),
+        );
         let missing_models = placed.missing_models;
         let kicad_version = placed.kicad_version;
         parts.extend(placed.parts);
@@ -3088,6 +3103,7 @@ mod tests {
             "test",
             &selection,
             None,
+            &[],
         )?;
         // Synthetic signatures test only the package contract, not new Altium layouts.
         let mut iges = vec![b' '; 80];
@@ -3128,6 +3144,7 @@ mod tests {
                 "test",
                 &negotiated,
                 None,
+                &[],
             )?;
             assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
             let entry = pkg.manifest["models"]
