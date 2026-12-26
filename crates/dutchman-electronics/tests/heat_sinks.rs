@@ -31,6 +31,7 @@ fn read(name: &str, board: &str, table: Option<&HeatsinkMap>) -> Package {
         &[],
         &[],
         &Selection {
+            module_map: None,
             heatsink_map: table,
             ..Selection::default()
         },
@@ -244,6 +245,7 @@ fn convert_writes_the_same_section() {
         entry: None,
         look: Default::default(),
         model_map: None,
+        module_map: None,
         heatsink_map: Some(file("heat.csv")),
     };
     convert::run(&request).written.unwrap();

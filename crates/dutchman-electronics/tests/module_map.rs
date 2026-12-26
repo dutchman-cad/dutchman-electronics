@@ -433,6 +433,7 @@ fn convert_writes_the_same_sections_and_never_over_the_table() {
         look: Default::default(),
         model_map: None,
         module_map: Some(table.path()),
+        heatsink_map: None,
     };
     let done = convert::run(&request(Target::Kicad, "new.kicad_pcb"));
     let path = table.0.join("new.board-data.json");
