@@ -1,6 +1,9 @@
 //! Parts that lie on flat pads: diodes, large chips, small transistors, power packages with a
 //! metal tab, and packages without leads.
 
+use board_model::{Contour, Point, Segment};
+use board_step::{Axis, Solid};
+
 use super::super::{
     gull, has, middle, names_led, round_half, Dir, Gull, Look, Standard, MOLD, TIN,
 };
@@ -30,7 +33,8 @@ pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
     if part.pads.len() == 2 && part.is_flat() {
         return chip(part).or_else(|| diode(part));
     }
-    tab(part)
+    resistor_array(part)
+        .or_else(|| tab(part))
         .or_else(|| leadless(part))
         .or_else(|| gull_rows(part))
         .or_else(|| gull_sides(part))
@@ -123,6 +127,116 @@ fn chip(part: &Part<'_>) -> Option<Standard> {
             p.boxed((-half, -half + end), (-side, side), (0.0, h)),
             p.boxed((half - end, half), (-side, side), (0.0, h)),
         ],
+    ))
+}
+
+/// Four 0603 resistors in one chip with hollowed (concave) ends: a ceramic body 3.2 x 1.6 mm
+/// and 0.55 mm high, four metal ends at 0.8 mm on each long side, each with a half round hollow.
+/// Typical numbers, not one maker's.
+fn resistor_array(part: &Part<'_>) -> Option<Standard> {
+    let name = part.footprint.as_str();
+    let array = part.starts_word(&["array", "rn"]) || ["RN", "RA", "RP"].contains(&&*part.letters);
+    // Ends that stick out (convex) are another body, and capacitors come in arrays too.
+    if !array
+        || !has(name, &["concave"])
+        || ["C", "L"].contains(&&*part.letters)
+        || name.starts_with("c_")
+        || part.pads.len() != 8
+        || !part.is_flat()
+    {
+        return None;
+    }
+    let (x0, y0, x1, y1) = part.centers()?;
+    let along_x = x1 - x0 >= y1 - y0;
+    let view = View::new(
+        part,
+        Place::new(((x0 + x1) / 2.0, (y0 + y1) / 2.0), along_x),
+    );
+    // Sorted along `u`, the pads come in four pairs, 0.8 mm apart, one on each side.
+    let mut at = Vec::new();
+    for pair in view.pads.chunks(2) {
+        let [a, b] = pair else { return None };
+        if (a.x - b.x).abs() > 0.05 || a.y * b.y >= 0.0 || !(1.4..=2.0).contains(&(a.y - b.y).abs())
+        {
+            return None;
+        }
+        at.push(a.x);
+    }
+    let pitched = at.windows(2).all(|w| {
+        let [a, b] = w else { return false };
+        (0.75..=0.85).contains(&(b - a))
+    });
+    if !pitched {
+        return None;
+    }
+    let p = view.place;
+    let (half, side, wide, deep, notch) = (1.6, 0.8, 0.25, 0.5, 0.15);
+    let places = [-1.2, -0.4, 0.4, 1.2];
+    // The ceramic, with a recess for each end.
+    let mut body = vec![(-half, -side)];
+    for u in places {
+        body.extend([(u - wide, -side), (u - wide, -deep)]);
+        body.extend([(u + wide, -deep), (u + wide, -side)]);
+    }
+    body.extend([(half, -side), (half, side)]);
+    for u in places.into_iter().rev() {
+        body.extend([(u + wide, side), (u + wide, deep)]);
+        body.extend([(u - wide, deep), (u - wide, side)]);
+    }
+    body.push((-half, side));
+    let at = |(u, v): (f64, f64)| {
+        let (x, y) = p.at(u, v);
+        Point { x, y }
+    };
+    let upright = |segments: Vec<Segment>, z: (f64, f64)| Solid {
+        outline: Contour { segments },
+        openings: Vec::new(),
+        axis: Axis::Z,
+        from: z.0,
+        to: z.1,
+    };
+    let lines = |points: &[(f64, f64)]| -> Vec<Segment> {
+        let next = points.iter().cycle().skip(1);
+        let line = |(a, b): (&(f64, f64), &(f64, f64))| Segment::Line {
+            from: at(*a),
+            to: at(*b),
+        };
+        points.iter().zip(next).map(line).collect()
+    };
+    let turn = p.sin.atan2(p.cos).to_degrees();
+    let mut ends = Vec::new();
+    for u in places {
+        // `out` is the side: 1 toward `v`, -1 away from it.
+        for out in [1.0, -1.0] {
+            let v = |d: f64| out * d;
+            // From one corner of the hollow round the end to the other.
+            let mut round = lines(&[
+                (u - out * notch, v(side)),
+                (u - out * wide, v(side)),
+                (u - out * wide, v(deep)),
+                (u + out * wide, v(deep)),
+                (u + out * wide, v(side)),
+                (u + out * notch, v(side)),
+            ]);
+            // The last of these lines would close the outline straight; the arc does it.
+            round.pop();
+            let start = turn + if out > 0.0 { 0.0 } else { 180.0 };
+            let (x, y) = p.at(u, v(side));
+            round.push(Segment::Arc {
+                center: Point { x, y },
+                radius: notch,
+                start_deg: start,
+                end_deg: start - 180.0,
+                clockwise: true,
+            });
+            ends.push(upright(round, (0.0, 0.55)));
+        }
+    }
+    Some(made(
+        "4 x 0603 chip resistor array".to_string(),
+        vec![upright(lines(&body), (0.02, 0.53))],
+        RESISTOR,
+        ends,
     ))
 }
 
@@ -301,8 +415,13 @@ const TABS: [Tab; 2] = [
     },
 ];
 
-fn tab(part: &Part<'_>) -> Option<Standard> {
-    let key = part.key();
+pub(super) fn tab(part: &Part<'_>) -> Option<Standard> {
+    let key: String = part
+        .footprint
+        .chars()
+        .map(|c| if c == '²' { '2' } else { c })
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
     // "d2pak" holds "pak" alone, and "ddpak" holds "dpak": the larger one is asked first.
     let size = TABS
         .iter()
@@ -371,8 +490,19 @@ fn tab(part: &Part<'_>) -> Option<Standard> {
         .collect();
     let (w, reach) = size.tab;
     let back = front + size.d;
-    metal.push(place.boxed((-w / 2.0, w / 2.0), (back, back + reach), (0.0, 0.5)));
-    let body = place.boxed((-size.w / 2.0, size.w / 2.0), (front, back), (0.02, size.h));
+    let (tab_start, underside) = if size.package == "D2PAK (TO-263)" && n == 3 {
+        super::power_tab::check_layout(part, place, large, &leads)?;
+        // The exposed heat spreader lies under the molding and extends beyond its back.
+        (front + 1.0, 0.5)
+    } else {
+        (back, 0.02)
+    };
+    metal.push(place.boxed((-w / 2.0, w / 2.0), (tab_start, back + reach), (0.0, 0.5)));
+    let body = place.boxed(
+        (-size.w / 2.0, size.w / 2.0),
+        (front, back),
+        (underside, size.h),
+    );
     Some(made(size.package.to_string(), vec![body], MOLD, metal))
 }
 
@@ -708,6 +838,45 @@ mod tests {
             check(f);
         }
         found
+    }
+
+    /// Two rows of four flat pads at a pitch along x, 1.7 mm apart.
+    fn array_pads(pitch: f64) -> Vec<StdPad> {
+        let places = [-1.5, -0.5, 0.5, 1.5];
+        places
+            .iter()
+            .flat_map(|at| [-0.85, 0.85].map(|y| pad(at * pitch, y, 0.4, 0.9)))
+            .collect()
+    }
+
+    #[test]
+    fn an_array_of_four_resistors_has_its_eight_ends() {
+        let name = "r_array_concave_4x0603";
+        for turned in [false, true] {
+            let mut pads = array_pads(0.8);
+            if turned {
+                for p in &mut pads {
+                    (p.x, p.y, p.w, p.h) = (p.y, p.x, p.h, p.w);
+                }
+            }
+            let got = found("RN", name, &pads).unwrap();
+            assert_eq!(got.package, "4 x 0603 chip resistor array");
+            assert_eq!(got.leads.len(), 8);
+            // The ceramic ends 0.02 mm below the metal ends, as on every chip.
+            assert!((got.height() - 0.53).abs() < 1e-9);
+            let (x0, y0, x1, y1) = super::super::footprint(&got.body);
+            let (long, short) = if turned {
+                (y1 - y0, x1 - x0)
+            } else {
+                (x1 - x0, y1 - y0)
+            };
+            assert!((long - 3.2).abs() < 1e-6 && (short - 1.6).abs() < 1e-6);
+        }
+        // Near misses: the pads of 0402 resistors, ends that stick out, capacitors, a pad short.
+        assert!(found("RN", name, &array_pads(0.5)).is_none());
+        assert!(found("RN", "r_array_convex_4x0603", &array_pads(0.8)).is_none());
+        assert!(found("C", "c_array_concave_4x0603", &array_pads(0.8)).is_none());
+        assert!(found("RN", name, &array_pads(0.8)[1..]).is_none());
     }
 
     #[test]

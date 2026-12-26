@@ -6,6 +6,7 @@ We make a mechanical view of your board. Choose your file format:
 - [ODB++](odbpp.md): a folder, ZIP, tar, or gzip-compressed tar export: outline, stack, copper, drills, placements, silkscreen, mask, and retained paste openings.
 - [GenCAD](gencad.md): GenCAD 1.4 `.cad`, as KiCad 10 exports it: outline, cutouts, pads, holes, tracks, vias, parts, and nets.
 - [KiCad](kicad.md): `.kicad_pcb`, KiCad 4 through 10 ([header versions](../../crates/kicad-pcb/README.md)).
+- [KiCad schematics](kicad-schematic.md): `.kicad_sch`, KiCad 6 through 10: a list of the parts and nets. This is not a board, so no view comes from it.
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
 - [Gerber](gerber.md): a folder, ZIP, tar, or gzip-compressed tar archive of Gerber X2 and X3 fab outputs (`.gbrjob`, `.gbr`) with Excellon drill files.
