@@ -29,11 +29,11 @@ format compliance or exact rendered output.
 | Cutouts | read | read | read | read | read | read | read | read | read |
 | Thickness | read | read | read | read | read | read | read | read | not in the format |
 | Stack | read | read | read | read | read | read | read | read | not in the format |
-| Track | read | read | read | read | read | read | read | read |
-| TrackArc | read | read | read | noted | read | read | read | read |
-| Via | read | read | read | read | read | read | read | read |
-| Pad | read | read | read | read | read | read | read | read |
-| PolygonPad | read | read | read | read | read | read | read | read |
+| Track | read | read | read | read | read | read | read | read | read |
+| TrackArc | read | read | read | noted | read | read | read | read | read |
+| Via | read | read | read | read | read | read | read | read | read |
+| Pad | read | read | read | read | read | read | read | read | read |
+| PolygonPad | read | read | read | read | read | read | read | read | read |
 | Region | read | read | read | read | read | read | read | read | noted |
 | Pours | read | read | read | read | noted | read | read | noted | noted |
 | Holes | read | read | read | read | read | read | read | read | read |
