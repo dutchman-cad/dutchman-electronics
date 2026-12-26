@@ -623,6 +623,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs:261` | invalid |
 | `crates/eagle-brd/src/silk.rs:307` | content |
 | `crates/eagle-brd/src/silk.rs:405` | We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection. |
+| `crates/eagle-brd/src/offset_pads.rs` | {owner}: offset pad {number} retains its plated hole and round ring; the offset copper extension, its direction, and its elongation are omitted because no measured export establishes them |
+| `crates/eagle-brd/src/silk.rs` | {n} rectangle on {layer} omitted: its rectangle turn is unreadable or uses an unmeasured mirror flag |
 | `crates/ipc2581/src/copper.rs:133` | negative polarity (Layer) |
 | `crates/ipc2581/src/copper.rs:141` | fromLayer |
 | `crates/ipc2581/src/copper.rs:141` | toLayer |
