@@ -23,6 +23,23 @@ We use only existing reader code and inline synthetic input for this audit. No
 format layouts or external implementation sources are introduced. Test-board
 README files and the Altium package checksum manifest are unchanged.
 
+## Drawn areas
+
+Drawn areas and mask openings of a board share a budget of points, the points of their chords
+(`dutchman-electronics/src/overlay/area_budget.rs`). It is apart from the 200,000-vertex budget for
+the holes of copper regions.
+
+- Up to 200,000 points, we draw every area with round ends of 32 sides.
+- Past that, lines up to 0.02 mm wide get round ends of 8 sides, the budget is 2,000,000 points
+  (`MAX_AREA_POINTS`), and the largest areas are kept. A note counts the areas left out by layer.
+- The higher budget is given only while the edges of the kept areas meet in at most 20,000,000
+  pairs of bounding boxes (`MAX_AREA_CROWDING`; counting stops there). Otherwise the budget stays
+  200,000 points. The time to unite polygons grows with the places where edges meet, so crossing or
+  stacked artwork cannot take ten times the work it could before.
+
+Memory grows in proportion to the points. To time a made-up board just under the budget, and one
+whose edges pile up, run `scripts/art-budget-board.py`.
+
 ## Gaps closed
 
 | Previously unbounded resource | Guard and failure behavior | Regression input |
