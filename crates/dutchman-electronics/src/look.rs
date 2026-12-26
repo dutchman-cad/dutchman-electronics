@@ -1,5 +1,6 @@
 //! The colors a person asks for on the command line: `--mask-color`, `--silk-color`, and
 //! `--finish`. They win over what the board file says, and a note names each of them.
+//! `read` also accepts `--part-text`, our choice of printed Eagle part layers.
 
 use board_model::{Color, Note, ReadOutcome, Severity, SurfaceFinish};
 
@@ -44,7 +45,15 @@ pub struct Look {
     mask: Option<Chosen>,
     silk: Option<Chosen>,
     finish: Option<(&'static str, &'static str, &'static str)>,
+    pub(crate) silk_from: Option<&'static str>,
+    pub(crate) part_text: Option<&'static str>,
 }
+
+/// Choices advertised for `read --silk-from`. Absence means `auto`.
+pub const SILK_FROM: [&str; 4] = ["auto", "drawing", "made", "both"];
+
+/// Choices advertised for `read --part-text`. Absence means `names`.
+pub const PART_TEXT: [&str; 3] = ["all", "names", "none"];
 
 fn list(names: impl Iterator<Item = &'static str>) -> String {
     let names: Vec<&str> = names.collect();
@@ -113,6 +122,26 @@ impl Look {
         next: impl FnOnce() -> Option<&'a str>,
     ) -> Result<bool, String> {
         match flag {
+            "--silk-from" => {
+                let value = next();
+                self.silk_from = Some(
+                    SILK_FROM
+                        .iter()
+                        .copied()
+                        .find(|name| Some(*name) == value)
+                        .ok_or("--silk-from needs auto, drawing, made, or both")?,
+                );
+            }
+            "--part-text" => {
+                let value = next();
+                self.part_text = Some(
+                    PART_TEXT
+                        .iter()
+                        .copied()
+                        .find(|name| Some(*name) == value)
+                        .ok_or("--part-text needs all, names, or none")?,
+                );
+            }
             "--mask-color" => self.mask = Some(color(flag, next())?),
             "--silk-color" => self.silk = Some(color(flag, next())?),
             "--finish" => {
@@ -221,6 +250,20 @@ mod tests {
             assert!(look.option(flag, || rest.next())?, "{flag}");
         }
         Ok(look)
+    }
+
+    #[test]
+    fn part_text_accepts_only_the_advertised_choices() {
+        assert_eq!(Look::default().part_text, None);
+        for word in PART_TEXT {
+            assert_eq!(look(&["--part-text", word]).unwrap().part_text, Some(word));
+        }
+        for words in [vec!["--part-text"], vec!["--part-text", "values"]] {
+            assert_eq!(
+                look(&words).unwrap_err(),
+                "--part-text needs all, names, or none"
+            );
+        }
     }
 
     #[test]

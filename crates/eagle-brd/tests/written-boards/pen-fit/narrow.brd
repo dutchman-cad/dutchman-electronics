@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<eagle version="7.7.0"><drawing>
+<layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/><layer number="20" name="Dimension" active="yes"/></layers>
+<board><plain>
+<wire x1="0" y1="0" x2="12" y2="0" width="0" layer="20"/>
+<wire x1="12" y1="0" x2="12" y2="8" width="0" layer="20"/>
+<wire x1="12" y1="8" x2="0" y2="8" width="0" layer="20"/>
+<wire x1="0" y1="8" x2="0" y2="0" width="0" layer="20"/>
+<rectangle x1="5" y1="0" x2="7" y2="3.8" layer="1"/>
+<rectangle x1="5" y1="4.2" x2="7" y2="8" layer="1"/>
+</plain>
+<libraries><library name="L"><packages><package name="P">
+<smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/>
+</package></packages></library></libraries>
+<elements><element name="J1" library="L" package="P" x="3" y="4"/><element name="J2" library="L" package="P" x="9" y="4"/></elements>
+<signals><signal name="GND">
+<contactref element="J1" pad="1"/><contactref element="J2" pad="1"/>
+<polygon width="0.6" layer="1" isolate="0.1" thermals="no" orphans="yes">
+<vertex x="1" y="1"/><vertex x="11" y="1"/><vertex x="11" y="7"/><vertex x="1" y="7"/>
+</polygon></signal></signals>
+</board></drawing></eagle>

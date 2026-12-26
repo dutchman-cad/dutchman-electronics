@@ -1,0 +1,16 @@
+<eagle version="9.4.2"><drawing><layers>
+<layer number="21" name="tPlace"/><layer number="22" name="bPlace"/>
+<layer number="121" name="_tsilk"/><layer number="122" name="_bsilk"/>
+</layers><board><plain>
+<text x="1" y="1" size="1" layer="21">OLD</text>
+</plain><libraries><library name="L"><packages><package name="P">
+<wire x1="0" y1="0" x2="2" y2="0" curve="90" width="0.2" layer="121"/>
+<circle x="0" y="2" radius="1" width="0.2" layer="121"/>
+<rectangle x1="0" y1="4" x2="2" y2="5" layer="121"/>
+<polygon width="0.2" layer="121"><vertex x="0" y="6"/><vertex x="2" y="6" curve="90"/><vertex x="2" y="8"/></polygon>
+<text x="0" y="10" size="1" layer="121" rot="SR180">NEW</text>
+<text x="0" y="12" size="1" layer="122" rot="SMR180">BOTTOM</text>
+</package></packages></library></libraries><elements>
+<element name="T" value="top-value" library="L" package="P" x="10" y="10" rot="R90"/>
+<element name="B" value="bottom-value" library="L" package="P" x="40" y="10" rot="MR90"/>
+</elements></board></drawing></eagle>

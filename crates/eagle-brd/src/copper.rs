@@ -18,8 +18,8 @@ pub(super) struct Saved {
     vias: Vec<(String, Attrs)>,
     /// The program that saved the board makes outer via rings at their saved diameter.
     pub(super) keeps_saved_rings: bool,
-    /// What the program did with a pour's loose islands when the polygon doesn't say.
-    pub(super) unsaid_islands: Islands,
+    /// Version-dependent island removal and circular fill-pen behavior.
+    pub(super) pour_settings: super::pour::Settings,
     /// Each pad's signal, empty when the board names more than one for it.
     contacts: BTreeMap<(String, String), String>,
     contested_contacts: usize,
@@ -535,6 +535,7 @@ impl Saved {
         legend_ids: &[u8],
         drawings: &BTreeSet<usize>,
         rules: &Attrs,
+        print: (&crate::ReadOptions, &mut Vec<Graphic>, &BTreeSet<usize>),
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
         // XML and capture limits bound both collections. URNs are identifiers, never paths.
@@ -689,16 +690,17 @@ impl Saved {
         let mut hatches = Hatches::default();
         let mut copied = crate::NameCopies::default();
         super::silk::draw(
-            &self.plain,
-            &self.packages,
-            (&self.elements, &self.outline_lines),
-            &owners,
-            &self.attributes,
-            legend_ids,
-            drawings,
-            &mut unkept,
-            &mut hatches,
-            &mut copied,
+            super::silk::Artwork {
+                plain: &self.plain,
+                packages: &self.packages,
+                elements: &self.elements,
+                outline: &self.outline_lines,
+                owners: &owners,
+                attributes: &self.attributes,
+            },
+            (legend_ids, drawings),
+            print,
+            (&mut unkept, &mut hatches, &mut copied),
             out,
         )?;
         let mut omitted = BTreeMap::<String, usize>::new();
@@ -1376,14 +1378,7 @@ impl Saved {
                 ),
             );
         }
-        super::pour::draw(
-            self.pours,
-            ids,
-            rules,
-            self.unsaid_islands,
-            &mut copied,
-            out,
-        )?;
+        super::pour::draw(self.pours, ids, rules, self.pour_settings, &mut copied, out)?;
         unused_signals(&self.signals, out);
         Ok(())
     }
