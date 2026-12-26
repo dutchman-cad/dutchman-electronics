@@ -12,6 +12,8 @@
 //!
 //! The reader crates never touch the file system; this is the command's step after reading.
 
+pub(crate) mod plain_block;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;

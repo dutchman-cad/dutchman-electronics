@@ -63,6 +63,7 @@ fn the_report_has_every_note_of_the_document_and_of_the_writer() {
             entry: None,
             look: Default::default(),
             model_map: None,
+            module_map: None,
         };
         let mut seen = None;
         let outcome = convert::run_seen(&request, &mut |made| {

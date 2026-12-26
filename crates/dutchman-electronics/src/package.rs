@@ -873,6 +873,8 @@ pub struct Selection<'a> {
     pub look: Option<&'a crate::look::Look>,
     /// The person's own table of the parts' 3D models, which wins over the file's.
     pub model_map: Option<&'a crate::model_map::ModelMap>,
+    /// The person's own table of the sockets and plugs on the board.
+    pub module_map: Option<&'a crate::module_map::ModuleMap>,
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
     /// and reads no cache: such a model keeps its generic body.
     #[cfg(feature = "tscircuit")]
@@ -1148,6 +1150,10 @@ pub fn build_selected(
     }
     if let Some(map) = selection.model_map {
         map.apply(&crate::model_map::file_name(path), &mut outcome)?;
+    }
+    if selection.module_map.is_some() {
+        let unused = crate::module_map::ModuleMap::not_looked_for(format.id());
+        outcome.notes.extend(unused);
     }
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
@@ -1487,6 +1493,7 @@ fn build_outcome_selected(
                     bytes,
                     bodies: (bodies, selection.accept_models),
                     planes,
+                    modules: selection.module_map,
                 },
                 &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
             )

@@ -43,6 +43,8 @@ pub(crate) struct Request<'a> {
     /// The z of the faces that top and bottom parts stand on; `None` when the board's thickness
     /// is not known.
     pub planes: Option<[f64; 2]>,
+    /// The user's table of sockets and plugs.
+    pub modules: Option<&'a crate::module_map::ModuleMap>,
 }
 
 /// The file's content and what to tell the reader of the package about it.
@@ -622,19 +624,19 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
 }
 
 /// Do we look for connectors, test points, buttons, and jumpers in this format?
-fn looks_beyond_leds(format: &str) -> bool {
+pub(crate) fn looks_beyond_leds(format: &str) -> bool {
     matches!(format, "kicad_pcb" | "eagle_brd")
 }
 
-/// The board's LEDs, connectors, and controls, or `None` when we find none of them. We look up
-/// each component's body name in the design by its index.
+/// The board's LEDs, connectors, and controls, or `None` when we find none of them and the user
+/// gives no module map. We look up each component's body name in the design by its index.
 pub(crate) fn build(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
 ) -> Option<Built> {
     let board = request.board;
     let kicad = request.format == "kicad_pcb";
-    if board.components.is_empty() || request.format == "gerber_x2" {
+    if (board.components.is_empty() && request.modules.is_none()) || request.format == "gerber_x2" {
         return None;
     }
     let pads = pads_by_part(board);
@@ -687,7 +689,17 @@ pub(crate) fn build(
     } else {
         Default::default()
     };
-    if found.is_empty() && connectors.as_ref().is_none_or(Vec::is_empty) && controls.is_empty() {
+    let modules = request
+        .modules
+        .filter(|_| looks_beyond_leds(request.format))
+        .map(|map| {
+            super::modules::collect(request, map, &facts, &shared, (&mut lines, &mut notes))
+        });
+    if found.is_empty()
+        && connectors.as_ref().is_none_or(Vec::is_empty)
+        && controls.is_empty()
+        && modules.is_none()
+    {
         return None;
     }
     let mut data = BoardData {
@@ -696,6 +708,7 @@ pub(crate) fn build(
         files: std::mem::take(&mut facts.files),
         connectors,
         controls,
+        modules,
         ..BoardData::default()
     };
     if found.is_empty() {

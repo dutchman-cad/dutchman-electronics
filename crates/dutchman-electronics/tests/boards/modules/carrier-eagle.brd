@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.7.0">
+<drawing>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="4" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="70" y2="0" width="0" layer="20"/>
+<wire x1="70" y1="0" x2="70" y2="40" width="0" layer="20"/>
+<wire x1="70" y1="40" x2="0" y2="40" width="0" layer="20"/>
+<wire x1="0" y1="40" x2="0" y2="0" width="0" layer="20"/>
+</plain>
+<libraries>
+<library name="parts">
+<packages>
+<package name="ROW8">
+<pad name="1" x="0" y="0" drill="0.9" diameter="1.6"/>
+<pad name="2" x="0" y="-2.54" drill="0.9" diameter="1.6"/>
+<pad name="3" x="0" y="-5.08" drill="0.9" diameter="1.6"/>
+<pad name="4" x="0" y="-7.62" drill="0.9" diameter="1.6"/>
+<pad name="5" x="0" y="-10.16" drill="0.9" diameter="1.6"/>
+<pad name="6" x="0" y="-12.7" drill="0.9" diameter="1.6"/>
+<pad name="7" x="0" y="-15.24" drill="0.9" diameter="1.6"/>
+<pad name="8" x="0" y="-17.78" drill="0.9" diameter="1.6"/>
+<text x="2" y="1" size="1" layer="21">DRIVER</text>
+</package>
+<package name="GRID">
+<pad name="P$1" x="0" y="0" drill="0.9" diameter="1.6"/>
+<pad name="P$2" x="0" y="-2.54" drill="0.9" diameter="1.6"/>
+<pad name="P$3" x="0" y="-5.08" drill="0.9" diameter="1.6"/>
+<pad name="P$4" x="0" y="-7.62" drill="0.9" diameter="1.6"/>
+<pad name="P$5" x="0" y="-10.16" drill="0.9" diameter="1.6"/>
+<pad name="P$6" x="0" y="-12.7" drill="0.9" diameter="1.6"/>
+<pad name="P$7" x="0" y="-15.24" drill="0.9" diameter="1.6"/>
+<pad name="P$8" x="0" y="-17.78" drill="0.9" diameter="1.6"/>
+<pad name="P$9" x="12.7" y="0" drill="0.9" diameter="1.6"/>
+<pad name="P$10" x="12.7" y="-2.54" drill="0.9" diameter="1.6"/>
+<pad name="P$11" x="12.7" y="-5.08" drill="0.9" diameter="1.6"/>
+<pad name="P$12" x="12.7" y="-7.62" drill="0.9" diameter="1.6"/>
+<pad name="P$13" x="12.7" y="-10.16" drill="0.9" diameter="1.6"/>
+<pad name="P$14" x="12.7" y="-12.7" drill="0.9" diameter="1.6"/>
+<pad name="P$15" x="12.7" y="-15.24" drill="0.9" diameter="1.6"/>
+<pad name="P$16" x="12.7" y="-17.78" drill="0.9" diameter="1.6"/>
+</package>
+</packages>
+</library>
+</libraries>
+<designrules name="ours">
+<param name="layerSetup" value="(1*16)"/>
+<param name="mtCopper" value="0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm"/>
+<param name="mtIsolate" value="1.5mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm"/>
+</designrules>
+<elements>
+<element name="X1" library="parts" package="ROW8" value="" x="10" y="10" rot="R90"/>
+<element name="X2" library="parts" package="ROW8" value="" x="10" y="22.7" rot="R90"/>
+<element name="X3" library="parts" package="GRID" value="" x="60" y="30" rot="MR0"/>
+</elements>
+<signals>
+<signal name="XA1"><contactref element="X1" pad="1"/></signal>
+<signal name="XA2"><contactref element="X1" pad="2"/></signal>
+<signal name="XA3"><contactref element="X1" pad="3"/></signal>
+<signal name="XA4"><contactref element="X1" pad="4"/></signal>
+<signal name="XA5"><contactref element="X1" pad="5"/></signal>
+<signal name="XA6"><contactref element="X1" pad="6"/></signal>
+<signal name="XA7"><contactref element="X1" pad="7"/></signal>
+<signal name="XA8"><contactref element="X1" pad="8"/></signal>
+<signal name="XA9"><contactref element="X2" pad="1"/></signal>
+<signal name="XA10"><contactref element="X2" pad="2"/></signal>
+<signal name="XA11"><contactref element="X2" pad="3"/></signal>
+<signal name="XA12"><contactref element="X2" pad="4"/></signal>
+<signal name="XA13"><contactref element="X2" pad="5"/></signal>
+<signal name="XA14"><contactref element="X2" pad="6"/></signal>
+<signal name="XA15"><contactref element="X2" pad="7"/></signal>
+<signal name="XA16"><contactref element="X2" pad="8"/></signal>
+<signal name="XC1"><contactref element="X3" pad="P$1"/></signal>
+<signal name="XC2"><contactref element="X3" pad="P$2"/></signal>
+<signal name="XC3"><contactref element="X3" pad="P$3"/></signal>
+<signal name="XC4"><contactref element="X3" pad="P$4"/></signal>
+<signal name="XC5"><contactref element="X3" pad="P$5"/></signal>
+<signal name="XC6"><contactref element="X3" pad="P$6"/></signal>
+<signal name="XC7"><contactref element="X3" pad="P$7"/></signal>
+<signal name="XC8"><contactref element="X3" pad="P$8"/></signal>
+<signal name="XC9"><contactref element="X3" pad="P$9"/></signal>
+<signal name="XC10"><contactref element="X3" pad="P$10"/></signal>
+<signal name="XC11"><contactref element="X3" pad="P$11"/></signal>
+<signal name="XC12"><contactref element="X3" pad="P$12"/></signal>
+<signal name="XC13"><contactref element="X3" pad="P$13"/></signal>
+<signal name="XC14"><contactref element="X3" pad="P$14"/></signal>
+<signal name="XC15"><contactref element="X3" pad="P$15"/></signal>
+<signal name="XC16"><contactref element="X3" pad="P$16"/></signal>
+</signals>
+</board>
+</drawing>
+</eagle>
