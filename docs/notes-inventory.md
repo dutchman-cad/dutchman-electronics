@@ -307,6 +307,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: curves in the outline and in drawings are made of short straight lines |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the font of the texts is not in the file: they are drawn in our own letters, with capitals 0.7 times as high as the font size |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count pads} on other sides in the drawing than in the part file: only the sides that both name are read |
+| `crates/kicad-sch/src/design.rs` | {guessed} symbols do not say what they are called on their sheet; we took their first or their written reference |
+| `crates/kicad-sch/src/parts.rs` | {unnumbered} references have no number yet; the symbols that share one are listed as one part, and KiCad names their nets differently |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have two equally strong global names on different sheets; KiCad may show the other one |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have the name of another net and got a number behind it; KiCad may number them the other way around |
+| `crates/kicad-sch/src/file.rs` | the schematic has bytes that are not UTF-8 text; they were replaced |
 
 ## Unsupported records
 
@@ -398,6 +403,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/librepcb/src/board.rs` | {n} locked flag(s) (editor state is not retained) |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count} trace(s) have more data than we know, perhaps a curve, which is omitted: drawn straight |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} connection(s): the other end is not in the sketch |
+| `crates/kicad-sch/src/lib.rs` | {} text variables are not known and stay as they are written |
+| `crates/kicad-sch/src/nets.rs` | {count} sheet pins have no hierarchical label of their name on the sheet below; nothing is connected through them |
 
 ## Limits reached
 
@@ -416,6 +423,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:811` | silkscreen texts past the stroke budget |
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
+| `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 
 ## Retained information
 
@@ -739,3 +747,5 @@ We report assumptions and omitted details on the generated part.
 | `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
 | `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
 | `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |

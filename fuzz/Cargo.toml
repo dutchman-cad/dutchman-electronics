@@ -17,6 +17,7 @@ board-model = { path = "../crates/board-model" }
 altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
 gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
+kicad-sch = { path = "../crates/kicad-sch" }
 eagle-brd = { path = "../crates/eagle-brd" }
 fritzing = { path = "../crates/fritzing" }
 tscircuit-json = { path = "../crates/tscircuit-json" }
@@ -59,6 +60,13 @@ bench = false
 [[bin]]
 name = "kicad_pcb"
 path = "fuzz_targets/kicad_pcb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kicad_sch"
+path = "fuzz_targets/kicad_sch.rs"
 test = false
 doc = false
 bench = false
