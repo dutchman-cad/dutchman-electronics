@@ -383,10 +383,12 @@ fn xml_anchor(t: &board_model::Text) -> (f64, f64) {
         _ => 0.0,
     };
     let gap = 0.048 * t.height + 0.656 * pen;
+    // The box of an Eagle text reaches 0.2 of the saved size (height and pen) past its ink.
+    let trailing = 0.2 * (t.height + pen);
     let dx = match t.anchor.horizontal {
         H::Left => pen / 2.0 - gap,
-        H::Right => gap - pen / 2.0,
-        H::Center => 0.0,
+        H::Right => gap - pen / 2.0 - trailing,
+        H::Center => -trailing / 2.0,
     };
     let dy = match t.anchor.vertical {
         V::Bottom => pen / 2.0 - 0.13 * t.height,

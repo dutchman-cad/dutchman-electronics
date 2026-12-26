@@ -623,7 +623,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs:307` | content |
 | `crates/eagle-brd/src/silk.rs:405` | We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection. |
 | `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
-| `crates/eagle-brd/src/silk.rs` | We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; mirrored and oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation. |
+| `crates/eagle-brd/src/silk.rs` | We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation. |
 | `crates/ipc2581/src/copper.rs:133` | negative polarity (Layer) |
 | `crates/ipc2581/src/copper.rs:141` | fromLayer |
 | `crates/ipc2581/src/copper.rs:141` | toLayer |

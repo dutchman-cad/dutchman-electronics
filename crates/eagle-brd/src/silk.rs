@@ -588,7 +588,7 @@ pub(super) fn draw(
     }
     tally.notes(ids, out);
     if !out.board.texts.is_empty() {
-        note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; mirrored and oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation.");
+        note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation.");
     }
     if DRAW_NAMES_VALUES {
         note(&mut out.notes,Severity::Info,"We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection.");

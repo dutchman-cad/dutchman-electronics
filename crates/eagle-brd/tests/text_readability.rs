@@ -13,13 +13,13 @@ fn right_angle_text_uses_total_turn_and_keeps_the_reference_point() {
     for (t, (turn, h, v, dx, dy)) in out.board.texts.iter().zip([
         (0.0, H::Left, V::Bottom, -0.05664, -0.0796),
         (90.0, H::Left, V::Bottom, 0.0796, -0.05664),
-        (0.0, H::Right, V::Top, 0.05664, -0.0032),
-        (90.0, H::Right, V::Top, 0.0032, 0.05664),
+        (0.0, H::Right, V::Top, -0.14336, -0.0032),
+        (90.0, H::Right, V::Top, 0.0032, -0.14336),
         (180.0, H::Left, V::Bottom, 0.05664, 0.0796),
-        (180.0, H::Left, V::Bottom, -0.05664, 0.0796),
+        (0.0, H::Right, V::Top, 0.14336, -0.0032),
         (135.0, H::Left, V::Bottom, 0.09634, 0.01624),
-        (0.0, H::Right, V::Top, 0.05664, -0.0032),
-        (0.0, H::Right, V::Top, 0.05664, -0.0032),
+        (0.0, H::Right, V::Top, -0.14336, -0.0032),
+        (0.0, H::Right, V::Top, -0.14336, -0.0032),
     ]) {
         assert!((t.at.x - 10.0 - dx).abs() < 0.001);
         assert!((t.at.y - 20.0 - dy).abs() < 0.001);
