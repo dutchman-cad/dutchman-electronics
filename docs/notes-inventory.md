@@ -99,7 +99,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/layers.rs:186` | number={id}; active={}; visible={}; omitted shapes receive counted notes |
 | `crates/eagle-brd/src/lib.rs:521` | {} Dimension circles without an outline left out |
 | `crates/eagle-brd/src/lib.rs:534` | {n} {name} elements not read (unsupported graphics, holes, text, or other design data) |
-| `crates/eagle-brd/src/lib.rs:559` | {} open or unreadable outline pieces |
+| `crates/eagle-brd/src/lib.rs:788` | {} open or unreadable outline pieces |
+| `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
 | `crates/eagle-brd/src/mapping.rs:85` | {unmapped} pads or vias omitted: their copper layer is mapped to a non-copper role |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
@@ -409,6 +410,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/dutchman-electronics/src/overlay/path_budget.rs` | {count} drawn path(s) were partly or wholly omitted on {side}: the path drawing budget of {limit} points is used up |
+| `crates/dutchman-electronics/src/overlay/path_budget.rs` | {count} drawn path(s) were partly or wholly omitted on {side}: the path drawing limit of 4096 segments is reached |
 | `crates/altium-pcbdoc/src/components.rs:189` | and {} more component(s) were not read |
 | `crates/altium-pcbdoc/src/project.rs:276` | variant \"{}\" has {more} more change(s) that were not read |
 | `crates/altium-pcbdoc/src/fonts.rs:197` | the embedded font {face} could not be unpacked ({}; {budget} of the  {limit} bytes allowed for all fonts were left for it); {n} text(s) use  it, and their position, height, and rotation are read |

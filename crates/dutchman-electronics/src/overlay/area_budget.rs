@@ -28,7 +28,7 @@ const HAIRLINE_SIDES: f64 = 8.0;
 /// The point budgets of one board.
 #[derive(Clone, Copy)]
 pub(super) struct PointBudgets {
-    /// For the holes of copper regions and the strokes of curved paths.
+    /// For copper-region holes. Stroked paths get an independent counter of the same size.
     pub(super) holes: usize,
     /// For drawn areas and mask openings.
     pub(super) areas: usize,

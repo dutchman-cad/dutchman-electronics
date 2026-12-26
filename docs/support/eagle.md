@@ -29,6 +29,12 @@ We retain straight and circular Dimension wires as closed outlines, enclosed
 cutouts, copper layer names, and order from the layer setup, and design-rule stack thickness.
 Missing thickness uses 1.6 mm with an Info note.
 
+Where the board's own Dimension wires leave the edge open, we close it with the Dimension
+wires of placed packages (a slot connector can draw its slot that way), and a note names the
+parts. A board whose edge is already closed stays as it is. We take no package wire that has a
+free end, and none where more than two lines meet. When the edge still does not close, the
+board has no outline. We search at most 10,000 package wires.
+
 We read straight and curved signal tracks on stacked copper layers, placed
 SMD rectangles with rounded corners, and round, square, and octagon through-pad
 copper through all copper layers. We retain component names, packages,

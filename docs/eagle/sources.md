@@ -32,6 +32,10 @@ files beside them; [the measured boards](../../fixtures/eagle/MEASURED.md) lists
 commit and SHA-256, and [the rectangle](format-notes.md#rotated-rectangles) and
 [offset pad](format-notes.md#offset-pads) notes name the board for each claim.
 
+That we close an open board edge with a package's Dimension wires is a rule of our own, tested
+with boards that we wrote by hand
+([format notes](format-notes.md#board-edge-drawn-in-a-part)).
+
 ## What we read of a schematic
 
 For the board data file ([board-data.md](../board-data.md)) we read a few elements of an Eagle or

@@ -101,6 +101,13 @@ otherwise disclose unknown/default thickness and any evenly spaced approximation
 Do not count inactive copper as real layers. Do not equate a signal plane with
 `LayerKind::Plane` unless measured negative-plane semantics actually require it.
 
+## Board edge drawn in a part
+
+A board whose Dimension wires leave a gap can draw the missing piece in a placed package. We
+close such an edge with the package's wires and name the part in a note
+([format notes](format-notes.md#board-edge-drawn-in-a-part)). An edge drawn only in packages,
+with no wire of the board's own, is not read.
+
 ## Small implementation pull requests
 
 Every row ends with a runnable command and tests against the named boards.
