@@ -1,7 +1,8 @@
 //! We identify exact translated copies without changing their input coordinates.
 use std::collections::HashSet;
 
-use geo::{Coord, MultiPolygon, Polygon, Validation};
+use geo::{Coord, Intersects, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints, Validation};
+use rstar::{primitives::GeomWithData, primitives::Rectangle, RTree, AABB};
 
 const MAX_SHAPES: usize = 512;
 const MAX_POINTS: usize = 256;
@@ -55,7 +56,13 @@ impl Validity {
         if key.as_ref().is_some_and(|k| self.valid.contains(k)) {
             return true;
         }
-        if !polygon.is_valid() {
+        let ring = polygon.exterior();
+        let valid = if polygon.interiors().is_empty() && ring.0.len() > MAX_POINTS {
+            large_ring_is_valid(ring)
+        } else {
+            polygon.is_valid()
+        };
+        if !valid {
             return false;
         }
         if self.valid.len() < MAX_SHAPES {
@@ -65,6 +72,38 @@ impl Validity {
         }
         true
     }
+}
+
+/// What `is_valid` answers for a polygon of this one ring. `geo` compares every edge with every
+/// other, which takes minutes for the outline of a large drawing; only edges whose bounding boxes
+/// touch can intersect, so we compare those, with the same test.
+fn large_ring_is_valid(ring: &LineString) -> bool {
+    if ring.0.iter().any(|c| !c.x.is_finite() || !c.y.is_finite())
+        || ring.remove_repeated_points().0.len() < 4
+    {
+        return false;
+    }
+    let lines: Vec<geo::Line> = ring.lines().collect();
+    let tree = RTree::bulk_load(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let bounds = Rectangle::from_corners([l.start.x, l.start.y], [l.end.x, l.end.y]);
+                GeomWithData::new(bounds, i)
+            })
+            .collect(),
+    );
+    lines.iter().enumerate().all(|(i, line)| {
+        let bounds = AABB::from_corners([line.start.x, line.start.y], [line.end.x, line.end.y]);
+        !tree
+            .locate_in_envelope_intersecting(&bounds)
+            .filter(|other| other.data != i)
+            .filter_map(|other| lines.get(other.data))
+            .any(|other| {
+                line.intersects(other) && line.start != other.end && line.end != other.start
+            })
+    })
 }
 
 const MANTISSA: u64 = (1u64 << 52) - 1;
@@ -144,6 +183,8 @@ pub(super) fn in_band(p: Coord, bands: [u64; 2]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing)]
+
     use super::*;
     use geo::{LineString, MapCoords};
 
@@ -205,6 +246,41 @@ mod tests {
             vec![LineString::new(vec![]); MAX_POINTS],
         );
         assert!(key(&empty_holes).is_none());
+    }
+
+    #[test]
+    fn large_rings_are_judged_as_geo_judges_them() {
+        // A star of 1,000 corners, then the same with one corner moved across the star, onto
+        // another corner, onto the middle of an edge, and back along its own edge.
+        let star: Vec<(f64, f64)> = (0..1000)
+            .map(|k| {
+                let a = std::f64::consts::TAU * f64::from(k) / 1000.0;
+                let r = if k % 2 == 0 { 10.0 } else { 9.0 };
+                (r * a.cos(), r * a.sin())
+            })
+            .collect();
+        let middle = (
+            (star[500].0 + star[501].0) / 2.0,
+            (star[500].1 + star[501].1) / 2.0,
+        );
+        let moved = [
+            None,
+            Some((-20.0, 0.0)),
+            Some(star[600]),
+            Some(middle),
+            Some(star[8]),
+        ];
+        let mut judged = Vec::new();
+        for to in moved {
+            let mut points = star.clone();
+            if let Some(to) = to {
+                points[10] = to;
+            }
+            let p = polygon(&points);
+            assert_eq!(large_ring_is_valid(p.exterior()), p.is_valid(), "{to:?}");
+            judged.push(p.is_valid());
+        }
+        assert!(judged[0] && !judged[1]);
     }
 
     #[test]

@@ -40,6 +40,7 @@ use board_model::{
 use geo::buffer::Buffer;
 use geo::winding_order::{Winding, WindingOrder};
 mod arcs;
+mod area_budget;
 mod spatial;
 mod validity;
 use spatial::LocalOps;
@@ -201,6 +202,13 @@ const MAX_REGION_HOLES: usize = 10_000;
 /// The most hole vertices cut from copper regions on one board, summed over all regions; a
 /// region that would go past it is drawn solid and counted in a note.
 const MAX_HOLE_VERTICES: usize = 200_000;
+use area_budget::{PointBudgets, MAX_AREA_POINTS};
+
+/// The budgets for the holes of copper regions and for drawn areas.
+const POINTS: PointBudgets = PointBudgets {
+    holes: MAX_HOLE_VERTICES,
+    areas: MAX_AREA_POINTS,
+};
 /// The most pen segments (or, for a text drawn with its font's outlines, flattened outline
 /// points) drawn for all texts of a board together. Each segment becomes a polygon that is
 /// united with the rest, so without a cap a hostile board of many long texts could ask
@@ -684,20 +692,7 @@ fn drawn_region(
     budget: &mut usize,
     counts: &mut HoleCounts,
 ) -> Vec<Polygon> {
-    let points = |c: &Contour| {
-        c.segments.iter().fold(0usize, |n, s| {
-            n.saturating_add(match s {
-                Segment::Line { .. } => 1,
-                Segment::Arc { radius, .. } => geometry
-                    .arc_steps(*radius, s.sweep_deg().unwrap_or(360.0))
-                    .saturating_add(1),
-            })
-        })
-    };
-    let wanted = holes
-        .iter()
-        .take(MAX_REGION_HOLES)
-        .fold(points(outline), |n, c| n.saturating_add(points(c)));
+    let wanted = area_budget::points(geometry, outline, holes);
     if wanted > *budget {
         counts.budget_dropped = counts.budget_dropped.saturating_add(1);
         return Vec::new();
@@ -1313,7 +1308,7 @@ pub fn overlays_with_mask(
         copper,
         mask,
         MAX_TEXT_SEGMENTS,
-        MAX_HOLE_VERTICES,
+        POINTS,
         MAX_SOLID_FACES,
     )
 }
@@ -1337,7 +1332,7 @@ pub fn gerber_overlays(
         copper,
         mask,
         MAX_TEXT_SEGMENTS,
-        MAX_HOLE_VERTICES,
+        POINTS,
         MAX_SOLID_FACES,
         false,
         false,
@@ -1364,7 +1359,7 @@ pub fn tscircuit_overlays(
         copper,
         mask,
         MAX_TEXT_SEGMENTS,
-        MAX_HOLE_VERTICES,
+        POINTS,
         MAX_SOLID_FACES,
         false,
         true,
@@ -1397,7 +1392,7 @@ pub fn kicad_overlays(
         copper,
         mask,
         MAX_TEXT_SEGMENTS,
-        MAX_HOLE_VERTICES,
+        POINTS,
         MAX_SOLID_FACES,
         true,
         false,
@@ -1430,14 +1425,17 @@ fn overlays_within(
         copper,
         Mask::Conformal,
         text_budget,
-        hole_budget,
+        PointBudgets {
+            holes: hole_budget,
+            areas: hole_budget,
+        },
         face_budget,
     )
 }
 
 /// [`overlays`] with `text_budget` as the most text segments and outline points drawn (a
-/// parameter so a test can use a small one), `hole_budget` as the most hole vertices cut from
-/// copper regions and `face_budget` as the most faces the overlays' solids have together.
+/// parameter so a test can use a small one), `points` as the budgets for copper holes and drawn
+/// areas and `face_budget` as the most faces the overlays' solids have together.
 #[allow(clippy::too_many_arguments)]
 fn overlays_within_mask(
     board: &Board,
@@ -1447,7 +1445,7 @@ fn overlays_within_mask(
     copper: Copper,
     mask_mode: Mask,
     text_budget: usize,
-    hole_budget: usize,
+    points: PointBudgets,
     face_budget: usize,
 ) -> (Vec<Value>, Vec<Value>) {
     overlays_with_system_fonts_and_budget(
@@ -1458,7 +1456,7 @@ fn overlays_within_mask(
         copper,
         mask_mode,
         text_budget,
-        hole_budget,
+        points,
         face_budget,
         false,
         false,
@@ -1488,7 +1486,7 @@ pub fn overlays_with_system_fonts(
         copper,
         Mask::Conformal,
         MAX_TEXT_SEGMENTS,
-        MAX_HOLE_VERTICES,
+        POINTS,
         MAX_SOLID_FACES,
         false,
         false,
@@ -1506,7 +1504,7 @@ fn overlays_with_system_fonts_and_budget(
     copper: Copper,
     mask_mode: Mask,
     text_budget: usize,
-    hole_budget: usize,
+    points: PointBudgets,
     face_budget: usize,
     kicad: bool,
     tscircuit: bool,
@@ -1556,7 +1554,6 @@ fn overlays_with_system_fonts_and_budget(
     let mut guessed_tenting = 0usize;
     let mut unshrunk = 0usize;
     let mut ignored_bottom = 0usize;
-    let drawing_budget = hole_budget;
     let extended_graphics = !board.mask_openings.is_empty()
         || board
             .graphics
@@ -1564,7 +1561,7 @@ fn overlays_with_system_fonts_and_budget(
             .any(|g| matches!(g, Graphic::Area { .. }));
     let (mut inner, mut unusable, mut other_graphics) = (0usize, 0usize, 0usize);
     let mut hole_counts = HoleCounts::default();
-    let mut hole_budget = hole_budget;
+    let mut hole_budget = points.holes;
     // Where a copper item's layer puts it.
     enum On {
         Face(Side),
@@ -2497,6 +2494,61 @@ fn overlays_with_system_fonts_and_budget(
         }
     }
     drop(boolean_text);
+    // Choose the drawn areas and mask openings that are drawn, before drawing any.
+    let takes_areas = |l: usize| {
+        !matches!(on(l), On::Unplaced)
+            && match board.layers.get(l).map(|x| (x.kind, x.side)) {
+                Some((
+                    LayerKind::Silkscreen
+                    | LayerKind::SolderMask
+                    | LayerKind::Paste
+                    | LayerKind::Copper,
+                    Some(_),
+                )) => true,
+                Some((LayerKind::Copper, None)) => inner_layers.contains(&l),
+                _ => false,
+            }
+    };
+    let mask_name = |side: Side| {
+        board
+            .layers
+            .iter()
+            .find(|l| l.kind == LayerKind::SolderMask && l.side == Some(side))
+            .map_or_else(|| format!("{side:?} solder mask"), |l| l.name.clone())
+    };
+    let graphic_areas = board
+        .graphics
+        .iter()
+        .take(shown_graphics)
+        .filter_map(|g| match g {
+            Graphic::Area {
+                layer,
+                contour,
+                holes,
+                ..
+            } if takes_areas(*layer) => Some(area_budget::Area {
+                outline: contour,
+                holes,
+                layer: board
+                    .layers
+                    .get(*layer)
+                    .map_or_else(String::new, |l| l.name.clone()),
+            }),
+            _ => None,
+        });
+    let openings = board
+        .mask_openings
+        .iter()
+        .take(opening_budget)
+        .map(|o| area_budget::Area {
+            outline: &o.contour,
+            holes: &o.holes,
+            layer: mask_name(o.side),
+        });
+    let areas: Vec<area_budget::Area> = graphic_areas.chain(openings).collect();
+    let plan = area_budget::plan(&geometry, &areas, points);
+    let mut kept = plan.keep.iter().copied();
+    let mut area_budget_left = plan.budget;
     for g in board.graphics.iter().take(shown_graphics) {
         let l = match g {
             Graphic::Area { layer, .. }
@@ -2607,13 +2659,20 @@ fn overlays_with_system_fonts_and_budget(
         let budget_before = hole_counts.budget_dropped;
         let shapes = match g {
             Graphic::Path { .. } => Vec::new(),
-            Graphic::Area { contour, holes, .. } => drawn_region(
-                &geometry,
-                contour,
-                holes,
-                &mut hole_budget,
-                &mut hole_counts,
-            ),
+            Graphic::Area { contour, holes, .. } => {
+                if kept.next().unwrap_or(false) {
+                    drawn_region(
+                        &plan.geometry(&geometry, contour),
+                        contour,
+                        holes,
+                        &mut area_budget_left,
+                        &mut hole_counts,
+                    )
+                } else {
+                    hole_counts.budget_dropped = hole_counts.budget_dropped.saturating_add(1);
+                    Vec::new()
+                }
+            }
             Graphic::Line {
                 from, to, width, ..
             } => if kicad
@@ -2680,13 +2739,18 @@ fn overlays_with_system_fonts_and_budget(
     for opening in board.mask_openings.iter().take(opening_budget) {
         let before = hole_counts.emptied;
         let budget_before = hole_counts.budget_dropped;
-        let shapes = drawn_region(
-            &geometry,
-            &opening.contour,
-            &opening.holes,
-            &mut hole_budget,
-            &mut hole_counts,
-        );
+        let shapes = if kept.next().unwrap_or(false) {
+            drawn_region(
+                &plan.geometry(&geometry, &opening.contour),
+                &opening.contour,
+                &opening.holes,
+                &mut area_budget_left,
+                &mut hole_counts,
+            )
+        } else {
+            hole_counts.budget_dropped = hole_counts.budget_dropped.saturating_add(1);
+            Vec::new()
+        };
         if shapes.is_empty()
             && before == hole_counts.emptied
             && budget_before == hole_counts.budget_dropped
@@ -3456,11 +3520,8 @@ fn overlays_with_system_fonts_and_budget(
             "message": format!("{ignored_bottom} pad(s) have bottom geometry, which is ignored"),
         }));
     }
-    if hole_counts.budget_dropped > 0 {
-        notes.push(json!({
-            "severity": "Dropped",
-            "message": format!("{} drawn area(s) left out: the drawing budget of {drawing_budget} points is used up", hole_counts.budget_dropped),
-        }));
+    if let Some(message) = plan.message() {
+        notes.push(json!({"severity": "Dropped", "message": message}));
     }
     for (count, what) in [
         (

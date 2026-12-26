@@ -22,6 +22,7 @@ mod dimensions;
 mod flex;
 mod fonts;
 mod keepouts;
+mod layer_name;
 mod layer_number;
 mod legacy_stack;
 mod mask;
@@ -755,11 +756,7 @@ fn count_objects(
         // A split plane's region (`planes.rs`): LAYER=PLANEn is layer byte 38 + n.
         for record in components::text_records(data, "/Polygons6/Data").map_err(invalid)? {
             let split = record.get("POLYGONTYPE").map(str::trim) == Some("Split Plane");
-            let layer = record
-                .get("LAYER")
-                .and_then(|l| l.trim().strip_prefix("PLANE"))
-                .and_then(|n| n.parse::<u8>().ok())
-                .and_then(|n| n.checked_add(38));
+            let layer = record.get("LAYER").and_then(layer_number::of_plane);
             if let (true, Some(layer)) = (split, layer) {
                 tally.add(layer, |c| &mut c.areas);
             }
