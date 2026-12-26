@@ -885,6 +885,13 @@ fn convert_takes_each_format_to_each_target() -> Result<()> {
                 assert!(with_project, "{path}");
             }
             let mut said = format!("wrote {}\n", file.display());
+            // The Eagle board has LEDs, so its board data is written beside the output.
+            let data = scratch.0.join("board.board-data.json");
+            let with_data = sample.read_format == "eagle_brd";
+            assert_eq!(data.is_file(), with_data, "{path} to {target}");
+            if with_data {
+                said.push_str(&format!("wrote {}\n", data.display()));
+            }
             // The Altium board's extruded body comes as a model file that we make.
             let folder = scratch.0.join("3dmodels");
             let with_models = folder.is_dir();
@@ -906,7 +913,7 @@ fn convert_takes_each_format_to_each_target() -> Result<()> {
             assert!(!stderr.is_empty(), "{path} to {target}");
             assert_eq!(
                 std::fs::read_dir(&scratch.0)?.count(),
-                1 + usize::from(with_project) + usize::from(with_models)
+                1 + usize::from(with_project) + usize::from(with_models) + usize::from(with_data)
             );
         }
     }

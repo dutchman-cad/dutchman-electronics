@@ -399,6 +399,20 @@ fn convert(
         );
     }
 
+    let board_data = board_data(&format, &outcome, &input);
+    if let Some(built) = &board_data {
+        if !built.notes.is_empty() {
+            losses.push_str("\nIn the board data:");
+        }
+        for message in &built.notes {
+            losses.push_str("\n        ");
+            losses.push_str(message);
+            let mut note = Note::new("legacy.unclassified", Stage::Decode, message.clone());
+            note.severity = Severity::Info;
+            notes.push(note);
+        }
+    }
+
     let mut files = Vec::new();
     // KiCad reads the rules of the file with the project's name and this ending.
     let rules_path = project.as_ref().map(|p| p.with_extension("kicad_dru"));
@@ -430,8 +444,21 @@ fn convert(
         )),
         _ => {}
     }
-    let models = model_files(request, encoded.models, &input.path)?;
+    let mut models = model_files(request, encoded.models, &input.path)?;
     files.extend(models.new);
+    if let Some(built) = board_data {
+        let path = board_data_path(&request.out);
+        let mut text = built.data.to_json().to_string().into_bytes();
+        text.push(b'\n');
+        // A file with exactly these bytes is what we would write: it stays.
+        if holds(&path, &text) {
+            models.same.push((path, text));
+        } else {
+            check_free(request, &[path.as_path()], None)?;
+            check_source(&path, opened())?;
+            files.push((path, text));
+        }
+    }
     files.push((request.out.clone(), encoded.bytes));
     if request.notes {
         let mut report = CommandReport::new("convert");
@@ -470,6 +497,64 @@ fn convert(
         return Err(error);
     }
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
+}
+
+/// The board data of a conversion's board, when it has LEDs.
+fn board_data(
+    format: &str,
+    outcome: &board_model::ReadOutcome,
+    input: &package::Input,
+) -> Option<crate::board_data::Built> {
+    let mut id = None;
+    #[cfg(feature = "kicad")]
+    if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {
+        id = Some(board_model::InputFormat::id(&kicad_pcb::KiCad));
+    }
+    #[cfg(feature = "eagle")]
+    if format == board_model::InputFormat::name(&eagle_brd::Eagle) {
+        id = Some(board_model::InputFormat::id(&eagle_brd::Eagle));
+    }
+    let board = &outcome.board;
+    let planes = board
+        .stack
+        .as_ref()
+        .map(|s| s.part_plane)
+        .or(board.thickness.map(|top| [top, 0.0]));
+    crate::board_data::build(
+        &crate::board_data::Request {
+            board,
+            embedded: &outcome.models,
+            format: id?,
+            name: &board.name,
+            path: &input.path,
+            bytes: &input.bytes,
+            bodies: Default::default(),
+            planes,
+        },
+        &|index| {
+            let part = board.components.get(index)?;
+            Some(match part.designator.trim() {
+                "" => format!("Part {}", index.saturating_add(1)),
+                designator => designator.to_string(),
+            })
+        },
+    )
+}
+
+/// `board.kicad_pcb` and `board.circuit.json` give `board.board-data.json` beside them.
+fn board_data_path(out: &Path) -> PathBuf {
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    let lower = name.to_ascii_lowercase();
+    let ending = [".circuit.json", ".kicad_pcb", ".json"]
+        .iter()
+        .find(|e| lower.ends_with(**e))
+        .map(|e| e.len())
+        .or_else(|| out.extension().map(|e| e.len().saturating_add(1)))
+        .unwrap_or(0);
+    let stem = name
+        .get(..name.len().saturating_sub(ending))
+        .unwrap_or(&name);
+    out.with_file_name(format!("{stem}.{}", crate::board_data::FILE))
 }
 
 /// Whether a note of the KiCad writer is only that pads get no net. A KiCad board gives a pad a
@@ -556,10 +641,7 @@ fn model_files(request: &Request, models: Vec<ModelFile>, source: &Path) -> Resu
     for model in models {
         let mut path = beside.to_path_buf();
         path.extend(model.path.split('/'));
-        let same = std::fs::symlink_metadata(&path)
-            .is_ok_and(|m| m.is_file() && u64::try_from(model.bytes.len()) == Ok(m.len()))
-            && std::fs::read(&path).is_ok_and(|held| held == model.bytes);
-        if same {
+        if holds(&path, &model.bytes) {
             placed.same.push((path, model.bytes));
         } else {
             placed.new.push((path, model.bytes));
@@ -572,6 +654,13 @@ fn model_files(request: &Request, models: Vec<ModelFile>, source: &Path) -> Resu
     }
     placed.folder = (!placed.new.is_empty()).then_some(folder);
     Ok(placed)
+}
+
+/// Whether a plain file is there with exactly these bytes.
+fn holds(path: &Path, bytes: &[u8]) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.is_file() && u64::try_from(bytes.len()) == Ok(m.len()))
+        && std::fs::read(path).is_ok_and(|held| held == bytes)
 }
 
 /// Makes the folder when it is not there, and says which one it made.
