@@ -4,33 +4,11 @@ use board_model::{connectivity, InputFormat};
 use eagle_brd::Eagle;
 use std::path::Path;
 
-/// Public boards whose check stops at a bound today, with the note it gives. The check
-/// says so rather than guess; making it cheap enough for them is its own change, and this
-/// list fails the test once either board is checked in full or its note changes.
-const OVER_BOUND: [(&str, &str); 1] = [(
-    "Edge",
-    "Copper connectivity was not checked: more than 1,000,000 curve points",
-)];
-
 fn audit(path: &Path, failures: &mut Vec<String>) {
     let bytes = std::fs::read(path).unwrap();
     let outcome = Eagle.read(&bytes).unwrap();
     let (result, notes) = connectivity::check(&outcome.board);
     eprintln!("{}: {result:?}; {notes:?}", path.display());
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    if let Some((_, note)) = OVER_BOUND.iter().find(|(name, _)| *name == stem) {
-        let stopped = !result.complete && notes.iter().any(|n| n.message == *note);
-        if !stopped || !result.shorts.is_empty() {
-            failures.push(format!(
-                "{}: expected to stop with {note:?}; {result:?}; {notes:?}",
-                path.display()
-            ));
-        }
-        return;
-    }
     if !result.complete || !result.shorts.is_empty() {
         failures.push(format!("{}: {result:?}; {notes:?}", path.display()));
     }
