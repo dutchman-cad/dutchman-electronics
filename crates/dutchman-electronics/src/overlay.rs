@@ -41,6 +41,7 @@ use geo::buffer::Buffer;
 use geo::winding_order::{Winding, WindingOrder};
 mod arcs;
 mod area_budget;
+mod path_budget;
 mod spatial;
 mod validity;
 use spatial::LocalOps;
@@ -204,7 +205,8 @@ const MAX_REGION_HOLES: usize = 10_000;
 const MAX_HOLE_VERTICES: usize = 200_000;
 use area_budget::{PointBudgets, MAX_AREA_POINTS};
 
-/// The budgets for the holes of copper regions and for drawn areas.
+/// The budgets for copper-region holes and drawn areas. Paths get a separate counter of
+/// `holes` points, so neither copper regions nor filled artwork can use up their budget.
 const POINTS: PointBudgets = PointBudgets {
     holes: MAX_HOLE_VERTICES,
     areas: MAX_AREA_POINTS,
@@ -927,9 +929,13 @@ fn faces(shape: &MultiPolygon) -> usize {
     })
 }
 
-/// Draws the largest overlays flat (no `thickness`) until the solids of the rest have at most
+/// Draws the largest overlay flat (no `thickness`) until the solids of the rest have at most
 /// `budget` faces together. Returns the names of the overlays drawn flat, in the order they were
 /// dropped.
+///
+/// The flat sheets sit a hair off the face, inside the solids' thickness, so a flat sheet beside
+/// a solid one would be hidden by it (a flat mask under solid copper). One flat overlay therefore
+/// takes all others of its side along, and their faces count as gone before we look at the next.
 fn fit_faces(built: &mut [Built], budget: usize) -> Vec<String> {
     let mut sizes: Vec<(usize, usize)> = built
         .iter()
@@ -941,34 +947,27 @@ fn fit_faces(built: &mut [Built], budget: usize) -> Vec<String> {
     // Largest first; the earlier overlay first among equals.
     sizes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut flat = Vec::new();
-    for (n, i) in sizes {
+    for &(_, largest) in &sizes {
         if total <= budget {
             break;
         }
-        if let Some(b) = built.get_mut(i) {
-            b.thickness = None;
-            b.z = b.flat_z;
-            total = total.saturating_sub(n);
-            flat.push(b.name.clone());
-        }
-    }
-    // The flat sheets sit a hair off the face, inside the solids' thickness, so a flat sheet
-    // beside a solid one would be hidden by it (a flat mask under solid copper). A side with
-    // any flat overlay is therefore flat throughout.
-    for side in ["top", "bottom"] {
-        if !built
-            .iter()
-            .any(|b| b.side == side && b.thickness.is_none())
-        {
+        let Some(side) = built
+            .get(largest)
+            .filter(|b| b.thickness.is_some())
+            .map(|b| b.side)
+        else {
             continue;
-        }
-        for b in built
-            .iter_mut()
-            .filter(|b| b.side == side && b.thickness.is_some())
-        {
-            b.thickness = None;
-            b.z = b.flat_z;
-            flat.push(b.name.clone());
+        };
+        for &(n, i) in &sizes {
+            let whole_side = side == "top" || side == "bottom";
+            if let Some(b) = built.get_mut(i).filter(|b| {
+                b.thickness.is_some() && (i == largest || (whole_side && b.side == side))
+            }) {
+                b.thickness = None;
+                b.z = b.flat_z;
+                total = total.saturating_sub(n);
+                flat.push(b.name.clone());
+            }
         }
     }
     flat
@@ -1562,6 +1561,7 @@ fn overlays_with_system_fonts_and_budget(
     let (mut inner, mut unusable, mut other_graphics) = (0usize, 0usize, 0usize);
     let mut hole_counts = HoleCounts::default();
     let mut hole_budget = points.holes;
+    let mut path_budget = path_budget::PathBudget::new(points.holes);
     // Where a copper item's layer puts it.
     enum On {
         Face(Side),
@@ -2588,18 +2588,17 @@ fn overlays_with_system_fonts_and_budget(
         };
         if let Graphic::Path { contour, width, .. } = g {
             let mut raw = Vec::new();
+            let mut limited = false;
             // Paths retain the measured Bezier outline on every layer, including copper.
             let path_geometry = Geometry::for_format(true, false);
-            for segment in contour.segments.iter().take(4096) {
+            'segments: for segment in contour.segments.iter().take(path_budget::MAX_PATH_SEGMENTS) {
                 match *segment {
                     Segment::Line { from, to } => {
                         if let Some(p) = silk::raw_stroke(from, to, *width) {
-                            let count = p.exterior().0.len();
-                            if count > hole_budget {
-                                unusable = unusable.saturating_add(1);
-                                break;
+                            if !path_budget.take(&p) {
+                                limited = true;
+                                break 'segments;
                             }
-                            hole_budget -= count;
                             raw.push(p);
                         } else {
                             unusable = unusable.saturating_add(1);
@@ -2624,19 +2623,20 @@ fn overlays_with_system_fonts_and_budget(
                             unusable = unusable.saturating_add(1);
                         }
                         for p in pieces {
-                            let count = p.exterior().0.len();
-                            if count > hole_budget {
-                                unusable = unusable.saturating_add(1);
-                                break;
+                            if !path_budget.take(&p) {
+                                limited = true;
+                                break 'segments;
                             }
-                            hole_budget -= count;
                             raw.push(p);
                         }
                     }
                 }
             }
-            if contour.segments.len() > 4096 {
-                unusable = unusable.saturating_add(1);
+            let side = board.layers.get(l).and_then(|layer| layer.side);
+            if limited {
+                path_budget.omit(side, true);
+            } else if contour.segments.len() > path_budget::MAX_PATH_SEGMENTS {
+                path_budget.omit(side, false);
             }
             let outlined = catch_unwind(AssertUnwindSafe(|| {
                 let united = spatial::union(&MultiPolygon::new(raw));
@@ -3521,6 +3521,9 @@ fn overlays_with_system_fonts_and_budget(
         }));
     }
     if let Some(message) = plan.message() {
+        notes.push(json!({"severity": "Dropped", "message": message}));
+    }
+    for message in path_budget.messages() {
         notes.push(json!({"severity": "Dropped", "message": message}));
     }
     for (count, what) in [
