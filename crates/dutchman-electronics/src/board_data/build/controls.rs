@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use board_model::{Board, CopperItem, Placement, Point, Side};
 use serde_json::json;
 
-use super::{knobs, part_facts, Facts, Notes, Pads, Request, Source, MAX_PADS};
+use super::{
+    formats, knobs, pads_by_part, part_facts, Facts, Notes, Pads, Request, Source, MAX_PADS,
+};
 use crate::board_data::{model::number, Controls};
 
 const MAX_CONTROLS: usize = 10_000;
@@ -115,7 +117,7 @@ impl Description {
     }
 
     /// What the part's own names say: its reference, footprint, and value.
-    fn own(part: &Placement) -> Self {
+    fn own(part: &Placement, facts: &Facts) -> Self {
         let mut d = Self::default();
         let reference = part.designator.trim().to_ascii_uppercase();
         let prefix = reference.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -131,13 +133,18 @@ impl Description {
                 _ => {}
             }
         }
-        d.scan(&part.footprint, Source::Layout);
-        d.scan(&part.comment, Source::Layout);
+        let own = facts.evidence.words(part);
+        for name in own.names {
+            d.scan(name, Source::Layout);
+        }
+        for value in own.values {
+            d.scan(value, facts.evidence.value_source());
+        }
         d
     }
 
     fn read(part: &Placement, facts: &Facts, shared: bool) -> Self {
-        let mut d = Self::own(part);
+        let mut d = Self::own(part, facts);
         if !shared {
             for (found, source) in part_facts(facts, &part.designator) {
                 if let Some(found) = found {
@@ -154,7 +161,7 @@ impl Description {
 /// Whether the part's own names call it a test point, a button, or a jumper. A library's name does
 /// not: one library can hold buttons and slide switches.
 pub(super) fn claims(part: &Placement, facts: &Facts, shared: bool) -> bool {
-    let mut d = Description::own(part);
+    let mut d = Description::own(part, facts);
     let found = part_facts(facts, &part.designator);
     for (found, source) in found.iter().filter(|_| !shared) {
         let Some(found) = found else { continue };
@@ -192,8 +199,11 @@ fn positions<'a>(c: &Copper<'a>, kind: Option<(&str, Source)>) -> Option<Vec<[&'
         [(a, _), (b, _)] if a != b => Some(vec![[a, b]]),
         [a, b, d] if kind.is_some() && a.0 != b.0 && a.0 != d.0 && b.0 != d.0 => {
             let mut row = [*a, *b, *d];
-            let horizontal = a.1.y == b.1.y && b.1.y == d.1.y;
-            if !horizontal && (a.1.x != b.1.x || b.1.x != d.1.x) {
+            // A turned part's pads miss one line by the rounding of the turn.
+            let level = |a: f64, b: f64| (a - b).abs() <= 1e-7;
+            let horizontal = level(a.1.y, b.1.y) && level(b.1.y, d.1.y);
+            let vertical = level(a.1.x, b.1.x) && level(b.1.x, d.1.x);
+            if !horizontal && !vertical {
                 return None;
             }
             let axis = |p: Point| if horizontal { p.x } else { p.y };
@@ -206,8 +216,12 @@ fn positions<'a>(c: &Copper<'a>, kind: Option<(&str, Source)>) -> Option<Vec<[&'
     }
 }
 
-fn collect_copper<'a>(board: &'a Board, result: &mut BTreeMap<&str, Copper<'a>>) {
-    for item in &board.copper {
+fn collect_copper<'a>(
+    board: &Board,
+    own: &[&'a CopperItem],
+    result: &mut BTreeMap<&str, Copper<'a>>,
+) {
+    for &item in own {
         let (owner, number, net, at, layer) = match item {
             CopperItem::Pad {
                 owner,
@@ -331,11 +345,12 @@ fn closes(
     Some(([pins.next()?.clone(), pins.next()?.clone()], source))
 }
 
+/// `own` has the pads of the board's parts, each pad once.
 pub(super) fn read(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
     facts: &Facts,
-    pads: &BTreeMap<&str, Pads>,
+    own: &[&CopperItem],
     shared: &BTreeSet<&str>,
     notes: &mut Notes,
 ) -> Controls {
@@ -346,7 +361,7 @@ pub(super) fn read(
     for (index, part) in request.board.components.iter().enumerate() {
         let r = part.designator.as_str();
         let duplicate = shared.contains(r);
-        if knobs::takes(part, facts, duplicate) {
+        if formats::is_first(request.format) && knobs::takes(part, facts, duplicate) {
             continue;
         }
         let d = Description::read(part, facts, duplicate);
@@ -371,8 +386,13 @@ pub(super) fn read(
         parts.push((index, part, d, source));
     }
     if !copper.is_empty() {
-        collect_copper(request.board, &mut copper);
+        collect_copper(request.board, own, &mut copper);
     }
+    let pads = if parts.is_empty() {
+        BTreeMap::new()
+    } else {
+        pads_by_part(own.iter().copied())
+    };
     for (index, part, d, source) in parts {
         let r = part.designator.as_str();
         let c = copper.get(r);
@@ -423,10 +443,10 @@ pub(super) fn read(
             let state = d.state.known();
             let positions = c.and_then(|c| positions(c, kind));
             let position_source = positions.as_ref().map(|pairs| {
-                if pairs.len() == 2 && kind.is_some_and(|(_, s)| s == Source::Schematic) {
-                    "schematic"
-                } else {
-                    "layout"
+                match kind {
+                    // Three pads are a row of neighbors only on a part of a known kind.
+                    Some((_, source)) if pairs.len() == 2 => source.name(),
+                    _ => "layout",
                 }
             });
             if kind.is_none() || state.is_none() || positions.is_none() {

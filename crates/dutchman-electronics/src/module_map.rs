@@ -337,8 +337,8 @@ impl ModuleMap {
     pub(crate) fn not_looked_for(format: &str) -> Option<Note> {
         (!crate::board_data::looks_beyond_leds(format)).then(|| Note {
             severity: Severity::Info,
-            message: "The user's module map is not used: we look for sockets and plugs in KiCad \
-                      and Eagle boards only"
+            message: "The user's module map is not used: files of this format do not give us the \
+                      parts with their pads"
                 .into(),
         })
     }

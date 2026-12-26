@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Released under CC0 1.0. See README.txt. -->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="5.8mm" height="10.88mm" viewBox="0 0 5.8 10.88">
+  <g id="copper1">
+    <g id="copper0">
+      <circle id="connector0pin" cx="2.9" cy="2.9" r="0.7" fill="none" stroke="#f7bd13" stroke-width="0.4"/>
+      <circle id="connector1pin" cx="2.9" cy="5.44" r="0.7" fill="none" stroke="#f7bd13" stroke-width="0.4"/>
+      <circle id="connector2pin" cx="2.9" cy="7.98" r="0.7" fill="none" stroke="#f7bd13" stroke-width="0.4"/>
+    </g>
+  </g>
+</svg>

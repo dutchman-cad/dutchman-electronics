@@ -31,7 +31,6 @@ fn read(name: &str, board: &str, table: Option<&HeatsinkMap>) -> Package {
         &[],
         &[],
         &Selection {
-            module_map: None,
             heatsink_map: table,
             ..Selection::default()
         },

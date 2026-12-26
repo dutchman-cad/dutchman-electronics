@@ -94,8 +94,6 @@ impl Tally {
         out.notes.append(&mut notes);
     }
 }
-// Names and values are useful in a mechanical view; the board does not save CAM selection.
-const DRAW_NAMES_VALUES: bool = true;
 pub(super) fn layer(
     a: &Attrs,
     mirror: bool,
@@ -119,8 +117,8 @@ pub(super) fn layer(
     let side = match id {
         21 => Side::Top,
         22 => Side::Bottom,
-        25 | 27 if DRAW_NAMES_VALUES => Side::Top,
-        26 | 28 if DRAW_NAMES_VALUES => Side::Bottom,
+        25 | 27 => Side::Top,
+        26 | 28 => Side::Bottom,
         29 => Side::Top,
         30 => Side::Bottom,
         31 => Side::Top,
@@ -376,21 +374,46 @@ fn draw_on(
     }
     Ok(())
 }
-#[allow(clippy::too_many_arguments)]
+pub(super) struct Artwork<'a> {
+    pub plain: &'a [Shape],
+    pub packages: &'a BTreeMap<(String, String), Vec<Shape>>,
+    pub elements: &'a [Attrs],
+    /// The part and line of each Dimension line that the board edge took from a part.
+    pub outline: &'a BTreeSet<(usize, usize)>,
+    pub owners: &'a [Option<usize>],
+    pub attributes: &'a BTreeMap<usize, Vec<Attrs>>,
+}
+
 pub(super) fn draw(
-    plain: &[Shape],
-    packages: &BTreeMap<(String, String), Vec<Shape>>,
-    (elements, outline): (&[Attrs], &BTreeSet<(usize, usize)>),
-    owners: &[Option<usize>],
-    attributes: &BTreeMap<usize, Vec<Attrs>>,
-    ids: &[u8],
-    drawings: &BTreeSet<usize>,
-    unkept: &mut copper::Unkept,
-    hatches: &mut copper::Hatches,
-    copied: &mut crate::NameCopies,
+    artwork: Artwork<'_>,
+    layers: (&[u8], &BTreeSet<usize>),
+    print: (&crate::ReadOptions, &mut Vec<Graphic>, &BTreeSet<usize>),
+    effects: (
+        &mut copper::Unkept,
+        &mut copper::Hatches,
+        &mut crate::NameCopies,
+    ),
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
+    let Artwork {
+        plain,
+        packages,
+        elements,
+        outline,
+        owners,
+        attributes,
+    } = artwork;
+    let (ids, drawings) = layers;
+    let (unkept, hatches, copied) = effects;
+    let (options, body_graphics, mapped) = print;
+    let part_text = options.part_text;
+    let mut selection = crate::made_silk::Selection::new(ids, mapped, out);
     let mut tally = Tally::default();
+    let mut omitted = [
+        crate::part_text::Omitted::default(),
+        crate::part_text::Omitted::default(),
+    ];
+    let mut candidate_errors = Vec::new();
     let mut work = 0usize;
     let mut mask_work = 0usize;
     let mut emit = |tag: &str,
@@ -406,6 +429,12 @@ pub(super) fn draw(
         if work > 200_000 {
             return Err(invalid("expanded legend limit exceeded"));
         }
+        let id = placed_on(a, mirror);
+        let side = id.and_then(crate::made_silk::normal_side).unwrap_or(0);
+        let skip = !selection.candidate(id)
+            && omitted
+                .get_mut(side)
+                .is_some_and(|o| o.skip(part_text, tag, a));
         // What is drawn takes the part's name along, and a text its content.
         let part = owner
             .and_then(|i| out.board.components.get(i))
@@ -415,9 +444,32 @@ pub(super) fn draw(
                 .fold(part, |n, value| n.saturating_add(value.len())),
         )?;
         let before = out.board.mask_openings.len();
+        let graphics_before = out.board.graphics.len();
+        let texts_before = out.board.texts.len();
         let drawn = draw_one(
             tag, a, vertices, ids, drawings, origin, angle, mirror, owner, out,
         );
+        if a.get("display").is_none_or(|v| v != "off")
+            && (!matches!(tag, "text" | "attribute")
+                || a.get("content").is_some_and(|v| !v.trim().is_empty()))
+        {
+            selection.observe(
+                (id, tag),
+                owner,
+                mirror,
+                (
+                    graphics_before..out.board.graphics.len(),
+                    texts_before..out.board.texts.len(),
+                ),
+                out,
+            );
+        }
+        if skip {
+            body_graphics.extend(out.board.graphics.drain(graphics_before..));
+            out.board.texts.truncate(texts_before);
+            out.board.mask_openings.truncate(before);
+            return Ok(());
+        }
         if drawn.is_ok() {
             copper::count_unkept(tag, a, unkept);
             // The copper polygons of parts are drawn, and counted, in `copper.rs`.
@@ -432,9 +484,14 @@ pub(super) fn draw(
             );
         }
         match (drawn, placed_on(a, mirror)) {
+            (Err(Why::Empty), id) => tally.add(tag, id, Why::Empty),
+            (Err(why), id) if selection.candidate(id) => {
+                candidate_errors.push((tag.to_string(), id, why));
+            }
             (Err(why), id) => tally.add(tag, id, why),
             (Ok(()), Some(id))
                 if mirror
+                    && !selection.candidate(Some(id))
                     && id > layers::LAST_STANDARD
                     && a.get("display").is_none_or(|v| v != "off")
                     && ids
@@ -590,11 +647,29 @@ pub(super) fn draw(
             format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper"),
         );
     }
+    let selected = selection.finish(options, body_graphics, out);
+    for (tag, id, why) in candidate_errors {
+        tally.add(
+            &tag,
+            id,
+            if selection.selected(id) {
+                why
+            } else {
+                Why::Layer
+            },
+        );
+    }
+    let mut omissions = crate::part_text::Omitted::default();
+    for (side, omitted) in omitted.into_iter().enumerate() {
+        if !selected.get(side).copied().unwrap_or(false) {
+            omissions.merge(omitted);
+        }
+    }
     tally.notes(ids, out);
     if !out.board.texts.is_empty() {
         note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation.");
     }
-    if DRAW_NAMES_VALUES {
+    if !omissions.note(out) && !selected.iter().any(|selected| *selected) {
         note(&mut out.notes,Severity::Info,"We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection.");
     }
     Ok(())

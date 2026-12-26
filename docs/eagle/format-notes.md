@@ -236,8 +236,8 @@ for step 9. Element attributes and smashed flags remain counted for later work.
 
 We inspected only the ten registered SparkFun boards, without copying them.
 WS2812 and Pro Micro declare tPlace/bPlace on 21/22 and tNames/bNames,
-tValues/bValues on 25–28. We include the latter for a useful mechanical view;
-the saved board does not establish CAM printing choices.
+tValues/bValues on 25–28. The saved board does not establish which of these
+layers its maker printed; our choice is described below.
 Package wires, rectangles, polygons, and circles occur on 21; plain wires and
 circles occur on 21/22. A zero-width circle is treated as a disc, positive width
 as a stroked ring. This is an interpretation, without a measured rendering bound.
@@ -264,6 +264,122 @@ attributes use saved board positions; package >NAME/>VALUE use the part frame.
 Hidden display=off attributes are omitted. Unsupported layers and invalid legend
 items are counted by kind and layer, with a 200,000 expanded-work limit.
 
+
+## Which part texts are printed
+
+An Eagle board separates the ordinary legend (layers 21/22), part names such
+as `C5` (25/26), part values such as `0.1uF` (27/28), and documentation artwork
+(51/52). Its maker chooses which layers to print when exporting the Gerber
+legend files used to make the board. A saved layer's visible flag describes
+the editor view; it does not tell us that export choice.
+
+We compared saved boards with the Gerber legend files published beside them.
+The table gives texts found in that legend divided by the texts on that layer
+in the board. “None” means that layer was not printed; “no evidence” means
+there were no value texts that could tell us. Layers 21/22 were printed in
+every comparison. Makers and licenses are listed beside each source; exact
+commits, paths, and SHA-256 checksums are in
+[the measurement register](../../fixtures/eagle/MEASURED.md).
+
+| Board (saved version), maker, and license | Names 25/26 | Values 27/28 | Documentation 51/52 |
+|---|---|---|---|
+| SparkFun boards in the measurement register; SparkFun Electronics, CC BY-SA 4.0 | None | None | None |
+| Ai_Breakout_RN52 (7.1.0); Acrobotic, CC BY-SA 4.0 | 10/10 | No evidence | 0/4 |
+| Ai_Breakout_TXB0108 panel (7.1.0); Acrobotic, CC BY-SA 4.0 | 60/60 | No evidence | 0/4 |
+| BESCape (6.5.0); hendersa, CC0 1.0 | 11/11 | 18/18 | 0/5 |
+| Project-Ophiura Switched_I2C (8.5.1); NorthernWidget, CC BY-SA 4.0 | 0/13 | 0/13 | 21/21 |
+| Project-Ophiura BusBreakout (8.5.1); NorthernWidget, CC BY-SA 4.0 | 0/5 | 0/5 | 20/21 |
+| Project-Ophiura BusBreakout Mini (9.4.2); NorthernWidget, CC BY-SA 4.0 | 3/3 | 0/3 | 13/13 |
+| Project-Ophiura RS485 (9.1.3); NorthernWidget, CC BY-SA 4.0 | 0/7 | 0/2 | 64/64 |
+
+None of these board files saves the export job. Their visible flags do not
+predict the result: a SparkFun panel has layers 25–28 visible but prints neither
+names nor values. We cannot recover the printed layer set from the board alone,
+and these observations do not establish a rule for other boards or versions.
+
+For `read`, we choose `--part-text names` by default: names stay, and values
+leave. `--part-text all` keeps both, matching the original behavior;
+`--part-text none` leaves both out. The choice follows source layers 25–28,
+including package placeholders, smashed attributes, free texts, and drawn lines,
+on either side and with explicit layer mappings. It does not change layers
+21/22, even when their text says `>NAME` or `>VALUE`. Documentation layers are
+unaffected; their existing layer mapping controls whether they become legend.
+
+One Info note per board counts the name texts, value texts, and drawings left
+out, explains that the file does not say which are printed, and names the option.
+Empty texts and texts already hidden in the file do not increase that count.
+No omission note is added when nothing leaves. Stored part values, fields,
+model-map matching, and bodies stay as before. The ordinary Eagle reader API
+defaults to keeping all part texts; `read` supplies its printing choice through
+the reader's options. `convert` uses the original behavior so a design file
+keeps values. Other formats ignore an explicit choice with an Info note because
+they state what is printed.
+
+### Finished silkscreen layers
+
+We choose layers named `_tsilk` and `_bsilk`, ignoring case, as candidates for
+finished top and bottom silkscreen. Their numbers do not decide this: 121 or
+122 with another name, and `tSilk` or `bSilk` without the underscore, do not
+qualify. We have no licensed drawing or exported legend that proves these
+layers hold the finished print. This is our choice by name, not a format fact.
+
+`read --silk-from auto|drawing|made|both` defaults to `auto`. Each side decides
+independently. We place packages and smashed attributes first, then take each
+part of that side with readable place drawings on 21/22 or printed name text
+on 25/26. Its box surrounds its own normal place/name drawings. We count a part
+as drawn again when a line or an area of the extra layer meets that box expanded by
+0.5 mm. Texts do not count here: a layer that only labels connectors and pins leaves the
+outlines of the parts to the normal layers. At least half must be drawn again for replacement; `COVERAGE_DENOMINATOR` names that threshold in
+the code. Both the threshold and margin are our choices, not Eagle rules.
+With no qualifying parts, readable extra drawings must number at least as many
+as readable drawings on the side's place and name layers together. There must
+always be at least one readable extra drawing for `auto` to replace anything.
+
+Otherwise the extra layer adds to the normal layers, and we print both. When it writes the
+names of at least half of the side's parts itself, as texts that equal them, we leave out the
+name layer (25 or 26), so that no name is printed twice.
+
+Counts are source drawings after placement, so a polygon counts once even when
+its edge adds another graphic, and each placed part counts separately.
+
+We sort extra drawing boxes along X before checking nearby ink against part
+boxes. Lines, arcs, circles, filled areas, and polygon edges use their placed
+geometry; strokes expand the test box by half their width. A part's own name counts
+toward its box with a conservative rotated box for our approximate substitute font. Thus
+these boxes and stroke corners can slightly overestimate coverage. We cap box comparisons
+and geometry checks together at 1,000,000 per side. At the cap, `auto` keeps the
+normal layers and the side's Info note says the coverage check stopped.
+Existing expanded artwork and copied-text limits also bound storage and work.
+
+When it is printed alone, the extra layer replaces 21/25/27 on top, or 22/26/28 on bottom.
+It supports the same board and package drawings as 21, including curved wires,
+texts, circles, rectangles, polygons, spin, and mirror. Existing limits still
+apply, including unreadable turned rectangles and fixed-font text. No source
+of ours establishes pairing of these custom layers. We assume mirrored package
+drawings stay on the side the name states; the side's note says so when needed.
+
+`drawing` retains the editable drawing layers as before. `made` prints only
+the extra layers, even if partial, `both` prints them with the normal ones; `made` reports missing readable artwork with an
+Info note rather than an error. An explicit mapping of any involved layer
+wins over this automatic policy for that side. For example,
+`--layer _tsilk=silkscreen-top --layer tPlace=left-out --layer tNames=left-out --layer tValues=left-out`
+can give the same picture as automatic top replacement. `--part-text` still
+selects ordinary name/value layers on the other side; it has no effect on a
+side using finished artwork, which the note states if the option was given.
+
+One Info note per side with extra drawings names the layer, counts readable
+and normal drawings by layer, gives the parts drawn again and their total, explains our choice
+by name, and names `--silk-from`. Unread artwork on an unselected extra layer
+is reported as an unread layer with its name, number, and count, rather than
+as broken geometry: layer selection is checked before geometry diagnostics.
+When the layer is selected, actual geometry failures still receive their
+ordinary reasons. Empty declared layers leave the default output unchanged.
+
+`convert` and ordinary reader callers keep the original editable drawing layers
+and extra documentation artwork. A note names any extra layer holding drawings.
+Print choices do not change stored values, fields, model matching, bodies,
+sizes, or board data. We test this policy only with
+[our hand-written CC0 boards](../../crates/eagle-brd/tests/written-boards/made-silk/README.txt).
 
 ## Stop mask and cream (step 7)
 
@@ -332,8 +448,9 @@ from mask openings. Mirrored packages exchange those faces.
 We compared the layer declarations and drawings of ten openly licensed boards. All declare 1 to
 52 under the standard names (some numbers missing); layers above 52 have names of their own,
 which differ from board to board, so we take them as layers a user or a program made, and as
-documentation: we keep their drawings on a layer of the same name, never as copper, mask, paste,
-silkscreen, or a cut. So are Measures, Document, and Reference. Names that start with `t` or `b`
+documentation: we keep their drawings on a layer of the same name. The finished-silkscreen
+printing choice above is an exception by name; other user layers never become copper, mask,
+paste, silkscreen, or a cut without an explicit mapping. So are Measures, Document, and Reference. Names that start with `t` or `b`
 before a capital letter follow the standard names' way of stating a side, and we take that side.
 A mirrored part's drawing stays on the saved user layer, with a warning when the layer has a
 side: no board of ours shows whether it moves to a partner layer. A test board with one bottom
@@ -461,7 +578,9 @@ Attribute handling and the limits of this reconstruction:
 - `width`: expand the closed boundary outward by half the saved width, as the
   f06 comparison above establishes. Vertex `curve` uses the signed arc rule
   established by the boards in the outline observations above. Arcs are
-  sampled to 0.0001 mm chord error, subject to the sampling limit.
+  sampled to 0.001 mm chord error, subject to the sampling limit. For every readable version, we also remove places that this pen cannot reach after
+  clipping and obstacle subtraction, while retaining patches needed for connections
+  ([Circular fill pens](#circular-fill-pens)).
 - `isolate`: f06's README.txt identifies the saved 0.5 as the isolation
   distance. Other-net tracks, pads, vias, and higher-priority polygon fills
   are expanded by at least that distance before subtraction. Same-net pad
@@ -550,15 +669,13 @@ What a zone says, and where each value comes from:
   boundary with a minimum width of 0.2 mm to 119.990 mm², against 119.991 mm² in
   Fusion's STEP solid.
 - Minimum width: the saved `width`. The f06 comparison shows the copper's edge drawn
-  with a round pen of that width. No test board shows what Eagle or Fusion does with a
-  neck narrower than it. KiCad 10.0.9 cuts such a neck when it fills the zone again,
-  and on openly licensed boards it also left out wide copper that only the neck joined.
-  Where our fill has such a neck, the zone takes 0.01 mm less than the narrowest one,
-  but no less than `msWidth`, or without that rule, or when we cannot read it, the narrowest
-  track. That `msWidth` is the board's smallest copper width is an assumption from its name: no
-  test board of ours shows what it does, and the zone's note says that we assume it. Such a zone's
-  boundary is the pen's rounded edge, so that the smaller width adds no copper at the
-  corners. The zone's note says both widths.
+  with a round pen of that width. We fit this pen for every readable version;
+  [Circular fill pens](#circular-fill-pens) distinguishes measurements from assumptions.
+  When we retain a neck to preserve a connection, we write that pour as fixed copper:
+  filling it again with the pen's minimum width could cut the neck. Hatched fallbacks
+  retain the earlier smaller-width policy: a zone may use 0.01 mm less than its
+  narrowest neck, bounded by `msWidth` or the narrowest track. The `msWidth` meaning
+  remains an assumption from its name, disclosed by the note.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
   as in our fill.
 - Pad connections: solid, as in our fill, also when the polygon asks for thermal
@@ -952,3 +1069,208 @@ wires mean. We test it with small boards that we wrote by hand
 - Where more than two lines meet at one point, we cannot tell which way the edge runs, so we
   take none of that set.
 - Package wires that we do not take are counted in the note on Dimension drawings.
+
+
+## Circular fill pens
+
+We compare only the CC BY-SA 4.0 XML and Gerber pairs pinned in
+[the measurement register](../../fixtures/eagle/MEASURED.md). We check each input's
+SHA-256 against that register before reading it. No third-party board enters the
+repository. We keep per-input hashes, saved versions, offsets, individual results,
+and measurement scripts with the local hand-off. The tests use only
+[our written XML](../../crates/eagle-brd/tests/written-boards/pen-fit/README.txt).
+
+For a solid pour with saved width `w`, the candidate pen rule is a circular opening:
+shrink the available copper by `w/2`, then grow the surviving centers by `w/2`.
+The starting area is the existing boundary expanded by `w/2`, clipped to the board,
+and cleared around obstacles. This differs from shrinking the saved boundary
+itself: the polygon vertices describe the middle of its edge pen. Fitting the pen
+does not move an unobstructed outer edge inward by another half width.
+
+We screened this rule on a 0.02 mm grid. We aligned Gerber flashes with saved
+pad and via positions by bounded translation voting, followed by median refinement.
+We rasterized round strokes and the observed flashes. We protected flashes and
+saved straight tracks from pen removal. Changes were restricted to the polygon
+boundary expanded by half its width. Curved polygon boundaries in this screening
+use their vertex chords; the Rust reader still samples their arcs. These are
+candidate-opening measurements of the existing converter's combined copper,
+not a run of the new Rust fill or a claim of exact agreement with an export.
+Drill holes, conservative clearances, thermal reliefs, panel details, and existing
+reader limitations contribute to the remaining differences.
+
+A case is a connected removed patch of at least 0.01 mm². A patch agrees when
+less than 20% of it is copper in the export, disagrees when more than 80% is
+copper there, and is otherwise ambiguous. Small removed patches still count in
+area measurements. This is screening of combined copper, not exact per-polygon
+opening: the opening of a union need not equal the union of individual openings.
+
+### Why the first screening disagreed
+
+We traced the large clusters to copper text and package jumper links that the
+screening incorrectly treated as pour. Same-width export strokes are not enough
+to distinguish them from pour strokes. In the 7.2.0 bottom export, the non-region
+0.2032 mm strokes draw copper text; the pour uses regions. The saved copper text
+includes `>VERSION`, whose position is near (36.322, 16.764) mm in one repeated
+layout. Our approximate text has removed patches near x=35.06–36.32 mm and
+y=12.92–16.84 mm, repeated at the layout offsets. Those patches compare font
+shapes and text substitution, not fill pens.
+
+The 7.7.0 bottom layer with a 0.2032 mm pen has saved mirrored `v10` text near
+(7.239, 13.208) mm. The disputed patches lie in its letters, for example
+(7.50, 13.20)–(8.14, 13.60) mm and (7.24, 15.18)–(8.50, 16.10) mm.
+We exclude conservative windows around saved plain copper text rather than claim
+that our approximate glyphs match the export. The windows and every patch's bounds,
+area, export coverage, and overlap with each exclusion are in the local evidence.
+These exclusions can hide nearby pour too; they are not additional agreeing cases.
+
+The 7.7.0 bottom layer with a 0.254 mm pen has a disputed patch at
+(3.64, 32.14)–(3.98, 32.38) mm. It is the 0.254 mm copper link of a pad-jumper
+package centered at (3.810, 32.258) mm. Its saved endpoints are ±0.381 mm from the
+package origin. The export has this link between the pads; our copper has it too.
+Opening the combined layer falsely removes it. The other disputed locations are
+copies of package links, including ones near (12.19, 42.418) mm. The 7.6.0 bottom
+layer with a 0.254 mm pen has the same measuring error. We now protect package
+wires after their element's rotation, reflection, and translation.
+
+The following counts assign each original patch to its exclusion only when more
+than 95% lies in that exclusion. Columns count patches, not input files.
+
+| Saved version and bottom-layer pen | Cause | Agree | Disagree | Ambiguous |
+|---|---|---:|---:|---:|
+| 7.2.0, 0.2032 mm | Plain copper text windows | 79 | 144 | 129 |
+| 7.7.0, 0.2032 mm | Plain copper text windows | 26 | 26 | 78 |
+| 7.7.0, 0.254 mm | Plain copper text windows | 42 | 0 | 0 |
+| 7.7.0, 0.254 mm | Package copper links | 0 | 9 | 0 |
+| 7.6.0, 0.254 mm | Plain copper text windows | 72 | 0 | 0 |
+| 7.6.0, 0.254 mm | Package copper links | 0 | 12 | 0 |
+
+After excluding those windows and protecting those wires, we recompute patches,
+including splits of patches at exclusion edges:
+
+| Saved version and bottom-layer pen | Agree | Disagree | Ambiguous | Removed area absent in export (mm²) | Removed area present in export (mm²) |
+|---|---:|---:|---:|---:|---:|
+| 7.2.0, 0.2032 mm | 0 | 0 | 0 | 0.0000 | 0.0000 |
+| 7.7.0, 0.2032 mm | 18 | 0 | 0 | 0.6960 | 0.0624 |
+| 7.7.0, 0.254 mm | 17 | 0 | 0 | 0.6236 | 0.0212 |
+| 7.6.0, 0.254 mm | 24 | 0 | 1 | 1.5904 | 0.0196 |
+
+The affected saved pour boundaries are separated rectangles, with one polygon
+per net on each layer. They have no hatch or cutout pour style, no differing ranks
+within a layer, and no same-net polygon overlap. Those causes explain none of the
+classified disputed patches. Independent bottom-flash translation medians equal
+the top-derived translations to within floating-point rounding: (0, 0) mm for
+7.2.0, (0.3556, 0.3556) mm for the 7.7.0 0.2032 mm case,
+(7.3025, 7.3025) mm for the 7.7.0 0.254 mm case, and
+(0.5715, 1.28524) mm for the 7.6.0 0.254 mm case. No layer offset correction is
+needed for these patches. Conservative clearances remain relevant to necks;
+these text and link counts do not measure clearance error or prove panel identity
+outside the matched features. The small remaining area present in exports and the
+one ambiguous patch are unresolved screening errors, not measured neck splits.
+
+### Version scope
+
+The large disagreement is not evidence for a version switch. We fit the pen in
+**every version we read, from Eagle 6 onward**. Usable pour screening covers saved
+versions **6.1, 6.6.0, 7.6.0, 7.7.0, and 9.6.2**. The 6.6.0 evidence is weak: one
+agreeing patch and the edge measurements below. The 7.2.0 comparison becomes
+uninformative after removing the text contamination; it does not establish a
+different pen. Mixed widths prevent whole-layer screening of 9.5.2. Version 8,
+other unlisted versions, and Fusion's pen behavior lack useful independent pour
+measurements here. We assume the same rule for them: a polygon is drawn with a
+round pen of its own width. Only unmeasured saved versions receive the per-file
+Info note stating that assumption. Hatch fallbacks retain their earlier solid
+geometry. Unreadable outlines, nonpositive copper dimensions, and legend expansion
+limits remain excluded comparisons, never agreeing evidence.
+
+We also compare long straight saved polygon edges with parallel Gerber strokes
+of the polygon's width at the edge midpoint. With 0.015 mm alignment tolerance,
+24 edge samples in 6.6.0 and 24 in 7.6.0 match the pen's middle; none matches only
+an inward half-width shift. Other edge samples are clipped, curved, too short,
+or lack a matching stroke, so they cannot settle an outer-edge rule. We retain
+the existing half-width boundary expansion for every version, including the
+unobstructed CC0 STEP regression described above.
+
+The implementation uses round offsets with at most 0.001 mm chord error, lets the pen reach
+0.003 mm farther so that an edge it reaches keeps its exact points, and
+intersects the swept area with the input, so fitting adds no copper to a
+clearance. Parts and holes under 0.000001 mm² that rounding leaves there are dropped. We bound the predicted offset vertex count before each offset. We check
+intermediate coordinates and vertices. The existing geometry panic boundary
+still applies. Before-pen geometry shares the total pour vertex budget. Unobstructed
+pours bypass the opening and keep their exact copper geometry.
+
+Fitting happens before island removal. For changed nets, we compare connected
+pads, vias, and tracks before and after fitting across all pours and layers. A
+pad can touch only the edge of the copper; its center need not lie in the fill.
+A separate track or another pour can keep a connection without retaining a neck.
+
+When fitting would split a previously joined group, we compute the connected
+patches of earlier fill minus fitted fill. Starting with those patches available,
+we first keep, from the smallest on, each one that brings separate copper together.
+Of those we discard each patch if all the earlier contact groups remain joined without it.
+We try large patches first. Every retained patch is necessary at the granularity
+of these connected patches; this is not a shortest-path search within a patch.
+We union only the retained patches with the fitted copper. We check the resulting
+contact groups again before changing any pour. A Warning states each retained
+patch's net, layer index, area, and location, and that our clearances may exceed
+the export's. Such a pour stays fixed copper so a refill cannot cut its neck.
+Earlier copper reserves clearance from lower-priority pours while we make this
+check. Restoring a neck therefore cannot put it inside a later pour of another net.
+
+Our hand-written clearance regression has a 1 mm geometric gap, 0.1 mm polygon
+isolation, and a 0.6 mm pen. With 0.1 mm clearance the available neck is 0.8 mm;
+with our conservative application of a saved 0.3 mm pad-clearance rule to every
+obstacle it is only 0.4 mm. Both keep the connection. Another regression checks
+that retaining a neck does not undo a remote corner cut or enter a clearance.
+This establishes a conservative safeguard, not an exact Eagle clearance rule.
+We have not run the new reader on the registered pairs: a local build was refused.
+Consequently the list of actual split contacts and their joined-or-separated
+export checks remains unverified. The raster patches above must not be reported
+as that list. We do not infer a clearance correction from them.
+
+The geometry and contact work remain bounded. If the safe connection check cannot
+finish, we keep the earlier fill for that net with a Warning rather than publish
+a new open circuit. That exceptional fallback can retain more than a neck and
+says so. Unchanged nets need no patch search. Solid zones keep the pen's minimum
+width; retained necks stay fixed. Unobstructed pours keep their exact geometry.
+The requested read-only timing comparison against a932f9a36 remains blocked by
+the refused build. Supplied converter timings include packaging and are not a
+substitute for reader timings. We do not claim the 25% runtime limit has passed.
+
+### Thermal relief evidence still missing
+
+We found no spoke construction in the reader. Its current warning is accurate:
+we connect contacts solidly, and per-pad thermal switches are reported as omitted.
+The following limited checks do not justify changing that fallback.
+
+We sampled export copper at one-degree steps around circular contacts with
+explicit positive diameters, at the saved radius plus half `slThermalIsolate`.
+Counts below are contact-layer samples, so one through pad can occur on both
+faces. Four evenly spaced copper intervals are only spoke candidates; neighboring
+tracks can also cross this ring. An empty ring does not establish a thermal gap.
+
+| Saved version | Four-spoke pad candidates | Ambiguous pad rings | Empty pad rings | Solid via rings | Empty via rings | Same-net SMD positions with shape unmeasured |
+|---|---:|---:|---:|---:|---:|---:|
+| 6.1 | 4 | 0 | 0 | 0 | 0 | 58 |
+| 6.6.0 | 0 | 0 | 0 | 0 | 0 | 12 |
+| 7.2.0 | 0 | 0 | 32 | 0 | 0 | 32 |
+| 7.6.0 | 0 | 42 | 0 | 0 | 0 | 233 |
+| 7.7.0 | 0 | 352 | 0 | 0 | 0 | 1001 |
+| 9.5.2 | 0 | 27 | 27 | 9 | 9 | 396 |
+| 9.6.2 | 0 | 0 | 6 | 0 | 0 | 15 |
+
+The 6.1 candidates have polygon width 0.3048 mm and isolate 0.381 mm. Their
+spokes lie near 0°, 90°, 180°, and 270°; the ring estimates widths of
+0.6080–0.6457 mm. Twice the polygon width is a hypothesis, not an implemented
+rule. The observed pad turns are multiples of 90°, so these cases cannot tell
+whether the spokes follow a pad's arbitrary rotation. The exports checked save
+`slThermalIsolate=10mil` (0.254 mm) and `slThermalsForVias=0`; we have no controlled
+variation of either and no observed `mlThermalIsolate` relation. The sampling
+radius assumes a gap; it does not measure that gap independently.
+
+Before drawing reliefs we still need independently measured pad-edge gaps and
+spoke widths, non-right-angle pad turns, SMD perimeter measurements, derived
+via diameters, inner-layer exports, overlapping reliefs, and useful variations
+of polygon width, isolate, thermals, and the thermal rules. Per-pad switches
+need separate checks.
+The solid and empty via rings alone cannot establish a via policy. We leave all
+thermal fallbacks and their warnings in place until those relations are established.

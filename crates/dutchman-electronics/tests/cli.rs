@@ -1706,6 +1706,8 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "heatsink_map": {"flag": "--heatsink-map", "format": "csv"},
             "fail_on_boxes": {"flag": "--fail-on-boxes"},
             "finish": {"flag": "--finish", "values": ["gold", "tin", "copper"]},
+            "silk_from": {"flag": "--silk-from", "values": ["auto", "drawing", "made", "both"], "default": "auto"},
+            "part_text": {"flag": "--part-text", "values": ["all", "names", "none"], "default": "names"},
             "accept_overlay": {"values": ["laminate"]},
             "accept_model": {"values": ["sldprt", "iges", "parasolid_text"]},
             "layer": {
