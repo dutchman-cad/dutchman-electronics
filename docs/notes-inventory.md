@@ -90,6 +90,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/layer.rs:1341` | {n} draw(s) or arc(s) with an aperture that cannot draw them were left out |
 | `crates/gerber/src/layer.rs:1376` | {n} ComponentMain flash(es) were left out: inside a block or step and repeat,  or past the {MAX_COMPONENTS} a file may give |
 | `crates/tscircuit-json/src/mapping.rs:147` | A copper pour's net was omitted when its layer was mapped away from copper. |
+| `crates/eagle-brd/src/silk.rs` | {n} rectangle on {layer} omitted: its rectangle turn is unreadable or uses an unmeasured mirror flag |
 | `crates/eagle-brd/src/copper.rs:365` | {unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep) |
 | `crates/eagle-brd/src/copper.rs:509` | vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent |
 | `crates/eagle-brd/src/copper.rs:611` | {owner}: missing saved package {}/{}; pads omitted |
@@ -98,7 +99,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/layers.rs:186` | number={id}; active={}; visible={}; omitted shapes receive counted notes |
 | `crates/eagle-brd/src/lib.rs:521` | {} Dimension circles without an outline left out |
 | `crates/eagle-brd/src/lib.rs:534` | {n} {name} elements not read (unsupported graphics, holes, text, or other design data) |
-| `crates/eagle-brd/src/lib.rs:559` | {} open or unreadable outline pieces |
+| `crates/eagle-brd/src/lib.rs:788` | {} open or unreadable outline pieces |
+| `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
 | `crates/eagle-brd/src/mapping.rs:85` | {unmapped} pads or vias omitted: their copper layer is mapped to a non-copper role |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
@@ -260,7 +262,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/design.rs` | dashed note drawing(s): drawn solid |
 | `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
-| `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings of bottom parts stay on {layer}: whether a mirrored part moves them to a layer of the other side is not known |
 | `crates/ipc2581/src/lib.rs:702` | no stack-up: default stack-up assumed; inner copper placed evenly |
 | `crates/ipc2581/src/lib.rs:726` | stack-up adds up to {total:.3} mm; using the sum instead of overallThickness |
@@ -409,6 +410,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/dutchman-electronics/src/overlay/path_budget.rs` | {count} drawn path(s) were partly or wholly omitted on {side}: the path drawing budget of {limit} points is used up |
+| `crates/dutchman-electronics/src/overlay/path_budget.rs` | {count} drawn path(s) were partly or wholly omitted on {side}: the path drawing limit of 4096 segments is reached |
 | `crates/altium-pcbdoc/src/components.rs:189` | and {} more component(s) were not read |
 | `crates/altium-pcbdoc/src/project.rs:276` | variant \"{}\" has {more} more change(s) that were not read |
 | `crates/altium-pcbdoc/src/fonts.rs:197` | the embedded font {face} could not be unpacked ({}; {budget} of the  {limit} bytes allowed for all fonts were left for it); {n} text(s) use  it, and their position, height, and rotation are read |
@@ -565,6 +568,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2869` | footprint variant entr(ies) for {}, a variant the board does not list (not  read) |
 | `crates/kicad-pcb/src/reader.rs:3057` | board(s) with no closed outline on Edge.Cuts |
 | `crates/kicad-pcb/src/reader.rs:5388` | board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to {gap} mm, because nothing on that layer closes without that |
+| `crates/kicad-pcb/src/reader.rs` | board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to {gap} mm, because the outline does not close without that. The widest gap is near X {x}, Y {y} in KiCad. Check the outline in KiCad |
+| `crates/kicad-pcb/src/outline_repair.rs` | Edge.Cuts gap repair reached its limit of 20000000 pad, contour, and edge checks; we kept the ordinary outline and omitted the open pieces |
 | `crates/kicad-pcb/src/reader.rs:3092` | embedded font(s) ({}) that no text uses were not handed over |
 | `crates/kicad-pcb/src/stackup.rs:30` | stack-up field(s) not used by the geometry model |
 | `crates/kicad-pcb/src/stackup.rs:34` | stack-up field(s) with invalid numeric value; not used: {detail} |
@@ -652,6 +657,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs:261` | invalid |
 | `crates/eagle-brd/src/silk.rs:307` | content |
 | `crates/eagle-brd/src/silk.rs:405` | We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection. |
+| `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
+| `crates/eagle-brd/src/silk.rs` | We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation. |
 | `crates/ipc2581/src/copper.rs:133` | negative polarity (Layer) |
 | `crates/ipc2581/src/copper.rs:141` | fromLayer |
 | `crates/ipc2581/src/copper.rs:141` | toLayer |
@@ -723,5 +730,22 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
 | `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
+
+## Typical component bodies
+
+We report assumptions and omitted details on the generated part.
+
+| Source | Message |
+|---|---|
+| `crates/dutchman-electronics/src/standard/families/xt30.rs` | We use a typical XT30 housing and simplified contacts without spring slots. |
+| `crates/dutchman-electronics/src/standard/families/xt30.rs` | We assume the opening faces the negative side of the pad row. |
+| `crates/dutchman-electronics/src/standard/families/value.rs` | We use the screw terminal value and assume a typical wire entry side. |
+| `crates/dutchman-electronics/src/standard/families/card.rs` | We show the typical microSD shell without the internal ejector. |
+| `crates/dutchman-electronics/src/standard/families/opto.rs` | We use a typical wide DIP-4 case with simplified lead bends. |
+| `crates/dutchman-electronics/src/standard/families/opto.rs` | We assume pin 1 is at the upper left of the case. |
+| `crates/dutchman-electronics/src/standard/families/sh.rs` | We use a typical side-entry housing without latch details. |
+| `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
+| `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
+| `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
 | `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
 | `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |

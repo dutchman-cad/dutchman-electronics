@@ -17,7 +17,7 @@ We record large-board conversion time and peak memory in [the performance measur
 | IPC-2581 | In progress: measured revision C exports, in millimeters or inches: outline and cutouts; physical layer stack; copper tracks, pads, and saved fills; round drills and via spans ([support](docs/support/ipc2581.md)) |
 | ODB++ (folder or ZIP of an uncompressed export) | We detect a job by `matrix/matrix` and `misc/info`, list its layers and read its outline, stack, copper, drills, parts, silkscreen, and mask ([support](docs/support/odbpp.md), [plan](docs/odbpp/plan.md)) |
 | LibrePCB (project folder, `.lpp`, or `.lppz`, file versions 0.1, 1, and 2) | In progress: reads one board of a project: outline and cutouts, copper layers, parts, pads, traces, vias, unplated holes, silkscreen, mask, paste, texts, keepouts, and the outlines and settings of planes; the file holds no poured copper ([support](docs/support/librepcb.md), [plan](docs/librepcb/plan.md)) |
-| Fusion Electronics / Eagle XML (`.brd`) | Eagle XML steps 1–9: board outline, cutouts, copper stack, signal tracks; placed parts and package copper; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets); plated drills, spanned vias, and unplated holes from Eagle 6–9 XML boards ([what we read](docs/support/eagle.md), [plan](docs/eagle/plan.md)) |
+| Fusion Electronics / Eagle XML (`.brd`) | Eagle XML steps 1–9: board outline (also where a part draws a piece of the edge), cutouts, copper stack, signal tracks; placed parts and package copper; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets); plated drills, spanned vias, and unplated holes from Eagle 6–9 XML boards ([what we read](docs/support/eagle.md), [plan](docs/eagle/plan.md)) |
 | GenCAD 1.4 (`.cad`) | Outline, cutouts, pads, holes, tracks, vias, parts with their values, and nets, from files that KiCad 10 exported. Files that other programs wrote may differ. The format, as KiCad exports it, has no copper pours, silkscreen, solder mask, or thickness ([support](docs/support/gencad.md), [what we measured](docs/gencad/format-notes.md)) |
 | EasyEDA Standard (`.json`) | EasyEDA step 1: board outline and cutouts (lines and arcs on layer 10) ([sources](docs/easyeda/sources.md), [plan](docs/easyeda/plan.md)) |
 | Fritzing (`.fzz`, `.fz`) | Board view: outline, traces, vias, holes, saved copper fills, areas that keep fills out, silkscreen text, silkscreen pictures, parts, and nets; pads only for parts whose drawing is in the file ([support](docs/support/fritzing.md), [sources](docs/fritzing/sources.md), [plan](docs/fritzing/plan.md)) |
@@ -501,6 +501,8 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 | QFN and DFN | four sides or two rows of short pads, with an optional exposed pad | JEDEC MO-220 and MO-229 (terminals 0.4 mm long, body size from the ring of pads) |
 | JST XH / PH through-hole headers, 2–16 pins; vertical or side entry (KiCad) | `JST_XH_BnB-XH-A` / `SnB-XH-A`, `JST_PH_BnB-PH-K` / `SnB-PH-K`, with matching count and 2.50 / 2.00 mm pads within 0.02 mm | [Public JST dimensions and approximate details](docs/kicad-jst-bodies.md); natural white shrouds and tin pins, 3.4 mm solder tails |
 | 2.54 mm pin headers with 1 or 2 rows | through-hole pads on a 2.54 mm grid in a connector part | black plastic strip, 0.64 mm square gold pins (the common 0.100 inch header; no standard fixes it) |
+| 1.27 mm surface-mount pin headers with 2 rows, 2 to 50 positions | flat pads 1.27 mm apart along each row, the rows 3.0 to 4.6 mm apart, in a part whose name says header | typical black strip 2.6 mm wide with 0.4 mm square gold pins on flat tails |
+| Resistor arrays of 4 x 0603 with concave ends | 8 flat pads in 2 rows of 4 at 0.8 mm, the rows 1.4 to 2.0 mm apart, in a part whose name says concave array | typical 3.2 x 1.6 x 0.55 mm chip with 8 metal ends |
 | USB Type B receptacle, right angle, through-hole | 4 signal pins in a 2.5 x 2.0 mm rectangle and 2 shell pins (drill 1.8 to 2.8 mm) 12.04 mm apart, 3.71 mm from the signal pins' center | nominal 12.0 x 16.0 x 10.9 mm box |
 | Screw terminals with 2 or 3 positions at 3.5, 3.81, 5.0, or 5.08 mm | a line of alike round pads at that pitch with large drills (3.5 class: drill 1.15 to 1.6 mm, pad 2.0 to 2.8 mm; 5 class: drill 1.25 to 1.8 mm, pad 2.3 to 3.6 mm) | nominal box, 7.0 mm deep and 8.5 mm high (3.5 class) or 8.1 and 10.0 mm (5 class) |
 | Right-angle 6 x 6 mm tactile switch | 2 signal pins 4.5 mm apart and 2 bracket pins 7.0 mm apart, 2.5 mm to one side | nominal 6.0 x 3.5 x 7.0 mm housing; no actuator |
@@ -508,6 +510,21 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 | SMD power inductor, 4 to 7 mm square | two alike large pads on an `L` or inductor-named part | nominal square box, 2.0, 3.0, or 4.5 mm high by size |
 
 The tall parts in the last five rows are envelopes with nominal typical dimensions, not one maker's part. A designator or name that says the part is something else (a capacitor, a relay, a trimmer) refuses them.
+
+We also draw these typical bodies when the name and pads agree. We use the component value for a screw terminal, microSD socket, or D2PAK when the footprint alone leaves the package unknown.
+
+| Package | What we check | Typical body |
+|---|---|---|
+| XT30 power connector | Two drilled pads 5.0 mm apart | Yellow keyed housing with gold contacts, upright or horizontal |
+| Screw terminal with a generic footprint | A screw terminal value such as `Screw_Terminal_01x05` and a matching straight row of evenly spaced holes | Green block with screw heads and wire openings |
+| Push-type microSD socket | Eight surface contacts in a row and room for the shell | Open metal shell with a plastic insert, 1.6 mm high |
+| D2PAK (TO-263) | Three leads at 2.54 mm pitch opposite a large surface pad | Molded case with bent leads and a metal tab |
+| Wide DIP-4 optocoupler | Two pairs of holes at 2.54 mm pitch with 10.16 mm between rows | Dark case with a pin 1 dot and bent leads |
+| JST SH side-entry header | Surface contacts at 1.0 mm pitch and two hold-downs | Light plastic housing opening toward the hold-downs |
+| 12 mm coin-cell holder | Two outer surface pads with an optional center pad | Empty round recess with a retaining spring |
+| Through-hole power relay | A pair of pins across one end and separate contact pins | Plastic case with a raised lid and a dark base |
+
+We give the typical dimensions in `crates/dutchman-electronics/src/standard/families/`.
 
 The numbers are in the doc comments in `crates/dutchman-electronics/src/standard.rs`, `standard/jst.rs`, and `standard/tall.rs`.
 
