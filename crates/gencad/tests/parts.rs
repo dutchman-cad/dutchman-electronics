@@ -43,6 +43,8 @@ fn wrong_in_the_file(name: &str, pad: &Pad) -> bool {
             | ("k10-pad-shapes-turned", "U2", "3")
             // A trapezoid upside down. One that is not turned by a slant has the same box.
             | ("k10-pad-shapes-turned", "U2", "2")
+            // Other trapezoids of the same size, for which the file has the drawing of pad 2.
+            | ("k10-pad-shapes", "U1", "3" | "4")
             // The drawing of another pad.
             | ("k10-padstack", "U2", "1")
     )
