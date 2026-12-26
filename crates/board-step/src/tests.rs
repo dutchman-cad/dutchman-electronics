@@ -2680,3 +2680,43 @@ fn unusable_holes_still_count_toward_the_board_input_limit() {
     ));
     assert!(write_within(&b, "board", 2).is_ok());
 }
+
+#[test]
+fn edges_on_one_line_with_a_gap_between_them_do_not_meet() {
+    // A block with two notches in one side: three of its edges lie on the line y = 0. Turned by
+    // 0, 30, and 90 degrees.
+    let points = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 0.5),
+        (2.0, 0.5),
+        (2.0, 0.0),
+        (3.0, 0.0),
+        (3.0, 0.5),
+        (4.0, 0.5),
+        (4.0, 0.0),
+        (5.0, 0.0),
+        (5.0, 2.0),
+        (0.0, 2.0),
+    ];
+    for turn in [0.0_f64, 30.0, 90.0] {
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let turned: Vec<(f64, f64)> = points
+            .iter()
+            .map(|(x, y)| (x * cos - y * sin, x * sin + y * cos))
+            .collect();
+        check_topology(&prism(&polyline(&turned), 0.0, 1.0, "n").unwrap().text);
+    }
+    // An edge that runs back over another one still counts as crossing.
+    let back = polyline(&[
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 1.0),
+        (3.0, 1.0),
+        (3.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 2.0),
+        (0.0, 2.0),
+    ]);
+    assert!(prism(&back, 0.0, 1.0, "r").is_err());
+}

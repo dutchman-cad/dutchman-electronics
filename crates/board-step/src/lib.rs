@@ -295,6 +295,14 @@ const MAX_PRISM_POINTS: usize = 4096;
 
 /// True when segments `a0 a1` and `b0 b1` cross or touch.
 fn segments_meet(a0: Point, a1: Point, b0: Point, b1: Point) -> bool {
+    // Two pieces of one straight line (an edge on both sides of a notch) lie on no side of each
+    // other, so the test below can't tell them apart; the gap between them can.
+    let gap = |p0: f64, p1: f64, q0: f64, q1: f64| {
+        p0.max(p1) + TOLERANCE < q0.min(q1) || q0.max(q1) + TOLERANCE < p0.min(p1)
+    };
+    if gap(a0.x, a1.x, b0.x, b1.x) || gap(a0.y, a1.y, b0.y, b1.y) {
+        return false;
+    }
     let side = |p: Point, q: Point, r: Point| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
     let (d1, d2) = (side(b0, b1, a0), side(b0, b1, a1));
     let (d3, d4) = (side(a0, a1, b0), side(a0, a1, b1));
