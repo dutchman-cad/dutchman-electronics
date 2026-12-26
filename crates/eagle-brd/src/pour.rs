@@ -84,14 +84,14 @@ impl Grown {
 #[derive(Default)]
 pub(super) struct Settings {
     islands: Islands,
-    pen: bool,
+    measured_pen: bool,
     version: String,
 }
 impl Settings {
     pub(super) fn new(version: &str) -> Self {
         Self {
             islands: Islands::unsaid(version),
-            pen: pen::measured_version(version),
+            measured_pen: pen::measured_version(version),
             version: version.chars().take(80).collect(),
         }
     }
@@ -101,6 +101,7 @@ impl Settings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Fixed {
     Hatched,
+    PenNeck,
     NoWidth,
     NoClearance,
     Boundary,
@@ -113,6 +114,7 @@ enum Fixed {
 impl Fixed {
     fn words(self) -> &'static str {
         match self {
+            Fixed::PenNeck => "a retained neck is narrower than the fill pen, and a refill could cut its connection",
             Fixed::Hatched => "their hatch grid is not established",
             Fixed::NoWidth => "their edge width is too small to be the minimum width of a zone",
             Fixed::NoClearance => "no clearance is saved for them",
@@ -692,11 +694,11 @@ fn fill(
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     let unsaid = settings.islands;
-    if !settings.pen {
+    if !settings.measured_pen {
         note(
             &mut out.notes,
-            Severity::Warning,
-            format!("Polygon fill pen behavior is unmeasured for saved Eagle version {}; we keep the previous fill without removing places narrower than its pen", settings.version),
+            Severity::Info,
+            format!("Polygon fill pen behavior is unmeasured for saved Eagle version {}; we assume a round pen of the polygon's own width, as in measured versions", settings.version),
         );
     }
     let mut clearance: f64 = 0.0;
@@ -976,8 +978,7 @@ fn fill(
             if !obstacles.is_empty() {
                 result = checked(result.difference(&batch(obstacles)?))?;
             }
-            let before_pen = if settings.pen
-                && style == "solid"
+            let before_pen = if style == "solid"
                 && width > 0.0
                 && pen.unsigned_area() - result.unsigned_area() > SHARED
             {
@@ -1060,7 +1061,13 @@ fn fill(
                 continue;
             }
         };
-        previous.push((layer, net.clone(), rank, result.clone()));
+        // Reserve earlier copper for any neck the connection safeguard may retain.
+        previous.push((
+            layer,
+            net.clone(),
+            rank,
+            before_pen.as_ref().unwrap_or(&result).clone(),
+        ));
         let fixed = if style == "hatch" {
             Some(Fixed::Hatched)
         } else if width < MIN_ZONE_WIDTH {
@@ -1085,7 +1092,7 @@ fn fill(
             boundary,
             fill: result,
             before_pen,
-            fit_pen: settings.pen && style == "solid",
+            fit_pen: style == "solid",
             items: Vec::new(),
             fixed,
         });
