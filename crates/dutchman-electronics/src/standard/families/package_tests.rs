@@ -15,7 +15,6 @@ fn part<'a>(name: &str, pads: &'a [StdPad]) -> Part<'a> {
     Part {
         letters: "J".into(),
         footprint: name.to_ascii_lowercase(),
-        led: false,
         pads,
         drawn: None,
     }
