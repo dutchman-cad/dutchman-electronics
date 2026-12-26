@@ -1,0 +1,11 @@
+<eagle version="9"><drawing><board><plain>
+<rectangle x1="1" y1="2" x2="5" y2="4" layer="21" rot="R90"/>
+<rectangle x1="1" y1="2" x2="5" y2="4" layer="21" rot="R180"/>
+<rectangle x1="1" y1="2" x2="5" y2="4" layer="21" rot="R270"/>
+<rectangle x1="1" y1="2" x2="5" y2="4" layer="21" rot="R45"/>
+</plain><libraries><library name="L"><packages><package name="P">
+<rectangle x1="1" y1="2" x2="5" y2="4" layer="21" rot="R90"/>
+</package></packages></library></libraries><elements>
+<element name="T" library="L" package="P" x="10" y="20" rot="R90"/>
+<element name="B" library="L" package="P" x="10" y="20" rot="MR90"/>
+</elements></board></drawing></eagle>

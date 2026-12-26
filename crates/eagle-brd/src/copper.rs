@@ -28,6 +28,8 @@ pub(super) struct Saved {
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
+    /// The package lines that are part of the board edge: element and shape.
+    pub(super) outline_lines: BTreeSet<(usize, usize)>,
     copied: crate::NameCopies,
 }
 /// Styles of the shapes we draw that the model has no place for, counted by what was lost.
@@ -449,6 +451,78 @@ impl Saved {
             }
         }
     }
+    /// The Dimension lines of every placed package, in board coordinates, or `None` when there
+    /// are more than `limit`. A line or a placement that cannot be read is passed over.
+    pub(super) fn outline_edges(&self, limit: usize) -> Option<Vec<crate::outline::PartEdge>> {
+        type Line = (usize, Point, Point, f64);
+        let line = |(shape, (tag, a, _)): (usize, &PackageShape)| -> Option<Line> {
+            if tag != "wire" || a.get("layer").is_none_or(|v| v != "20") {
+                return None;
+            }
+            let at = |x, y| {
+                Some(Point {
+                    x: n(a, x).ok()?,
+                    y: n(a, y).ok()?,
+                })
+            };
+            let curve = a.get("curve").map(|s| num(s)).transpose().ok()?;
+            Some((
+                shape,
+                at("x1", "y1")?,
+                at("x2", "y2")?,
+                curve.unwrap_or(0.0),
+            ))
+        };
+        // Each package is gone through once, however often it is placed.
+        let lines: BTreeMap<&(String, String), Vec<Line>> = self
+            .packages
+            .iter()
+            .map(|(key, shapes)| (key, shapes.iter().enumerate().filter_map(line).collect()))
+            .filter(|(_, lines): &(_, Vec<Line>)| !lines.is_empty())
+            .collect();
+        let mut edges = Vec::new();
+        if lines.is_empty() {
+            return Some(edges);
+        }
+        for (element, el) in self.elements.iter().enumerate() {
+            let (Ok(origin), Ok((mirror, angle)), Some(package)) =
+                (point(el), rot(el), el.get("package"))
+            else {
+                continue;
+            };
+            let key = (
+                crate::library_key(el, "library", "library_urn"),
+                package.clone(),
+            );
+            for &(shape, a, b, curve) in lines.get(&key).into_iter().flatten() {
+                if edges.len() >= limit {
+                    return None;
+                }
+                edges.push(crate::outline::PartEdge {
+                    edge: crate::Edge {
+                        a: transform(a, origin, angle, mirror),
+                        b: transform(b, origin, angle, mirror),
+                        curve: if mirror { -curve } else { curve },
+                    },
+                    source: (element, shape),
+                });
+            }
+        }
+        Some(edges)
+    }
+    /// The names of these elements, each once, the first ten.
+    pub(super) fn element_names(&self, elements: impl Iterator<Item = usize>) -> Vec<String> {
+        let elements: BTreeSet<usize> = elements.collect();
+        let mut names: Vec<String> = elements
+            .iter()
+            .take(10)
+            .filter_map(|i| self.elements.get(*i)?.get("name").cloned())
+            .collect();
+        if elements.len() > 10 {
+            names.push(format!("{} more", elements.len().saturating_sub(10)));
+        }
+        names
+    }
     /// Whether the file says the net of every piece of copper: a pad that no signal's
     /// `contactref` names is on no net, and one that two signals name is not known.
     pub(super) fn nets_stated(&self) -> bool {
@@ -617,7 +691,7 @@ impl Saved {
         super::silk::draw(
             &self.plain,
             &self.packages,
-            &self.elements,
+            (&self.elements, &self.outline_lines),
             &owners,
             &self.attributes,
             legend_ids,
@@ -994,6 +1068,8 @@ impl Saved {
                     }
                     match a.get("shape").map(String::as_str).unwrap_or("round") {
                         "round" => (PadShape::Round, d, d, false),
+                        // Round here; the copper beyond the round end is drawn below.
+                        "offset" => (PadShape::Round, d, d, false),
                         "square" => (PadShape::Rectangle, d, d, false),
                         "octagon" => (PadShape::Rectangle, d, d, true),
                         // A long pad is a stadium as high as its diameter and longer along
@@ -1090,7 +1166,8 @@ impl Saved {
                     if expanded > LIMIT {
                         return Err(invalid("expanded pad limit exceeded"));
                     }
-                    let item = if oct {
+                    // A pad that no plain shape describes is drawn as its outline.
+                    let outline = if oct {
                         let k = (2.0_f64.sqrt() - 1.0) * sx / 2.0;
                         let h = sx / 2.0;
                         let pts = [
@@ -1110,12 +1187,25 @@ impl Saved {
                                 to: transform(Point { x: b.0, y: b.1 }, at, rotation, false),
                             });
                         }
+                        Some(Contour { segments })
+                    } else if through && a.get("shape").is_some_and(|v| v == "offset") {
+                        crate::offset_pads::outline(
+                            point(a)?,
+                            pa,
+                            sx,
+                            rules,
+                            (origin, angle, mirror),
+                        )
+                    } else {
+                        None
+                    };
+                    let item = if let Some(outline) = outline {
                         CopperItem::PolygonPad {
                             number: number.clone(),
                             net: net.clone(),
                             layer,
                             at,
-                            shapes: vec![Contour { segments }],
+                            shapes: vec![outline],
                             bottom: None,
                             inner: inner.clone(),
                             hole: if through {
@@ -1466,11 +1556,7 @@ pub(super) fn shape(
     if tag == "rectangle" {
         let p = xy("x1", "y1")?;
         let q = xy("x2", "y2")?;
-        // No rotated rectangle occurs in the source set.
-        if a.contains_key("rot") {
-            return Err(invalid("unobserved rectangle rotation"));
-        }
-        let points = [p, Point { x: q.x, y: p.y }, q, Point { x: p.x, y: q.y }];
+        let points = crate::rectangles::corners(p, q, a)?;
         for (p, q) in points.iter().zip(points.iter().cycle().skip(1)).take(4) {
             segments.push(edge(*p, *q, 0.0)?);
         }
@@ -1534,7 +1620,7 @@ pub(super) fn shape(
 }
 
 // A pad-sized stencil opening, with the same rounded corners and placement as copper.
-fn paste_contour(at: Point, sx: f64, sy: f64, radius: f64, rotation: f64) -> Contour {
+pub(super) fn paste_contour(at: Point, sx: f64, sy: f64, radius: f64, rotation: f64) -> Contour {
     let x = sx / 2.0;
     let y = sy / 2.0;
     let mut segments = Vec::new();

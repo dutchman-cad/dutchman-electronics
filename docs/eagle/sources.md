@@ -27,6 +27,15 @@ layer numbers are in each file. We learn the format only from:
 
 Each claim the reader relies on names the board (or boards) it was observed on.
 
+For rotated rectangles and offset pads we compared SparkFun boards (CC BY-SA 4.0) with the Gerber
+files beside them; [the measured boards](../../fixtures/eagle/MEASURED.md) lists each with its
+commit and SHA-256, and [the rectangle](format-notes.md#rotated-rectangles) and
+[offset pad](format-notes.md#offset-pads) notes name the board for each claim.
+
+That we close an open board edge with a package's Dimension wires is a rule of our own, tested
+with boards that we wrote by hand
+([format notes](format-notes.md#board-edge-drawn-in-a-part)).
+
 ## Parser dependency and forbidden sources
 
 We propose [quick-xml](https://crates.io/crates/quick-xml), published by the
@@ -55,3 +64,11 @@ scripting. A builder can supply coordinates and export a board; its API or ULP
 implementation cannot become a format specification. We will write our own
 builder, copy no vendor sample, and derive reader behavior only from the saved
 CC0 board and its recorded numbers.
+
+## Legend measurements
+
+For turned texts and the size of the vector font we compared SparkFun boards (CC BY-SA 4.0) with
+the Gerber files beside them. [The measured boards](../../fixtures/eagle/MEASURED.md) lists each
+with its commit and SHA-256. We commit none of them and copy no artwork or letter shapes. The
+results, with the board for each claim, are under
+[Readable right-angle text](format-notes.md#readable-right-angle-text).

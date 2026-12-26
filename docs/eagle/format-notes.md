@@ -114,8 +114,8 @@ warning counts the pads. Two-layer boards are not affected.
 Not measured, so an assumption until a test board shows it:
 
 - Square, octagon, and long pads are also round inside, with the same diameter rule.
-  We requested a test board. An offset pad is not read yet; its ring, too, would lie
-  around the drill, not around the middle of its outer shape.
+  We requested a test board. An offset pad's inner ring, too, lies around the drill, not
+  around the middle of its outer shape.
 - A saved diameter below the inner rule also takes the rule, as vias do.
 - Fusion and Eagle 9.7 do the same as 9.2.2. They do for vias.
 
@@ -151,7 +151,7 @@ square and octagon pads, and RedBot has octagons. We use a regular octagon
 with the saved diameter across flats. No long or offset pad occurs in the ten
 boards; we omit unobserved shapes with a note rather than invent dimensions. The Fusion
 Electronics test boards add the long pad, which we read as an oval (see
-[Fusion Electronics](fusion.md)); an offset pad is still omitted with a note.
+[Fusion Electronics](fusion.md)); the offset pad is described under [Offset pads](#offset-pads).
 
 Tiny AVR Programmer, Qwiic Joystick, and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not
@@ -242,13 +242,13 @@ Package wires, rectangles, polygons, and circles occur on 21; plain wires and
 circles occur on 21/22. A zero-width circle is treated as a disc, positive width
 as a stroked ring. This is an interpretation, without a measured rendering bound.
 Rotated rectangles exist on other layers, but none on silkscreen 21/22 in any
-of the ten boards; unsupported rectangle rotation remains counted.
+of the ten boards; [Rotated rectangles](#rotated-rectangles) gives the point they turn about.
 OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gauge
 top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
 bottom-left these cover all nine anchors. We map their names to model anchors;
 font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
-MicroMod saves SMR90: we retain the saved angle and mirror, ignoring automatic
-readability adjustment, without claiming spin fidelity.
+MicroMod saves SMR90: we retain spin text's saved angle and mirror, as
+[Readable right-angle text](#readable-right-angle-text) describes.
 A text turns and then mirrors X, as parts do. Inside a part the two compose:
 turning past a mirror reverses the turn, so a mirrored text in a mirrored part
 reads unmirrored at its own angle minus the part's. The model mirrors a text
@@ -256,7 +256,8 @@ before turning it, so a mirrored result reports the negative angle: board text
 MR90 is a mirrored text turned 270 degrees.
 All boards mix absent and explicit ratio; these bytes do not prove the absent
 default. We use 8 percent as an explicitly disclosed approximation, not a format
-fact. Explicit ratio is interpreted as percent of size. We use our existing
+fact. Explicit ratio is interpreted as percent of size; the measured stroke-size correction
+is described below. We use our existing
 Roman Simplex substitute, never Eagle font data. No glyph-width error bound is
 established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
 attributes use saved board positions; package >NAME/>VALUE use the part frame.
@@ -342,8 +343,8 @@ settle it.
 Not read, each left out with its note:
 
 - What the keepout and restrict layers keep out (39 to 43): no source of ours says.
-- A turned rectangle: the point it turns about is not shown by a board of ours. A test board
-  with one rectangle turned by 90 degrees and its Gerber export would settle it.
+- A rectangle with a mirror flag in its own turn: no export establishes that flag
+  ([Rotated rectangles](#rotated-rectangles)).
 - A line without a width on a documentation layer: we do not know how thin it is drawn.
 - A text with an empty value holds nothing to draw. The openly licensed boards save such texts
   as `VALUE` attributes, or `>VALUE` placeholders, of parts with an empty `value`.
@@ -830,6 +831,44 @@ have seen no name twice on one part; a second value under a name takes a number.
 a library's device sets are not in a board file, and `variant` children of an `element` are not
 read.
 
+## Offset pads
+
+A through pad with `shape="offset"` has a stadium of copper as high as its saved diameter, with
+the hole at the center of one round end. It reaches along the pad's own x axis, after the pad's
+turn and then the part's turn and mirror, by `psElongationOffset` percent of the diameter. So at
+100 the pad is twice as long as it is high. Without an extension it is round.
+
+We measured this on SparkFun's LilyTiny programming jig (`LilyTiny_PB`, saved by Eagle 6.1; see
+[the measured boards](../../fixtures/eagle/MEASURED.md)) and the Gerber files beside it. Its 30
+offset pads have diameter 1.8796 mm and the board's rule is 100. All sit in mirrored parts, with
+pad turns of 90 and 270 degrees. On both sides each solder mask opening reaches 2.92 to 2.94 mm
+from the drill center toward the pad's +x, and 1.04 to 1.06 mm the other ways: the stadium plus
+the 0.1016 mm mask frame. All 30 point the way the rule above gives, 15 to the left and 15 to
+the right. The copper outline agrees where no track leaves the pad, and the drill file has the
+holes at the pads' saved positions.
+
+Assumptions, until a board shows otherwise: the extension for a value other than 100; 100 when
+the rule is missing; a pad without a saved diameter extends by the diameter we give it; inner
+layers keep a ring around the drill.
+
+## Rotated rectangles
+
+A rectangle's `rot` turns it about the midpoint of its saved corners, before the part's turn,
+mirror, and place. We compared two SparkFun boards with the Gerber files beside them
+([the measured boards](../../fixtures/eagle/MEASURED.md)):
+
+- `BlackBoard` panel (Eagle 9.5.2): 1323 board rectangles with `R270` on layer 22. All lie in the
+  bottom legend turned about their midpoints, none turned about the origin, and only 477 are
+  fully covered without the turn.
+- `Qwiic_Flex_Glove_Controller` panel (Eagle 7.7.0): 27 board rectangles with `R180` on layer 1.
+  All lie in the top copper about their midpoints, none about the origin. Its mask and paste
+  rectangles with `R180` lie about their midpoints too.
+
+A half turn about the midpoint leaves a rectangle where it was, and 270 degrees draws what 90
+does. Oblique turns use the same transform: that is an extension by geometry, which no export of
+ours measured. A missing turn keeps the saved corners. A turn that cannot be read, or one with a
+mirror flag, leaves the rectangle out with a counted note: we have no board with that flag.
+
 ## Locked parts
 
 An `element` can save `locked="yes"`. An openly licensed board outside the pinned set has it on
@@ -838,3 +877,78 @@ as the lock of the part (`Marks::locked`), and `no` and an absent attribute as n
 value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
 meaning rests on the attribute's name and value.
 
+## Readable right-angle text
+
+We compared SparkFun boards with the Gerber files beside them
+([the measured boards](../../fixtures/eagle/MEASURED.md)), after removing the CAM offset. For
+each board text on the legend layers 21 and 22 we found the strokes around its anchor and
+compared their letters with letters of upright texts, once as saved and once turned by a half
+turn. The counts are texts, and the copies on a panel count each.
+
+| Saved turn | Printed as saved | Printed a further half turn |
+|---|---|---|
+| 90 (mirrored or not; spin or not) | 533 | 0 |
+| 180, no spin | 0 | 81, and 40 mirrored |
+| 270, no spin | 0 | 14, and 136 mirrored |
+| 180, spin | 1 | 0 |
+| 270, spin | 8, and 16 mirrored | 0 |
+
+The boards are the `Qwiic_IMU_BNO080` panel, `FreeSoc2` panel, `MAX31855K` panel, `RTC-Module`,
+and `Qwiic_Hat_for_Raspberry_Pi` panel for the half turns, and `LilyTiny_PB` and the two panels
+`Qwiic_Hat_for_Raspberry_Pi` and `MAX31855K` for the spin texts. Some texts could not be decided, because their letters look the same after a
+half turn or we had no upright letter to compare with; none of them is counted.
+
+The half turn happens inside the text's box: the strokes stay on the same side of the saved
+anchor, and the gap that trails the last letter (below) moves to the other end. So we add the half
+turn and reverse both anchor directions, which keeps the box and the point. It is not a turn
+about the anchor. We apply this after composing the package and text turns.
+
+Assumptions: texts in packages and attributes follow the same rule. The legends we compared print
+board texts, and no package text or attribute in them could show a half turn. Turns between right
+angles are not measured; we keep their saved turn and say so in the font note. No compared board
+has one.
+
+## Vector text size and stroke
+
+In the same legends, the height between the centerlines of capitals and digits plus the pen is
+the saved size: 1112 texts, all within 0.005 mm. The pen is the saved size times `ratio` percent,
+drawn with a round aperture rounded to a multiple of 0.0254 mm (0.1219 mm becomes 0.127 mm).
+All of these texts have ratio 15, so other ratios are an assumption. We keep the unrounded pen.
+
+The box of a text reaches 0.2 of its saved size past the ink of its last letter. We measured this
+at both right and center alignments (`MAX31855K`, `FreeSoc2`, `Qwiic_Magnetometer_MLX90393`,
+`CCS811`, `Qwiic_Hat_for_Raspberry_Pi`, and `Qwiic_IMU_BNO080`): upright right-aligned ink ends
+0.20 to 0.21 of the size before the anchor, and centered ink is 0.10 left of it. Left-aligned ink
+starts at the anchor. After a half turn the gap leads the first letter instead: turned
+right-aligned texts end at the anchor, and turned centered ones are 0.10 to the right. No turned
+left-aligned text without spin is in these legends; the same box puts its gap before the first
+letter.
+
+We use `size - size * ratio / 100` for the substitute's capital centerline height and
+`size * ratio / 100` for its pen. We remove the neutral model's extra box padding with a local
+anchor offset, include the trailing gap, then mirror and turn the offset with the text. Bottom
+and center alignments are measured. Top alignment uses the same box height and is not measured.
+The compensated model anchor can differ from the saved XML coordinate.
+
+The measured capitals and digits are about two thirds as wide as their centerline height, and
+successive ones start about 1.08 heights apart. Our grid substitute approximates those
+dimensions. Narrow characters, spacing, multiline layout, and descenders remain approximate; we
+claim no general width error bound, and we copy no Eagle letter shapes. A zero pen or a pen
+consuming the whole height cannot be drawn and receives the existing invalid-text note.
+
+## Board edge drawn in a part
+
+A package can hold wires on layer 20 (Dimension). We place them like the package's other
+shapes: turned, mirrored for a bottom part, and moved to the element, with a mirrored arc's
+`curve` reversed. Where the `<plain>` wires of the board leave its edge open, we take those
+package wires that complete a closed loop with them, joining ends within 0.001 mm as we do for
+`<plain>`. This is our rule: we know of no published statement of what a package's Dimension
+wires mean. We test it with small boards that we wrote by hand
+(`crates/eagle-brd/tests/outline_parts.rs`).
+
+- The largest loop made this way must hold every contour that `<plain>` closes by itself, so a
+  package cannot replace a closed edge.
+- A wire with a free end, such as a mark on the edge, joins nothing and is not taken.
+- Where more than two lines meet at one point, we cannot tell which way the edge runs, so we
+  take none of that set.
+- Package wires that we do not take are counted in the note on Dimension drawings.
