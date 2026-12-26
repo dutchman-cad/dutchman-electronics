@@ -114,11 +114,11 @@
 //!   403..531 of block 5 are 32 `i32` each. On an openly licensed board (docs/provenance-log.md
 //!   names it) five through-hole pads have 0.750 in all 32 of the second table and 0 in the
 //!   first. The maker's Gerber files have the copper of each of them, on both sides, 0.750 from
-//!   the hole, along the pad's own y axis turned by the pad's rotation (270 there). The centered
-//!   pads have 0 in both tables, and their copper lies on their hole. So one value in all of the second
-//!   table is read as that shift for pads with a hole. Pads without a hole, a first table that is
-//!   not 0, and tables whose entries differ appear on no board that shows what they mean: those
-//!   pads stay centered, and a note names them.
+//!   the hole, along the pad's own y axis turned by the pad's rotation (270 there). The other
+//!   pads have 0 in both tables or no tables, and their copper lies on the pad's place. So one
+//!   value in all of the second table is read as that shift for pads with a hole. Pads without a
+//!   hole, a first table that is not 0, and tables whose entries differ appear on no board that
+//!   shows what they mean: those pads stay centered, and a note names them.
 //! - Pad holes that are not round (`pad-hole-shapes`): the hole size at byte 45 of block 4 is a
 //!   slot's width (0.800) or a square's side (1.000), and block 5 has its 651 bytes, with the
 //!   hole type at byte 262 (1 square, 2 slot; a round hole has an empty block 5), the slot's
