@@ -329,12 +329,15 @@ fn convert(
     if !colors.0.is_empty() {
         if let Some(reader) = crate::formats().into_iter().find(|r| r.name() == format) {
             let search = crate::linked::Search::new(&input.path, &[], None, None);
+            // The other parts keep their links as they are.
+            let others = colors.set_aside_others(&mut outcome);
             let notes = crate::linked::resolve_with(
                 &mut outcome,
                 reader.as_ref(),
                 &crate::linked::folders(&input.path, &[]),
                 Some(&search),
             );
+            others.put_back(&mut outcome);
             outcome.notes.extend(notes);
         }
         let format_id = crate::formats()

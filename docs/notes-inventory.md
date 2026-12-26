@@ -286,7 +286,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay/fit.rs` | The letters of Circuit JSON are wider than the original's. To hold the length of these texts, we made their letters lower than on the original board, by up to {short:.3} mm. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the letter shapes of this text's font, so we kept the size we wrote before. Its letters in Circuit JSON can be lower than on the original board |
-| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at line(s) {lines} (including rows naming another or nonexistent board) |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at line(s) {lines} |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map name another board, at line(s) {lines} |
 | `crates/librepcb/src/rules.rs` | {n} rule(s) for pads on outer layers that no file explains: each pad keeps its own shape |
 | `crates/librepcb/src/texts.rs` | {n} field(s) of texts and values that we cannot fill in: kept as written |
 | `crates/librepcb/src/texts.rs` | {n} text(s) too long with their fields: kept as written |
