@@ -120,3 +120,12 @@ The following are assumptions that f11 cannot show. Each waits for a test board 
   files.
 - A part without a `value` has no value of its own.
 - Supply symbols, nets, labels, and part attributes such as a color: we read none of them.
+
+For `_tsilk` and `_bsilk`, we use no export evidence. Selecting finished
+silkscreen by these exact names, ignoring case, and requiring coverage of at
+least half the normal parts are our choices. We have no licensed artwork that
+proves such a layer was printed. We do not infer a pairing rule for custom
+layers; mirrored packages keep the named side as an assumption. The format
+syntax stays as documented here; policy tests use only
+[our hand-written CC0 boards](../../crates/eagle-brd/tests/written-boards/made-silk/README.txt).
+See [the coverage policy](format-notes.md#finished-silkscreen-layers).

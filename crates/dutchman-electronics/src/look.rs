@@ -45,10 +45,14 @@ pub struct Look {
     mask: Option<Chosen>,
     silk: Option<Chosen>,
     finish: Option<(&'static str, &'static str, &'static str)>,
+    pub(crate) silk_from: Option<&'static str>,
     pub(crate) part_text: Option<&'static str>,
 }
 
-/// Choices advertised for `read --part-text`. Absence means `names` for Eagle packages.
+/// Choices advertised for `read --silk-from`. Absence means `auto`.
+pub const SILK_FROM: [&str; 3] = ["auto", "drawing", "made"];
+
+/// Choices advertised for `read --part-text`. Absence means `names`.
 pub const PART_TEXT: [&str; 3] = ["all", "names", "none"];
 
 fn list(names: impl Iterator<Item = &'static str>) -> String {
@@ -118,6 +122,16 @@ impl Look {
         next: impl FnOnce() -> Option<&'a str>,
     ) -> Result<bool, String> {
         match flag {
+            "--silk-from" => {
+                let value = next();
+                self.silk_from = Some(
+                    SILK_FROM
+                        .iter()
+                        .copied()
+                        .find(|name| Some(*name) == value)
+                        .ok_or("--silk-from needs auto, drawing, or made")?,
+                );
+            }
             "--part-text" => {
                 let value = next();
                 self.part_text = Some(
