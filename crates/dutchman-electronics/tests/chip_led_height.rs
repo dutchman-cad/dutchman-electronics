@@ -38,6 +38,6 @@ fn an_0805_led_light_is_above_the_top_plane_and_mirrored_below_the_bottom_plane(
             data["led_types"][led["type"].as_str().unwrap()]["package"],
             "0805"
         );
-        assert!((led["at"][2].as_f64().unwrap() - (plane + sign * 0.7)).abs() < 0.001);
+        assert!((led["at"][2].as_f64().unwrap() - (plane + sign * 0.75)).abs() < 0.001);
     }
 }

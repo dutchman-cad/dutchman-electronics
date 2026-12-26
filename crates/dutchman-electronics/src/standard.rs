@@ -17,7 +17,7 @@
 //! leads or terminations (tin gray; gold for pins), which `package` writes as a second part
 //! named "<designator> leads" beside the first.
 
-mod chip_led;
+pub(crate) mod chip_led;
 mod families;
 mod jst;
 mod tall;
