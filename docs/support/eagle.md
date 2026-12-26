@@ -152,7 +152,7 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | `pour="cutout"` and other styles | We omit the polygon with a Dropped note, also a `pour="cutout"` polygon on copper outside a signal or in a package, which is no copper. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
 | `thermals` | Connections are solid. For enabled or absent thermals, a Warning reports missing reliefs when same-net pads or vias touch the final fill. The six CC0 pours have no such contacts, so their enabled switch does not verify relief geometry. `no` keeps solid connections. |
 | `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
-| `orphans` | Explicit `no` removes islands without same-net copper contact, with a counted Dropped note. Otherwise islands remain. This policy is tested synthetically. |
+| `orphans` | `no` removes islands without same-net copper contact, with a counted Dropped note; `yes` keeps them. Without the attribute, versions 6, 7, and 9.0 to 9.6 remove them as the program's exports do, version 8 removes them by assumption, and 9.7 and later keep them ([Islands of a pour](../eagle/format-notes.md#islands-of-a-pour)). |
 | Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
 
 Unavailable layers and failed or over-budget pour operations receive omission

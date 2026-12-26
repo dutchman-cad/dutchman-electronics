@@ -1,4 +1,4 @@
-use board_model::{CopperItem, InputFormat, PadShape};
+use board_model::{CopperItem, InputFormat, PadShape, Severity};
 use eagle_brd::Eagle;
 fn xml(body: &str) -> String {
     format!(
@@ -430,6 +430,65 @@ fn orphan_and_hatch_choices_are_reported() {
         .notes
         .iter()
         .any(|n| n.message.contains("thermal reliefs were not drawn")));
+}
+#[test]
+fn islands_without_a_word_on_them_follow_the_program_that_saved_the_board() {
+    // A wall of another net cuts the pour in two; a track of its own net lies in the left part.
+    let rest = r#"<signal name="SIG"><wire x1="5" y1="-1" x2="5" y2="11" width="0.4" layer="1"/></signal><signal name="GND"><wire x1="1" y1="1" x2="1" y2="3" width="0.3" layer="1"/></signal>"#;
+    let read = |version: &str, orphans: &str| {
+        let s = pour_board(&format!("isolate=\"0.5\" {orphans}"), rest)
+            .replace(r#"version="9""#, &format!(r#"version="{version}""#));
+        let r = Eagle.read(s.as_bytes()).unwrap();
+        let notes: Vec<_> = r
+            .notes
+            .iter()
+            .filter(|n| n.message.contains("unconnected islands"))
+            .map(|n| (n.severity, n.message.clone()))
+            .collect();
+        (pour_area(&r), notes)
+    };
+    let (both, none) = read("9.7.0", "");
+    assert!(none.is_empty(), "{none:?}");
+    let (kept, none) = read("6.5.0", r#"orphans="yes""#);
+    assert!((kept - both).abs() < 0.001 && none.is_empty(), "{none:?}");
+    for (version, orphans, severity, words) in [
+        (
+            "6.5.0",
+            "",
+            Severity::Info,
+            "as the program leaves them out",
+        ),
+        (
+            "7.7.0",
+            "",
+            Severity::Info,
+            "as the program leaves them out",
+        ),
+        ("8.0.0", "", Severity::Info, "we assume"),
+        (
+            "9.6.2",
+            "",
+            Severity::Info,
+            "as the program leaves them out",
+        ),
+        (
+            "9.7.0",
+            r#"orphans="no""#,
+            Severity::Dropped,
+            "1 unconnected islands omitted",
+        ),
+    ] {
+        let (left, notes) = read(version, orphans);
+        assert!(
+            (left - both / 2.0).abs() < 0.2,
+            "{version}: {left} of {both}"
+        );
+        assert_eq!(notes.len(), 1, "{version}: {notes:?}");
+        assert!(
+            notes[0].0 == severity && notes[0].1.contains(words),
+            "{notes:?}"
+        );
+    }
 }
 #[test]
 fn invalid_polygon_is_an_error() {

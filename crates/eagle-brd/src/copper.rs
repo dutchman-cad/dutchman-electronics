@@ -18,6 +18,8 @@ pub(super) struct Saved {
     vias: Vec<(String, Attrs)>,
     /// The program that saved the board makes outer via rings at their saved diameter.
     pub(super) keeps_saved_rings: bool,
+    /// What the program did with a pour's loose islands when the polygon doesn't say.
+    pub(super) unsaid_islands: Islands,
     /// Each pad's signal, empty when the board names more than one for it.
     contacts: BTreeMap<(String, String), String>,
     contested_contacts: usize,
@@ -188,6 +190,34 @@ pub(super) fn keeps_saved_rings(version: &str) -> bool {
     let major = parts.next().flatten();
     let minor = parts.next().flatten().unwrap_or(0);
     major.is_some_and(|major| major > 9 || (major == 9 && minor >= 7))
+}
+/// What happens to the islands of a pour that touch nothing of its net, when the polygon has no
+/// `orphans`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Islands {
+    #[default]
+    Keep,
+    /// Exports of files of versions 6, 7, and 9.0 to 9.6 show that the program leaves them out.
+    Remove,
+    /// The same, without an export of such a file to show it.
+    AssumeRemove,
+}
+impl Islands {
+    pub(super) fn unsaid(version: &str) -> Self {
+        let mut parts = version.split('.');
+        let major = parts.next();
+        let minor = parts.next().and_then(|v| v.parse::<u32>().ok());
+        match (major, minor) {
+            (Some("6" | "7"), _) => Self::Remove,
+            (Some("8"), _) => Self::AssumeRemove,
+            // Fusion writes 9.7 and later, and we have no export that shows its rule.
+            (Some("9"), Some(0..=6)) => Self::Remove,
+            _ => Self::Keep,
+        }
+    }
+    pub(super) fn removes(self) -> bool {
+        self != Self::Keep
+    }
 }
 /// A via or pad ring from one ratio, minimum, and maximum annulus rule.
 fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadError> {
@@ -1334,7 +1364,14 @@ impl Saved {
                 ),
             );
         }
-        super::pour::draw(self.pours, ids, rules, &mut copied, out)?;
+        super::pour::draw(
+            self.pours,
+            ids,
+            rules,
+            self.unsaid_islands,
+            &mut copied,
+            out,
+        )?;
         unused_signals(&self.signals, out);
         Ok(())
     }
