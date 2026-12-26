@@ -749,3 +749,5 @@ We report assumptions and omitted details on the generated part.
 | `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
 | `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
 | `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
