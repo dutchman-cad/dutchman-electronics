@@ -1704,6 +1704,7 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "model_map": {"flag": "--model-map", "format": "csv"},
             "fail_on_boxes": {"flag": "--fail-on-boxes"},
             "finish": {"flag": "--finish", "values": ["gold", "tin", "copper"]},
+            "part_text": {"flag": "--part-text", "values": ["all", "names", "none"], "default": "names"},
             "accept_overlay": {"values": ["laminate"]},
             "accept_model": {"values": ["sldprt", "iges", "parasolid_text"]},
             "layer": {

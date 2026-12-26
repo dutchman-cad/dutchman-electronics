@@ -89,6 +89,7 @@ pub fn info() -> Value {
             "mask_color": { "flag": "--mask-color", "values": crate::look::color_names(), "syntax": "#rrggbb" },
             "silk_color": { "flag": "--silk-color", "values": crate::look::color_names(), "syntax": "#rrggbb" },
             "finish": { "flag": "--finish", "values": crate::look::finish_names() },
+            "part_text": { "flag": "--part-text", "values": crate::look::PART_TEXT, "default": "names" },
             "model_map": { "flag": "--model-map", "format": "csv" },
             "fail_on_boxes": { "flag": "--fail-on-boxes" },
             "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "plated-holes", "unplated-holes", "mechanical", "none"] },

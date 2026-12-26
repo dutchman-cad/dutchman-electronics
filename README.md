@@ -427,6 +427,19 @@ references, ring validity, and arc indices still need geometric or semantic chec
 
 `--mask-color`, `--silk-color`, and `--finish` set the look of the board, whatever its file says, in both `read` and `convert`. A color is `green`, `black`, `matte-black`, `blue`, `red`, `purple`, `white`, `yellow`, or numbers such as `"#101010"` (keep the quotes: many shells take a bare `#` as a comment). The finish of the bare pads is `gold`, `tin`, or `copper`. Both sides of the board get the same look, and an Info note says that it was given by the user. A KiCad file keeps the colors in its layer stack, so a board without one loses them on the way there, and a note says so. For example: `dutchman-electronics convert board.brd --to kicad --out board.kicad_pcb --mask-color black --finish tin`.
 
+`read --part-text all|names|none` chooses which part layers of an Eagle / Fusion Electronics
+board we print. The default is `names`: names on layers 25/26 stay, and values on 27/28
+leave. `all` keeps both, as before; `none` leaves both out. This applies to package
+placeholders, smashed attributes, free texts, and lines on those layers, on both sides.
+Layers 21/22 stay as they are, including any `>NAME` or `>VALUE` text there. A single Info
+note counts omitted name texts, value texts, and drawings, explains that the file does not
+say which layers were printed, and names the option. There is no omission note when
+nothing leaves. This is our printing choice; the part values, model-map matching, and
+bodies stay unchanged. `convert` keeps every part text and value because a design file
+should retain them; it does not accept `--part-text`. On another format, an explicitly
+given `--part-text` changes nothing and receives an Info note: those formats state what
+is printed. See [the measured export choices](docs/eagle/format-notes.md#which-part-texts-are-printed).
+
 #### Your own table of 3D models
 
 `--model-map FILE.csv` gives parts the STEP files that you choose, for every board format, in both `read` and `convert`. The first line names the columns, in any order:

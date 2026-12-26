@@ -236,8 +236,8 @@ for step 9. Element attributes and smashed flags remain counted for later work.
 
 We inspected only the ten registered SparkFun boards, without copying them.
 WS2812 and Pro Micro declare tPlace/bPlace on 21/22 and tNames/bNames,
-tValues/bValues on 25–28. We include the latter for a useful mechanical view;
-the saved board does not establish CAM printing choices.
+tValues/bValues on 25–28. The saved board does not establish which of these
+layers its maker printed; our choice is described below.
 Package wires, rectangles, polygons, and circles occur on 21; plain wires and
 circles occur on 21/22. A zero-width circle is treated as a disc, positive width
 as a stroked ring. This is an interpretation, without a measured rendering bound.
@@ -270,6 +270,56 @@ size, and its layer (the other two were moved). So Eagle takes the text for the 
 Hidden display=off attributes are omitted. Unsupported layers and invalid legend
 items are counted by kind and layer, with a 200,000 expanded-work limit.
 
+
+## Which part texts are printed
+
+An Eagle board separates the ordinary legend (layers 21/22), part names such
+as `C5` (25/26), part values such as `0.1uF` (27/28), and documentation artwork
+(51/52). Its maker chooses which layers to print when exporting the Gerber
+legend files used to make the board. A saved layer's visible flag describes
+the editor view; it does not tell us that export choice.
+
+We compared saved boards with the Gerber legend files published beside them.
+The table gives texts found in that legend divided by the texts on that layer
+in the board. “None” means that layer was not printed; “no evidence” means
+there were no value texts that could tell us. Layers 21/22 were printed in
+every comparison. Makers and licenses are listed beside each source; exact
+commits, paths, and SHA-256 checksums are in
+[the measurement register](../../fixtures/eagle/MEASURED.md).
+
+| Board (saved version), maker, and license | Names 25/26 | Values 27/28 | Documentation 51/52 |
+|---|---|---|---|
+| SparkFun boards in the measurement register; SparkFun Electronics, CC BY-SA 4.0 | None | None | None |
+| Ai_Breakout_RN52 (7.1.0); Acrobotic, CC BY-SA 4.0 | 10/10 | No evidence | 0/4 |
+| Ai_Breakout_TXB0108 panel (7.1.0); Acrobotic, CC BY-SA 4.0 | 60/60 | No evidence | 0/4 |
+| BESCape (6.5.0); hendersa, CC0 1.0 | 11/11 | 18/18 | 0/5 |
+| Project-Ophiura Switched_I2C (8.5.1); NorthernWidget, CC BY-SA 4.0 | 0/13 | 0/13 | 21/21 |
+| Project-Ophiura BusBreakout (8.5.1); NorthernWidget, CC BY-SA 4.0 | 0/5 | 0/5 | 20/21 |
+| Project-Ophiura BusBreakout Mini (9.4.2); NorthernWidget, CC BY-SA 4.0 | 3/3 | 0/3 | 13/13 |
+| Project-Ophiura RS485 (9.1.3); NorthernWidget, CC BY-SA 4.0 | 0/7 | 0/2 | 64/64 |
+
+None of these board files saves the export job. Their visible flags do not
+predict the result: a SparkFun panel has layers 25–28 visible but prints neither
+names nor values. We cannot recover the printed layer set from the board alone,
+and these observations do not establish a rule for other boards or versions.
+
+For `read`, we choose `--part-text names` by default: names stay, and values
+leave. `--part-text all` keeps both, matching the original behavior;
+`--part-text none` leaves both out. The choice follows source layers 25–28,
+including package placeholders, smashed attributes, free texts, and drawn lines,
+on either side and with explicit layer mappings. It does not change layers
+21/22, even when their text says `>NAME` or `>VALUE`. Documentation layers are
+unaffected; their existing layer mapping controls whether they become legend.
+
+One Info note per board counts the name texts, value texts, and drawings left
+out, explains that the file does not say which are printed, and names the option.
+Empty texts and texts already hidden in the file do not increase that count.
+No omission note is added when nothing leaves. Stored part values, fields,
+model-map matching, and bodies stay as before. The ordinary Eagle reader API
+defaults to keeping all part texts; `read` supplies its printing choice through
+the reader's options. `convert` uses the original behavior so a design file
+keeps values. Other formats ignore an explicit choice with an Info note because
+they state what is printed.
 
 ## Stop mask and cream (step 7)
 
