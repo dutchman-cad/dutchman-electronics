@@ -158,7 +158,7 @@ fn labels_join_the_normal_layers_and_own_part_names_replace_the_name_layer() {
         let on = |l: usize| out.board.layers[l].name == "tPlace";
         let lines = out.board.graphics.iter();
         lines
-            .filter(|g| matches!(g, Graphic::Line {layer, ..} if on(*layer)))
+            .filter(|g| matches!(g, Graphic::Path {layer, ..} if on(*layer)))
             .count()
     };
     assert_eq!(outlines(&own), 4);
