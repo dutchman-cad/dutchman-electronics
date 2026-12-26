@@ -244,6 +244,7 @@ fn convert_writes_the_same_section() {
         entry: None,
         look: Default::default(),
         model_map: None,
+        module_map: None,
         heatsink_map: Some(file("heat.csv")),
     };
     convert::run(&request).written.unwrap();
