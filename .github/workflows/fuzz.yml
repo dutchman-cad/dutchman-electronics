@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         tests:
-          - "-p dutchman-electronics --test connectors --test board_controls --test board_data --test board_data_formats --test module_map --test heat_sinks --test cli --test convert_report --test kicad_true_notes --test fritzing --test convert_command --test support_coverage --test altium_identity --test command_coverage --test notes_wording"
+          - "-p dutchman-electronics --test connectors --test board_controls --test board_data --test board_data_formats --test module_map --test heat_sinks --test board_data_more_formats --test component_headers --test json_roundtrip --test cli --test convert_report --test kicad_true_notes --test fritzing --test convert_command --test support_coverage --test altium_identity --test command_coverage --test notes_wording"
           - "-p dutchman-electronics --lib"
           - "-p eagle-brd -p kicad-pcb -p board-model --lib"
     steps:
