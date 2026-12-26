@@ -848,6 +848,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// Include LED data on Altium boards. Off by default to keep existing package hashes.
+    pub altium_board_data: bool,
     /// One-based tscircuit panel board index.
     pub board: Option<&'a str>,
     /// None follows saved dist output when present, otherwise exports temporarily.
@@ -1456,6 +1458,9 @@ fn build_outcome_selected(
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
         let board_data = source.and_then(|(path, bytes)| {
+            if format.id() == "altium_pcbdoc" && !selection.altium_board_data {
+                return None;
+            }
             let planes = board
                 .stack
                 .as_ref()

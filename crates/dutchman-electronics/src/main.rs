@@ -455,6 +455,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             &input.parameters,
             &args.models,
             &package::Selection {
+                altium_board_data: true,
                 board: args.board.as_deref(),
                 tscircuit_mode: args.tscircuit_mode,
                 mask: args.mask,
