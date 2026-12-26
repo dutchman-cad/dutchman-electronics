@@ -291,20 +291,34 @@ fn unite<C: Cost>(
     moved: &mut f64,
 ) -> Result<MultiPolygon<f64>, Unmerged<C::Stop>> {
     charge(rings.iter().copied(), cost)?;
-    let mut clean: Vec<Polygon<f64>> = Vec::new();
+    let mut level: Vec<MultiPolygon<f64>> = Vec::new();
     for ring in rings {
-        // Each ring by itself first, by its own crossing count: a ring may cross itself or run
-        // either way around, and the union wants plain rings that all run one way.
+        // Each ring by itself first, by its own crossing count: a ring may cross itself.
         let alone = Polygon::new((*ring).clone(), Vec::new());
         let none = MultiPolygon::<f64>::new(Vec::new());
-        let plain = guarded::<C::Stop>(bounds_of(ring), moved, || alone.union(&none))?;
-        clean.extend(plain.0);
+        level.push(guarded::<C::Stop>(bounds_of(ring), moved, || {
+            alone.union(&none)
+        })?);
     }
-    if clean.len() < 2 {
-        return Ok(MultiPolygon::new(clean));
+    // Then two at a time. `geo::unary_union` would take them all at once, but it tells inside from
+    // outside by the way the rings run, and `geo` gives some inner rings of a shape that touches
+    // itself the way of an outer one. The union of two counts crossings instead.
+    while level.len() > 1 {
+        let mut next = Vec::with_capacity(level.len().div_ceil(2));
+        let mut left = level.into_iter();
+        while let Some(one) = left.next() {
+            let Some(other) = left.next() else {
+                next.push(one);
+                break;
+            };
+            let both = || rings_of(&one.0).chain(rings_of(&other.0));
+            charge(both(), cost)?;
+            let bounds = bounds_of_all(both());
+            next.push(guarded::<C::Stop>(bounds, moved, || one.union(&other))?);
+        }
+        level = next;
     }
-    let bounds = bounds_of_all(clean.iter().map(Polygon::exterior));
-    guarded(bounds, moved, || geo::unary_union(&clean))
+    Ok(level.pop().unwrap_or_else(|| MultiPolygon::new(Vec::new())))
 }
 
 fn rings_of(polygons: &[Polygon<f64>]) -> impl Iterator<Item = &LineString<f64>> {
