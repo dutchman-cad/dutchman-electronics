@@ -713,3 +713,4 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count pieces of copper} on the top, though the sketch says that the board has copper on the bottom only: read as drawn |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
 | `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
+| `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
