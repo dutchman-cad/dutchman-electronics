@@ -12,6 +12,7 @@ We record large-board conversion time and peak memory in [the performance measur
 | Altium project (`.PrjPcb`) | Supported: reads the project's board and fills in the texts that refer to project parameters |
 | tscircuit (`.circuit.json`, `.tsx`) | Supported: Circuit JSON directly, or a `.tsx` board through the tscircuit CLI ([tscircuit boards](#tscircuit-boards)) |
 | KiCad (`.kicad_pcb`, KiCad 4 through 10) | Supported (reader in `crates/kicad-pcb`, scope: issue 75); more scope depends on the SolidCraft maintainers' answer on [tangency-labs/solidcraft#21320](https://github.com/tangency-labs/solidcraft/issues/21320) |
+| KiCad schematic (`.kicad_sch`, KiCad 6 through 10) | The `schematic` command lists its parts and nets, with every sheet below it ([what we read](docs/support/kicad-schematic.md)). No board comes from it |
 | Gerber X2 (`.gbrjob`, `.gbr`) | Supported from 0.2.0: reader in `crates/gerber` (issue 198). Reads a board's fab outputs from one folder or from a ZIP, tar, or gzip-compressed tar archive of them (issue 309): the Gerber X2 layers, the Gerber job file when there is one, and the Excellon (XNC) drill files; a square hole from the X2 drill file's square flash over the drill file's round tool. Gerber X3 component layers (`.FileFunction` `Component`, issue 316) place the parts: designator, footprint, value, side, place, and rotation from each `ComponentMain` flash, a part's height from `.CHgt` for its standard body, and its SMD pads (`.P` on its copper layer) so the package can recognize it; no 3D models. A plated through hole with flashed lands on both outer layers is one through-hole pad, and a via takes the ring its layers flash. A plain set, with no X2 attributes and no job file, is read too: each layer file's role comes from its name (KiCad's default names, Protel-style extensions such as `.gtl`, and the observed Altium X2 mask, legend, paste, profile, and drill names), with a note listing them. Drills of unknown plating take it from a KiCad `-PTH` / `-NPTH` file name, or else are read as unplated, with a warning; layer mappings override this. `convert` also keeps the solder paste (on pads where an opening is the pad's shape), the assembly and fabrication drawings, and the parts' data fields (manufacturer, part number, mount type, and the like). Sources and terms: [docs/gerber-sources.md](docs/gerber-sources.md). Altium copper without layer attributes uses its physical-order comment, including negative planes, with a note. A set where no copper file can be told is refused, with the file endings to rename to. Where the copper states no nets, copper that touches is one net (`Net-1` and on), and a flash under a solder mask opening is a pad. |
 | IPC-2581 | In progress: measured revision C exports, in millimeters or inches: outline and cutouts; physical layer stack; copper tracks, pads, and saved fills; round drills and via spans ([support](docs/support/ipc2581.md)) |
 | ODB++ (folder or ZIP of an uncompressed export) | We detect a job by `matrix/matrix` and `misc/info`, list its layers and read its outline, stack, copper, drills, parts, silkscreen, and mask ([support](docs/support/odbpp.md), [plan](docs/odbpp/plan.md)) |
@@ -75,6 +76,8 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 | `crates/board-text` | Turns text in an embedded TrueType font into the filled outlines of its letters, for the overlays and for text on copper in the neutral document |
 | `crates/altium-pcbdoc` | Reads `.PcbDoc` into the board model. No Dutchman dependencies |
 | `crates/kicad-pcb` | Reads KiCad `.kicad_pcb` into the board model. No Dutchman dependencies |
+| `crates/kicad-sch` | Reads KiCad `.kicad_sch` schematics into parts and nets, with a small model of its own |
+| `crates/kicad-sexpr` | The bounded parser of the text that KiCad files are written in, shared by both KiCad readers |
 | `crates/gerber` | Reads a Gerber X2 set (layers, job file, Excellon drills, and X3 component layers for the parts) into the board model. No Dutchman dependencies and no file access: the command gathers the folder or archive |
 | `crates/dutchman-electronics` | The `dutchman-electronics` command; gathers the formats |
 | `board-format/` | The neutral PCB design format (specification: [docs/neutral-format](docs/neutral-format/README.md)): model, validator, canonical JSON with a generated schema, and the `dutchman-board` command. It depends on none of the crates above |
@@ -228,7 +231,8 @@ see-through is hidden. Keep that folder with the board.
 We replace a different file of the same name only with `--force`. Even then we never replace a file
 that the conversion reads, a 3D model file that a KiCad or Circuit JSON board names, in whatever
 way it writes the path, or a project or rules file beside `--out` when the board itself is not
-there, and a conversion that fails leaves the old files as they were.
+there, and a conversion that fails leaves the old files as they were. A board-data or model file
+that already holds exactly what we would write stays as it is, without `--force`.
 
 A tscircuit Circuit JSON file gets the same folder, and links each file by a path from its own
 folder, so keep them together. A tool has to be told that folder, or run in it, to load them.
@@ -256,6 +260,18 @@ the new file. A very long list of messages is cut short and says how many more t
 A file appears only once it is complete. The exit code is 0 when the board was converted, 1 when
 it could not be, and 2 for a mistake in the command. `dutchman-electronics convert --help` prints
 all of this. What each target carries is in [the reader adapter](docs/neutral-format/adapters.md).
+
+## List the parts and nets of a schematic
+
+```sh
+dutchman-electronics schematic amplifier.kicad_sch
+dutchman-electronics schematic amplifier.kicad_sch --json
+```
+
+We read the KiCad schematic with the sheets below it and list each part with its value and
+footprint, each net with its pins (`/OUT: R3.1 U1.6 U1.7`), and a note for whatever was left out.
+Nets have the names KiCad's own netlist gives them. With `--json` the reply also holds every
+field. See [what we read](docs/support/kicad-schematic.md).
 
 ## Map artwork layers
 
@@ -486,6 +502,8 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 | QFN and DFN | four sides or two rows of short pads, with an optional exposed pad | JEDEC MO-220 and MO-229 (terminals 0.4 mm long, body size from the ring of pads) |
 | JST XH / PH through-hole headers, 2–16 pins; vertical or side entry (KiCad) | `JST_XH_BnB-XH-A` / `SnB-XH-A`, `JST_PH_BnB-PH-K` / `SnB-PH-K`, with matching count and 2.50 / 2.00 mm pads within 0.02 mm | [Public JST dimensions and approximate details](docs/kicad-jst-bodies.md); natural white shrouds and tin pins, 3.4 mm solder tails |
 | 2.54 mm pin headers with 1 or 2 rows | through-hole pads on a 2.54 mm grid in a connector part | black plastic strip, 0.64 mm square gold pins (the common 0.100 inch header; no standard fixes it) |
+| 1.27 mm surface-mount pin headers with 2 rows, 2 to 50 positions | flat pads 1.27 mm apart along each row, the rows 3.0 to 4.6 mm apart, in a part whose name says header | typical black strip 2.6 mm wide with 0.4 mm square gold pins on flat tails |
+| Resistor arrays of 4 x 0603 with concave ends | 8 flat pads in 2 rows of 4 at 0.8 mm, the rows 1.4 to 2.0 mm apart, in a part whose name says concave array | typical 3.2 x 1.6 x 0.55 mm chip with 8 metal ends |
 | USB Type B receptacle, right angle, through-hole | 4 signal pins in a 2.5 x 2.0 mm rectangle and 2 shell pins (drill 1.8 to 2.8 mm) 12.04 mm apart, 3.71 mm from the signal pins' center | nominal 12.0 x 16.0 x 10.9 mm box |
 | Screw terminals with 2 or 3 positions at 3.5, 3.81, 5.0, or 5.08 mm | a line of alike round pads at that pitch with large drills (3.5 class: drill 1.15 to 1.6 mm, pad 2.0 to 2.8 mm; 5 class: drill 1.25 to 1.8 mm, pad 2.3 to 3.6 mm) | nominal box, 7.0 mm deep and 8.5 mm high (3.5 class) or 8.1 and 10.0 mm (5 class) |
 | Right-angle 6 x 6 mm tactile switch | 2 signal pins 4.5 mm apart and 2 bracket pins 7.0 mm apart, 2.5 mm to one side | nominal 6.0 x 3.5 x 7.0 mm housing; no actuator |
@@ -493,6 +511,21 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 | SMD power inductor, 4 to 7 mm square | two alike large pads on an `L` or inductor-named part | nominal square box, 2.0, 3.0, or 4.5 mm high by size |
 
 The tall parts in the last five rows are envelopes with nominal typical dimensions, not one maker's part. A designator or name that says the part is something else (a capacitor, a relay, a trimmer) refuses them.
+
+We also draw these typical bodies when the name and pads agree. We use the component value for a screw terminal, microSD socket, or D2PAK when the footprint alone leaves the package unknown.
+
+| Package | What we check | Typical body |
+|---|---|---|
+| XT30 power connector | Two drilled pads 5.0 mm apart | Yellow keyed housing with gold contacts, upright or horizontal |
+| Screw terminal with a generic footprint | A screw terminal value such as `Screw_Terminal_01x05` and a matching straight row of evenly spaced holes | Green block with screw heads and wire openings |
+| Push-type microSD socket | Eight surface contacts in a row and room for the shell | Open metal shell with a plastic insert, 1.6 mm high |
+| D2PAK (TO-263) | Three leads at 2.54 mm pitch opposite a large surface pad | Molded case with bent leads and a metal tab |
+| Wide DIP-4 optocoupler | Two pairs of holes at 2.54 mm pitch with 10.16 mm between rows | Dark case with a pin 1 dot and bent leads |
+| JST SH side-entry header | Surface contacts at 1.0 mm pitch and two hold-downs | Light plastic housing opening toward the hold-downs |
+| 12 mm coin-cell holder | Two outer surface pads with an optional center pad | Empty round recess with a retaining spring |
+| Through-hole power relay | A pair of pins across one end and separate contact pins | Plastic case with a raised lid and a dark base |
+
+We give the typical dimensions in `crates/dutchman-electronics/src/standard/families/`.
 
 The numbers are in the doc comments in `crates/dutchman-electronics/src/standard.rs`, `standard/jst.rs`, and `standard/tall.rs`.
 

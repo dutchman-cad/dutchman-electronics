@@ -1,0 +1,1085 @@
+(export
+	(version "E")
+	(design
+		(source "/w/turns/turns.kicad_sch")
+		(date "2026-12-24T19:53:36")
+		(tool "Eeschema 10.0.9")
+		(sheet
+			(number "1")
+			(name "/")
+			(tstamps "/")
+			(title_block
+				(title)
+				(company)
+				(rev)
+				(date)
+				(source "turns.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+	)
+	(components
+		(comp
+			(ref "U1")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000002")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U2")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000013")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U3")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000024")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U4")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000035")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U5")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000046")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U6")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000057")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U7")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000068")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U8")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-000000000079")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U9")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-00000000008a")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U10")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-00000000009b")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U11")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-0000000000ac")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "U12")
+			(value "AS")
+			(fields
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "test")
+				(part "AS")
+				(description "")
+			)
+			(property
+				(name "Sheetname")
+				(value "Root")
+			)
+			(property
+				(name "Sheetfile")
+				(value "turns.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "00000005-0000-4000-8000-0000000000bd")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "1")
+						)
+					)
+				)
+			)
+		)
+	)
+	(groups)
+	(variants)
+	(libparts
+		(libpart
+			(lib "test")
+			(part "AS")
+			(fields
+				(field
+					(name "Reference") "U")
+				(field
+					(name "Value") "AS")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "E")
+					(type "passive")
+				)
+				(pin
+					(num "2")
+					(name "N")
+					(type "passive")
+				)
+				(pin
+					(num "3")
+					(name "NE")
+					(type "passive")
+				)
+			)
+		)
+	)
+	(libraries)
+	(nets
+		(net
+			(code "7")
+			(name "/c1_3_-2")
+			(class "Default")
+			(node
+				(ref "U1")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "14")
+			(name "/c1_r7")
+			(class "Default")
+			(node
+				(ref "U1")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "15")
+			(name "/c1_u5")
+			(class "Default")
+			(node
+				(ref "U1")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "17")
+			(name "/c2_-2_-3")
+			(class "Default")
+			(node
+				(ref "U2")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "27")
+			(name "/c2_l5")
+			(class "Default")
+			(node
+				(ref "U2")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "32")
+			(name "/c2_u7")
+			(class "Default")
+			(node
+				(ref "U2")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "36")
+			(name "/c3_-3_2")
+			(class "Default")
+			(node
+				(ref "U3")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "41")
+			(name "/c3_d5")
+			(class "Default")
+			(node
+				(ref "U3")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "44")
+			(name "/c3_l7")
+			(class "Default")
+			(node
+				(ref "U3")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "54")
+			(name "/c4_2_3")
+			(class "Default")
+			(node
+				(ref "U4")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "58")
+			(name "/c4_d7")
+			(class "Default")
+			(node
+				(ref "U4")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "61")
+			(name "/c4_r5")
+			(class "Default")
+			(node
+				(ref "U4")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "72")
+			(name "/c5_3_2")
+			(class "Default")
+			(node
+				(ref "U5")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "73")
+			(name "/c5_d5")
+			(class "Default")
+			(node
+				(ref "U5")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "78")
+			(name "/c5_r7")
+			(class "Default")
+			(node
+				(ref "U5")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "82")
+			(name "/c6_-2_3")
+			(class "Default")
+			(node
+				(ref "U6")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "90")
+			(name "/c6_d7")
+			(class "Default")
+			(node
+				(ref "U6")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "91")
+			(name "/c6_l5")
+			(class "Default")
+			(node
+				(ref "U6")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "99")
+			(name "/c7_-3_-2")
+			(class "Default")
+			(node
+				(ref "U7")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "108")
+			(name "/c7_l7")
+			(class "Default")
+			(node
+				(ref "U7")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "111")
+			(name "/c7_u5")
+			(class "Default")
+			(node
+				(ref "U7")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "117")
+			(name "/c8_2_-3")
+			(class "Default")
+			(node
+				(ref "U8")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "125")
+			(name "/c8_r5")
+			(class "Default")
+			(node
+				(ref "U8")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "128")
+			(name "/c8_u7")
+			(class "Default")
+			(node
+				(ref "U8")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "131")
+			(name "/c9_-3_-2")
+			(class "Default")
+			(node
+				(ref "U9")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "140")
+			(name "/c9_l7")
+			(class "Default")
+			(node
+				(ref "U9")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "143")
+			(name "/c9_u5")
+			(class "Default")
+			(node
+				(ref "U9")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "149")
+			(name "/c10_2_-3")
+			(class "Default")
+			(node
+				(ref "U10")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "157")
+			(name "/c10_r5")
+			(class "Default")
+			(node
+				(ref "U10")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "160")
+			(name "/c10_u7")
+			(class "Default")
+			(node
+				(ref "U10")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "168")
+			(name "/c11_3_2")
+			(class "Default")
+			(node
+				(ref "U11")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "169")
+			(name "/c11_d5")
+			(class "Default")
+			(node
+				(ref "U11")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "174")
+			(name "/c11_r7")
+			(class "Default")
+			(node
+				(ref "U11")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "178")
+			(name "/c12_-2_3")
+			(class "Default")
+			(node
+				(ref "U12")
+				(pin "3")
+				(pinfunction "NE_3")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "186")
+			(name "/c12_d7")
+			(class "Default")
+			(node
+				(ref "U12")
+				(pin "1")
+				(pinfunction "E_1")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "187")
+			(name "/c12_l5")
+			(class "Default")
+			(node
+				(ref "U12")
+				(pin "2")
+				(pinfunction "N_2")
+				(pintype "passive")
+			)
+		)
+	)
+)
