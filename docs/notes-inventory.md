@@ -99,7 +99,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/layers.rs:186` | number={id}; active={}; visible={}; omitted shapes receive counted notes |
 | `crates/eagle-brd/src/lib.rs:521` | {} Dimension circles without an outline left out |
 | `crates/eagle-brd/src/lib.rs:534` | {n} {name} elements not read (unsupported graphics, holes, text, or other design data) |
-| `crates/eagle-brd/src/lib.rs:559` | {} open or unreadable outline pieces |
+| `crates/eagle-brd/src/lib.rs:788` | {} open or unreadable outline pieces |
+| `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
 | `crates/eagle-brd/src/mapping.rs:85` | {unmapped} pads or vias omitted: their copper layer is mapped to a non-copper role |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
