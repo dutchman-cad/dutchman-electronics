@@ -1038,6 +1038,10 @@ impl Saved {
                     }
                     match a.get("shape").map(String::as_str).unwrap_or("round") {
                         "round" => (PadShape::Round, d, d, false),
+                        "offset" => {
+                            crate::offset_pads::report(&owner, number.as_deref(), &mut out.notes);
+                            (PadShape::Round, d, d, false)
+                        }
                         "square" => (PadShape::Rectangle, d, d, false),
                         "octagon" => (PadShape::Rectangle, d, d, true),
                         // A long pad is a stadium as high as its diameter and longer along
@@ -1503,11 +1507,7 @@ pub(super) fn shape(
     if tag == "rectangle" {
         let p = xy("x1", "y1")?;
         let q = xy("x2", "y2")?;
-        // No rotated rectangle occurs in the source set.
-        if a.contains_key("rot") {
-            return Err(invalid("unobserved rectangle rotation"));
-        }
-        let points = [p, Point { x: q.x, y: p.y }, q, Point { x: p.x, y: q.y }];
+        let points = crate::rectangles::corners(p, q, a)?;
         for (p, q) in points.iter().zip(points.iter().cycle().skip(1)).take(4) {
             segments.push(edge(*p, *q, 0.0)?);
         }

@@ -114,7 +114,8 @@ warning counts the pads. Two-layer boards are not affected.
 Not measured, so an assumption until a test board shows it:
 
 - Square, octagon, and long pads are also round inside, with the same diameter rule.
-  We requested a test board. An offset pad is not read yet; its ring, too, would lie
+  We requested a test board. An offset pad keeps its drill and a round outer ring; its inner
+  ring, too, lies
   around the drill, not around the middle of its outer shape.
 - A saved diameter below the inner rule also takes the rule, as vias do.
 - Fusion and Eagle 9.7 do the same as 9.2.2. They do for vias.
@@ -151,7 +152,7 @@ square and octagon pads, and RedBot has octagons. We use a regular octagon
 with the saved diameter across flats. No long or offset pad occurs in the ten
 boards; we omit unobserved shapes with a note rather than invent dimensions. The Fusion
 Electronics test boards add the long pad, which we read as an oval (see
-[Fusion Electronics](fusion.md)); an offset pad is still omitted with a note.
+[Fusion Electronics](fusion.md)); an offset pad keeps its drill and a round ring, with a note for the omitted extension.
 
 Tiny AVR Programmer, Qwiic Joystick, and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not
@@ -242,13 +243,13 @@ Package wires, rectangles, polygons, and circles occur on 21; plain wires and
 circles occur on 21/22. A zero-width circle is treated as a disc, positive width
 as a stroked ring. This is an interpretation, without a measured rendering bound.
 Rotated rectangles exist on other layers, but none on silkscreen 21/22 in any
-of the ten boards; unsupported rectangle rotation remains counted.
+of the ten boards; the later mask-export measurement below establishes the center of rotation.
 OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gauge
 top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
 bottom-left these cover all nine anchors. We map their names to model anchors;
 font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
-MicroMod saves SMR90: we retain the saved angle and mirror, ignoring automatic
-readability adjustment, without claiming spin fidelity.
+MicroMod saves SMR90: we retain spin text's saved angle and mirror. The measured right-angle
+readability adjustment is described below.
 A text turns and then mirrors X, as parts do. Inside a part the two compose:
 turning past a mirror reverses the turn, so a mirrored text in a mirrored part
 reads unmirrored at its own angle minus the part's. The model mirrors a text
@@ -256,7 +257,8 @@ before turning it, so a mirrored result reports the negative angle: board text
 MR90 is a mirrored text turned 270 degrees.
 All boards mix absent and explicit ratio; these bytes do not prove the absent
 default. We use 8 percent as an explicitly disclosed approximation, not a format
-fact. Explicit ratio is interpreted as percent of size. We use our existing
+fact. Explicit ratio is interpreted as percent of size; the measured stroke-size correction
+is described below. We use our existing
 Roman Simplex substitute, never Eagle font data. No glyph-width error bound is
 established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
 attributes use saved board positions; package >NAME/>VALUE use the part frame.
@@ -342,8 +344,8 @@ settle it.
 Not read, each left out with its note:
 
 - What the keepout and restrict layers keep out (39 to 43): no source of ours says.
-- A turned rectangle: the point it turns about is not shown by a board of ours. A test board
-  with one rectangle turned by 90 degrees and its Gerber export would settle it.
+- A rectangle with a mirror flag in its own turn: no export establishes that flag. The
+  unmirrored center pivot is now read, as described below.
 - A line without a width on a documentation layer: we do not know how thin it is drawn.
 - A text with an empty value holds nothing to draw. The openly licensed boards save such texts
   as `VALUE` attributes, or `>VALUE` placeholders, of parts with an empty `value`.
@@ -828,3 +830,87 @@ wires mean. We test it with small boards that we wrote by hand
 - Where more than two lines meet at one point, we cannot tell which way the edge runs, so we
   take none of that set.
 - Package wires that we do not take are counted in the note on Dimension drawings.
+
+## Readable right-angle text
+
+We compared published boards with the Gerber files that the program wrote. We matched
+routed segments after accounting for the CAM translation, then inspected the legend strokes.
+Unmirrored text at 90 degrees keeps its turn; at 180 and 270 degrees it turns another
+180 degrees within the saved box. The saved anchor remains the reference point: reversing
+both the horizontal and vertical anchors retains the box when the turn changes. This is
+not a rotation of the anchor about the board origin. We apply this after composing the
+package and text frames; attributes already have board coordinates.
+
+In the inspected legend, four 180-degree attribute values support the half-turn, two
+90-degree attribute values support retaining that boundary, and one 270-degree package
+label supports the half-turn at that boundary. We observed no opposing case in those
+comparisons. These counts describe text cases, not independent proof of every alignment.
+
+The measured legend includes package text and attributes. Free text in the matching exports
+has only zero and 90-degree turns. Spin text in those exports has a zero total turn, and the
+mirrored legend has a zero turn. We preserve their saved frames. We still need our own CC0
+board and matching legend exports with free, package, and attribute text just below, at,
+and just above 90 and 270 degrees; 180-degree text; every alignment; bottom text; double
+mirroring; and nonzero spin text. We do not infer the oblique or mirrored readability rule
+from photographs. Those cases keep the saved turn, with the limitation in the font note.
+
+## Vector text size and stroke
+
+In published boards with the Gerber files that the program wrote, the capital centerline
+height plus the circular stroke diameter matches the saved size. For example, a saved
+1.778 mm capital has 1.628 mm between its lowest and highest centerlines and a 0.1524 mm
+exported stroke. Its nominal 8 percent stroke is 0.14224 mm; the compared circular
+apertures are multiples of 0.0254 mm. We have not established a general rounding rule. At saved size 1.27 mm, the centerline height is about 1.168 mm and the
+exported pen is 0.1016 mm. These are dimensions, not copied letter shapes.
+
+We now use `size - size * ratio / 100` for the substitute's capital centerline height and
+`size * ratio / 100` for its pen. We remove the neutral model's extra box padding with a
+local anchor offset, then mirror and turn that offset with the text. A lower-left capital's
+first centerline is half a pen inside its saved box; the top and center alignments use the
+same box height. These offsets adapt the measured box to the neutral model; alignments
+other than bottom-left still need our own exported references. The compensated model
+anchor can differ from the saved XML coordinate.
+
+The measured capital width is about two thirds of the centerline height; successive ordinary
+capitals start about one centerline height apart. Our existing grid substitute approximates
+those dimensions. A measured three-capital line spans about 4.36 mm between its leftmost
+and rightmost centerlines at saved size 1.778 mm. Different glyphs, narrow characters,
+spacing, multiline layout, and descenders remain approximate; we claim no general width
+error bound. We do not copy Eagle's letter shapes. We still need a CC0 export matrix of
+capitals, narrow letters, digits, punctuation, lower case, and multiline text, at several
+sizes and explicit ratios, with matching aligned boxes. A zero pen or a pen consuming the
+whole height cannot be drawn and receives the existing invalid-text note.
+
+## Offset pad fallback
+
+We retain an offset pad's plated round drill, its saved diameter as a round copper ring,
+its signal, its number, its owner, and its mask settings. The hole stays at the saved pad
+position after the part transform. Inner rings use the same measured inner-annulus rule
+as other through pads. The warning names the missing copper extension, direction, and
+elongation. This keeps the known material and drill even when the full outer shape is unknown.
+
+The published boards with the Gerber files that the program wrote do not provide an offset
+pad reference. A saved `psElongationOffset` value alone cannot prove how far copper reaches
+or which direction it extends. We do not apply that setting or borrow the centered long-pad
+rule. We still need our own CC0 offset-pad export, with a nondefault elongation, asymmetric
+placement, pad rotation, part rotation, both faces, and distinct top and bottom annulus rules.
+
+## Rotated rectangles
+
+We compared rectangles in published boards with the Gerber files that the program wrote.
+After aligning the routed geometry, a saved rectangle spanning local x -8.6106 to -4.8514
+and y -4.0386 to -2.0574 mm, with `R90`, flashes as a 1.9812 by 3.7592 mm rectangle.
+Its center stays at the transformed midpoint of its saved corners. Rectangles with `R180`
+likewise keep their midpoint and saved dimensions before the part's turn. Rotating the
+corners about the origin would place these flashes elsewhere.
+
+We rotate each rectangle about that midpoint before applying the package's turn, mirror,
+and translation. This shared shape path serves silkscreen, copper, mask, paste, and mapped
+drawings. The neutral model supports four straight edges at any angle, so oblique turns
+use the same transform. The oblique path is a geometric extension, not a measured export
+claim. Missing rotations keep the previous path exactly. An unreadable or mirrored rectangle
+rotation receives a counted omission note; we have no measured mirror-flag reference.
+
+We still need our own CC0 rectangle export at zero, 90, 180, and 270 degrees, and an
+oblique angle, with an off-origin nonsquare rectangle, on both faces and inside a turned
+part. The hand-written regression fixture checks the transform without copying artwork.

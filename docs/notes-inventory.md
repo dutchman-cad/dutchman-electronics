@@ -806,3 +806,9 @@ We group these messages by reason under `Board data` and name the affected refer
 | `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pin heights are unknown |
 | `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector footprint center is unknown |
 | `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector facing is unknown |
+
+| `crates/eagle-brd/src/silk.rs` | We substitute Roman Simplex stroke text; glyph widths and anchors are approximate; mirrored and oblique automatic orientation is unverified; saved size includes the stroke; absent ratio uses an approximate 8 percent stroke. Spin keeps the saved rotation. |
+
+| `crates/eagle-brd/src/offset_pads.rs` | {owner}: offset pad {number} retains its plated hole and round ring; the offset copper extension, its direction, and its elongation are omitted because no measured export establishes them |
+
+| `crates/eagle-brd/src/silk.rs` | {n} rectangle on {layer} omitted: its rectangle turn is unreadable or uses an unmeasured mirror flag |
