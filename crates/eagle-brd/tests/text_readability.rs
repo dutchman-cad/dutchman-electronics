@@ -6,7 +6,7 @@ use eagle_brd::Eagle;
 fn right_angle_text_uses_total_turn_and_keeps_the_reference_point() {
     let out = Eagle
         .read(include_bytes!(
-            "boards/text-readability/text-readability.brd"
+            "written-boards/text-readability/text-readability.brd"
         ))
         .unwrap();
     assert_eq!(out.board.texts.len(), 9);

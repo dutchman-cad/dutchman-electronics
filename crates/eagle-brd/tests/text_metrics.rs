@@ -5,7 +5,9 @@ use eagle_brd::Eagle;
 #[test]
 fn stroke_and_centerline_height_fit_the_saved_size() {
     let out = Eagle
-        .read(include_bytes!("boards/text-metrics/text-metrics.brd"))
+        .read(include_bytes!(
+            "written-boards/text-metrics/text-metrics.brd"
+        ))
         .unwrap();
     assert_eq!(out.board.texts.len(), 4);
     for (t, (height, pen, x, y)) in out.board.texts.iter().zip([
