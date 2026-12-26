@@ -1,18 +1,30 @@
 //! Bounded, format-neutral copper contact checks. See docs/connectivity.md.
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use geo::{Contains, Coord, Intersects, Line, LineString, Polygon};
+use geo::{Coord, Intersects, Line, LineString, Polygon};
 use rstar::{RTree, RTreeObject, AABB};
 
 use crate::{
-    english_list, Board, Conjunction, Contour, CopperItem, Hole, LayerKind, MaskOpening, Note,
-    Point, Segment, Severity, Side,
+    english_list, Board, Conjunction, Contour, CopperItem, LayerKind, Note, Point, Segment,
+    Severity,
 };
+
+#[cfg(test)]
+mod compare;
+mod lands;
+mod round;
+#[cfg(test)]
+mod sampled;
+
+use lands::{geometry, Made, Placed};
+use round::{Body, TOUCH};
 
 const MAX_ITEMS: usize = 200_000;
 const MAX_VERTICES: usize = 1_000_000;
 const MAX_WORK: usize = 20_000_000;
 const CHORD_ERROR: f64 = 0.0001;
+const MAX_COORDINATE: f64 = 1e7;
 
 /// Counts include only named nets with copper in the model, in name order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -103,6 +115,14 @@ pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
     }
 }
 
+fn coord(p: Point) -> Coord<f64> {
+    Coord { x: p.x, y: p.y }
+}
+/// Whether two points of a contour are one, but for rounding.
+fn near(a: Coord<f64>, b: Coord<f64>) -> bool {
+    (a.x - b.x).abs() <= TOUCH && (a.y - b.y).abs() <= TOUCH
+}
+
 struct Budget {
     vertices: usize,
     work: usize,
@@ -124,10 +144,23 @@ impl Budget {
         if contour.segments.len() > MAX_VERTICES {
             return Err("more than 1,000,000 contour segments");
         }
-        let mut points = Vec::new();
+        let mut points: Vec<Coord<f64>> = Vec::new();
+        // The ends of all segments, before the ones that two segments share are stored once.
+        let mut stated = 0usize;
         for segment in &contour.segments {
-            let samples = match *segment {
-                Segment::Line { from, to } => vec![from, to],
+            match *segment {
+                Segment::Line { from, to } => {
+                    stated = stated.saturating_add(2);
+                    // A stated point takes the place of one worked out from an arc.
+                    if points.last().is_some_and(|p| near(*p, coord(from))) {
+                        points.pop();
+                        self.vertices = self.vertices.saturating_sub(1);
+                    }
+                    self.point(&mut points, from)?;
+                    if (from.x, from.y) != (to.x, to.y) {
+                        self.point(&mut points, to)?;
+                    }
+                }
                 Segment::Arc {
                     center,
                     radius,
@@ -152,40 +185,53 @@ impl Budget {
                         return Err("more than 100,000 chords in one arc");
                     }
                     let count = (count as u32).max(1);
-                    (0..=count)
-                        .map(|i| {
-                            let angle =
-                                start_deg.to_radians() + sweep * f64::from(i) / f64::from(count);
-                            Point {
-                                x: center.x + radius * angle.cos(),
-                                y: center.y + radius * angle.sin(),
-                            }
-                        })
-                        .collect()
+                    stated = stated.saturating_add(count as usize).saturating_add(1);
+                    for i in 0..=count {
+                        let angle =
+                            start_deg.to_radians() + sweep * f64::from(i) / f64::from(count);
+                        let p = Point {
+                            x: center.x + radius * angle.cos(),
+                            y: center.y + radius * angle.sin(),
+                        };
+                        if i > 0 || !points.last().is_some_and(|last| near(*last, coord(p))) {
+                            self.point(&mut points, p)?;
+                        }
+                    }
                 }
-            };
-            for p in samples {
-                self.vertices = self
-                    .vertices
-                    .checked_add(1)
-                    .ok_or("more than 1,000,000 curve points")?;
-                if self.vertices > self.max_vertices {
-                    return Err("more than 1,000,000 curve points");
-                }
-                if !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1e7 || p.y.abs() > 1e7 {
-                    return Err("a coordinate is not finite or exceeds 10,000,000 mm");
-                }
-                points.push(Coord { x: p.x, y: p.y });
             }
         }
-        if points.len() < 3 {
+        if stated < 3 {
             return Err("a contour has fewer than three points");
         }
         let first = points.first().copied().ok_or("a contour has no points")?;
-        if points.last() != Some(&first) {
+        if points.len() > 3
+            && points
+                .last()
+                .is_some_and(|p| *p != first && near(*p, first))
+        {
+            points.pop();
+        }
+        if points.len() < 2 || points.last() != Some(&first) {
             points.push(first);
         }
         Ok(LineString::new(points))
+    }
+    fn point(&mut self, points: &mut Vec<Coord<f64>>, p: Point) -> Result<(), &'static str> {
+        self.vertices = self
+            .vertices
+            .checked_add(1)
+            .ok_or("more than 1,000,000 curve points")?;
+        if self.vertices > self.max_vertices {
+            return Err("more than 1,000,000 curve points");
+        }
+        if ![p.x, p.y]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE)
+        {
+            return Err("a coordinate is not finite or exceeds 10,000,000 mm");
+        }
+        points.push(coord(p));
+        Ok(())
     }
     fn polygon(
         &mut self,
@@ -259,25 +305,30 @@ impl Shape {
     /// Whether `other` lies in this area. Only for boundaries that do not meet: then one point
     /// of `other` decides for all of it.
     fn holds(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
+        match other.polygon.exterior().0.first() {
+            Some(point) => self.holds_point(*point, budget),
+            None => Ok(false),
+        }
+    }
+    /// Whether a point that is not on the boundary lies in this area.
+    fn holds_point(&self, c: Coord<f64>, budget: &mut Budget) -> Result<bool, &'static str> {
         budget.work(1)?;
-        let Some(c) = other.polygon.exterior().0.first() else {
-            return Ok(false);
-        };
         let [lo_x, lo_y] = self.bounds.lower();
         let [hi_x, hi_y] = self.bounds.upper();
         if c.x < lo_x || c.x > hi_x || c.y < lo_y || c.y > hi_y {
             return Ok(false);
         }
-        // Crossing count of a ray toward +x over the edges whose boxes it passes: the outer
-        // ring and the holes together give an odd count exactly inside the area.
-        let ray = AABB::from_corners([c.x, c.y], [hi_x, c.y]);
+        // Crossing count of a ray to the nearer side over the edges whose boxes it passes: the
+        // outer ring and the holes together give an odd count exactly inside the area.
+        let right = hi_x - c.x <= c.x - lo_x;
+        let ray = AABB::from_corners([c.x, c.y], [if right { hi_x } else { lo_x }, c.y]);
         let mut inside = false;
         for edge in self.edges.locate_in_envelope_intersecting(&ray) {
             budget.work(1)?;
             let Line { start: a, end: b } = edge.0;
             if (a.y > c.y) != (b.y > c.y) {
                 let x = a.x + (c.y - a.y) * (b.x - a.x) / (b.y - a.y);
-                if x > c.x {
+                if (right && x > c.x) || (!right && x < c.x) {
                     inside = !inside;
                 }
             }
@@ -292,11 +343,42 @@ impl Shape {
 }
 
 struct Piece {
-    shape: Shape,
-    barrel: Option<Shape>,
+    made: Rc<Made>,
     implied: bool,
     item: usize,
     bounds: AABB<[f64; 2]>,
+}
+impl Piece {
+    /// What of this piece touches other copper: its body, and the hole in it.
+    ///
+    /// An implied plane land is not copper: a plane's own holes say how it meets a hole (copper up
+    /// to the barrel when connected, a clearance when not), so only the barrel counts, against
+    /// copper of any net.
+    fn copper(&self) -> Option<(&Body, Option<&Body>)> {
+        if self.implied {
+            Some((self.made.barrel.as_deref()?, None))
+        } else {
+            Some((self.made.solid.as_ref(), self.made.hole.as_deref()))
+        }
+    }
+    /// Whether the copper of two pieces touches. Bodies that overlap still have no contact when
+    /// one lies in the hole of the other, clear of its edge.
+    fn touches(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
+        let Some(((a, a_hole), (b, b_hole))) = self.copper().zip(other.copper()) else {
+            return Ok(false);
+        };
+        if !a.touches(b, TOUCH, budget)? {
+            return Ok(false);
+        }
+        for (body, hole) in [(b, a_hole), (a, b_hole)] {
+            if let Some(hole) = hole {
+                if body.lies_in(hole, -TOUCH, budget)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
 }
 impl RTreeObject for Piece {
     type Envelope = AABB<[f64; 2]>;
@@ -382,7 +464,8 @@ fn contacts(
     if board.layers.len() > 256 {
         return Err("more than 256 layers");
     }
-    // Bound the original contours before any shape is cloned or expanded by layer.
+    // Bound the original contours before any point is worked out. A pad has its shapes once,
+    // however many layers share them.
     let mut source_vertices = 0usize;
     for item in &board.copper {
         let mut count = |c: &Contour| -> Result<(), &'static str> {
@@ -458,14 +541,6 @@ fn contacts(
         })
         .map(|(i, _)| i)
         .collect();
-    // Items are expanded onto copper and plane layers only, so only those multiply the work;
-    // an Eagle board lists about a hundred layers, nearly all of them drawings.
-    if source_vertices
-        .checked_mul(layers.len().max(1))
-        .is_none_or(|n| n > max_vertices)
-    {
-        return Err("more than 1,000,000 source segments expanded by layer");
-    }
     let mut budget = Budget {
         vertices: 0,
         work: 0,
@@ -478,7 +553,7 @@ fn contacts(
     let mut labels = Vec::new();
     let mut barrels = BTreeMap::new();
     for (item_id, item) in board.copper.iter().enumerate() {
-        let shapes = geometry(board, item, &layers)?;
+        let shapes = geometry(board, item, &layers, &mut budget)?;
         if shapes.is_empty()
             && !matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. })
         {
@@ -488,72 +563,25 @@ fn contacts(
         // sound where another shape of the pad on that layer holds the whole drill.
         let mut held = BTreeSet::new();
         let mut crossed = BTreeSet::new();
-        for (layer, contour, holes, plated, implied) in shapes {
+        for Placed {
+            layer,
+            made,
+            implied,
+        } in shapes
+        {
             if !layers.contains(&layer) {
                 return Err("an item refers to a nonphysical copper layer");
             }
-            let mut polygon = budget.polygon(&contour, &holes)?;
-            let mut barrel = None;
-            let drilled = matches!(
-                item,
-                CopperItem::Pad { .. } | CopperItem::PolygonPad { .. } | CopperItem::Via { .. }
-            );
-            if let Some(ring) = polygon.interiors().first().filter(|_| drilled).cloned() {
-                let solid = Shape::new(Polygon::new(polygon.exterior().clone(), vec![]));
-                let drill = Shape::new(Polygon::new(ring, vec![]));
-                let equal = solid.polygon == drill.polygon;
-                let meets = !equal && solid.edges_meet(&drill, &mut budget)?;
-                let (in_land, over_land) = if equal {
-                    (true, true)
-                } else if meets {
-                    let pairs = solid.edges.size().checked_mul(drill.edges.size());
-                    budget.work(
-                        pairs
-                            .and_then(|n| n.checked_mul(2))
-                            .ok_or("contact work count overflow")?,
-                    )?;
-                    (
-                        solid.polygon.contains(&drill.polygon),
-                        drill.polygon.contains(&solid.polygon),
-                    )
-                } else {
-                    (
-                        solid.holds(&drill, &mut budget)?,
-                        drill.holds(&solid, &mut budget)?,
-                    )
-                };
-                if in_land || over_land {
-                    held.insert(layer);
-                }
-                if over_land {
-                    if !plated {
-                        continue;
-                    }
-                    polygon = drill.polygon.clone();
-                } else if !in_land {
-                    if meets {
-                        if !plated {
-                            return Err("a drill partly crosses its land boundary");
-                        }
-                        crossed.insert(layer);
-                    }
-                    // The hole is elsewhere, or another shape has it: nothing is cut from this one.
-                    polygon = solid.polygon;
-                }
-                // A detached custom-pad shape does not touch its pad's barrel.
-                if plated && (in_land || over_land || meets) {
-                    barrel = Some(drill);
-                }
+            if made.held {
+                held.insert(layer);
             }
-            let attached = barrel.is_some();
-            let mut lo = [f64::INFINITY; 2];
-            let mut hi = [f64::NEG_INFINITY; 2];
-            for c in &polygon.exterior().0 {
-                let [x, y] = lo;
-                lo = [x.min(c.x), y.min(c.y)];
-                let [x, y] = hi;
-                hi = [x.max(c.x), y.max(c.y)];
+            if made.crossed {
+                crossed.insert(layer);
             }
+            if made.gone {
+                continue;
+            }
+            let attached = made.barrel.is_some();
             let id = labels.len();
             if id >= MAX_ITEMS {
                 return Err("more than 200,000 expanded copper pieces");
@@ -562,35 +590,18 @@ fn contacts(
             items.push(item_id);
             parents.insert(id, id);
             let piece = Piece {
-                shape: Shape::new(polygon),
-                barrel,
+                bounds: made.solid.bounds,
+                made,
                 implied,
                 item: id,
-                bounds: AABB::from_corners(lo, hi),
             };
             let tree = trees.entry(layer).or_default();
             for other in tree.locate_in_envelope_intersecting(&piece.bounds) {
                 budget.work(1)?;
-                if root(&mut parents, id) == root(&mut parents, other.item) {
-                    continue;
-                }
-                // An implied plane land is not copper: a plane's own holes say how it meets a
-                // hole (copper up to the barrel when connected, a clearance when not), so only the
-                // barrel counts, against copper of any net.
-                let a = if piece.implied {
-                    piece.barrel.as_ref()
-                } else {
-                    Some(&piece.shape)
-                };
-                let b = if other.implied {
-                    other.barrel.as_ref()
-                } else {
-                    Some(&other.shape)
-                };
-                if let Some((a, b)) = a.zip(b) {
-                    if a.touches(b, &mut budget)? {
-                        join(&mut parents, id, other.item);
-                    }
+                if root(&mut parents, id) != root(&mut parents, other.item)
+                    && piece.touches(other, &mut budget)?
+                {
+                    join(&mut parents, id, other.item);
                 }
             }
             if attached {
@@ -612,11 +623,15 @@ fn contacts(
 }
 
 fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
+    Ok(findings(contacts(board, MAX_VERTICES, MAX_WORK)?))
+}
+
+fn findings(found: Contacts<'_>) -> Connectivity {
     let Contacts {
         mut parents,
         labels,
         ..
-    } = contacts(board, MAX_VERTICES, MAX_WORK)?;
+    } = found;
     // Per island: its named nets, and whether it holds anything but region copper.
     let mut islands: BTreeMap<usize, (BTreeSet<String>, bool)> = BTreeMap::new();
     for (id, (net, joins)) in labels.into_iter().enumerate() {
@@ -644,241 +659,13 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
         }
     }
     result.shorts.sort();
-    Ok(result)
-}
-
-type Geometry = Vec<(usize, Contour, Vec<Contour>, bool, bool)>;
-fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geometry, &'static str> {
-    let single = |layer, contour, holes| Ok(vec![(layer, contour, holes, false, false)]);
-    let stroke = |layer, segment, width| -> Result<Geometry, &'static str> {
-        Ok(MaskOpening::stroke(Side::Top, segment, width)
-            .map_err(|_| "a track has an invalid width, coordinate, or arc")?
-            .into_iter()
-            .map(|s| (layer, s.contour, s.holes, false, false))
-            .collect())
-    };
-    let (layer, front, bottom, inner, hole, plated) = match item {
-        CopperItem::Track {
-            layer,
-            from,
-            to,
-            width,
-            ..
-        } => {
-            return stroke(
-                *layer,
-                Segment::Line {
-                    from: *from,
-                    to: *to,
-                },
-                *width,
-            )
-        }
-        CopperItem::TrackArc {
-            layer,
-            center,
-            radius,
-            start_deg,
-            end_deg,
-            width,
-            ..
-        } => {
-            return stroke(
-                *layer,
-                Segment::Arc {
-                    center: *center,
-                    radius: *radius,
-                    start_deg: *start_deg,
-                    end_deg: *end_deg,
-                    clockwise: false,
-                },
-                *width,
-            )
-        }
-        CopperItem::Region {
-            layer,
-            contour,
-            holes,
-            ..
-        } => {
-            if holes.len() > MAX_VERTICES || contour.segments.len() > MAX_VERTICES {
-                return Err("more than 1,000,000 region segments or holes");
-            }
-            return single(*layer, contour.clone(), holes.clone());
-        }
-        CopperItem::Via {
-            at,
-            diameter,
-            drill,
-            layers: span,
-            ..
-        } => {
-            if !diameter.is_finite() || *diameter <= 0.0 {
-                return Err("a via has an invalid diameter");
-            }
-            if !drill.is_finite() || *drill <= 0.0 {
-                return Err("a via has an invalid hole");
-            }
-            if span.is_some_and(|(a, b)| !layers.contains(&a) || !layers.contains(&b)) {
-                return Err("a via span refers to a nonphysical copper layer");
-            }
-            // A reader may list the layers in another order than the stack, so the depths count where
-            // the layers have them.
-            let depth = |l: usize| Some(board.layers.get(l)?.position?.depth);
-            let within = |l: usize, a: usize, b: usize| match (depth(l), depth(a), depth(b)) {
-                (Some(l), Some(a), Some(b)) if a != b => a.min(b) <= l && l <= a.max(b),
-                _ => a.min(b) <= l && l <= a.max(b),
-            };
-            return Ok(layers
-                .iter()
-                .filter(|&&l| span.is_none_or(|(a, b)| within(l, a, b)))
-                .map(|&l| {
-                    (
-                        l,
-                        Hole::Round {
-                            diameter: diameter.max(*drill),
-                        }
-                        .outline(*at, 0.0),
-                        vec![Hole::Round { diameter: *drill }.outline(*at, 0.0)],
-                        true,
-                        board
-                            .layers
-                            .get(l)
-                            .is_some_and(|l| l.kind == LayerKind::Plane),
-                    )
-                })
-                .collect());
-        }
-        CopperItem::Pad {
-            layer,
-            at,
-            shape,
-            size_x,
-            size_y,
-            bottom,
-            rotation_deg,
-            inner,
-            hole,
-            plated,
-            ..
-        } => {
-            if !size_x.is_finite()
-                || !size_y.is_finite()
-                || *size_x < 0.0
-                || *size_y < 0.0
-                || !rotation_deg.is_finite()
-            {
-                return Err("a pad has invalid dimensions or rotation");
-            }
-            (
-                *layer,
-                if *size_x == 0.0
-                    || *size_y == 0.0
-                    || matches!(
-                        (shape, hole),
-                        (crate::PadShape::Round, Some(Hole::Round { diameter }))
-                            if diameter >= size_x && diameter >= size_y
-                    )
-                {
-                    vec![]
-                } else {
-                    vec![crate::pad_mapping::outline(
-                        *shape,
-                        *size_x,
-                        *size_y,
-                        *at,
-                        *rotation_deg,
-                    )]
-                },
-                bottom.map(|(s, x, y)| {
-                    if x == 0.0 || y == 0.0 {
-                        vec![]
-                    } else {
-                        vec![crate::pad_mapping::outline(s, x, y, *at, *rotation_deg)]
-                    }
-                }),
-                inner,
-                hole.map(|h| h.outline(*at, *rotation_deg)),
-                *plated,
-            )
-        }
-        CopperItem::PolygonPad {
-            layer,
-            at,
-            shapes,
-            bottom,
-            inner,
-            hole,
-            plated,
-            ..
-        } => (
-            *layer,
-            shapes.clone(),
-            bottom.clone(),
-            inner,
-            hole.map(|h| h.outline(*at, 0.0)),
-            *plated,
-        ),
-    };
-    if let CopperItem::Pad {
-        bottom: Some((_, x, y)),
-        ..
-    } = item
-    {
-        if !x.is_finite() || !y.is_finite() || *x < 0.0 || *y < 0.0 {
-            return Err("a pad has invalid bottom dimensions");
-        }
-    }
-    if layer >= board.layers.len() {
-        return Err("a pad refers to a missing layer");
-    }
-    let all = board.is_all_copper(layer);
-    let targets = if all { layers.to_vec() } else { vec![layer] };
-    let mut result = Vec::new();
-    for target in targets {
-        let side = board.layers.get(target).and_then(|l| l.side);
-        let shapes = inner
-            .iter()
-            .find(|(l, _)| *l == target)
-            .map(|(_, s)| s)
-            .unwrap_or_else(|| {
-                if side == Some(Side::Bottom) {
-                    bottom.as_ref().unwrap_or(&front)
-                } else {
-                    &front
-                }
-            });
-        if shapes.len() > MAX_ITEMS {
-            return Err("more than 200,000 pad shapes");
-        }
-        let barrel_only;
-        let shapes = if shapes.is_empty() && plated && hole.is_some() {
-            barrel_only = hole.iter().cloned().collect::<Vec<_>>();
-            &barrel_only
-        } else {
-            shapes
-        };
-        for contour in shapes {
-            result.push((
-                target,
-                contour.clone(),
-                hole.iter().cloned().collect(),
-                plated && hole.is_some(),
-                board
-                    .layers
-                    .get(target)
-                    .is_some_and(|l| l.kind == LayerKind::Plane)
-                    && !inner.iter().any(|(l, _)| *l == target),
-            ));
-        }
-    }
-    Ok(result)
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Layer;
+    use crate::{Hole, Layer, Side};
 
     fn board() -> Board {
         Board {
@@ -1096,7 +883,7 @@ mod tests {
 #[allow(clippy::indexing_slicing)]
 mod contact_tests {
     use super::*;
-    use crate::Layer;
+    use crate::{Hole, Layer, Side};
 
     fn layers() -> Vec<Layer> {
         [Side::Top, Side::Bottom]
