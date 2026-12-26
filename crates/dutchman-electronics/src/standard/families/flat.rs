@@ -413,8 +413,13 @@ const TABS: [Tab; 2] = [
     },
 ];
 
-fn tab(part: &Part<'_>) -> Option<Standard> {
-    let key = part.key();
+pub(super) fn tab(part: &Part<'_>) -> Option<Standard> {
+    let key: String = part
+        .footprint
+        .chars()
+        .map(|c| if c == '²' { '2' } else { c })
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
     // "d2pak" holds "pak" alone, and "ddpak" holds "dpak": the larger one is asked first.
     let size = TABS
         .iter()
@@ -483,8 +488,19 @@ fn tab(part: &Part<'_>) -> Option<Standard> {
         .collect();
     let (w, reach) = size.tab;
     let back = front + size.d;
-    metal.push(place.boxed((-w / 2.0, w / 2.0), (back, back + reach), (0.0, 0.5)));
-    let body = place.boxed((-size.w / 2.0, size.w / 2.0), (front, back), (0.02, size.h));
+    let (tab_start, underside) = if size.package == "D2PAK (TO-263)" && n == 3 {
+        super::power_tab::check_layout(part, place, large, &leads)?;
+        // The exposed heat spreader lies under the molding and extends beyond its back.
+        (front + 1.0, 0.5)
+    } else {
+        (back, 0.02)
+    };
+    metal.push(place.boxed((-w / 2.0, w / 2.0), (tab_start, back + reach), (0.0, 0.5)));
+    let body = place.boxed(
+        (-size.w / 2.0, size.w / 2.0),
+        (front, back),
+        (underside, size.h),
+    );
     Some(made(size.package.to_string(), vec![body], MOLD, metal))
 }
 
