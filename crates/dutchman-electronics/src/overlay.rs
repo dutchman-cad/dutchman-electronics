@@ -1211,7 +1211,7 @@ struct Built {
 
 /// The board's outer contour as a polygon (`None` when it cannot be drawn), its drawable cutouts
 /// gathered (united when the mask is cut; at most [`MAX_ITEMS`]), how many cutouts could not be
-/// drawn, and how many were past the cap.
+/// drawn (a further board that cannot be drawn counts with them), and how many were past the cap.
 fn mask_outline(
     board: &Board,
     kicad: bool,
@@ -1233,11 +1233,22 @@ fn mask_outline(
     let outer = draw(&board.outline.outer);
     let mut bad = 0usize;
     let mut cuts = Pile::default();
-    for c in board.outline.cutouts.iter().take(MAX_ITEMS) {
+    let cutouts = || board.outlines().flat_map(|o| &o.cutouts);
+    for c in cutouts().take(MAX_ITEMS) {
         cuts.add(draw(c), &mut bad);
     }
-    let outline = outer.map(|p| MultiPolygon::new(vec![p]));
-    let over = board.outline.cutouts.len().saturating_sub(MAX_ITEMS);
+    // Further boards of the file, whose boxes touch neither each other nor the main one.
+    let outline = outer.map(|p| {
+        let mut faces = vec![p];
+        for o in &board.more_outlines {
+            match draw(&o.outer) {
+                Some(face) => faces.push(face),
+                None => bad = bad.saturating_add(1),
+            }
+        }
+        MultiPolygon::new(faces)
+    });
+    let over = cutouts().count().saturating_sub(MAX_ITEMS);
     (outline, cuts, bad, over)
 }
 
@@ -1916,8 +1927,12 @@ fn overlays_with_system_fonts_and_budget(
                                 };
                                 Some(if kicad && curved && by == 0.0 {
                                     let mut opening = spatial::union(&MultiPolygon::new(shapes));
-                                    if let Some(face) = geometry.contour(&board.outline.outer) {
-                                        opening = opening.intersection(&face);
+                                    let faces: Vec<Polygon> = board
+                                        .outlines()
+                                        .filter_map(|o| geometry.contour(&o.outer))
+                                        .collect();
+                                    if !faces.is_empty() {
+                                        opening = opening.intersection(&MultiPolygon::new(faces));
                                     }
                                     step_outline::mask_opening(&opening, &geometry).0
                                 } else {
