@@ -17,7 +17,7 @@ pub(super) const MAX_AREA_POINTS: usize = 2_000_000;
 /// The most pairs of edges whose bounding boxes touch (each pair counted from both of its edges,
 /// and each edge with itself) that areas may have when they use more points than
 /// [`PointBudgets::holes`]. An outline that does not cross itself has about 3 per edge, and a
-/// border of short strokes about 20.
+/// border of short strokes about 7.
 const MAX_AREA_CROWDING: usize = 20_000_000;
 /// An area whose arcs all have at most this radius, in mm (the round ends of a line up to
 /// 0.02 mm wide), needs no [`super::MIN_CIRCLE_SIDES`]: the chord tolerance holds with few sides.
