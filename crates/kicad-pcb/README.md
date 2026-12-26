@@ -84,8 +84,8 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
   rounded points, which leave its ends about a micrometer off). Only the first 5000 loose
   Edge.Cuts pieces are joined; the rest are dropped with a note.
 - A gap of up to 0.1 mm can be closed, with a warning. Closed edges keep their ordinary
-  output. When only a hole or slot closes, we also try the loose pieces: a new contour must
-  be closed, cross no edge, and contain more pad centers than any overlapping closed contour.
+  output. When nothing closes by itself, we take whatever closes within that gap. When only a
+  hole or slot closes, we also try the loose pieces: a new contour must be closed, cross no edge, and contain more pad centers than any overlapping closed contour.
   At most 10% of the local pad centers may already lie in one closed contour; ambiguous
   distributions keep the ordinary result, including a closed edge holding 90% or more.
   Copper pads and plated holes count once each, including vias; unplated drill-only pads do

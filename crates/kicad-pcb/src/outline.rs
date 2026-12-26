@@ -39,7 +39,8 @@ pub struct Joined {
 pub const MAX_MORE: usize = 63;
 
 /// The widest gap between the ends of two pieces that still counts as a slip of the pen, in mm:
-/// subject to the pad and crossing checks in `outline_repair`, we join across it, and say so.
+/// we join across it, and say so. Beside a contour that closes by itself, the pad and crossing
+/// checks in `outline_repair` decide first.
 const SLIP: f64 = 0.1;
 
 /// The widest gap that later steps take as no gap at all, in mm.
@@ -53,18 +54,19 @@ pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, pads: &[Poin
     if exact.open_chains == 0 {
         return sorted(exact);
     }
-    let remaining = if exact.contours.is_empty() {
-        open
-    } else {
-        exact.open.clone()
-    };
-    let loose = chains(remaining, Vec::new(), SLIP);
+    if exact.contours.is_empty() {
+        // Nothing closes, so the board has no shape at all: any contour is better than none.
+        let loose = chains(open, Vec::new(), SLIP);
+        return sorted(if loose.contours.is_empty() {
+            exact
+        } else {
+            loose
+        });
+    }
+    let loose = chains(exact.open.clone(), Vec::new(), SLIP);
     let accepted = crate::outline_repair::accept(&exact.contours, &loose, pads);
     match accepted {
         Ok(true) => {
-            if exact.contours.is_empty() {
-                return sorted(loose);
-            }
             exact.repaired_with_closed = true;
             exact.contours.extend(loose.contours);
             exact.open_chains = loose.open_chains;

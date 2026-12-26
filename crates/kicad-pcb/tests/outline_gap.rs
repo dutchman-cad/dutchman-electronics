@@ -196,3 +196,12 @@ fn the_existing_repair_without_closed_contours_keeps_its_warning() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].message, "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to 0.020 mm, because nothing on that layer closes without that. Check the outline in KiCad");
 }
+
+#[test]
+fn a_stray_line_across_the_only_edge_does_not_cost_the_board_its_outline() {
+    // The checks for pads and crossings are for boards that have another closed contour.
+    let stray = "(gr_line (start 19 3) (end 21 3) (layer \"Edge.Cuts\"))";
+    let out = read(&format!("{} {stray} {}", edge(0.0, 0.02), pad(40.0, "smd")));
+    assert_eq!(out.board.outline.outer.segments.len(), 4);
+    assert!(out.notes.iter().any(|n| n.message.contains("closed gaps")));
+}
