@@ -1931,7 +1931,7 @@ impl Shifts {
     fn read(&mut self, layer_table: &[u8], through: bool, at: Point) -> Option<f64> {
         let stated = |table| {
             let bytes: &[u8] = layer_table.get(table).unwrap_or_default();
-            bytes.chunks_exact(4).map(|b| length(b, 0).unwrap_or(0.0))
+            (0..bytes.len() / 4).map(|i| length(bytes, i * 4).unwrap_or(0.0))
         };
         let mut first = stated(LAYER_TABLE_SHIFTS_FIRST);
         let second: Vec<f64> = stated(LAYER_TABLE_SHIFTS_SECOND).collect();
