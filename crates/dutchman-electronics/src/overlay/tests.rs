@@ -1615,6 +1615,22 @@ fn the_largest_overlays_are_drawn_flat_past_the_face_budget() {
             "{name}: {degraded:?}"
         );
     }
+    // A budget that the other side just fills on its own keeps that side solid, however large
+    // its overlays are beside the small ones of the flat side.
+    let other: usize = full
+        .iter()
+        .filter(|o| side_of(o["name"].as_str().unwrap()) != largest_side)
+        .map(faces_of)
+        .sum();
+    let (list, _) = overlays_within(&b, 1.6, "Board", 20, MAX_HOLE_VERTICES, other);
+    for o in &list {
+        let name = o["name"].as_str().unwrap();
+        assert_eq!(
+            o.get("thickness").is_none(),
+            side_of(name) == largest_side,
+            "{largest}: {o}"
+        );
+    }
     // No room at all: every overlay is flat and each is named.
     let (list, notes) = overlays_within(&b, 1.6, "Board", 20, MAX_HOLE_VERTICES, 0);
     assert!(list.iter().all(|o| o.get("thickness").is_none()));

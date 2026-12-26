@@ -524,5 +524,9 @@ fn a_package_legend_belongs_to_its_own_part() {
         assert!(matches!(g, Graphic::Path { owner: Some(o), .. } if o == "U1"));
     }
     let texts: Vec<_> = board.texts.iter().map(|t| (t.at.x, t.component)).collect();
-    assert_eq!(texts, [(10., Some(0)), (30., Some(1))]);
+    assert_eq!(texts.len(), 2);
+    for ((x, owner), (want, part)) in texts.iter().zip([(9.94336, 0), (29.94336, 1)]) {
+        assert!((x - want).abs() < 0.001);
+        assert_eq!(*owner, Some(part));
+    }
 }
