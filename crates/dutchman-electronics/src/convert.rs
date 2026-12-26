@@ -85,11 +85,11 @@ options:
   --model-map FILE.csv
                    a table of your own that gives parts their 3D models (STEP files)
   --module-map FILE.csv
-                   a table of your own that names the sockets and plugs of a KiCad or Eagle
-                   board, for the board data file
+                   a table of your own that names the board's sockets and plugs, for the
+                   board data file
   --heatsink-map FILE.csv
                    a table of your own that names the chips that take a heat sink; the
-                   board data then says where each one sits (KiCad and Eagle boards)
+                   board data then says where each one sits
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
@@ -219,7 +219,8 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
                     .ok_or("--entry needs a file name inside the ZIP")?;
                 entry = Some(name.to_string());
             }
-            flag if look.option(flag, || rest.next().copied())? => {}
+            flag if !matches!(flag, "--part-text" | "--silk-from")
+                && look.option(flag, || rest.next().copied())? => {}
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if input.is_none() => input = Some(PathBuf::from(file)),
             extra => return Err(format!("unexpected {extra}")),
@@ -315,10 +316,18 @@ fn convert(
     let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
     request.look.apply(&mut outcome);
-    if let Some(table) = &request.model_map {
-        let name = crate::model_map::file_name(&input.path);
-        crate::model_map::ModelMap::read(table)?.apply(&name, &mut outcome)?;
-    }
+    let colors = request
+        .model_map
+        .as_ref()
+        .map(|table| {
+            crate::model_map::ModelMap::read(table)?.apply_path(
+                &input.path,
+                request.board.as_deref(),
+                &mut outcome,
+            )
+        })
+        .transpose()?
+        .unwrap_or_default();
     let modules = request
         .module_map
         .as_deref()
@@ -357,6 +366,28 @@ fn convert(
     {
         let notes = crate::linked::embed_beside(&mut outcome, &input.path);
         outcome.notes.extend(notes);
+    }
+    // A color-only row must inspect the actual linked STEP before deciding it is safe.
+    if !colors.0.is_empty() {
+        if let Some(reader) = crate::formats().into_iter().find(|r| r.name() == format) {
+            let search = crate::linked::Search::new(&input.path, &[], None, None);
+            // The other parts keep their links as they are.
+            let others = colors.set_aside_others(&mut outcome);
+            let notes = crate::linked::resolve_with(
+                &mut outcome,
+                reader.as_ref(),
+                &crate::linked::folders(&input.path, &[]),
+                Some(&search),
+            );
+            others.put_back(&mut outcome);
+            outcome.notes.extend(notes);
+        }
+        let format_id = crate::formats()
+            .into_iter()
+            .find(|r| r.name() == format)
+            .map(|r| r.id().to_string())
+            .unwrap_or_default();
+        let _ = colors.apply_for(&mut outcome, package::Bodies::Standard, &format_id);
     }
     let budget = limits(request.target);
     // Only a target that takes model files gets the ones we make for bodies.

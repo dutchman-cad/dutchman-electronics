@@ -958,6 +958,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         total += t;
     }
     if stack.is_empty() {
+        // A stack-up without layers can still give the thickness as a whole.
+        out.board.thickness_assumed = out.board.thickness.is_none();
         total = out.board.thickness.unwrap_or(1.6);
         copper = [0.035; 2];
         mask = [0.01; 2];

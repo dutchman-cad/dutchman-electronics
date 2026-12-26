@@ -17,8 +17,11 @@
 //! leads or terminations (tin gray; gold for pins), which `package` writes as a second part
 //! named "<designator> leads" beside the first.
 
+pub(crate) mod chip_led;
 mod families;
 mod jst;
+pub(crate) mod moving;
+pub use moving::Motion;
 mod tall;
 
 pub(crate) use families::Bare;
@@ -89,6 +92,8 @@ pub struct Extra {
     pub name: &'static str,
     pub solids: Vec<Solid>,
     pub look: Look,
+    /// Motion in the component frame; absent on fixed pieces.
+    pub motion: Option<Motion>,
 }
 
 /// The body of a recognized package, in the part's own frame (z up from the board face).
@@ -219,7 +224,7 @@ const TIN: Look = Look {
     roughness: 0.35,
 };
 const GOLD: Look = Look {
-    color: "#d4af37",
+    color: "#d6bd78",
     roughness: 0.45,
 };
 const MOLD: Look = Look {
@@ -241,6 +246,7 @@ pub struct Recognizer<'a> {
     board: &'a Board,
     tscircuit: bool,
     kicad: bool,
+    legacy_buttons: bool,
     pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
     /// Designators that more than one part has: their pads cannot be told apart.
     shared: BTreeSet<&'a str>,
@@ -272,6 +278,7 @@ impl<'a> Recognizer<'a> {
             shared,
             tscircuit: false,
             kicad: false,
+            legacy_buttons: false,
         }
     }
 
@@ -458,6 +465,12 @@ impl<'a> Recognizer<'a> {
         self
     }
 
+    /// Keeps historical Altium button geometry and names for package byte compatibility.
+    pub fn with_legacy_buttons(mut self, enabled: bool) -> Self {
+        self.legacy_buttons = enabled;
+        self
+    }
+
     /// Explains a refused JST body instead of silently dropping its geometry.
     pub fn rejection_note(&self, part: &Placement) -> Option<String> {
         if !self.kicad || !part.footprint.to_ascii_lowercase().contains("jst_") {
@@ -549,7 +562,14 @@ impl<'a> Recognizer<'a> {
             }
             let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
             let candidate = families::Part::new(part, &pads, drawn);
-            families::recognize(&candidate, families::pin_one(self, part))
+            let one = families::pin_one(self, part, true);
+            families::shrouded_smd(&candidate, &part.comment, one)
+                .or_else(|| {
+                    families::recognize(
+                        &candidate,
+                        families::pin_one(self, part, candidate.polarized_can()),
+                    )
+                })
                 .or_else(|| families::from_value(&candidate, &part.comment))
         };
         if part.footprint.to_ascii_lowercase().contains("jst") {
@@ -560,7 +580,17 @@ impl<'a> Recognizer<'a> {
             }
             return family();
         }
-        recognize(&part.designator, &part.footprint, &pads).or_else(family)
+        // Controls use the conservative family/block comparison, even when their pad grid
+        // also resembles an older chip or header package.
+        if let Some(found) = families::switches(&families::Part::new(part, &pads, None)) {
+            return families.then_some(found);
+        }
+        let found = recognize(&part.designator, &part.footprint, &pads).or_else(family)?;
+        Some(if self.legacy_buttons {
+            found
+        } else {
+            moving::buttons(found, &pads)
+        })
     }
 }
 
@@ -1146,6 +1176,7 @@ fn chip(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<Standard> 
     let kind = kind_of(designator, footprint)?;
     let h = match kind {
         Kind::Capacitor => size.h_capacitor,
+        Kind::Led => chip_led::height(size.imperial, size.h_resistor),
         _ => size.h_resistor,
     };
     let (cx, cy) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);

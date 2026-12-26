@@ -232,6 +232,7 @@ impl<'a> Reader<'a> {
             bottom_silkscreen: legend,
         };
         self.out.board.thickness = Some(thickness);
+        self.out.board.thickness_assumed = root.child("thickness").is_none();
         self.out.board.solder_mask_expansion = self.rules.mask.fixed();
         self.out.board.net_classes = self.project.circuit.net_classes();
         let board = root.get("name").unwrap_or_default();

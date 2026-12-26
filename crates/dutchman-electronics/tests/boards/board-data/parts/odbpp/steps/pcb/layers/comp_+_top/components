@@ -1,0 +1,30 @@
+UNITS=MM
+@0 .comp_mount_type
+CMP 0 5 15 0 N J1 Header_3 ;0=0
+PRP Value ''
+TOP 0 5 17.54 0.0 N 1 0 1
+TOP 1 5 15 0.0 N 2 0 2
+TOP 2 5 12.46 0.0 N 3 0 3
+CMP 1 15 25 0 N TP1 TestPoint ;0=0
+PRP Value ''
+TOP 0 15 25 0.0 N 2 0 1
+CMP 2 25 25 0 N BTN1 PushButton_NO ;0=0
+PRP Value ''
+TOP 0 22 25 0.0 N 2 0 1
+TOP 1 28 25 0.0 N 3 0 2
+CMP 3 37.5 25 0 N JP1 SolderJumper_Open ;0=0
+PRP Value ''
+TOP 0 36 25 0.0 N 1 0 1
+TOP 1 37.5 25 0.0 N 2 0 2
+TOP 2 39 25 0.0 N 3 0 3
+CMP 4 25 12 0 N U1 Chip ;0=0
+PRP Value ''
+TOP 0 25 12 0.0 N 4 0 1
+CMP 5 5 5 0 N J9 Bracket ;0=0
+PRP Value ''
+TOP 0 5 5 0.0 N 3 0 1
+CMP 6 41 15 0 N R9 Header_2 ;0=0
+PRP Value ''
+TOP 0 40 15 0.0 N 1 0 1
+TOP 1 42 15 0.0 N 2 0 2
+#

@@ -1726,6 +1726,11 @@ pub struct Board {
     /// It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub outline_segment_widths: Vec<Vec<f64>>,
+    /// True when the file states no thickness and `thickness` is the reader's default. The KiCad
+    /// and Eagle readers say so in their [`circuit::CircuitFacts`] instead. It is not written to
+    /// JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub thickness_assumed: bool,
     /// The dimensions among `graphics` and `texts`. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub dimensions: Vec<Dimension>,

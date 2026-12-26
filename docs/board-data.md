@@ -24,10 +24,33 @@ An existing file of that name with exactly the same bytes is left as it is. A di
 replaced only with `--force`.
 
 When we find none of these parts, we write no board data file and leave the rest of the output
-unchanged. With a [module map](#the-module-map) or a [heat sink map](#surfaces) for a KiCad, Eagle,
-or Fusion Electronics board we always write the file. We look for LEDs in the formats below. We look
-for connectors, test points, buttons, and jumpers in KiCad boards (`.kicad_pcb`) and in Eagle and
-Fusion Electronics boards (`.brd`) only, and leave their lists out for the other formats.
+unchanged. With a [module map](#the-module-map) or a [heat sink map](#surfaces), for a format whose
+sockets or surfaces we look for, we always write the file.
+
+### What we look for in each format
+
+We follow the same rules in every format. A list goes into the file of a format only when its
+reader gives us what the list needs: each pad's part, number, net, place, and side, and for heat
+sinks also the pours with their nets. Otherwise the list is left out instead of written empty.
+
+| Format | LEDs | Connectors, test points, buttons, and jumpers | Sockets and plugs | `thickness` | Heat sink surfaces |
+|---|---|---|---|---|---|
+| KiCad | yes | yes | yes | from the file, when it states one | yes |
+| Eagle and Fusion Electronics | yes | yes | yes | from the file, when it states one | yes |
+| Altium | yes | yes, without pin names | yes | the sum of the layer stack, when each layer has its thickness | yes; a pour that was never filled counts as no copper, and the notes tell how many there are |
+| IPC-2581 | yes | yes, without pin names | yes | from the file, when it states one | yes |
+| ODB++ | yes | yes, without pin names | yes | the sum of the layer stack | yes |
+| GenCAD | yes | yes, without pin names | yes | `null`: the file has none | left out: the file has no pours |
+| LibrePCB | yes | yes, without pin names | yes | from the board | yes, but the file never holds the copper of a plane |
+| Fritzing | yes | yes, without pin names | yes | `null`: the sketch has none | left out: a sketch does not say which net a copper fill is on |
+| tscircuit | yes | yes, without pin names | yes | from the file, when it states one | yes |
+| EasyEDA Standard | no | no: we read the outline and cutouts only | no | left out | no |
+| Gerber | no | no: we do not look in these files | no | left out | no |
+
+When a board has no connector, the file of a KiCad, Eagle, or Fusion Electronics board has an empty
+`connectors` list, and the file of any other board has none.
+
+### How we find LEDs
 
 We use the same LED rules for every format. We start with the part reference, package name,
 value, and numbered pads. We follow the nets on those pads and use the body for the position
@@ -77,7 +100,7 @@ did not look for it; an empty list means that it looked and found none.
 | `test_points` | Where to probe the board |
 | `buttons` | Push buttons and the contacts they close |
 | `jumpers` | Jumper pins, positions, and drawn states |
-| `thickness` | The bare board's thickness in mm, or `null` when the file does not state it. Only with a module map, like the next two |
+| `thickness` | The bare board's thickness in mm, or `null` when the file does not state it. Only with a module map, like the next two. See [the table](#what-we-look-for-in-each-format) for each format |
 | `sockets` | One entry for each socket that takes a module |
 | `plugs` | One entry for each plug that goes into a socket |
 | `surfaces` | Where heat sinks can sit; only with `--heatsink-map` |
@@ -112,6 +135,7 @@ Each pin gives its `number` as text, its `name`, its board `net`, and its pad ce
 The pin's `from` gives the source of `name` and `net`. We use the KiCad layout's pin function
 or the matching schematic pin name. If both give different names we leave the name unknown.
 An Eagle pad name serves as its number. We use the schematic's pad mapping for the pin name.
+The other formats have no pin names apart from the pad numbers, so `name` is `null` there.
 Missing names, nets, points, and sources are `null`. When pads with one number have different
 nets or centers, we leave that answer unknown. We assign no pins to a shared reference.
 
@@ -133,6 +157,9 @@ We leave out parts with conflicting roles.
 
 #### `test_points[]`
 
+Some files give a pad that goes through the board once for each copper layer. We count it once and
+take the layer on the part's own face.
+
 We recognize a numbered `TP` reference or a name such as `TestPoint`, `TestPad`,
 `Test Point`, or `Test Pad`. For a single pad, `copper` is its pad number or name
 within `ref`, even when the design has no body. We give its `net` and the pad center
@@ -140,6 +167,7 @@ within `ref`, even when the design has no body. We give its `net` and the pad ce
 We include any offset from the footprint origin. We use the design's solid copper
 thickness (0.035 mm by default) and the [extra pad copper](kicad-stackup.md) of
 0.005 mm on KiCad boards. We exclude the surface finish and assembly gap.
+When an IPC-2581, ODB++, or GenCAD file gives the thickness of its copper, we use that instead.
 We use `null` for missing names, nets, or coordinates. We need a unique pad to
 give these answers. The board supplies the pad and side. We record `from.net` and `from.at`.
 
@@ -178,13 +206,14 @@ We record `from.kind`, `from.positions`, and `from.state`.
 
 ### Sockets, plugs, and thickness
 
-We write `thickness`, `sockets`, and `plugs` for KiCad and Eagle boards when you give a
-[module map](#the-module-map). A missing field means that we did not look; an empty list means
-that no row of the table gave a socket or plug. For another format, a note says that the table is
-not used.
+We write `thickness`, `sockets`, and `plugs` when you give a [module map](#the-module-map), for
+every format whose parts and pads we read. A missing field means that we did not look; an empty
+list means that no row of the table gave a socket or plug. For EasyEDA and Gerber files, a note
+says that the table is not used.
 
 `thickness` comes from the layer stack or the board's own thickness. When a reader has to assume
-one, it is `null`.
+one, as for GenCAD and Fritzing, it is `null`. The heights of the pins then follow from the
+thickness that the design has.
 
 | Field | Meaning |
 |---|---|
@@ -249,56 +278,6 @@ The interface file names the places of the contacts. Both boards use the same on
   "positions": {
     "EN": {"at": [0, 0]},
     "MS1": {"at": [0, -2.54]}
-
-### `surfaces[]`
-
-We never guess which chip needs a heat sink. You say so in a table of your own, and we work out
-where the sink sits. Pass the table to `read` or `convert` with `--heatsink-map FILE.csv`. We do
-this for KiCad boards (`.kicad_pcb`) and Eagle and Fusion Electronics boards (`.brd`) only, and
-say so in a note for the other formats.
-
-```csv
-board,reference,footprint,value,kind
-,U3,,,copper
-old-board.brd,,*SOIC*,AMP*,chip
-```
-
-| Column | Meaning |
-|---|---|
-| `board`, `reference`, `footprint`, `value` | Which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three |
-| `kind` | `chip`: the sink sits on the chip's lid. `copper`: the chip gives its heat through vias to copper on the board's other face, and the sink sits there |
-
-The columns come in any order. The first line that matches a part decides. A line right after it
-with the same first four cells can add the other kind. A line we cannot use stops the command, and
-the error gives its number. Notes name the lines and columns that were not used.
-
-| Field | Meaning |
-|---|---|
-| `ref` | The chip's reference |
-| `label` | The name printed beside it, as for an LED; else `null` |
-| `kind` | `chip` or `copper` |
-| `body` | The name of the chip's body in the design, or `null` |
-| `at` | `[x, y, z]`: the center of the surface |
-| `normal` | The direction in which the sink stands off: `[0, 0, 1]` up or `[0, 0, -1]` down |
-| `along` | The direction of the surface's own x axis, which is the part's, as a unit vector |
-| `size` | The surface's length along that axis and across it, in mm |
-| `chip` | Only for `copper`: the chip's reference again |
-| `net` | Only for `copper`: the net of the copper, or `null` |
-| `bare` | Only for `copper`: `true` when the solder mask is open over the whole surface, `false` when it covers all of it, and `null` when it is open in part or the file does not say |
-| `beside` | Only for `copper`: the other nets with copper on that face within 1 mm of the surface, sorted. A metal sink that is larger than the surface may touch them |
-| `from` | The source of each answer by field name: `map` for `kind`, `layout` for what the board and its bodies give, and `null` for an unknown answer |
-
-For example:
-
-```json
-{
-  "ref": "U1", "label": "HOT", "kind": "copper", "body": "U1",
-  "at": [20.0, -20.0, -0.035], "normal": [0.0, 0.0, -1.0], "along": [1.0, 0.0, 0.0],
-  "size": [12.0, 8.0],
-  "chip": "U1", "net": "HEAT1", "bare": false, "beside": ["NEAR"],
-  "from": {
-    "kind": "map", "label": "layout", "at": "layout", "size": "layout",
-    "net": "layout", "bare": "layout", "beside": "layout"
   }
 }
 ```
@@ -359,6 +338,60 @@ this into `carrier/board-data.json`, here with two of the 16 pins:
   }]
 }
 ```
+
+### `surfaces[]`
+
+We never guess which chip needs a heat sink. You say so in a table of your own, and we work out
+where the sink sits. Pass the table to `read` or `convert` with `--heatsink-map FILE.csv`. We do
+this for KiCad, Eagle, Fusion Electronics, Altium, IPC-2581, ODB++, LibrePCB, and tscircuit boards.
+For the other formats a note says that the table is not used.
+
+```csv
+board,reference,footprint,value,kind
+,U3,,,copper
+old-board.brd,,*SOIC*,AMP*,chip
+```
+
+| Column | Meaning |
+|---|---|
+| `board`, `reference`, `footprint`, `value` | Which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three |
+| `kind` | `chip`: the sink sits on the chip's lid. `copper`: the chip gives its heat through vias to copper on the board's other face, and the sink sits there |
+
+The columns come in any order. The first line that matches a part decides. A line right after it
+with the same first four cells can add the other kind. A line we cannot use stops the command, and
+the error gives its number. Notes name the lines and columns that were not used.
+
+| Field | Meaning |
+|---|---|
+| `ref` | The chip's reference |
+| `label` | The name printed beside it, as for an LED; else `null` |
+| `kind` | `chip` or `copper` |
+| `body` | The name of the chip's body in the design, or `null` |
+| `at` | `[x, y, z]`: the center of the surface |
+| `normal` | The direction in which the sink stands off: `[0, 0, 1]` up or `[0, 0, -1]` down |
+| `along` | The direction of the surface's own x axis, which is the part's, as a unit vector |
+| `size` | The surface's length along that axis and across it, in mm |
+| `chip` | Only for `copper`: the chip's reference again |
+| `net` | Only for `copper`: the net of the copper, or `null` |
+| `bare` | Only for `copper`: `true` when the solder mask is open over the whole surface, `false` when it covers all of it, and `null` when it is open in part or the file does not say |
+| `beside` | Only for `copper`: the other nets with copper on that face within 1 mm of the surface, sorted. A metal sink that is larger than the surface may touch them |
+| `from` | The source of each answer by field name: `map` for `kind`, `layout` for what the board and its bodies give, and `null` for an unknown answer |
+
+For example:
+
+```json
+{
+  "ref": "U1", "label": "HOT", "kind": "copper", "body": "U1",
+  "at": [20.0, -20.0, -0.035], "normal": [0.0, 0.0, -1.0], "along": [1.0, 0.0, 0.0],
+  "size": [12.0, 8.0],
+  "chip": "U1", "net": "HEAT1", "bare": false, "beside": ["NEAR"],
+  "from": {
+    "kind": "map", "label": "layout", "at": "layout", "size": "layout",
+    "net": "layout", "bare": "layout", "beside": "layout"
+  }
+}
+```
+
 **On the chip.** We take the flat top of the chip's body in the design when that body is one
 simple box along the part's own axes. A standard body has the typical size of its package. For
 several bodies, any other shape, a box of an assumed height, or no body, `at` and `size` are
@@ -375,8 +408,12 @@ thermal pad's outline. In detail:
   neither the solder mask nor the finish.
 - We try 400 lines on which the rectangle can start and end. Along slanted or round copper it can
   therefore be a few hundredths of a millimeter smaller than the largest one.
-- We take a pour as the KiCad file saves it. An Eagle or Fusion file saves no fill, so we work it
-  out from the design rules.
+- We take a pour as the file saves it. An Eagle or Fusion file saves no fill, so we work it out from
+  the design rules.
+- A LibrePCB file never holds the copper of a plane. When a plane has the chip's net, the surface is
+  unknown, as for a pour that was never filled. When a plane of another net may lie within 1 mm of
+  the surface, `beside` is empty with the source `null`, and a note says so. Copper that is drawn
+  as pads and traces works as in the other formats.
 - With no such via, no such copper, or a pour of the net that was never filled, `at`, `size`, and
   `bare` are `null` and `beside` is empty with the source `null`. A note says why and names the
   part.
@@ -451,7 +488,8 @@ The lit colors are our own choice, not a measurement of any part:
 We require a numbered `J`, `X`, `CN`, `P`, `CON`, or `CONN` reference together with a
 connector footprint name. A matching schematic symbol can prove the part is a connector
 on its own. For Eagle we check the symbol of a gate with a confirmed pin connection.
-A library name, a value, or a row of pads alone proves nothing.
+A library name, a value, or a row of pads alone proves nothing. The kind that a tscircuit file
+gives a part, such as `simple_pin_header`, counts as a footprint name.
 
 We check whole words in the footprint or symbol name, ignoring case. We recognize
 `connector`, `conn` (also followed by digits), `pinheader`, `pinsocket`, `header`,
@@ -570,3 +608,8 @@ board's. A part whose `Footprint` field names another footprint than the board's
 another part. A power symbol makes the net of its value a supply: on every sheet for a global
 symbol, and on its own sheet for a local one. The name rules for ground and for negative supplies
 still hold.
+
+A standard chip LED has the height that the board file gives the part. Where the file gives
+none, we use a typical one: 0.7 mm for 0603 and 1206, and 0.75 mm for 0805. `at` is the top of
+that body above the top part plane, or the mirrored point below the bottom part plane. Other
+sizes keep their previous heights.
