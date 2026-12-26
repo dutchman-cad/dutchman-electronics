@@ -1,12 +1,12 @@
 //! `--model-map FILE.csv`: a person's own table of which STEP file each part gets.
 //!
 //! The first line names the columns, in any order: `board`, `reference`, `footprint`, `value`,
-//! `model`, `color`, `dx`, `dy`, `dz`, `rx`, `ry`, and `rz`. An empty cell in the first four matches every
+//! `model`, `color`, `light`, `dx`, `dy`, `dz`, `rx`, `ry`, and `rz`. An empty cell in the first four matches every
 //! part; `*` stands for any text, and case does not count. The first row that matches a part
 //! gives its model, whatever the board file says. Rows right after it with the same first four
 //! cells add further models to the same part. `model` is a STEP file, looked up from the
-//! table's own folder; `none`, or an empty cell without a color, is for a part that has no body.
-//! An empty model with a color keeps the body and changes its main piece's color. The model is turned
+//! table's own folder; `none`, or an empty cell without a color or light, is for a part that has no body.
+//! An empty model with a color or light keeps the body and changes its main piece's color. The model is turned
 //! about its X, then Y, then Z axis (degrees, counter-clockwise), and then moved (mm), in the
 //! part's own frame: Z points away from the board.
 
@@ -109,6 +109,7 @@ struct Row {
     /// `None` for a part without a body, or a color-only row.
     model: Option<PathBuf>,
     color: Option<board_model::Color>,
+    light: Option<crate::board_data::LedColor>,
     keep_body: bool,
     offset: [f64; 3],
     turn: [f64; 3],
@@ -133,7 +134,10 @@ impl Row {
 
 /// The color choices of matched rows, applied after linked models have been found.
 #[derive(Default)]
-pub struct ColorChanges(pub(crate) Vec<crate::model_map_color::Request>);
+pub struct ColorChanges(
+    pub(crate) Vec<crate::model_map_color::Request>,
+    pub(crate) Vec<crate::model_map_light::Request>,
+);
 
 impl ColorChanges {
     /// Colors the selected bodies, keeping leads and extra pieces of standard bodies intact.
@@ -272,7 +276,16 @@ impl ModelMap {
         let (_, header) = lines.next().ok_or("it is empty")?;
         let header: Vec<String> = header.iter().map(|c| c.trim().to_lowercase()).collect();
         let known = |name: &str| {
-            ["board", "reference", "footprint", "value", "model", "color"].contains(&name)
+            [
+                "board",
+                "reference",
+                "footprint",
+                "value",
+                "model",
+                "color",
+                "light",
+            ]
+            .contains(&name)
                 || PLACES.contains(&name)
         };
         let mut seen = BTreeSet::new();
@@ -281,8 +294,10 @@ impl ModelMap {
                 return Err(format!("it has two columns named {name:?}"));
             }
         }
-        if !seen.contains("model") && !seen.contains("color") {
-            return Err("its first line names neither column \"model\" nor \"color\"".into());
+        if !seen.contains("model") && !seen.contains("color") && !seen.contains("light") {
+            return Err(
+                "its first line names neither column \"model\" nor \"color\" nor \"light\"".into(),
+            );
         }
         if !["reference", "footprint", "value"]
             .iter()
@@ -319,8 +334,12 @@ impl ModelMap {
     /// board file's own name, for the column `board`. A file that cannot be read is an error:
     /// the person asked for it by name.
     pub fn apply(&self, file: &str, outcome: &mut ReadOutcome) -> Result<(), String> {
-        self.apply_selected(file, None, outcome)?
-            .apply(outcome, crate::standard::Bodies::Standard);
+        let changes = self.apply_selected(file, None, outcome)?;
+        outcome.notes.extend(crate::model_map_light::unavailable(
+            &changes.1,
+            &outcome.board,
+        ));
+        changes.apply(outcome, crate::standard::Bodies::Standard);
         Ok(())
     }
 
@@ -366,6 +385,7 @@ impl ModelMap {
         // The lines of the table that some part took.
         let mut used = BTreeSet::new();
         let mut colors = Vec::new();
+        let mut lights = Vec::new();
         for (part_index, part) in outcome.board.components.iter_mut().enumerate() {
             let [reference, footprint, value] =
                 [&part.designator, &part.footprint, &part.comment].map(|t| t.trim().to_lowercase());
@@ -382,6 +402,13 @@ impl ModelMap {
                 .next()
                 .unwrap_or_default();
             used.extend(same.iter().map(|row| row.line));
+            lights.extend(same.iter().filter_map(|row| {
+                row.light.map(|color| crate::model_map_light::Request {
+                    part: part_index,
+                    color,
+                    line: row.line,
+                })
+            }));
             let keep_body = same.first().is_some_and(|r| r.keep_body);
             if !keep_body {
                 part.hidden_models.clear();
@@ -507,7 +534,7 @@ impl ModelMap {
                 named(&self.unused)
             ));
         }
-        Ok(ColorChanges(colors))
+        Ok(ColorChanges(colors, lights))
     }
 }
 
@@ -562,7 +589,8 @@ fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Resul
         return Err("it names no reference, footprint, or value".into());
     }
     let color = crate::model_map_color::parse(cell("color"))?;
-    let keep_body = color.is_some() && cell("model").is_empty();
+    let light = crate::model_map_light::parse(cell("light"))?;
+    let keep_body = (color.is_some() || light.is_some()) && cell("model").is_empty();
     let model = match cell("model") {
         none if none.is_empty() || none.eq_ignore_ascii_case("none") => None,
         // A link in a board may name a mesh beside its STEP file. A line of this table names the
@@ -582,6 +610,7 @@ fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Resul
         value: Pattern::new(cell("value"))?,
         model,
         color,
+        light,
         keep_body,
         offset: [number(dx)?, number(dy)?, number(dz)?],
         turn: [number(rx)?, number(ry)?, number(rz)?],

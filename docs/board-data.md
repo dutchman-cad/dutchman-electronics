@@ -48,7 +48,8 @@ Conversion always checks for LEDs.
 
 ## One rule
 
-Nothing is guessed. What the files do not prove is `null` or `"unknown"`. A reference such as D7
+Nothing is guessed. What the files do not prove and the parts table does not state is
+`null` or `"unknown"`. A reference such as D7
 says nothing about a color, and neither does the usual color of anything.
 
 A version that adds a field keeps `/1`, so a reader ignores names it does not know. A field that
@@ -196,7 +197,18 @@ that we only assume, so `at` is then `null`, and a note says so.
 | `lit_when` | `low`: lit while `net` is low. `high`: lit while `net` is high. `always`: lit while the supply has power. `unknown` |
 | `series_ohm` | The sum of the resistors in series with the LED, in ohms; `null` when there is none or a value cannot be read |
 | `through` | The references of the parts between the LED and the net or supply, such as `["R3", "Q2"]` |
-| `from` | For `color`, `circuit` (`lit_when`, `net`, and `rail`), and `series_ohm`: `schematic`, `parts list`, `layout`, or `null` when the answer is unknown. We use `parts list` for IPC-2581 values and fields |
+| `from` | For `color`, `circuit` (`lit_when`, `net`, and `rail`), and `series_ohm`: `schematic`, `parts list`, `layout`, or `null` when the answer is unknown. For `color`, `parts table` is also allowed. We use `parts list` for IPC-2581 values and fields |
+
+The optional `light` column of `--model-map` states a single-channel LED's emitted color.
+It accepts the color words in `channels[].color`, in any case, and takes precedence over
+file evidence. We set `from.color` to `"parts table"` and build the type key and `on` look
+from that color, just as for a color named in the files. A differing file color receives an
+Info note naming the part and both colors. The independent `color` column only colors the
+unlit body. An empty model with `light` keeps the body; `none` still removes it.
+Non-LED parts, LEDs with several channels, and addressable LEDs receive a Warning with
+the part and the table line, and keep their channel data. Tables without `light` keep
+exactly the previous board data bytes. Both `read` and `convert` use these rules for
+every format that writes board data, including the table's `board` selector.
 
 An addressable LED has the channels red, green, and blue (and white for an RGBW part), with
 `net` `null` and `lit_when` `unknown`: data drives them, not a level.
@@ -353,3 +365,7 @@ board's. A part whose `Footprint` field names another footprint than the board's
 another part. A power symbol makes the net of its value a supply: on every sheet for a global
 symbol, and on its own sheet for a local one. The name rules for ground and for negative supplies
 still hold.
+
+Standard 0603, 0805, and 1206 chip LEDs use a typical height of 0.7 mm. Their `at`
+position follows the top of that body above the top part plane, or the mirrored
+point below the bottom part plane. Other sizes keep their previous heights.

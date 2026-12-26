@@ -66,6 +66,7 @@ impl LedColor {
 pub enum Source {
     Schematic,
     PartsList,
+    PartsTable,
     Layout,
 }
 
@@ -75,6 +76,7 @@ impl Source {
             Self::Schematic => "schematic",
             Self::Layout => "layout",
             Self::PartsList => "parts list",
+            Self::PartsTable => "parts table",
         }
     }
 }
