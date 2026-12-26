@@ -329,6 +329,7 @@ const TERMINALS: [Terminal; 2] = [
 fn screw_terminal(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
     if !(2..=3).contains(&pads.len())
         || refused_designator(designator)
+        || super::families::named_xt30(name)
         || has(name, &["cap", "cp_", "radial", "res", "fuse", "relay"])
         || names_led(name)
     {

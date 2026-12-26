@@ -706,7 +706,7 @@ fn sideways(view: &View, f: &Family, half: f64, side: f64, what: String) -> Stan
 // --- Terminal blocks -------------------------------------------------------------------------
 
 /// Blocks with screws, and headers for a pluggable one.
-fn terminals(part: &Part<'_>) -> Option<Standard> {
+pub(super) fn terminals(part: &Part<'_>) -> Option<Standard> {
     let name = part.footprint.as_str();
     if !has(
         name,

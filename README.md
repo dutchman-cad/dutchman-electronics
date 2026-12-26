@@ -496,6 +496,21 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 
 The tall parts in the last five rows are envelopes with nominal typical dimensions, not one maker's part. A designator or name that says the part is something else (a capacitor, a relay, a trimmer) refuses them.
 
+We also draw these typical bodies when the name and pads agree. We use the component value for a screw terminal, microSD socket, or D2PAK when the footprint alone leaves the package unknown.
+
+| Package | What we check | Typical body |
+|---|---|---|
+| XT30 power connector | Two drilled pads 5.0 mm apart | Yellow keyed housing with gold contacts, upright or horizontal |
+| Screw terminal with a generic footprint | A screw terminal value such as `Screw_Terminal_01x05` and a matching straight row of evenly spaced holes | Green block with screw heads and wire openings |
+| Push-type microSD socket | Eight surface contacts in a row and room for the shell | Open metal shell with a plastic insert, 1.6 mm high |
+| D2PAK (TO-263) | Three leads at 2.54 mm pitch opposite a large surface pad | Molded case with bent leads and a metal tab |
+| Wide DIP-4 optocoupler | Two pairs of holes at 2.54 mm pitch with 10.16 mm between rows | Dark case with a pin 1 dot and bent leads |
+| JST SH side-entry header | Surface contacts at 1.0 mm pitch and two hold-downs | Light plastic housing opening toward the hold-downs |
+| 12 mm coin-cell holder | Two outer surface pads with an optional center pad | Empty round recess with a retaining spring |
+| Through-hole power relay | A pair of pins across one end and separate contact pins | Plastic case with a raised lid and a dark base |
+
+We give the typical dimensions in `crates/dutchman-electronics/src/standard/families/`.
+
 The numbers are in the doc comments in `crates/dutchman-electronics/src/standard.rs`, `standard/jst.rs`, and `standard/tall.rs`.
 
 ## Roadmap
