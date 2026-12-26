@@ -83,7 +83,7 @@ mod tests {
                 .text
                 .into_bytes()
         };
-        assert!(is_plain_block(&step(&[plastic.clone()])));
+        assert!(is_plain_block(&step(std::slice::from_ref(&plastic))));
         assert!(!is_plain_block(&step(&[plastic, pin])));
         assert!(!is_plain_block(b"ISO-10303-21;"));
         assert!(is_assembly(b"#1=NEXT_ASSEMBLY_USAGE_OCCURRENCE('a')"));
