@@ -329,6 +329,25 @@ fn drill_details_a_hole_cannot_hold_are_noted() {
     assert!(lost(&notes, "drills/0/size_meaning"));
 }
 
+/// A quarter turn that was read back from a file is off by its last digits. It stays one edge.
+#[test]
+fn a_quarter_arc_with_rounded_ends_stays_one_edge() {
+    let more = 1e-10;
+    let outer = json!([
+        line((0.0, 0.0), (4.0, 0.0)),
+        arc((4.0, 1.0), 1.0, -90.0, 90.0 + more),
+        line((5.0, 1.0), (0.0, 0.0)),
+    ]);
+    let (elements, _) = written(|board| {
+        board["copper_regions"]["disk"]["regions"] = json!([{"outer": outer}]);
+    });
+    let pour = pour(&elements, "copper_regions/disk/0").unwrap();
+    let ring = pour["brep_shape"]["outer_ring"]["vertices"]
+        .as_array()
+        .unwrap();
+    assert_eq!(ring.len(), 3);
+}
+
 #[test]
 fn contours_that_only_nearly_meet_keep_every_point() {
     let mut v = value();

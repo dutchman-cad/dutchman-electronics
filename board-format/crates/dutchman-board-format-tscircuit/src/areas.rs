@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const INNER: [&str; 8] = [
     "inner1", "inner2", "inner3", "inner4", "inner5", "inner6", "inner7", "inner8",
 ];
-/// One edge of a ring turns at most this many degrees.
-const MAX_TURN: f64 = 90.0;
+/// One edge of a ring turns at most this many degrees: a quarter turn, with room for the last
+/// digits. A quarter that was read back from a file would become two edges without it.
+const MAX_TURN: f64 = 90.0 + 1e-6;
 /// Chords for one curve when we test whether two contours cross.
 const CROSSING_SAMPLES: usize = 64;
 /// The most chords of one arc for that test, and how far they may lie from it in millimeters.
