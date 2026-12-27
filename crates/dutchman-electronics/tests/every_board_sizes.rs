@@ -10,7 +10,10 @@
     feature = "eagle",
     feature = "ipc2581",
     feature = "odbpp",
-    feature = "easyeda"
+    feature = "easyeda",
+    feature = "librepcb",
+    feature = "gencad",
+    feature = "fritzing"
 ))]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
