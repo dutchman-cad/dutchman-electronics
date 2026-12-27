@@ -135,6 +135,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2893` | {count} pad(s) with solder paste on the side without their copper: that paste was omitted |
 | `crates/altium-pcbdoc/src/mask.rs:120` | {drilled} pad(s) with a hole have a solder paste expansion of their own; their  paste was omitted, as whether they get any (pin in paste) is unknown |
 | `crates/kicad-pcb/src/reader.rs:3631` | {count} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/altium-pcbdoc/src/copper.rs` | {opening_expansions} pad(s) on a solder mask layer have a mask expansion of  their own, which is omitted: each opening has the pad's own size |
+| `crates/altium-pcbdoc/src/copper.rs` | {opening_shifts} pad(s) on a solder mask layer state a shift that we cannot  read for certain; it is omitted, so each opening is centered and may be out of  place |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} pad(s) on {layer}, which is not a copper layer, are read as drawings;  the pad number, net, and mask and paste settings of each are omitted |
 | `crates/altium-pcbdoc/src/lib.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was  omitted |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) that the layer mapping changes: their zone connection settings were omitted |
