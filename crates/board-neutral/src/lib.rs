@@ -15,6 +15,7 @@ mod drawings;
 pub use drawings::{leave_out_kept_purposes, PLACED_BY_BASELINE};
 mod drawn;
 mod fit;
+mod graphic_build;
 mod keepouts;
 mod kept;
 mod letters;
@@ -1409,7 +1410,7 @@ fn build(
                 }
             },
         };
-        let mut graphic: n::Graphic = serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?;
+        let mut graphic = graphic_build::graphic_of(layer, geometry, width)?;
         if let (Some(style), Some(stroke)) = (
             board.appearance.line_styles.get(&i),
             graphic.stroke.as_mut(),

@@ -473,3 +473,122 @@ fn a_nul_in_a_name_does_not_cut_it_off() {
     // One on the track and one on the via.
     assert_eq!(note.map(|n| n.count), Some(2), "{notes:?}");
 }
+
+#[test]
+fn what_the_file_has_no_place_for_is_named_once_and_nothing_else_is() {
+    let mut value = plain();
+    value["source_fidelity"] =
+        json!([{"id":"s","source_format":"other","edit_validity":"unknown"}]);
+    let member = json!([{"kind":"component","id":"c"}]);
+    let board = &mut value["boards"]["b"];
+    let frame = json!({"layer":"silk","min":{"x":1,"y":1},"max":{"x":2,"y":2}});
+    board["frames"] = json!({"f1":frame,"f2":frame});
+    board["netclasses"] = json!({"wide":{"clearance":0.3}});
+    board["groups"] = json!({
+        "class":{"name":"Power","attributes":{"kind":"component_class"},"members":member},
+        "plain":{"members":member}
+    });
+    // A net is no part that could hold the track.
+    board["routes"]["r"]["owner"] = json!({"kind":"net","id":"n"});
+    let (_, notes) = written(value);
+    let paths = paths(&notes);
+    for expected in [
+        "/source_fidelity",
+        "/boards/b/frames",
+        "/boards/b/frames/f1",
+        "/boards/b/frames/f2",
+        "/boards/b/netclasses",
+        "/boards/b/routes/r/owner",
+    ] {
+        let count = paths.iter().filter(|path| **path == expected).count();
+        assert_eq!(count, 1, "{expected}: {paths:?}");
+    }
+    assert!(!paths.contains(&"/boards/b/groups"), "{paths:?}");
+    assert!(!paths.contains(&"/boards/b/routes/r/path"), "{paths:?}");
+}
+
+#[test]
+fn a_net_class_that_says_nothing_has_no_note() {
+    let (_, notes) = changed(|board| board["netclasses"] = json!({"empty":{}}));
+    assert!(!paths(&notes).contains(&"/boards/b/netclasses"));
+}
+
+#[test]
+fn unwritten_collections_keep_their_collection_and_object_notes() {
+    let (_, notes) = changed(|board| {
+        board["frames"] = json!({"f":{"layer":"silk","min":{"x":1,"y":1},
+        "max":{"x":2,"y":2},"locked":true,"border":{"width":0.1,"style":"dotted"}}});
+        board["tables"] = json!({"t":{"layer":"silk","position":{"x":1,"y":1},
+        "column_widths":[2],"row_heights":[1],"rows":[[{"text":"A"}]],"locked":true}});
+        board["barcodes"] = json!({"q":{"layer":"silk","symbology":"qr","content":"A",
+        "position":{"x":3,"y":1},"locked":true}});
+        board["dimensions"] = json!({"d":{"layer":"silk","dimension_type":"linear",
+        "references":[{"type":"point","point":{"x":1,"y":1}},
+                      {"type":"point","point":{"x":2,"y":1}}],
+        "units":"mm","precision":2,"locked":true}});
+        board["bodies"] = json!({"s":{"shape":{"type":"sphere","center":[1,1,1],"radius":0.5},
+        "locked":true}});
+        board["nets"]["other"] = json!({"net_name":"other"});
+        board["differential_pairs"] = json!({"pair":{"positive":"n","negative":"other"}});
+    });
+    for (family, object, label) in [
+        ("barcodes", "q", "A barcode"),
+        ("bodies", "s", "A 3D body"),
+        ("dimensions", "d", "A dimension"),
+        ("frames", "f", "A drawing frame"),
+        ("tables", "t", "A table"),
+    ] {
+        assert!(paths(&notes).contains(&format!("/boards/b/{family}").as_str()));
+        assert_eq!(message(&notes, &format!("{family}/{object}")),
+            format!("{label} could not be written and is missing from the KiCad board. Add it there if you need it."));
+    }
+    assert_eq!(message(&notes, "differential_pairs"),
+        "The differential pairs could not all be written to the KiCad board. Compare the file with the original board.");
+}
+
+#[test]
+fn a_locked_route_keeps_its_lock_and_the_note_for_an_extra_record() {
+    let mut value = plain();
+    value["boards"]["b"]["routes"]["r"]["locked"] = json!(true);
+    value["extensions"] = json!({"extra.record":{
+        "version":"1","required":false,"value":{"record":"unknown"}}});
+    let (text, notes) = written(value);
+    assert!(
+        text.contains("(segment (start 1 -1) (end 8 -1) (width 0.2)"),
+        "{text}"
+    );
+    assert!(text.contains("(locked yes)"), "{text}");
+    assert_eq!(paths(&notes), ["/extensions/extra.record"]);
+    assert_eq!(
+        notes[0].message,
+        "KiCad has no place for the extension \"extra.record\""
+    );
+}
+
+#[test]
+fn route_metadata_changes_only_the_notes() {
+    let (before, _) = written(plain());
+    let (after, notes) = changed(|board| {
+        let route = &mut board["routes"]["r"];
+        route["attributes"] = json!({"extra":"record"});
+        route["source_ref"] = json!("record");
+        route["cap"] = json!("square");
+        route["join"] = json!("bevel");
+    });
+    assert_eq!(before, after);
+    assert_eq!(
+        paths(&notes),
+        [
+            "/boards/b/routes/r/attributes",
+            "/boards/b/routes/r/cap",
+            "/boards/b/routes/r/join",
+            "/boards/b/routes/r/source_ref"
+        ]
+    );
+    assert_eq!(
+        message(&notes, "routes/r/attributes"),
+        "A track loses its extra data fields in the KiCad board. The copper is not affected."
+    );
+    assert_eq!(message(&notes, "routes/r/cap"),
+        "A track loses the shape of its ends in the KiCad board. They can look different, such as round in place of square.");
+}

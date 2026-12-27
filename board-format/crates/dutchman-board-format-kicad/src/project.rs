@@ -15,8 +15,7 @@ use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
 use dutchman_board_model::{
-    check, name_net_classes, name_nets, Board, BoardMinimum, Constraint, Document, NetClass,
-    Selector,
+    name_net_classes, name_nets, Board, BoardMinimum, Constraint, Document, NetClass, Selector,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -811,7 +810,8 @@ pub fn encode_project(
     budget: &Budget,
     strict: bool,
 ) -> Result<Encoded, Refusal> {
-    check_request(document, file_name, budget)?;
+    check_name(file_name)?;
+    // Writing the board validates the document and takes only one board.
     let (board, sizes, _) = write_board(document, budget, false, false)?;
     project(document, file_name, budget, strict, &board, sizes)
 }
@@ -824,7 +824,7 @@ pub fn encode_with_project(
     strict: bool,
 ) -> Result<(Encoded, Encoded), Refusal> {
     let (board, sizes, _) = write_board(document, budget, strict, false)?;
-    check_request(document, file_name, budget)?;
+    check_name(file_name)?;
     let project = project(document, file_name, budget, strict, &board, sizes)?;
     Ok((board, project))
 }
@@ -838,28 +838,18 @@ pub fn encode_with_project_and_models(
     strict: bool,
 ) -> Result<(Encoded, Encoded, Vec<ModelFile>), Refusal> {
     let (board, sizes, files) = write_board(document, budget, strict, true)?;
-    check_request(document, file_name, budget)?;
+    check_name(file_name)?;
     let project = project(document, file_name, budget, strict, &board, sizes)?;
     Ok((board, project, files))
 }
 
-fn check_request(document: &Document, file_name: &str, budget: &Budget) -> Result<(), Refusal> {
+fn check_name(file_name: &str) -> Result<(), Refusal> {
     if !is_project_file_name(file_name) {
         return Err(Refusal::new(
             RefusalKind::Usage,
             "kicad.project_name",
             "the project needs a plain file name that ends in .kicad_pro",
         ));
-    }
-    if !check(document, budget)?.findings.is_empty() {
-        return Err(Refusal::new(
-            RefusalKind::Invalid,
-            "check.invalid",
-            "Invalid neutral document",
-        ));
-    }
-    if document.boards.len() != 1 {
-        return Err(refuse("Select exactly one board"));
     }
     Ok(())
 }
