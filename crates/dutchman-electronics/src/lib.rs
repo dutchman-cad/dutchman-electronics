@@ -23,6 +23,7 @@ pub mod look;
 mod model_format;
 pub mod model_map;
 mod model_map_color;
+mod model_map_light;
 mod model_names;
 pub mod module;
 pub mod module_map;
