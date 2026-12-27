@@ -9,7 +9,7 @@
 //! `docs/neutral-format/kicad-writer.md` says what we measured.
 use crate::distances::{measure_zone_room, Room};
 use crate::sizes::{EDGE_CLEARANCE, HOLE_CLEARANCE};
-use crate::{net_rules, refuse, Encoded};
+use crate::{net_rules, nets_apart, refuse, Encoded};
 use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{name_net_classes, name_nets, Constraint, Document, Selector};
 use serde_json::Value;
@@ -56,7 +56,8 @@ pub fn encode_zone_rules(
     let mut meter = WorkMeter::new(budget);
     let rules = rules(&measure_zone_room(text, limit, &mut meter)?, edge, hole);
     // The same names as in the board and its project file.
-    let (nets_named, _) = name_nets(document);
+    let apart = nets_apart(document);
+    let (nets_named, _) = name_nets(&apart);
     let (named, _) = name_net_classes(&nets_named);
     let mut own = String::new();
     for board in named.boards.values() {
