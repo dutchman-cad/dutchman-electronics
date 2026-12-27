@@ -1,8 +1,9 @@
 //! Pads whose copper differs from layer to layer. A `pcb_plated_hole` has one shape for all its
 //! layers and a `pcb_smtpad` lies on one layer (`pcb_plated_hole.ts` and `pcb_smtpad.ts` in
 //! `third_party/circuit-json/src/pcb`), so a file gives such a pad as a hole with surface pads over
-//! it, which share its port and its part. A design read makes one pad of them again. It does so
-//! only when the copper stays the same: each surface pad holds all the copper of the hole.
+//! it, which share its port and its part, or its number and its part when it has no port. A design
+//! read makes one pad of them again. It does so only when the copper stays the same: each surface
+//! pad holds all the copper of the hole.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -39,8 +40,16 @@ struct Form {
     turn: f64,
 }
 
-/// The holes of each port and part, with the corners of their copper.
-type Holes<'e> = BTreeMap<(&'e str, Option<&'e str>), Vec<(usize, Vec<Point>)>>;
+/// What a hole and the surface pads over it share: their port and their part.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Shared<'e> {
+    Port(&'e str, Option<&'e str>),
+    /// A pad without a net may have no port. Then its number and its part say which pad it is.
+    Number(&'e str, &'e str),
+}
+
+/// The holes by what they share with their surface pads, with the corners of their copper.
+type Holes<'e> = BTreeMap<Shared<'e>, Vec<(usize, Vec<Point>)>>;
 
 /// The copper of a pad on one layer.
 #[derive(Clone)]
@@ -367,8 +376,12 @@ pub(super) fn merge<'e>(
     // The holes by what their surface pads share with them.
     let mut holes: Holes = BTreeMap::new();
     let key = |e: &'e Value| {
-        let port = text(e, "pcb_port_id").filter(|id| !id.is_empty())?;
-        Some((port, text(e, "pcb_component_id")))
+        let part = text(e, "pcb_component_id").filter(|id| !id.is_empty());
+        if let Some(port) = text(e, "pcb_port_id").filter(|id| !id.is_empty()) {
+            return Some(Shared::Port(port, part));
+        }
+        let number = e.get("port_hints")?.as_array()?.first()?.as_str()?;
+        Some(Shared::Number(number, part?)).filter(|_| !number.is_empty())
     };
     for d in drawn.iter().filter(|d| !d.surface) {
         let own = copper.get(d.index).and_then(face);

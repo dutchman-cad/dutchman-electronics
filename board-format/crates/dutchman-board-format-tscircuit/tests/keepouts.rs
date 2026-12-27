@@ -105,7 +105,7 @@ fn with_part(side: &str, turn: f64, rule_areas: Value) -> Value {
     );
     board.insert(
         "components".into(),
-        json!({"u":{"designator":"U1","footprint":"f",
+        json!({"u":{"designator":"U1","footprint":"f","body_mode":"unknown",
             "placement":{"position":{"x":5,"y":0},"rotation":turn,"side":side}}}),
     );
     value
@@ -201,7 +201,7 @@ fn a_keepout_of_a_part_that_is_not_in_the_file_loses_it_with_a_note() {
 fn each_part_of_one_footprint_has_its_own_keepout() {
     let every = json!(["track", "via", "pad", "pour", "component"]);
     let mut value = with_part("top", 0.0, json!({"k":area(every)}));
-    value["boards"]["b"]["components"]["w"] = json!({"designator":"U2","footprint":"f",
+    value["boards"]["b"]["components"]["w"] = json!({"designator":"U2","footprint":"f","body_mode":"unknown",
         "placement":{"position":{"x":-5,"y":2},"rotation":180,"side":"top"}});
     let (elements, _) = written(value);
     let keepouts = of(&elements, "pcb_keepout");

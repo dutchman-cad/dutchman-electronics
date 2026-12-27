@@ -219,6 +219,31 @@ fn surface_pads_that_are_not_the_holes_own_stay_apart() {
 }
 
 #[test]
+fn a_pad_without_a_port_goes_by_its_number_and_part() {
+    let joined = |hole: &str, pad: &str, part: Option<&str>| {
+        let mut all = with_hole(json!([over(
+            "t",
+            "top",
+            json!({"shape":"circle","radius":1})
+        )]));
+        for (at, number) in [(4, hole), (5, pad)] {
+            let element = all[at].as_object_mut().unwrap();
+            element.remove("pcb_port_id").unwrap();
+            element.insert("port_hints".into(), json!([number]));
+            match part {
+                Some(part) => element.insert("pcb_component_id".into(), json!(part)),
+                None => element.remove("pcb_component_id"),
+            };
+        }
+        through(2, all).board.copper.len() == 1
+    };
+    assert!(joined("1", "1", Some("c")));
+    assert!(!joined("1", "2", Some("c")));
+    assert!(!joined("", "", Some("c")));
+    assert!(!joined("1", "1", None));
+}
+
+#[test]
 fn the_mask_opens_past_the_larger_copper() {
     let fields = json!({"shape":"circle","radius":1,"is_covered_with_solder_mask":true,
         "soldermask_margin":0.1});
