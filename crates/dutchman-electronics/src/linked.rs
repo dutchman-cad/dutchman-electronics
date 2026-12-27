@@ -868,18 +868,56 @@ pub fn embed_beside(outcome: &mut ReadOutcome, board: &Path) -> Vec<Note> {
     notes
 }
 
+/// The folders and the file name of a link that is short, has no control character, is no address
+/// with a scheme, and climbs out of no folder (`..`); a backslash separates folders too.
+fn plain_parts(link: &str) -> Option<Vec<&str>> {
+    if link.len() > 1024 || link.chars().any(char::is_control) || link.contains("://") {
+        return None;
+    }
+    let parts: Vec<&str> = link.split(['/', '\\']).collect();
+    (!parts.contains(&"..")).then_some(parts)
+}
+
+/// Where a relative link leads below a board file's folder.
+pub(crate) enum Beside {
+    Found(PathBuf),
+    /// Not a relative path, or one that leads out of the folder.
+    Refused,
+    Missing,
+}
+
+/// The file that `link` names below `folder`, for a board whose links must not reach anything
+/// else: an absolute path, a drive letter, a network path, a variable, `..`, and a symbolic link
+/// that leads out of the folder are all refused.
+pub(crate) fn beside(folder: &Path, link: &str) -> Beside {
+    if link.starts_with(['/', '\\', '$']) || link.contains(':') {
+        return Beside::Refused;
+    }
+    let Some(parts) = plain_parts(link) else {
+        return Beside::Refused;
+    };
+    let mut path = folder.to_path_buf();
+    path.extend(parts.iter().filter(|p| !p.is_empty() && **p != "."));
+    let (Ok(root), Ok(real)) = (folder.canonicalize(), path.canonicalize()) else {
+        return Beside::Missing;
+    };
+    if !real.starts_with(root) {
+        Beside::Refused
+    } else if real.is_file() {
+        Beside::Found(real)
+    } else {
+        Beside::Missing
+    }
+}
+
 /// Where on this computer a link of the board's own leads: from the project's folder, from the
 /// board's folder, or an absolute path. `None` for any other variable, for a link that climbs
 /// out of a folder (`..`) or names a network computer, and for a place in a KiCad library.
 fn local_path(file: &str, folder: &Path, project: &Path) -> Option<PathBuf> {
-    if file.len() > 1024
-        || file.chars().any(char::is_control)
-        || file.starts_with("//")
-        || file.starts_with("\\")
-        || file.contains("://")
-    {
+    if file.starts_with("//") || file.starts_with("\\") {
         return None;
     }
+    plain_parts(file)?;
     let from_project = ["${KIPRJMOD}", "$(KIPRJMOD)"]
         .iter()
         .find_map(|variable| file.strip_prefix(variable));
@@ -887,14 +925,14 @@ fn local_path(file: &str, folder: &Path, project: &Path) -> Option<PathBuf> {
     if rest.contains("${") || rest.contains("$(") {
         return None;
     }
-    let parts: Vec<&str> = rest.split(['/', '\\']).collect();
+    let parts = plain_parts(rest)?;
     let in_library = parts.windows(2).any(|pair| {
         matches!(pair, [parent, child] if child.eq_ignore_ascii_case("3dmodels")
             && ["kicad", "SharedSupport", "files"]
                 .iter()
                 .any(|name| parent.eq_ignore_ascii_case(name)))
     });
-    if in_library || parts.contains(&"..") {
+    if in_library {
         return None;
     }
     let below = parts.iter().filter(|p| !p.is_empty() && **p != ".");

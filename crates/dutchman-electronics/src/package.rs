@@ -1279,13 +1279,24 @@ pub fn build_selected(
         };
         let notes = crate::download::resolve(&mut outcome, downloader);
         outcome.notes.extend(notes);
+        // Then the files beside the board, which no setting for downloads stops.
+        let notes = crate::download::resolve_beside(&mut outcome, path);
+        outcome.notes.extend(notes);
     }
-    if looks_for_models {
+    // A Circuit JSON file is followed to nothing else of its own accord: what is left is looked
+    // for by name in the `--models` folders only, never where the file points.
+    let circuit_json = format.id() == "tscircuit_circuit_json";
+    if looks_for_models && !(circuit_json && model_folders.is_empty()) {
+        let folders = if circuit_json {
+            model_folders.to_vec()
+        } else {
+            crate::linked::folders(path, model_folders)
+        };
         let linked_notes = crate::linked::resolve_with(
             &mut outcome,
             format.as_ref(),
-            &crate::linked::folders(path, model_folders),
-            (kicad || format.id() == "tscircuit_circuit_json").then_some(&search),
+            &folders,
+            kicad.then_some(&search),
         );
         outcome.notes.extend(linked_notes);
     }
@@ -7272,8 +7283,7 @@ mod tscircuit_fidelity_tests {
             if element["type"] == "cad_component" {
                 match element["source_component_id"].as_str() {
                     Some("source_component_0") => {
-                        element["model_step_url"] =
-                            json!(format!("file://{}", root.join("resistor.step").display()))
+                        element["model_step_url"] = json!("file://resistor.step")
                     }
                     Some("source_component_1") => element["model_obj_url"] = json!("only-mesh.obj"),
                     Some("source_component_2") => {

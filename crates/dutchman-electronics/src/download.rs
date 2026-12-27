@@ -445,6 +445,119 @@ pub fn is_url(file: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
 }
 
+/// What stands before the address of a file that another file beside the board names, once it is
+/// taken from that file's folder, so that it is not taken from there twice.
+const BESIDE: &str = "beside://";
+/// The most links that are not loaded from the board's folder that are named one by one.
+const MAX_NAMED: usize = 20;
+/// The most characters of a link that a note quotes.
+const MAX_QUOTED: usize = 200;
+
+/// Where the linked model files of one pass come from.
+#[derive(Clone, Copy)]
+enum Links<'a> {
+    Web(&'a Downloader),
+    /// The folder of the board file, for the links that are relative paths.
+    Folder(&'a Path),
+}
+
+impl Links<'_> {
+    fn takes(self, file: &str) -> bool {
+        is_url(file) == matches!(self, Links::Web(_))
+    }
+
+    fn fetch(self, address: &str, valid: fn(&[u8]) -> bool) -> Result<Vec<u8>, String> {
+        match self {
+            Links::Web(downloader) => downloader
+                .resource(address, valid)
+                .map_err(|why| why.to_string()),
+            Links::Folder(folder) => {
+                let link = address.strip_prefix(BESIDE).unwrap_or(address);
+                read_beside(folder, link)
+            }
+        }
+    }
+
+    /// The address of a file that the file at `base` names, such as a material library.
+    fn companion(self, base: &str, uri: &str) -> Option<String> {
+        match self {
+            Links::Web(_) => redirect_target(base, uri),
+            Links::Folder(_) if uri.starts_with(BESIDE) => Some(uri.to_string()),
+            Links::Folder(_) => {
+                // An address that is complete in itself does not start in the file's folder.
+                if uri.is_empty() || uri.starts_with(['/', '\\']) || uri.contains(':') {
+                    return None;
+                }
+                let base = base.strip_prefix(BESIDE).unwrap_or(base);
+                let end = base.rfind(['/', '\\']).map_or(0, |i| i.saturating_add(1));
+                Some(format!("{BESIDE}{}{uri}", base.get(..end)?))
+            }
+        }
+    }
+
+    /// The part of an address whose end says what kind of file it is.
+    fn path_of(self, address: &str) -> &str {
+        match self {
+            Links::Web(_) => address.split(['?', '#']).next().unwrap_or(address),
+            Links::Folder(_) => address,
+        }
+    }
+
+    /// What a note calls the place of a file.
+    fn label(self, address: &str) -> String {
+        match self {
+            Links::Web(_) => host_of(address),
+            Links::Folder(_) => quoted(address.strip_prefix(BESIDE).unwrap_or(address)),
+        }
+    }
+
+    fn name(self, address: &str) -> String {
+        match self {
+            Links::Web(_) => name_of(address),
+            Links::Folder(_) => name_of(&address.replace(['\\', '?', '#', ':'], "/")),
+        }
+    }
+}
+
+/// A link as a note quotes it: bounded, and on one line.
+fn quoted(link: &str) -> String {
+    let mut short: String = link.chars().take(MAX_QUOTED).collect();
+    if short.len() < link.len() {
+        short.push_str("...");
+    }
+    format!("{short:?}")
+}
+
+/// Reads the file that a relative link names below `folder`. As a link may be written with percent
+/// escapes, it is tried as written first and then decoded; both are held to the same rules.
+fn read_beside(folder: &Path, link: &str) -> Result<Vec<u8>, String> {
+    use crate::linked::Beside;
+    let mut found = crate::linked::beside(folder, link);
+    if matches!(found, Beside::Missing) {
+        if let Some(decoded) = crate::percent::decoded(link) {
+            found = crate::linked::beside(folder, &decoded);
+        }
+    }
+    let path = match found {
+        Beside::Found(path) => path,
+        Beside::Missing => return Err("there is no such file".into()),
+        Beside::Refused => {
+            return Err(
+                "only a relative path that stays in the board file's folder is followed".into(),
+            )
+        }
+    };
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
+    std::fs::File::open(path)
+        .and_then(|file| file.take(limit.saturating_add(1)).read_to_end(&mut bytes))
+        .map_err(|_| "the file cannot be read")?;
+    if bytes.len() > MAX_BYTES {
+        return Err(Why::TooBig.to_string());
+    }
+    Ok(bytes)
+}
+
 /// The file name of a URL's path, for naming the model.
 fn name_of(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
@@ -463,6 +576,22 @@ fn name_of(url: &str) -> String {
 /// Replaces each model linked by URL with the STEP model downloaded (or cached) for it, and
 /// says in notes which could not be had; those stay linked, so their parts get a generic body.
 pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> {
+    load(outcome, Links::Web(downloader))
+}
+
+/// Replaces each model linked by a relative path with the STEP model of the file that lies there,
+/// below the folder of the board file `board`, and says in notes which were not loaded and why.
+/// The file is hostile input: nothing outside that folder is read, also not through a symbolic
+/// link. A mesh is converted, and its material and texture files are read the same way.
+pub fn resolve_beside(outcome: &mut ReadOutcome, board: &Path) -> Vec<Note> {
+    let folder = board
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    load(outcome, Links::Folder(folder))
+}
+
+fn load(outcome: &mut ReadOutcome, links: Links<'_>) -> Vec<Note> {
     let mut urls: BTreeMap<String, usize> = BTreeMap::new();
     for m in outcome
         .board
@@ -472,7 +601,7 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
         .chain(outcome.board.free_models.iter())
     {
         if let ModelSource::External { file, .. } = &m.source {
-            if is_url(file) {
+            if links.takes(file) {
                 *urls.entry(file.clone()).or_default() += 1;
             }
         }
@@ -482,7 +611,9 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
     // (host, why) -> how many models.
     let mut failed: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut total = 0usize;
-    for (n, (url, _)) in urls.iter().enumerate() {
+    // The links that were not loaded from the folder: the link, why, and how many models.
+    let mut not_loaded: Vec<(&str, String, usize)> = Vec::new();
+    for (n, (url, &uses)) in urls.iter().enumerate() {
         if n >= MAX_URLS {
             let rest = urls.len().saturating_sub(MAX_URLS);
             notes.push(Note {
@@ -493,10 +624,10 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
             });
             break;
         }
-        let result = downloader.resource(url, |_| true).and_then(|bytes| {
+        let result = links.fetch(url, |_| true).and_then(|bytes| {
             total = total.saturating_add(bytes.len());
             if total > MAX_TOTAL_BYTES {
-                Err(Why::TooBig)
+                Err(Why::TooBig.to_string())
             } else {
                 Ok(bytes)
             }
@@ -507,11 +638,7 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                     bytes
                 } else {
                     let converted = (|| -> Result<_, String> {
-                        let path = url
-                            .split(['?', '#'])
-                            .next()
-                            .unwrap_or(url)
-                            .to_ascii_lowercase();
+                        let path = links.path_of(url).to_ascii_lowercase();
                         let mut obj = if path.ends_with(".wrl")
                             || path.ends_with(".wrz")
                             || bytes.starts_with(b"#VRML")
@@ -528,9 +655,9 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                         {
                             crate::gltf::parse(&bytes, |uri| {
                                 let target =
-                                    redirect_target(url, uri).ok_or("invalid glTF buffer URL")?;
-                                let data = downloader
-                                    .resource(&target, |_| true)
+                                    links.companion(url, uri).ok_or("invalid glTF buffer URL")?;
+                                let data = links
+                                    .fetch(&target, |_| true)
                                     .map_err(|why| format!("glTF buffer unavailable: {why}"))?;
                                 total = total.saturating_add(data.len());
                                 if total > MAX_TOTAL_BYTES {
@@ -545,10 +672,11 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                         };
                         let mut colors = obj.colors.clone();
                         for library in obj.libraries.clone() {
-                            let target =
-                                redirect_target(url, &library).ok_or("invalid material URL")?;
+                            let target = links
+                                .companion(url, &library)
+                                .ok_or("invalid material URL")?;
                             let material =
-                                downloader.resource(&target, |b| crate::obj::materials(b).is_ok());
+                                links.fetch(&target, |b| crate::obj::materials(b).is_ok());
                             match material {
                                 Ok(data) => {
                                     total = total.saturating_add(data.len());
@@ -561,7 +689,7 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                                         texture.uri = texture
                                             .uri
                                             .as_deref()
-                                            .and_then(|uri| redirect_target(&target, uri));
+                                            .and_then(|uri| links.companion(&target, uri));
                                         if texture.uri.is_some() {
                                             if obj.textures.len() < 16
                                                 || obj.textures.contains_key(&name)
@@ -587,16 +715,16 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                                     severity: Severity::Warning,
                                     message: format!(
                                         "OBJ material at {} unavailable: {why}",
-                                        host_of(&target)
+                                        links.label(&target)
                                     ),
                                 }),
                             }
                         }
                         obj.colors = colors;
                         crate::texture::bake(&mut obj, |uri| {
-                            let target = redirect_target(url, uri).ok_or("invalid texture URL")?;
-                            let data = downloader
-                                .resource(&target, |_| true)
+                            let target = links.companion(url, uri).ok_or("invalid texture URL")?;
+                            let data = links
+                                .fetch(&target, |_| true)
                                 .map_err(|why| format!("texture unavailable: {why}"))?;
                             total = total.saturating_add(data.len());
                             if total > MAX_TOTAL_BYTES {
@@ -625,7 +753,7 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                     match converted {
                         Ok((step, open, missing)) => {
                             if open > 0 {
-                                notes.push(Note { severity: Severity::Warning, message: format!("Mesh model at {}: {open} non-closed mesh piece(s) retained as shells", host_of(url)) });
+                                notes.push(Note { severity: Severity::Warning, message: format!("Mesh model at {}: {open} non-closed mesh piece(s) retained as shells", links.label(url)) });
                             }
                             if missing > 0 {
                                 notes.push(Note { severity: Severity::Warning, message: format!("OBJ: {missing} faces reference unavailable diffuse materials") });
@@ -633,27 +761,40 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                             step
                         }
                         Err(why) => {
-                            *failed.entry((host_of(url), why)).or_default() += 1;
+                            match links {
+                                Links::Web(_) => {
+                                    *failed.entry((links.label(url), why)).or_default() += 1;
+                                }
+                                Links::Folder(_) => not_loaded.push((url, why, uses)),
+                            }
                             continue;
                         }
                     }
                 };
+                // The two passes over one board must not give one ID twice.
+                let pass = match links {
+                    Links::Web(_) => "",
+                    Links::Folder(_) => "beside-",
+                };
                 let id = format!(
-                    "linked:file:{}:{}",
+                    "linked:file:{pass}{}:{}",
                     got.len().saturating_add(1),
-                    name_of(url)
+                    links.name(url)
                 );
                 outcome.models.push(EmbeddedModel {
                     id: id.clone(),
-                    name: name_of(url),
+                    name: links.name(url),
                     step,
                 });
                 got.insert(url.clone(), id);
             }
-            Err(why) => {
-                let entry = failed.entry((host_of(url), why.to_string())).or_default();
-                *entry = entry.saturating_add(1);
-            }
+            Err(why) => match links {
+                Links::Web(_) => {
+                    let entry = failed.entry((links.label(url), why)).or_default();
+                    *entry = entry.saturating_add(1);
+                }
+                Links::Folder(_) => not_loaded.push((url, why, uses)),
+            },
         }
     }
     for p in &mut outcome.board.components {
@@ -673,11 +814,35 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
         }
     }
     if !got.is_empty() {
+        let count = got.len();
         notes.push(Note {
             severity: Severity::Info,
+            message: match links {
+                Links::Web(_) => {
+                    format!("{count} model(s) linked by URL were downloaded or read from the cache")
+                }
+                Links::Folder(_) => format!(
+                    "{count} model file(s) linked by a relative path were loaded from the board \
+                     file's folder"
+                ),
+            },
+        });
+    }
+    for (link, why, uses) in not_loaded.iter().take(MAX_NAMED) {
+        notes.push(Note {
+            severity: Severity::Warning,
             message: format!(
-                "{} model(s) linked by URL were downloaded or read from the cache",
-                got.len()
+                "the 3D model file {} was not loaded ({why}); {uses} model(s) are without it",
+                quoted(link)
+            ),
+        });
+    }
+    if not_loaded.len() > MAX_NAMED {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "and {} more linked 3D model file(s) were not loaded",
+                not_loaded.len().saturating_sub(MAX_NAMED)
             ),
         });
     }
