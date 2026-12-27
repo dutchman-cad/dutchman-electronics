@@ -976,3 +976,14 @@ The new notes are below; each reason names references together, up to the existi
 | `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
+## Partial copper contact checks
+
+| Source | Message or dynamic fragment |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity was not checked completely on layer {name} (index {layer}): {reason} |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity findings withheld for {count} affected net(s): {names, up to ten, and the number of other nets} |
+
+We keep findings for unaffected nets. An omitted group also withholds nearby nets in its
+source-box group and any nets reached through plated holes or shorts. The total work limit
+also withholds groups that have not been checked. Invalid geometry or an excessive source
+item or layer count still gives `Copper connectivity was not checked: {reason}` and no
+findings. These notes describe the contact check, without dropping source copper.
