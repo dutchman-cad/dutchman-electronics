@@ -159,24 +159,18 @@ fn every_command_refuses_what_it_cannot_map() {
         assert!(said(&out).contains("no layer named Top"), "{}", said(&out));
     }
     assert!(!Path::new(&file).exists());
-    // A board of another format takes a mapping with `read` only, for now.
+    // A board of another format takes the same option.
     let kicad = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../kicad-pcb/tests/boards/fab-layers.kicad_pcb");
     let kicad = kicad.to_string_lossy().into_owned();
-    let layer = ["--layer", "F.Fab=none"];
     for start in [
         &["layers", kicad.as_str()][..],
         &["convert", kicad.as_str(), "--to", "kicad", "--out", &file][..],
     ] {
         let mut args = start.to_vec();
-        args.extend(layer);
+        args.extend(["--layer", "F.Fab=none"]);
         let out = command(&args);
-        assert!(!out.status.success(), "{args:?}");
-        assert!(
-            said(&out).contains("--layer for an ODB++ job only"),
-            "{}",
-            said(&out)
-        );
+        assert!(out.status.success(), "{args:?}: {}", said(&out));
     }
 }
 
