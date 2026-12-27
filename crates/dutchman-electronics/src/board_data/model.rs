@@ -90,7 +90,7 @@ pub enum LitWhen {
 }
 
 impl LitWhen {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Low => "low",
             Self::High => "high",
@@ -192,6 +192,34 @@ impl Controls {
     }
 }
 
+/// Encoders, switches, relays, and buzzers. We write the four lists together when the board has
+/// such a part, so that other boards keep their bytes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Knobs {
+    pub encoders: Vec<Value>,
+    /// Slide, toggle, DIP, and rotary switches; push buttons are in [`Controls`].
+    pub switches: Vec<Value>,
+    pub relays: Vec<Value>,
+    pub buzzers: Vec<Value>,
+    /// Whether the board has such a part, also when we have to leave it out.
+    pub seen: bool,
+}
+
+impl Knobs {
+    fn lists(&self) -> [(&'static str, &Vec<Value>); 4] {
+        [
+            ("encoders", &self.encoders),
+            ("switches", &self.switches),
+            ("relays", &self.relays),
+            ("buzzers", &self.buzzers),
+        ]
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        !self.seen
+    }
+}
+
 /// The whole file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardData {
@@ -205,6 +233,7 @@ pub struct BoardData {
     /// `None` when we do not look for connectors in the board's format.
     pub connectors: Option<Vec<super::Connector>>,
     pub controls: Controls,
+    pub knobs: Knobs,
     /// `None` without a module map, and in a format in which we do not look for sockets.
     pub modules: Option<super::Modules>,
     /// Where heat sinks sit; `None` when no table asks for them.
@@ -294,6 +323,11 @@ impl BoardData {
             fields.insert("test_points".into(), json!(self.controls.test_points));
             fields.insert("buttons".into(), json!(self.controls.buttons));
             fields.insert("jumpers".into(), json!(self.controls.jumpers));
+        }
+        if let Some(fields) = data.as_object_mut().filter(|_| !self.knobs.is_empty()) {
+            for (name, list) in self.knobs.lists() {
+                fields.insert(name.into(), json!(list));
+            }
         }
         if let (Some(fields), Some(modules)) = (data.as_object_mut(), &self.modules) {
             modules.write(fields);

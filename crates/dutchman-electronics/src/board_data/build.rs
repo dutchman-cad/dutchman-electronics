@@ -1,6 +1,7 @@
 //! Fills [`BoardData`] from a board that was read.
 
 mod controls;
+mod knobs;
 mod surfaces;
 
 use std::cell::RefCell;
@@ -660,6 +661,54 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
+/// The board's parts for the walks along its nets. We pass the parts in `ignored`: they drive
+/// nothing and stand in no way.
+fn nodes(
+    board: &Board,
+    pads: &BTreeMap<&str, Pads>,
+    shared: &BTreeSet<&str>,
+    facts: &Facts,
+    ignored: &BTreeSet<usize>,
+) -> Vec<Node> {
+    let empty = Pads::new();
+    let mut listed = BTreeSet::new();
+    board
+        .components
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| listed.insert(part.designator.as_str()))
+        .map(|(i, part)| {
+            let pads = pads.get(part.designator.as_str()).unwrap_or(&empty);
+            let kind = if shared.contains(part.designator.as_str()) {
+                Kind::Blocking
+            } else if ignored.contains(&i) {
+                Kind::Ignored
+            } else {
+                kind(part, pads, facts)
+            };
+            Node {
+                reference: part.designator.clone(),
+                kind,
+                pads: pads
+                    .iter()
+                    .map(|(n, net)| (n.clone(), net.clone()))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// The nets that a file marks as supplies, each with the file.
+fn supplies(facts: &Facts) -> BTreeMap<String, Source> {
+    [
+        (&facts.schematic.supplies, Source::Schematic),
+        (&facts.layout.supplies, Source::Layout),
+    ]
+    .iter()
+    .flat_map(|(names, source)| names.iter().map(|n| (n.clone(), *source)))
+    .collect()
+}
+
 /// The board's LEDs, connectors, and controls, or `None` when we find none of them and the user
 /// gives no module map. We look up each component's body name in the design by its index.
 pub(crate) fn build(
@@ -721,13 +770,21 @@ pub(crate) fn build(
     } else {
         Vec::new()
     };
-    let (connectors, controls) = if looks {
-        let found = super::connectors::collect(request, &own, &facts, &shared, body, &mut notes);
+    let (connectors, controls, knobs) = if looks {
+        let connected =
+            super::connectors::collect(request, &own, &facts, &shared, body, &mut notes);
         // A board without connectors keeps the file it had before we looked in its format.
-        let list = Some(found).filter(|l| !l.is_empty() || formats::is_first(request.format));
+        let list = Some(connected).filter(|l| !l.is_empty() || formats::is_first(request.format));
+        // We have no test boards with encoders, switches, relays, and buzzers in the other formats.
+        let knobs = if formats::is_first(request.format) {
+            knobs::read(request, body, &facts, &pads, &shared, &found, &mut notes)
+        } else {
+            Default::default()
+        };
         (
             list,
             controls::read(request, body, &facts, &own, &shared, &mut notes),
+            knobs,
         )
     } else {
         Default::default()
@@ -748,6 +805,7 @@ pub(crate) fn build(
     if found.is_empty()
         && connectors.as_ref().is_none_or(Vec::is_empty)
         && controls.is_empty()
+        && knobs.is_empty()
         && modules.is_none()
         && surfaces.is_none()
     {
@@ -759,6 +817,7 @@ pub(crate) fn build(
         files: std::mem::take(&mut facts.files),
         connectors,
         controls,
+        knobs,
         modules,
         surfaces,
         ..BoardData::default()
@@ -775,38 +834,8 @@ pub(crate) fn build(
         found.truncate(MAX_LEDS);
     }
     let leds_at: BTreeSet<usize> = found.iter().copied().collect();
-    let mut listed = BTreeSet::new();
-    let nodes: Vec<Node> = board
-        .components
-        .iter()
-        .enumerate()
-        .filter(|(_, part)| listed.insert(part.designator.as_str()))
-        .map(|(i, part)| {
-            let pads = pads_of(part);
-            let kind = if shared.contains(part.designator.as_str()) {
-                Kind::Blocking
-            } else if leds_at.contains(&i) {
-                Kind::Ignored
-            } else {
-                kind(part, pads, &facts)
-            };
-            Node {
-                reference: part.designator.clone(),
-                kind,
-                pads: pads
-                    .iter()
-                    .map(|(n, net)| (n.clone(), net.clone()))
-                    .collect(),
-            }
-        })
-        .collect();
-    let supplies: BTreeMap<String, Source> = [
-        (&facts.schematic.supplies, Source::Schematic),
-        (&facts.layout.supplies, Source::Layout),
-    ]
-    .iter()
-    .flat_map(|(names, source)| names.iter().map(|n| (n.clone(), *source)))
-    .collect();
+    let nodes = nodes(board, &pads, &shared, &facts, &leds_at);
+    let supplies = supplies(&facts);
     let graph = Graph::new(&nodes, &supplies);
     let texts = own_texts(request, &leds_at, &mut lines);
     let mut types = BTreeMap::new();

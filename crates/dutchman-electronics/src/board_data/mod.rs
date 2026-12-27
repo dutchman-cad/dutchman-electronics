@@ -1,8 +1,9 @@
 //! Board data: a file beside the design that says what its parts do, beyond their shape. This
 //! version looks for LEDs, connectors, test points, buttons, and jumpers in every format whose
-//! parts we read, for sockets and plugs when the user gives a module map, and for heat sink
-//! surfaces when the user gives a heat sink map (`formats` says where). We describe the evidence
-//! in docs/board-data.md. A fact without proof stays unknown.
+//! parts we read, for encoders, switches, relays, and buzzers in KiCad and Eagle boards, for
+//! sockets and plugs when the user gives a module map, and for heat sink surfaces when the user
+//! gives a heat sink map (`formats` says where). We describe the evidence in docs/board-data.md.
+//! A fact without proof stays unknown.
 
 mod build;
 mod connectors;
