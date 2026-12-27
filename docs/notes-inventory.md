@@ -940,10 +940,21 @@ manifest and in the conversion report.
 | `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
 | `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |
 
+## Partial copper contact checks
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity was not checked completely on layer {name} (index {layer}): {reason} |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity findings withheld for {count} affected net(s): {names, up to ten, and the number of other nets} |
+
+We keep findings for unaffected nets. An omitted group also withholds nearby nets in its
+source-box group and any nets reached through plated holes or shorts. The total work limit
+also withholds groups that have not been checked. Invalid geometry or an excessive source
+item or layer count still gives `Copper connectivity was not checked: {reason}` and no
+findings. These notes describe the contact check, without dropping source copper.
 ## Moving standard controls
 
 | Source | Reported assumption or omission |
-|---|---|
 | `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
 | `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
 
@@ -955,7 +966,6 @@ pad nets, duplicate references, missing centers, unknown colors, and circuit wal
 The new notes are below; each reason names references together, up to the existing limit.
 
 | Source | Note |
-|---|---|
 | `crates/dutchman-electronics/src/board_data/build/devices.rs` | displays, motors, and haptics after the first 10000 are left out |
 | `crates/dutchman-electronics/src/board_data/build/devices.rs` | a display or actuator without a bounded reference is left out |
 | `crates/dutchman-electronics/src/board_data/build/devices.rs` | display or actuator kind is not proven |
