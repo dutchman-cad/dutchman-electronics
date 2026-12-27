@@ -987,6 +987,17 @@ manifest and in the conversion report.
 |---|---|
 | `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
 | `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
+## Partial copper contact checks
+
+| Source | Message or dynamic fragment |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity was not checked completely on layer {name} (index {layer}): {reason} |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity findings withheld for {count} affected net(s): {names, up to ten, and the number of other nets} |
+
+We keep findings for unaffected nets. An omitted group also withholds nearby nets in its
+source-box group and any nets reached through plated holes or shorts. The total work limit
+also withholds groups that have not been checked. Invalid geometry or an excessive source
+item or layer count still gives `Copper connectivity was not checked: {reason}` and no
+findings. These notes describe the contact check, without dropping source copper.
 
 ### Stated LED light colors
 
@@ -1020,7 +1031,6 @@ The new notes are below; each reason names references together, up to the existi
 
 ## Gerber whole sets: retained information
 
-| Source | Message or dynamic fragment |
 | `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
 | `crates/gerber/src/assemble.rs` | the net names are those of the test netlist {name} (IPC-D-356): {} name(s) on {} connected copper area(s) |
 | `crates/gerber/src/netlist.rs` | {name} measures from another origin than the Gerber files: its points were moved by ({}, {}) mm |
@@ -1044,7 +1054,6 @@ The new notes are below; each reason names references together, up to the existi
 
 ## Gerber whole sets: omissions and limits
 
-| Source | Message or dynamic fragment |
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most of the drilled points of this test netlist are not holes of the set, also when its origin is moved |
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most points of this test netlist lie on no copper of the set, and it has no drilled point that could show another origin |
 | `crates/gerber/src/assemble.rs` | omitted as copies of a test netlist that was read: {} |
@@ -1078,7 +1087,6 @@ The new notes are below; each reason names references together, up to the existi
 
 A netlist or placement file that cannot be parsed uses the existing `{name} was omitted: {reason}` note. Reasons include missing, conflicting, or unsupported units and missing required columns.
 
-| Source | Message or dynamic fragment |
 | `crates/gerber/src/design.rs` | {shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; the rest of their number and function was omitted |
 
 ## KiCad design preservation
