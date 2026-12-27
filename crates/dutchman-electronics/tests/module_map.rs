@@ -494,12 +494,15 @@ fn the_program_names_the_line_of_a_wrong_table() {
 }
 
 #[test]
-#[cfg(feature = "gencad")]
+#[cfg(feature = "easyeda")]
 fn other_formats_get_a_note_and_no_section() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/board-data/formats/rail.cad");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/board-data/formats/outline.json");
     let input = std::fs::read_to_string(&path).unwrap();
     let (data, notes) = read(path.to_str().unwrap(), &input, Some(&board("modules.csv")));
-    assert!(notes.contains("in KiCad and Eagle boards only"), "{notes}");
+    assert!(
+        notes.contains("The user's module map is not used"),
+        "{notes}"
+    );
     assert!(data.is_none_or(|data| data.get("sockets").is_none()));
 }

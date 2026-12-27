@@ -6,6 +6,7 @@ use board_model::{CopperItem, Placement, Point, Side};
 use serde_json::{json, Value};
 
 use super::build::{Facts, Notes, Request};
+use super::evidence::Evidence;
 use super::model::{number, Source};
 
 const MAX_CONNECTORS: usize = 10_000;
@@ -90,7 +91,9 @@ fn connector_name(name: &str) -> bool {
     })
 }
 
-pub(super) fn layout_match(part: &Placement) -> bool {
+/// Whether the board itself says that a part is a connector: its reference, and its footprint's
+/// name or the kind that the file gives it.
+fn layout_match(part: &Placement, evidence: Evidence) -> bool {
     let reference = part.designator.trim();
     let prefix = reference.trim_end_matches(|c: char| c.is_ascii_digit());
     prefix.len() < reference.len()
@@ -98,7 +101,7 @@ pub(super) fn layout_match(part: &Placement) -> bool {
             prefix.to_ascii_uppercase().as_str(),
             "J" | "X" | "CN" | "P" | "CON" | "CONN"
         )
-        && connector_name(&part.footprint)
+        && evidence.words(part).names.into_iter().any(connector_name)
 }
 
 fn facing(part: &Placement) -> (&'static str, Option<Source>) {
@@ -149,12 +152,12 @@ impl Footprint<'_> {
 }
 
 fn contacts<'a>(
-    request: &Request<'a>,
+    own: &[&'a CopperItem],
     parts: &mut BTreeMap<&str, Footprint<'a>>,
     notes: &mut Notes,
 ) {
     let mut remaining = MAX_TOTAL_PINS;
-    for item in &request.board.copper {
+    for &item in own {
         let (owner, number, at, net) = match item {
             CopperItem::Pad {
                 owner,
@@ -259,8 +262,10 @@ fn pins(
         .collect()
 }
 
+/// `own` has the pads of the board's parts, each pad once.
 pub(super) fn collect(
     request: &Request<'_>,
+    own: &[&CopperItem],
     facts: &Facts,
     shared: &BTreeSet<&str>,
     body: &dyn Fn(usize) -> Option<String>,
@@ -274,7 +279,7 @@ pub(super) fn collect(
         if reference.trim().is_empty() {
             continue;
         }
-        let from = if layout_match(part) {
+        let from = if layout_match(part, facts.evidence) {
             Source::Layout
         } else if !shared.contains(reference)
             && facts
@@ -302,7 +307,7 @@ pub(super) fn collect(
         found.push((index, part, from));
     }
     if !parts.is_empty() {
-        contacts(request, &mut parts, notes);
+        contacts(own, &mut parts, notes);
     }
     let top = board.stack.as_ref().map(|s| s.body_top).or(board.thickness);
     found

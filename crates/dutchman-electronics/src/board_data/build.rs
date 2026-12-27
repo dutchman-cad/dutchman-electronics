@@ -15,8 +15,10 @@ use board_model::{
 
 use super::detect::{self, Colors, Words};
 use super::evidence::Evidence;
+use super::formats::{self, looks_beyond_leds};
 use super::lens;
 use super::nets::{self, Graph, Kind, Node, Role, Walk};
+use super::pads as pads_once;
 use super::pins::{self, Light, Pad, PadNames};
 use super::{BoardData, Chain, Channel, Led, LedColor, LedType, LitWhen, Source};
 use crate::heatsink_map::{self, HeatsinkMap};
@@ -91,9 +93,9 @@ impl Notes {
 /// A part's pads: each number with its net, `None` when pads of one number differ.
 type Pads = BTreeMap<String, Option<String>>;
 
-fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
+fn pads_by_part<'a>(copper: impl Iterator<Item = &'a CopperItem>) -> BTreeMap<&'a str, Pads> {
     let mut parts: BTreeMap<&str, Pads> = BTreeMap::new();
-    for item in &board.copper {
+    for item in copper {
         let (owner, number, net) = match item {
             CopperItem::Pad {
                 owner, number, net, ..
@@ -124,7 +126,7 @@ fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
 /// The facts of the board file and of its schematic.
 #[derive(Default)]
 pub(super) struct Facts {
-    evidence: Evidence,
+    pub(super) evidence: Evidence,
     pub(super) layout: CircuitFacts,
     pub(super) schematic: CircuitFacts,
     /// The names of the files that were read.
@@ -137,7 +139,8 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
+fn layout_facts(request: &Request<'_>) -> Result<CircuitFacts, String> {
+    let (format, bytes) = (request.format, request.bytes);
     #[cfg(feature = "kicad")]
     if format == "kicad_pcb" {
         return kicad_pcb::circuit_facts(bytes).map_err(|e| e.to_string());
@@ -146,8 +149,11 @@ fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
     if format == "eagle_brd" {
         return eagle_brd::circuit_facts(bytes).map_err(|e| e.to_string());
     }
-    let _ = (format, bytes);
-    Ok(CircuitFacts::default())
+    let _ = bytes;
+    Ok(CircuitFacts {
+        thickness_stated: formats::states_thickness(format, request.board),
+        ..CircuitFacts::default()
+    })
 }
 
 /// The schematic of the board: the file of the same name beside it.
@@ -183,7 +189,7 @@ fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
         evidence: Evidence::for_format(request.format),
         ..Facts::default()
     };
-    match layout_facts(request.format, request.bytes) {
+    match layout_facts(request) {
         Ok(found) => out.layout = found,
         Err(why) => notes.push(format!(
             "Board data: the board's pin and library names are not read ({why})"
@@ -654,11 +660,6 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
-/// Do we look for connectors, test points, buttons, and jumpers in this format?
-pub(crate) fn looks_beyond_leds(format: &str) -> bool {
-    matches!(format, "kicad_pcb" | "eagle_brd")
-}
-
 /// The board's LEDs, connectors, and controls, or `None` when we find none of them and the user
 /// gives no module map. We look up each component's body name in the design by its index.
 pub(crate) fn build(
@@ -675,7 +676,7 @@ pub(crate) fn build(
     {
         return None;
     }
-    let pads = pads_by_part(board);
+    let pads = pads_by_part(board.copper.iter());
     let empty = Pads::new();
     let pads_of = |part: &Placement| pads.get(part.designator.as_str()).unwrap_or(&empty);
     let mut references = BTreeSet::new();
@@ -714,23 +715,27 @@ pub(crate) fn build(
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
     let mut notes = Notes::default();
-    // We have no test boards with these parts in the other formats yet, so we do not look there.
-    let (connectors, controls) = if looks_beyond_leds(request.format) {
+    let looks = looks_beyond_leds(request.format);
+    let own = if looks {
+        pads_once::of_parts(board, request.format)
+    } else {
+        Vec::new()
+    };
+    let (connectors, controls) = if looks {
+        let found = super::connectors::collect(request, &own, &facts, &shared, body, &mut notes);
+        // A board without connectors keeps the file it had before we looked in its format.
+        let list = Some(found).filter(|l| !l.is_empty() || formats::is_first(request.format));
         (
-            Some(super::connectors::collect(
-                request, &facts, &shared, body, &mut notes,
-            )),
-            controls::read(request, body, &facts, &pads, &shared, &mut notes),
+            list,
+            controls::read(request, body, &facts, &own, &shared, &mut notes),
         )
     } else {
         Default::default()
     };
-    let modules = request
-        .modules
-        .filter(|_| looks_beyond_leds(request.format))
-        .map(|map| {
-            super::modules::collect(request, map, &facts, &shared, (&mut lines, &mut notes))
-        });
+    let modules = request.modules.filter(|_| looks).map(|map| {
+        let said = (&mut lines, &mut notes);
+        super::modules::collect(request, &own, map, &facts, &shared, said)
+    });
     let surfaces = heatsinks.map(|table| {
         let sinks = surfaces::Sinks {
             request,

@@ -85,11 +85,11 @@ options:
   --model-map FILE.csv
                    a table of your own that gives parts their 3D models (STEP files)
   --module-map FILE.csv
-                   a table of your own that names the sockets and plugs of a KiCad or Eagle
-                   board, for the board data file
+                   a table of your own that names the board's sockets and plugs, for the
+                   board data file
   --heatsink-map FILE.csv
                    a table of your own that names the chips that take a heat sink; the
-                   board data then says where each one sits (KiCad and Eagle boards)
+                   board data then says where each one sits
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";

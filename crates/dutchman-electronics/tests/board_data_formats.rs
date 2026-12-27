@@ -72,7 +72,7 @@ fn values_and_packages() {
         } else {
             assert!(led["channels"][0]["rail"].is_null());
         }
-        // We do not look for connectors here, so the list is missing instead of empty.
+        // A board of these formats without connectors has no list instead of an empty one.
         assert!(board.get("connectors").is_none());
     }
 }

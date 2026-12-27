@@ -257,11 +257,12 @@ fn every_test_board_is_in_the_list() {
         "panel",
         "board",
         "envelope",
+        "parts",
     ] {
         let name = format!("{name}.circuit.json");
         assert_eq!(names.iter().filter(|n| **n == name).count(), 1, "{name}");
     }
-    assert_eq!(names.len(), 11, "{names:?}");
+    assert_eq!(names.len(), 12, "{names:?}");
 }
 
 /// A board of the reader's own folder after a change to its elements.
