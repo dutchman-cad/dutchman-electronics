@@ -1,7 +1,9 @@
 //! `k10-zero-strokes`: drawings and tracks without a width, without a length, and without both.
-//! KiCad gives a drawing without a width 0.1 when it saves, and keeps the 0 of a track.
+//! KiCad gives a drawing without a width 0.1 when it saves. It keeps the 0 of a track, and plots it
+//! with an aperture of 0.
 use super::*;
-use board_model::{Graphic, Severity, Side};
+use board_model::{Graphic, InputFormat, Severity, Side};
+use kicad_pcb::KiCad;
 
 const BOARD: &[u8] = include_bytes!("../boards/k10-zero-strokes.kicad_pcb");
 
@@ -134,11 +136,44 @@ fn drawings_are_read_as_kicad_saved_them() {
 }
 
 #[test]
-fn tracks_keep_a_width_and_a_length_of_zero() {
-    let out = design(BOARD);
-    check("F.Cu", copper(&out, "F.Cu", Some("A")), &row(32.0, 0.0));
-    check("B.Cu", copper(&out, "B.Cu", Some("A")), &row(38.0, 0.0));
-    assert_eq!(out.board.copper.len(), 20);
+fn tracks_without_a_width_are_counted_and_dots_stay() {
+    for out in [design(BOARD), KiCad.read(BOARD).unwrap()] {
+        for (name, y) in [("F.Cu", 32.0), ("B.Cu", 38.0)] {
+            // The line without a length, and the arc whose three points are one.
+            let dots = [12.0, 28.0].map(|x| Stroke::Line(p(x, y), p(x, y), 0.4));
+            check(name, copper(&out, name, Some("A")), &dots);
+        }
+        // Ten strokes are drawn on F.Cu.
+        assert_eq!(out.board.copper.len(), 10 + 4);
+        let note =
+            "6 track(s) and track arc(s) of zero width omitted: KiCad plots no copper for them";
+        assert!(out
+            .notes
+            .iter()
+            .any(|n| n.severity == Severity::Dropped && n.message == note));
+    }
+}
+
+#[test]
+fn the_other_copper_is_still_checked() {
+    let (found, notes) = board_model::connectivity::check(&design(BOARD).board);
+    assert!(found.complete, "{notes:?}");
+    assert_eq!(found.nets.get("A"), Some(&4));
+    assert!(found.shorts.is_empty());
+}
+
+/// Three points on one line are no arc. That it is read as a straight track is said.
+#[test]
+fn a_track_arc_on_one_line_is_named() {
+    let text = std::str::from_utf8(BOARD).unwrap();
+    assert_eq!(text.matches("(mid 128 132)").count(), 1);
+    let out = design(text.replace("(mid 128 132)", "(mid 129 132)").as_bytes());
+    let words = "1 track arc(s) with all three points on one line were read as straight tracks";
+    assert!(said(&out, words));
+    assert!(!said(
+        &design(BOARD),
+        "with all three points on one line were read as straight"
+    ));
 }
 
 #[test]

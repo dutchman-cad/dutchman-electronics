@@ -413,6 +413,10 @@ const STATED_NETS_VERSION: &str = "20260206";
 /// What KiCad 10 draws for a width of 0 on a custom pad primitive that it does not fill: its own
 /// gerber export of `k10-pad-strokes` (see its README.txt).
 const PAD_ZERO_WIDTH: f64 = 0.1;
+/// KiCad 10.0.9 keeps the width 0 of a track and plots it with an aperture of 0
+/// (`k10-zero-strokes`): it makes no copper.
+const NO_WIDTH: &str =
+    "track(s) and track arc(s) of zero width omitted: KiCad plots no copper for them";
 
 const PAD_PIECES_FULL: &str =
     "custom pad primitive(s) past 4096 contours in one pad (omitted from the pad)";
@@ -2487,9 +2491,13 @@ impl Reader {
             return;
         };
         let f = Frame::IDENTITY;
-        let net = self.stated_net(n, false);
         let (from, to) = (f.point(a.0, a.1), f.point(b.0, b.1));
         self.open_over(n, mask, &Shape::Line(from, to), width, false);
+        if width == 0.0 {
+            self.tally.add(Severity::Dropped, NO_WIDTH);
+            return;
+        }
+        let net = self.stated_net(n, false);
         self.copper.push(CopperItem::Track {
             layer,
             from,
@@ -2499,6 +2507,8 @@ impl Reader {
         });
     }
 
+    /// A track arc. One whose three points are the same is a dot of its width, as KiCad 10.0.9
+    /// plots it (`k10-zero-strokes`).
     fn track_arc(&mut self, n: &Node) {
         let f = Frame::IDENTITY;
         let pts = (
@@ -2524,11 +2534,21 @@ impl Reader {
                 .add(Severity::Dropped, "track arc(s) with unreadable numbers");
             return;
         };
-        let net = self.stated_net(n, false);
         let arc = arc_through(s, m, e);
         let shape = arc.map_or(Shape::Line(s, e), Shape::Arc);
         self.open_over(n, mask, &shape, width, false);
-        match arc_through(s, m, e) {
+        if width == 0.0 {
+            self.tally.add(Severity::Dropped, NO_WIDTH);
+            return;
+        }
+        if arc.is_none() && !(s == m && m == e) {
+            self.tally.add(
+                Severity::Warning,
+                "track arc(s) with all three points on one line were read as straight tracks",
+            );
+        }
+        let net = self.stated_net(n, false);
+        match arc {
             Some(a) => {
                 let (start_deg, end_deg) = a.ccw_angles();
                 self.copper.push(CopperItem::TrackArc {

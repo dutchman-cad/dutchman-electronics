@@ -64,12 +64,31 @@ fn first_names(names: &[&str]) -> String {
     english_list(&list, Conjunction::And)
 }
 
+/// Whether an item is a track or a track arc of width 0, which is no copper: it joins nothing and
+/// is left out of the check, so that one odd track does not keep its net from being checked.
+fn without_width(item: &CopperItem) -> bool {
+    matches!(
+        item,
+        CopperItem::Track { width, .. } | CopperItem::TrackArc { width, .. } if *width == 0.0
+    )
+}
+
 /// Checks all copper, independent of the rendering policy. Findings are advisory.
 /// Resource limits leave out affected nets with a note, keeping findings for other nets.
 /// Unusable geometry or an excessive source item or layer count withholds the check.
 pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
     match layered::analyze(board, MAX_VERTICES, MAX_WORK) {
         Ok((result, mut notes)) => {
+            let flat = board.copper.iter().filter(|c| without_width(c)).count();
+            if flat > 0 {
+                notes.push(Note {
+                    severity: Severity::Info,
+                    message: format!(
+                        "{flat} track(s) and track arc(s) of zero width are no copper; the \
+                         connectivity check omitted them"
+                    ),
+                });
+            }
             // Many nets can be open for one reason: their zones have no fill in the file.
             let unfilled = &board.zone_settings.unfilled_nets;
             let waiting: Vec<&str> = result
@@ -593,6 +612,9 @@ fn contacts(
     let mut labels = Vec::new();
     let mut barrels = BTreeMap::new();
     for (item_id, item) in board.copper.iter().enumerate() {
+        if without_width(item) {
+            continue;
+        }
         let shapes = geometry(board, item, &layers, &mut budget)?;
         let area = matches!(item, CopperItem::Region { .. }).then_some(item_id);
         // The holes of an area may take all of it.
@@ -778,6 +800,66 @@ mod tests {
             width: 0.4,
             net: net.map(str::to_owned),
         }
+    }
+
+    /// A track and an arc without a width are left out, and the rest is still checked.
+    #[test]
+    fn a_track_of_zero_width_does_not_stop_the_check() {
+        let mut board = board();
+        board.copper = vec![
+            track(Some("A"), 0.0, 0.0),
+            // It would join the two others if it had a width.
+            CopperItem::Track {
+                layer: 0,
+                from: Point { x: 1.0, y: 0.0 },
+                to: Point { x: 11.0, y: 0.0 },
+                width: 0.0,
+                net: Some("A".into()),
+            },
+            CopperItem::TrackArc {
+                layer: 0,
+                center: Point { x: 5.0, y: 5.0 },
+                radius: 2.0,
+                start_deg: 0.0,
+                end_deg: 90.0,
+                width: 0.0,
+                net: Some("B".into()),
+            },
+            track(Some("A"), 10.0, 0.0),
+        ];
+        let (result, notes) = check(&board);
+        assert!(result.complete);
+        assert_eq!(result.nets.get("A"), Some(&2));
+        assert_eq!(result.nets.get("B"), None);
+        let messages: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "2 track(s) and track arc(s) of zero width are no copper; the connectivity check \
+                 omitted them",
+                "OPEN: net A has 2 copper islands",
+            ]
+        );
+        assert_eq!(islands(&board), Ok(vec![vec![0], vec![3]]));
+    }
+
+    /// A track of no length is a dot of its width.
+    #[test]
+    fn a_track_of_no_length_joins_what_it_touches() {
+        let mut board = board();
+        let at = Point { x: 2.3, y: 0.0 };
+        let dot = CopperItem::Track {
+            layer: 0,
+            from: at,
+            to: at,
+            width: 0.4,
+            net: Some("A".into()),
+        };
+        board.copper = vec![track(Some("A"), 0.0, 0.0), dot];
+        let (result, notes) = check(&board);
+        assert!(result.complete);
+        assert_eq!(result.nets.get("A"), Some(&1));
+        assert!(notes.is_empty());
     }
 
     /// The layers are listed as top, bottom, and the one between them, as a source may do that lists
