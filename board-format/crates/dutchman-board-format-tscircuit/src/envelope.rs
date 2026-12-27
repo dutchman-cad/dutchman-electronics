@@ -124,7 +124,12 @@ pub(super) fn component_classes(
     let paths = classes
         .iter()
         .map(|(id, _)| format!("{path}/groups/{}", step(id)));
-    lost(notes, growth, paths, message)
+    lost(notes, growth, paths, message)?;
+    // One note for all classes counts each of them.
+    if let Some(note) = notes.last_mut() {
+        note.count = classes.len() as u64;
+    }
+    Ok(())
 }
 
 /// A color as the file writes it: `#rrggbb` or `#rrggbbaa`, or else the source's own word for it.

@@ -992,7 +992,8 @@ fn text_elements(
             Anchor::TopCenter | Anchor::MiddleLeft | Anchor::MiddleRight | Anchor::BottomCenter
         );
         if note && !held {
-            let why = "A note text in Circuit JSON is anchored at a corner or its center";
+            let why = "A note text in Circuit JSON is anchored at a corner or its center, so this \
+                       text is left out";
             counted.add(&t.layer, why, &path);
             continue;
         }

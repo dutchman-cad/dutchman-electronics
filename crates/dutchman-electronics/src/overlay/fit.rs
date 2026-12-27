@@ -52,7 +52,7 @@ const MOST_NAME: usize = 40;
 const TRIMMED: &str = "Spaces and empty lines at the end of this text's lines are omitted, so \
     that KiCad puts the letters where the source has them";
 const UNEVEN: &str = "KiCad lines up the lines of this text by their spacing and the source by \
-    their letters, so a line can lie a little to the side. Compare it with the original board";
+    their letters, so a line can end up in a slightly different place. Compare it with the original board";
 
 const SPACED: &str = "KiCad spaces the lines of its stroke font by its own rule, so they can lie \
     a little higher or lower than in the source";

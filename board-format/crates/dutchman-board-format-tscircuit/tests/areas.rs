@@ -189,7 +189,8 @@ fn only_a_current_fill_is_written_and_its_rules_are_noted() {
         board["zones"]["filled"]["layers"] = json!(["x", "bottom", "top"]);
     });
     assert!(pour(&elements, "zones/filled/fill/regions/x/0").is_some());
-    assert!(lost(&notes, "zones/filled/fill/regions/top"));
+    // The path names the fill: it has no entry for that layer.
+    assert!(lost(&notes, "zones/filled/fill"));
 }
 
 #[test]

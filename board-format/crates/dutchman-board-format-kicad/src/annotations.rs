@@ -1181,7 +1181,8 @@ impl<'a> Writer<'a> {
             Some(FontRef::Stroke { name, .. }) if name != KICAD_FONT => dropped(
                 notes,
                 &format!("{path}/font"),
-                "KiCad draws the text in its own stroke font",
+                "KiCad does not have the font of this text, so it draws the letters in its own stroke \
+                 font, which can look different",
             ),
             Some(FontRef::TrueType { resource, .. }) if face.is_some() => dropped(
                 notes,
