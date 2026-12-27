@@ -539,12 +539,25 @@ fn trimmed(text: &str) -> Option<String> {
     (!joined.is_empty() && joined != text).then(|| joined.to_string())
 }
 
+/// The font size of a text of a Circuit JSON file that stayed a text. Its letters are Circuit
+/// JSON's own, so the capitals' height that the reader took from the size gives it back.
+#[cfg(feature = "tscircuit")]
+fn own_font_size(circuit_json: bool, text: &Text) -> Option<f64> {
+    (circuit_json && text.line_pitch.is_some()).then(|| text.height / tscircuit_json::SILK_CAPITAL)
+}
+
+#[cfg(not(feature = "tscircuit"))]
+fn own_font_size(_: bool, _: &Text) -> Option<f64> {
+    None
+}
+
 /// Writes the lines of each framed text into the document and, for a file made from an Altium
 /// board, moves each text to where Altium draws it.
 pub(crate) fn fit_texts(
     source: &board_model::ReadOutcome,
     altium: bool,
     kicad: bool,
+    circuit_json: bool,
     system: &SystemFonts,
     document: &mut Document,
 ) {
@@ -619,7 +632,9 @@ pub(crate) fn fit_texts(
             );
             // We know what a height means for Altium's and KiCad's texts alone; a KiCad text
             // is the one with a line pitch.
-            if !kicad && written && (altium || text.line_pitch.is_some()) {
+            if let Some(size) = own_font_size(circuit_json, text) {
+                out.size = size;
+            } else if !kicad && written && (altium || text.line_pitch.is_some()) {
                 match resize_for_circuit_json(text, &source.fonts, out) {
                     Resized::AsTheSource => {}
                     Resized::Lower(by) => {
