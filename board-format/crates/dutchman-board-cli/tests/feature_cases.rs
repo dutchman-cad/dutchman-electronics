@@ -33,7 +33,8 @@ fn written() -> BTreeMap<String, Written> {
         max_input_bytes: 32 * 1024,
         max_string_bytes: 4096,
         max_output_bytes: 16 * 1024 * 1024,
-        max_work_units: 100_000,
+        // An outline with arcs and a cut-out takes the most: its curves are compared point by point.
+        max_work_units: 200_000,
         ..Budget::default()
     };
     let cases: Value = serde_json::from_slice(&common::read("feature-cases.json")).unwrap();
