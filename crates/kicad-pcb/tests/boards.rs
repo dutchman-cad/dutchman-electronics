@@ -1482,7 +1482,7 @@ fn via_protection_known_numbers() {
         assert_eq!(protection.filled, Some(filled));
         assert_eq!(protection.capped, Some(capped));
         assert_eq!(protection.plugged, [Some(plugged); 2]);
-        assert_eq!(protection.covered, [None; 2]);
+        assert_eq!(protection.covered, [Some(false); 2]);
         if blind {
             // A span is a pair of indexes into the board's layer list: F.Cu to In1.Cu.
             let (first, last) = (**layers).expect("a blind via has a span");
@@ -1493,19 +1493,22 @@ fn via_protection_known_numbers() {
 }
 
 #[test]
-fn covering_is_reported_and_remains_unknown() {
+fn covering_is_read_on_the_side_that_states_it() {
     let source = include_str!("boards/k10-via-fill.kicad_pcb");
     let changed = source.replace(
         "(covering\n\t\t\t(front no)",
         "(covering\n\t\t\t(front yes)",
     );
     let out = KiCad.read(changed.as_bytes()).unwrap();
-    assert!(out
-        .notes
-        .iter()
-        .any(|n| n.message.contains("via covering is not read")));
-    assert!(out.board.copper.iter().all(|item| !matches!(item,
-        CopperItem::Via { protection, .. } if protection.covered != [None; 2])));
+    assert_ne!(source, changed);
+    let mut vias = 0;
+    for item in &out.board.copper {
+        if let CopperItem::Via { protection, .. } = item {
+            assert_eq!(protection.covered, [Some(true), Some(false)]);
+            vias += 1;
+        }
+    }
+    assert_eq!(vias, 5);
 }
 
 #[test]

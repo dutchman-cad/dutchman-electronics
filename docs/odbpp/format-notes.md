@@ -586,7 +586,12 @@ KiCad 10.0.8 board. These positive DOCUMENT layers carry round `P` features
 at protected via centers. Filling and capping layers name their copper span
 in `START_NAME` and `END_NAME`. We match centers within 0.001 mm and require
 the filling or capping span to match the drill span. A feature asserts the
-corresponding property; absence leaves it unknown. Covering remains unknown.
+corresponding property; absence leaves it unknown.
+
+`crates/odbpp/tests/cases/k10-via-protection`, exported by KiCad 10.0.9, also has
+`COVERING_FRONT` and `COVERING_BACK`, whose pads we read the same way. They have the
+size of the via, not that of the drill. Covering says nothing about the mask: the vias
+on these layers have no opening, as the board's own setting says.
 
 ## Solder paste, and what is still not read
 

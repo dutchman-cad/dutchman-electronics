@@ -19,6 +19,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
 | `crates/ipc2581/src/mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
 | `crates/dutchman-electronics/src/package.rs` | With --layer, drawings on layers that have no role in `read` and none in the  mapping are omitted from the new file. |
+| `crates/dutchman-electronics/src/package.rs` | via covers are not modeled |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavity Xform settings other than rotation omitted |
 | `crates/ipc2581/src/copper.rs` | {count} repeated slot cavities (the first is kept) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavities at the center of another one (the first is kept; a slot is  missing, which can open a net) omitted |

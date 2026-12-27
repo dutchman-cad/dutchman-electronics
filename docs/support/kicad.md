@@ -178,9 +178,9 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `dimension` | Read in part | `Reader::dimension`: its lines and text; a read for a package leaves it out, as KiCad 10 STEP export does. |
 | `image` | Read in part | `kept.rs`: a conversion to KiCad keeps PNG and JPEG pictures, on the board and in footprints, with place, layer, scale, lock, and the file's bytes as they are. We check the size (8 MiB for one file, 24 MiB for all different ones, 10,000 pictures) and the file's first bytes, and never decode a picture. A BMP or GIF file, or broken base64, is left out with a note. Another output leaves every picture out with a note, as KiCad 10 STEP export does. |
 | `group` | Read in part | `marks.rs`: name, lock, and members, kept by a conversion; another read counts it. The members are ordinary items and are read. |
-| `segment` | Read | `Reader::segment`. |
-| `arc` | Read | `Reader::track_arc`. |
-| `via` | Read | `Reader::via` and `layer_list::via_span`. |
+| `segment` | Read | `Reader::segment`. One of width 0 is omitted with a note: KiCad plots no copper for it. |
+| `arc` | Read | `Reader::track_arc`. The same for a width of 0. One whose three points are the same is a dot. |
+| `via` | Read | `Reader::via` and `layer_list::via_span`. Its own `tenting`, `filling`, `capping`, `plugging`, and `covering` are read, the last two for each side. A conversion to KiCad or Circuit JSON keeps only the tenting and names each via that loses the others. |
 | `zone` | Read in part | `Reader::zone`: saved `filled_polygon` copper and its net; `zones.rs`: the outline with its holes and the fill settings. We do not recalculate fills. A zone with a setting we do not carry stays fixed copper, with a note. A rule area is read as a keepout (`Reader::keepout`): one outline, copper layers, and the five settings; a package notes it instead. Zones with no saved fill are noted. |
 
 ### Inside a footprint

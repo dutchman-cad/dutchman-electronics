@@ -2629,20 +2629,15 @@ impl Reader {
             Some("no") => Some(false),
             _ => None,
         };
-        let plugged =
-            ["front", "back"].map(|side| flag(n.child("plugging").and_then(|p| p.child(side))));
-        if n.child("covering").is_some_and(|p| {
-            ["front", "back"]
-                .iter()
-                .any(|side| flag(p.child(side)) == Some(true))
-        }) {
-            self.tally.add(Severity::Info, "via covering is not read");
-        }
+        // Each side of a via's own `(covering ...)` and `(plugging ...)` (`k10-via-protection`).
+        let sides = |what: &str| {
+            ["front", "back"].map(|side| flag(n.child(what).and_then(|p| p.child(side))))
+        };
         let protection = board_model::ViaProtection {
             filled: flag(n.child("filling")),
             capped: flag(n.child("capping")),
-            plugged,
-            covered: [None, None],
+            plugged: sides("plugging"),
+            covered: sides("covering"),
         };
         let net = self.stated_net(n, false);
         let rings = self.rings_of(n, layers, size);

@@ -52,6 +52,7 @@ struct Want {
     /// Whether the mask covers it in front and behind.
     tented: [bool; 2],
     plugged: [bool; 2],
+    covered: [bool; 2],
     filled: bool,
     capped: bool,
 }
@@ -64,6 +65,7 @@ fn wanted() -> Vec<Want> {
         span: (0, 3),
         tented: [true; 2],
         plugged: [false; 2],
+        covered: [false; 2],
         filled: false,
         capped: false,
     };
@@ -93,8 +95,10 @@ fn wanted() -> Vec<Want> {
             tented: sides,
             ..through(x, 11.0)
         });
-        // Covering is not read.
-        out.push(through(x, 17.0));
+        out.push(Want {
+            covered: sides,
+            ..through(x, 17.0)
+        });
         out.push(Want {
             plugged: sides,
             ..through(x, 23.0)
@@ -158,7 +162,7 @@ fn check(out: &ReadOutcome) {
         assert_eq!(protection.plugged, want.plugged.map(yes), "({x}, {y})");
         assert_eq!(protection.filled, yes(want.filled), "({x}, {y})");
         assert_eq!(protection.capped, yes(want.capped), "({x}, {y})");
-        assert_eq!(protection.covered, [None; 2], "({x}, {y})");
+        assert_eq!(protection.covered, want.covered.map(yes), "({x}, {y})");
     }
 }
 
@@ -167,10 +171,11 @@ fn each_via_keeps_its_span_its_mask_and_its_protection() {
     check(&read("k10-via-protection"));
 }
 
-/// Covering and the tenting set on a via are pads on document layers, which a note counts.
+/// Each protection is a document layer of pads. All of them are read, so none is counted as lost.
 #[test]
-fn covering_and_tenting_layers_are_counted() {
+fn no_protection_layer_is_counted_as_omitted() {
     let out = read("k10-via-protection");
-    let want = "ODB++: 8 documentation feature(s) on 4 layer(s) are omitted (not supported yet)";
-    assert!(out.notes.iter().any(|n| n.message == want));
+    for words in ["documentation feature(s)", "via protection feature(s)"] {
+        assert!(!out.notes.iter().any(|n| n.message.contains(words)));
+    }
 }

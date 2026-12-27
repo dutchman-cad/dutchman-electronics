@@ -256,7 +256,7 @@ impl Job {
                         "its drawings are read by a conversion, or when a layer mapping names it"
                     }
                     _ if protection::recognized(l) => {
-                        "its pads say which vias are filled, capped, plugged, or tented"
+                        "its pads say which vias are filled, capped, plugged, covered, or tented"
                     }
                     _ => "counted and omitted",
                 };
