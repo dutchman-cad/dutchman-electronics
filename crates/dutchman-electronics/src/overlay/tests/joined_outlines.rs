@@ -54,9 +54,9 @@ fn self_touching() -> Polygon {
             (0.0, 4.0),
             (0.0, 0.0),
             (1.0, 1.0),
-            (3.0, 1.0),
-            (3.0, 3.0),
             (1.0, 3.0),
+            (3.0, 3.0),
+            (3.0, 1.0),
             (1.0, 1.0),
             (0.0, 0.0),
         ]),
@@ -192,4 +192,40 @@ fn dense_mixed_direction_outlines_use_the_bounded_global_fallback() {
     eprintln!("joined 5000 dense outlines in {:?}", start.elapsed());
     assert!((result.unsigned_area() - 12.0).abs() < 1e-6);
     assert!(result.is_valid());
+}
+
+#[test]
+fn an_outline_that_overlaps_itself_keeps_the_overlap_and_its_hole() {
+    // An 8 x 8 square that runs on around a 4 x 4 corner of its own, as strokes of a letter do.
+    let twice = Polygon::new(
+        LineString::from(vec![
+            (0.0, 0.0),
+            (8.0, 0.0),
+            (8.0, 8.0),
+            (0.0, 8.0),
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 4.0),
+            (0.0, 4.0),
+            (0.0, 0.0),
+        ]),
+        vec![],
+    );
+    let hole = contour(&square(5.0, 5.0, 7.0, 7.0)).unwrap();
+    for (holes, expected) in [
+        (vec![], 64.0),
+        (vec![hole.exterior().clone()], 60.0),
+        (
+            vec![contour(&reversed(square(5.0, 5.0, 7.0, 7.0)))
+                .unwrap()
+                .exterior()
+                .clone()],
+            60.0,
+        ),
+    ] {
+        let p = Polygon::new(twice.exterior().clone(), holes);
+        let result = joined::union(&[p]);
+        assert!((result.unsigned_area() - expected).abs() < 1e-6);
+        assert!(result.is_valid());
+    }
 }

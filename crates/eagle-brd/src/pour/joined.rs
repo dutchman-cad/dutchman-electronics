@@ -1,5 +1,6 @@
 //! We resolve raw package and obstacle rings before uniting their areas.
 use super::*;
+use geo::algorithm::bool_ops::FillRule;
 use geo::Validation;
 
 pub(super) fn batch(shapes: Vec<Polygon<f64>>) -> Result<Area, ReadError> {
@@ -28,13 +29,32 @@ pub(super) fn batch(shapes: Vec<Polygon<f64>>) -> Result<Area, ReadError> {
             .collect();
         return checked(geo::unary_union(&polygons));
     }
+    in_pairs(shapes.iter().map(alone))
+}
+
+/// One outline as it is filled: a ring that overlaps itself keeps the overlap, and each hole is
+/// cut whatever its direction is.
+fn alone(p: &Polygon<f64>) -> Result<Area, ReadError> {
     let empty = Area::new(Vec::new());
-    let mut level = Vec::with_capacity(shapes.0.len());
+    let filled = |ring: &LineString<f64>| {
+        checked(
+            Polygon::new(ring.clone(), Vec::new()).union_with_fill_rule(&empty, FillRule::NonZero),
+        )
+    };
+    let shell = filled(p.exterior())?;
+    if p.interiors().is_empty() {
+        return Ok(shell);
+    }
+    checked(shell.difference(&in_pairs(p.interiors().iter().map(filled))?))
+}
+
+fn in_pairs(areas: impl Iterator<Item = Result<Area, ReadError>>) -> Result<Area, ReadError> {
+    let mut level = Vec::new();
     let mut points = 0usize;
-    for p in shapes {
-        let alone = checked(p.union(&empty))?;
-        charge(&alone, &mut points)?;
-        level.push(alone);
+    for area in areas {
+        let area = area?;
+        charge(&area, &mut points)?;
+        level.push(area);
     }
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len().div_ceil(2));

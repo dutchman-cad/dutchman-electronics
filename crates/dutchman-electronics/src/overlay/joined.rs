@@ -1,4 +1,5 @@
 //! We unite saved outlines by area, regardless of ring direction or self-contact.
+use geo::algorithm::bool_ops::FillRule;
 use geo::orient::{Direction, Orient};
 use geo::{BooleanOps, MultiPolygon, Polygon};
 
@@ -18,10 +19,25 @@ pub(super) fn union(polygons: &[Polygon]) -> MultiPolygon {
                 .collect::<Vec<_>>(),
         );
     }
+    // Unary union counts directed winding, so it needs clean outlines. We resolve each one first.
+    in_pairs(polygons.iter().map(alone).collect())
+}
+
+/// One outline as it is filled: a ring that overlaps itself, as the letters of some fonts do,
+/// keeps the overlap, and each hole is cut whatever its direction is.
+fn alone(p: &Polygon) -> MultiPolygon {
     let empty = MultiPolygon::new(Vec::new());
-    let mut level: Vec<_> = polygons.iter().map(|p| p.union(&empty)).collect();
-    // Unary union counts directed winding; pairwise union counts crossings, including the
-    // counters of self-touching rings whose direction cannot be repaired by reversing them.
+    let filled = |ring: &geo::LineString| {
+        Polygon::new(ring.clone(), Vec::new()).union_with_fill_rule(&empty, FillRule::NonZero)
+    };
+    let shell = filled(p.exterior());
+    if p.interiors().is_empty() {
+        return shell;
+    }
+    shell.difference(&in_pairs(p.interiors().iter().map(filled).collect()))
+}
+
+fn in_pairs(mut level: Vec<MultiPolygon>) -> MultiPolygon {
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len().div_ceil(2));
         let mut iter = level.into_iter();
