@@ -80,7 +80,7 @@ fn push(
         growth.points(out.len(), "points", corners)?;
     }
     out.push(element);
-    Ok(())
+    growth.elements(out)
 }
 
 /// Whether this layer is the paste of the top or the bottom.
@@ -180,7 +180,6 @@ pub(super) fn holed(
                 push(shape, &points, out, growth)?;
             }
         }
-        growth.elements(out)?;
     }
     // A margin on paste of neither the top nor the bottom has no face to be written on.
     for (id, margin) in &stack.margins {

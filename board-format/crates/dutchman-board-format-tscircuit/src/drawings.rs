@@ -5,7 +5,7 @@
 //! says is noted, not guessed.
 use super::growth::Growth;
 use super::silk::{is_one_element, rectangle};
-use super::{arc_points, contour_points, extras, full_circle, loss, serialized};
+use super::{arc_points, bare_graphic, contour_points, extras, full_circle, loss};
 use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -303,20 +303,25 @@ pub(super) fn graphic(
         counted.add(sheet.layer, why, path);
         return Ok(());
     }
+    // The owner and the name repeat on every element, and come after the element is counted.
+    sink.growth.elements(sink.out)?;
     for element in sink.out.iter_mut().skip(start) {
         let Some(fields) = element.as_object_mut() else {
             continue;
         };
         fields.insert("layer".into(), json!(sheet.side));
         if let Some(owner) = sheet.owner {
+            sink.growth.add(owner)?;
             fields.insert("pcb_component_id".into(), json!(owner));
         }
         if let Some(name) = sheet.name.filter(|_| sheet.kind == LayerKind::Mechanical) {
+            sink.growth.add(name)?;
             fields.insert("name".into(), json!(name));
         }
     }
     for field in &lost.fields {
         loss(sink.notes, &format!("{path}/{field}"));
+        sink.growth.report(sink.notes)?;
     }
     // The outline of a courtyard says nothing about a fill.
     if area && !courtyard && g.filled.is_none() {
@@ -340,7 +345,7 @@ pub(super) fn graphic(
     }
     counted.fields(
         (sheet.layer, "a drawing"),
-        &serialized(g),
+        &bare_graphic(g),
         &["layer", "geometry", "stroke", "filled", "owner"],
         path,
     );
@@ -395,7 +400,7 @@ pub(super) fn paste(
     }
     counted.fields(
         (layer, "a drawing"),
-        &serialized(g),
+        &bare_graphic(g),
         &["layer", "geometry", "stroke", "filled", "owner"],
         path,
     );
@@ -583,6 +588,7 @@ fn pieces(
                 for (j, chord) in points.windows(2).enumerate() {
                     let id = format!("{id}/{j}");
                     sink.push("pcb_courtyard_outline", &id, json!({"outline":chord}));
+                    sink.growth.elements(sink.out)?;
                 }
             }
         } else if kind == LayerKind::Fabrication {

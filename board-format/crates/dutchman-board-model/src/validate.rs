@@ -47,6 +47,7 @@ pub fn check(doc: &Document, budget: &Budget) -> Result<CheckReport, BudgetExcee
         tol: doc.tolerances.linear,
         budget,
         total_bytes: 0,
+        report_bytes: 0,
         drill_ids: BTreeSet::new(),
         backdrill_refs: Vec::new(),
     };
@@ -74,16 +75,78 @@ struct V<'a> {
     tol: f64,
     budget: &'a Budget,
     total_bytes: u64,
+    /// Bytes of the findings and notes kept so far.
+    report_bytes: u64,
     drill_ids: BTreeSet<String>,
     backdrill_refs: Vec<(String, String, String)>,
 }
 
+/// Most characters of one ID that a path repeats. Every path below an object repeats its ID, so
+/// a longer ID is shortened: the report then grows with the document, not with its square.
+const MAX_SEGMENT_CHARS: usize = 256;
+
+/// Points evaluated per curve: two endpoints and the 25 samples of a contour.
+const CURVE_EVALUATIONS: u64 = 27;
+
+/// `base` with one more segment, escaped as in a JSON pointer. Validation builds a path for
+/// nearly every field it looks at, so this allocates only once for an ID of ordinary length.
 fn j(base: &str, seg: &str) -> String {
-    format!("{base}/{}", seg.replace('~', "~0").replace('/', "~1"))
+    let end = seg
+        .char_indices()
+        .nth(MAX_SEGMENT_CHARS)
+        .map(|(end, _)| end);
+    let kept = end.and_then(|end| seg.get(..end)).unwrap_or(seg);
+    let mut path = String::with_capacity(base.len().saturating_add(kept.len()).saturating_add(1));
+    path.push_str(base);
+    path.push('/');
+    for c in kept.chars() {
+        match c {
+            '~' => path.push_str("~0"),
+            '/' => path.push_str("~1"),
+            c => path.push(c),
+        }
+    }
+    if end.is_some() {
+        path.push_str(&format!("...({} bytes)", seg.len()));
+    }
+    path
 }
 
 fn ji(base: &str, index: usize) -> String {
     format!("{base}/{index}")
+}
+
+/// Whether a coordinate has a finding.
+fn bad_coordinate(v: f64) -> bool {
+    !v.is_finite() || v.abs() > COORDINATE_LIMIT
+}
+
+fn bad_point(p: &Point) -> bool {
+    bad_coordinate(p.x) || bad_coordinate(p.y)
+}
+
+/// Whether [`V::curve`] would find nothing wrong with a curve. It answers only for the common
+/// kinds; every other kind gets `false` and the full check.
+fn plainly_sound(c: &Curve) -> bool {
+    let positive = |v: f64| v.is_finite() && v > 0.0;
+    match c {
+        Curve::Line { start, end } => !bad_point(start) && !bad_point(end) && start != end,
+        Curve::Circle { center, radius } => !bad_point(center) && positive(*radius),
+        Curve::Arc {
+            center,
+            radius,
+            start_angle,
+            sweep,
+        } => {
+            !bad_point(center)
+                && positive(*radius)
+                && start_angle.is_finite()
+                && sweep.is_finite()
+                && *sweep != 0.0
+                && sweep.abs() <= 360.0
+        }
+        _ => false,
+    }
 }
 
 fn is_hex_digest(s: &str) -> bool {
@@ -100,7 +163,37 @@ enum Closure {
 
 impl V<'_> {
     fn err(&mut self, code: &str, path: &str, msg: impl Into<String>) {
-        self.findings.push(Finding::new(code, path, msg));
+        let finding = Finding::new(code, path, msg);
+        let text = finding.code.len() + finding.path.len() + finding.message.len();
+        if self.keep(text + std::mem::size_of::<Finding>()) {
+            self.findings.push(finding);
+        }
+    }
+
+    fn note(&mut self, note: Note) {
+        let lists = note.objects.iter().chain(&note.field_paths);
+        let text = note.code.len() + note.message.len() + lists.map(String::len).sum::<usize>();
+        if self.keep(text + std::mem::size_of::<Note>()) {
+            self.notes.push(note);
+        }
+    }
+
+    /// Counts one report entry against the output limit; false once the report is too large.
+    fn keep(&mut self, bytes: usize) -> bool {
+        if self.exceeded.is_some() {
+            return false;
+        }
+        self.report_bytes = self.report_bytes.saturating_add(bytes as u64);
+        let allowed = self.budget.max_output_bytes;
+        if self.report_bytes > allowed {
+            self.exceeded = Some(BudgetExceeded {
+                limit: "max_output_bytes".into(),
+                allowed,
+                requested: self.report_bytes,
+            });
+            return false;
+        }
+        true
     }
 
     fn spend(&mut self, n: u64) -> bool {
@@ -182,8 +275,11 @@ impl V<'_> {
     }
 
     fn point(&mut self, path: &str, p: &Point) {
-        self.coord(&j(path, "x"), p.x);
-        self.coord(&j(path, "y"), p.y);
+        // The paths are built only when there is something to report.
+        if bad_point(p) {
+            self.coord(&j(path, "x"), p.x);
+            self.coord(&j(path, "y"), p.y);
+        }
     }
 
     fn id(&mut self, path: &str, id: &str) {
@@ -340,7 +436,7 @@ impl V<'_> {
                         "link must not be empty",
                     );
                 }
-                self.notes.push(
+                self.note(
                     Note::new(
                         "resource.unresolved",
                         Stage::Check,
@@ -424,7 +520,7 @@ impl V<'_> {
                     );
                 }
             }
-            self.notes.push(
+            self.note(
                 Note::new(
                     "source.opaque_retained",
                     Stage::Check,
@@ -629,7 +725,7 @@ impl V<'_> {
             if l.kind == LayerKind::Unclassified
                 || l.mapping_origin == Some(MappingOrigin::Unmapped)
             {
-                self.notes.push(
+                self.note(
                     Note::new(
                         "layer.unmapped",
                         Stage::Check,
@@ -861,7 +957,10 @@ impl V<'_> {
     ) {
         let n = pts.len();
         let p = degree as usize;
-        if !self.spend((n + knots.len()) as u64) {
+        // One evaluation walks the knots and blends the square of the degree.
+        let blends = (p.min(MAX_SPLINE_DEGREE) as u64).pow(2);
+        let evaluations = CURVE_EVALUATIONS.saturating_mul((n as u64).saturating_add(blends));
+        if !self.spend(evaluations.saturating_add(knots.len() as u64)) {
             return;
         }
         let mut ok = true;
@@ -977,16 +1076,24 @@ impl V<'_> {
             return;
         }
         for (i, u) in uses.iter().enumerate() {
-            self.curve_use(&ji(path, i), u);
+            // A sound whole curve needs no path. It costs the same work as the full check.
+            if u.interval.is_none() && plainly_sound(&u.curve) {
+                self.spend(1);
+            } else {
+                self.curve_use(&ji(path, i), u);
+            }
+        }
+        if self.exceeded.is_some() {
+            return;
         }
         let ends: Vec<Option<(Point, Point)>> = uses.iter().map(CurveUse::endpoints).collect();
         let check =
-            |a: Option<(Point, Point)>, b: Option<(Point, Point)>, at: String, v: &mut V<'_>| {
+            |a: Option<(Point, Point)>, b: Option<(Point, Point)>, at: usize, v: &mut V<'_>| {
                 if let (Some((_, e)), Some((s, _))) = (a, b) {
                     if e.distance(s) > v.tol {
                         v.err(
                             "path.not_continuous",
-                            &at,
+                            &ji(path, at),
                             "curves do not meet within the tolerance",
                         );
                     }
@@ -994,18 +1101,20 @@ impl V<'_> {
             };
         for (i, pair) in ends.windows(2).enumerate() {
             if let (Some(a), Some(b)) = (pair.first(), pair.get(1)) {
-                check(*a, *b, ji(path, i + 1), self);
+                check(*a, *b, i + 1, self);
             }
         }
         if matches!(closure, Closure::Closed) {
             if let (Some(last), Some(first)) = (ends.last(), ends.first()) {
-                check(*last, *first, ji(path, 0), self);
+                check(*last, *first, 0, self);
             }
         }
     }
 
     fn contour_points(&mut self, uses: &[CurveUse]) -> Vec<Point> {
-        self.spend(uses.len() as u64 * 24);
+        if !self.spend((uses.len() as u64).saturating_mul(24)) {
+            return Vec::new();
+        }
         sample_path(uses, 24)
     }
 
@@ -1047,7 +1156,8 @@ impl V<'_> {
         }
         if r.fill_rule.is_none() {
             let area = signed_area(&outer);
-            if !outer.is_empty() && area <= 0.0 {
+            // Huge radii overflow to an area that is not a number; that is no winding either.
+            if !outer.is_empty() && (area.is_nan() || area <= 0.0) {
                 self.err(
                     "region.winding",
                     &j(path, "outer"),
@@ -1055,7 +1165,8 @@ impl V<'_> {
                 );
             }
             for (hp, pts) in &hole_points {
-                if !pts.is_empty() && signed_area(pts) >= 0.0 {
+                let area = signed_area(pts);
+                if !pts.is_empty() && (area.is_nan() || area >= 0.0) {
                     self.err(
                         "region.winding",
                         hp,
@@ -1529,7 +1640,7 @@ impl V<'_> {
                     range(self, "min", *min, *max);
                 }
                 Constraint::Opaque { .. } if r.constraint.as_board_minimum().is_some() => {}
-                Constraint::Opaque { .. } => self.notes.push(
+                Constraint::Opaque { .. } => self.note(
                     Note::new(
                         "rule.opaque_retained",
                         Stage::Check,
@@ -1854,7 +1965,7 @@ impl V<'_> {
                 }
             }
             if f.validity != FillValidity::Current {
-                self.notes.push(
+                self.note(
                     Note::new(
                         "zone.fill_stale",
                         Stage::Check,
@@ -1916,7 +2027,7 @@ impl V<'_> {
         self.fin(&j(path, "rotation"), t.rotation);
         if let Some(e) = &t.expression {
             if e.resolved.is_none() {
-                self.notes.push(
+                self.note(
                     Note::new(
                         "text.variable_unresolved",
                         Stage::Check,
@@ -1934,7 +2045,7 @@ impl V<'_> {
                     &j(path, "font"),
                     "the TrueType font has no name and names no resource",
                 ),
-                None => self.notes.push(
+                None => self.note(
                     Note::new(
                         "resource.unresolved",
                         Stage::Check,

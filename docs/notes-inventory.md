@@ -981,10 +981,15 @@ manifest and in the conversion report.
 | `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
 | `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |
 
+## Moving standard controls
+
+| Source | Reported assumption or omission |
+|---|---|
+| `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
+| `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
 ## Partial copper contact checks
 
 | Source | Message or dynamic fragment |
-|---|---|
 | `crates/board-model/src/connectivity/layered.rs` | Copper connectivity was not checked completely on layer {name} (index {layer}): {reason} |
 | `crates/board-model/src/connectivity/layered.rs` | Copper connectivity findings withheld for {count} affected net(s): {names, up to ten, and the number of other nets} |
 
@@ -993,11 +998,6 @@ source-box group and any nets reached through plated holes or shorts. The total 
 also withholds groups that have not been checked. Invalid geometry or an excessive source
 item or layer count still gives `Copper connectivity was not checked: {reason}` and no
 findings. These notes describe the contact check, without dropping source copper.
-## Moving standard controls
-
-| Source | Reported assumption or omission |
-| `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
-| `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
 
 ### Stated LED light colors
 
@@ -1012,8 +1012,6 @@ These lists use the same grouped notes, pad collector, common fields, LED channe
 and circuit walk as encoders and buzzers. The existing notes for pad limits, conflicting
 pad nets, duplicate references, missing centers, unknown colors, and circuit walks apply.
 The new notes are below; each reason names references together, up to the existing limit.
-
-## KiCad design preservation
 
 | Source | Note |
 |---|---|
@@ -1031,12 +1029,8 @@ The new notes are below; each reason names references together, up to the existi
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
 
-The source's title block, variant, picture, table, and barcode notes remain for outputs without
-these features. The KiCad writer answers a source note only when it preserves everything counted
-by that note. Unknown extension versions retain the existing extension-loss note.
 ## Gerber whole sets: retained information
 
-| Source | Message or dynamic fragment |
 | `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
 | `crates/gerber/src/assemble.rs` | the net names are those of the test netlist {name} (IPC-D-356): {} name(s) on {} connected copper area(s) |
 | `crates/gerber/src/netlist.rs` | {name} measures from another origin than the Gerber files: its points were moved by ({}, {}) mm |
@@ -1060,7 +1054,6 @@ by that note. Unknown extension versions retain the existing extension-loss note
 
 ## Gerber whole sets: omissions and limits
 
-| Source | Message or dynamic fragment |
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most of the drilled points of this test netlist are not holes of the set, also when its origin is moved |
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most points of this test netlist lie on no copper of the set, and it has no drilled point that could show another origin |
 | `crates/gerber/src/assemble.rs` | omitted as copies of a test netlist that was read: {} |
@@ -1094,8 +1087,8 @@ by that note. Unknown extension versions retain the existing extension-loss note
 
 A netlist or placement file that cannot be parsed uses the existing `{name} was omitted: {reason}` note. Reasons include missing, conflicting, or unsupported units and missing required columns.
 
-| Source | Message or dynamic fragment |
 | `crates/gerber/src/design.rs` | {shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; the rest of their number and function was omitted |
+
 ## KiCad design preservation
 
 | Source | Reported assumption or omission |
@@ -1112,11 +1105,16 @@ A netlist or placement file that cannot be parsed uses the existing `{name} was 
 The source's title block, variant, picture, table, and barcode notes remain for outputs without
 these features. The KiCad writer answers a source note only when it preserves everything counted
 by that note. Unknown extension versions retain the existing extension-loss note.
-| Source | Note |
-### Stated LED light colors
 
-- Info: a parts-table `light` replaces a different file color; names the part, table line, and both colors.
-- Info: consecutive rows state different light colors; names both colors and the first row we keep.
-- Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
-- Info: a matched `light` only matters for board data when the output does not write that file.
-- Error: an invalid `light` word stops table reading and names its line.
+The KiCad writer refuses the operation with `budget.max_work_units`,
+`budget.max_output_bytes`, or `budget.max_depth` before preserved records can
+expand beyond the caller's budget. Picture data counts for every placement;
+table cells, variant fields, group memberships, and final number formatting
+also count as they grow. A budget refusal returns no partial board. The default
+work budget allows a hundred million record values or over six gigabytes of
+text scanning; the depth cap allows 64 nested record containers. These are
+work safeguards, not limits on ordinary board sizes.
+
+| Source | Reported assumption or omission |
+|---|---|
+| `crates/board-neutral/src/repair.rs` | `target.feature_dropped`: a drawing with a non-finite coordinate is omitted on its own, with its path and the validation reason; the remaining board is kept. |

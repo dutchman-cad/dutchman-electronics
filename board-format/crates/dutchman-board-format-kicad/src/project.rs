@@ -15,8 +15,7 @@ use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
 use dutchman_board_model::{
-    check, name_net_classes, name_nets, Board, BoardMinimum, Constraint, Document, NetClass,
-    Selector,
+    name_net_classes, name_nets, Board, BoardMinimum, Constraint, Document, NetClass, Selector,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -355,6 +354,7 @@ fn assignments(
     let path = |id: &str| format!("{base}/nets/{}/classes", escaped(id));
     let mut joined: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut members = Vec::new();
+    let mut bytes: usize = 0;
     for (id, net) in &board.nets {
         growth.report(notes)?;
         if net.net_name.is_empty() {
@@ -381,6 +381,11 @@ fn assignments(
             );
         }
         if !own.is_empty() {
+            // The file repeats the name of a class for each of its nets.
+            for name in own.iter().chain([&net.net_name.as_str()]) {
+                bytes = bytes.saturating_add(name.len());
+            }
+            growth.room(bytes)?;
             joined.insert(&net.net_name, own.clone());
         }
         members.push((id, own));
@@ -514,7 +519,7 @@ fn minimums(
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
     let mut stated: BTreeMap<&str, Vec<Minimum>> = BTreeMap::new();
-    let own: BTreeMap<&str, Planned> = net_rules::plan(board).into_iter().collect();
+    let own: BTreeMap<&str, Planned> = net_rules::plan(board, growth.budget)?.into_iter().collect();
     for (id, rule) in &board.rules {
         growth.report(notes)?;
         let path = format!("{base}/rules/{}", escaped(id));
@@ -749,9 +754,13 @@ fn electrical(
     };
     let (entries, names) = classes(board, clearance, &base, growth, notes)?;
     let assignments = assignments(board, &names, &base, growth, notes)?;
+    let mut meter = WorkMeter::new(growth.budget);
     for (pair_id, pair) in &board.differential_pairs {
         let name = |net| board.nets.get(net).map(|n| n.net_name.as_str());
         let names = name(&pair.positive).zip(name(&pair.negative));
+        // Any number of pairs may name the same two nets.
+        let bytes = names.map_or(0, |(p, n)| p.len().saturating_add(n.len()));
+        meter.spend((bytes / 64) as u64)?;
         if names.is_some_and(|(positive, negative)| pairs_by_name(positive, negative)) {
             continue;
         }
@@ -811,7 +820,8 @@ pub fn encode_project(
     budget: &Budget,
     strict: bool,
 ) -> Result<Encoded, Refusal> {
-    check_request(document, file_name, budget)?;
+    check_name(file_name)?;
+    // Writing the board validates the document and takes only one board.
     let (board, sizes, _) = write_board(document, budget, false, false)?;
     project(document, file_name, budget, strict, &board, sizes)
 }
@@ -824,7 +834,7 @@ pub fn encode_with_project(
     strict: bool,
 ) -> Result<(Encoded, Encoded), Refusal> {
     let (board, sizes, _) = write_board(document, budget, strict, false)?;
-    check_request(document, file_name, budget)?;
+    check_name(file_name)?;
     let project = project(document, file_name, budget, strict, &board, sizes)?;
     Ok((board, project))
 }
@@ -838,28 +848,18 @@ pub fn encode_with_project_and_models(
     strict: bool,
 ) -> Result<(Encoded, Encoded, Vec<ModelFile>), Refusal> {
     let (board, sizes, files) = write_board(document, budget, strict, true)?;
-    check_request(document, file_name, budget)?;
+    check_name(file_name)?;
     let project = project(document, file_name, budget, strict, &board, sizes)?;
     Ok((board, project, files))
 }
 
-fn check_request(document: &Document, file_name: &str, budget: &Budget) -> Result<(), Refusal> {
+fn check_name(file_name: &str) -> Result<(), Refusal> {
     if !is_project_file_name(file_name) {
         return Err(Refusal::new(
             RefusalKind::Usage,
             "kicad.project_name",
             "the project needs a plain file name that ends in .kicad_pro",
         ));
-    }
-    if !check(document, budget)?.findings.is_empty() {
-        return Err(Refusal::new(
-            RefusalKind::Invalid,
-            "check.invalid",
-            "Invalid neutral document",
-        ));
-    }
-    if document.boards.len() != 1 {
-        return Err(refuse("Select exactly one board"));
     }
     Ok(())
 }

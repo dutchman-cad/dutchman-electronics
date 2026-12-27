@@ -6,8 +6,8 @@
 use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, used_nets, Board, Document, Footprint, Id, Layer, LayerKind, MarginOrder,
-    Pad, Padstack, Side, Stackup, Stratum, Transform3,
+    copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, MarginOrder, Pad,
+    Padstack, Side, Stackup, Stratum, Transform3,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -311,11 +311,14 @@ fn layers(
             continue;
         }
         let kicad = name.map_or("a dielectric sheet", String::as_str);
+        // The table has no line for a dielectric sheet, so only a named layer is looked for in the
+        // whole output.
         let shown = |own: &str| {
             own.is_empty()
                 || own == kicad
                 || SHOWN_NAMES.iter().any(|(k, n)| *k == kicad && *n == own)
-                || output.contains(&format!("\"{kicad}\" user {}", quoted(own.trim())))
+                || name.is_some()
+                    && output.contains(&format!("\"{kicad}\" user {}", quoted(own.trim())))
         };
         if let Some(own) = layer.name.as_deref().filter(|own| !shown(own)) {
             if layer.kind == LayerKind::Copper {
@@ -524,7 +527,7 @@ fn footprints(
             continue;
         }
         rest(
-            footprint_value(footprint),
+            super::scan::footprint_value(footprint),
             &["name", "pads", "graphics", "texts", "net_tie_pad_groups"],
             &field,
             "footprint",
@@ -579,16 +582,8 @@ fn footprints(
     Ok(())
 }
 
-// A tree of JSON values takes many times the memory of what it holds. These three leave out the
-// lists that hold the shapes of a board, which are all among the written fields.
-
-fn footprint_value(footprint: &Footprint) -> serde_json::Result<Value> {
-    let mut said = footprint.clone();
-    said.pads.clear();
-    said.graphics.clear();
-    said.texts.clear();
-    serde_json::to_value(said)
-}
+// These views leave out the written padstack and drill geometry. The footprint view in `scan`
+// also leaves out its pads, graphics, and texts.
 
 fn pad_value(mut said: Pad) -> serde_json::Result<Value> {
     said.padstack = Default::default();
@@ -1036,6 +1031,7 @@ pub(super) fn no_stack(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dutchman_board_model::Footprint;
     use serde_json::json;
 
     #[test]
@@ -1048,7 +1044,7 @@ mod tests {
         let footprint: Footprint = serde_json::from_value(json!({"pads": {"p": pad.clone()}}))?;
         let pad: Pad = serde_json::from_value(pad)?;
         for value in [
-            footprint_value(&footprint)?,
+            crate::scan::footprint_value(&footprint)?,
             padstack_value(&pad.padstack)?,
             pad_value(pad)?,
         ] {

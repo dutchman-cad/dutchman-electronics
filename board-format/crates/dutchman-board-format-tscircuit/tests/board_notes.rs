@@ -318,3 +318,149 @@ fn a_part_that_is_not_mirrored_has_no_note() {
     });
     assert_eq!(paths(&notes), [""; 0]);
 }
+
+#[test]
+fn a_component_class_is_not_noted_again_as_a_group() {
+    let member = json!([{"kind":"component","id":"c"}]);
+    let class = json!({"name":"Power","attributes":{"kind":"component_class"},"members":member});
+    let (_, notes) = written(|document| {
+        document["boards"]["b"]["groups"] = json!({"class": class});
+    });
+    assert_eq!(paths(&notes), ["/boards/b/groups/class"]);
+    let (_, notes) = written(|document| {
+        document["boards"]["b"]["groups"] = json!({"class": class, "plain": {"members": member}});
+    });
+    assert_eq!(
+        paths(&notes),
+        ["/boards/b/groups", "/boards/b/groups/class"]
+    );
+}
+
+#[test]
+fn the_part_of_a_copper_shape_and_the_source_records_are_noted() {
+    let (_, notes) = written(|document| {
+        document["source_fidelity"] =
+            json!([{"id":"s","source_format":"other","edit_validity":"unknown"}]);
+        let corners = [(5.0, 0.0), (6.0, 0.0), (6.0, 1.0), (5.0, 1.0)];
+        let outer: Vec<_> = (0..4)
+            .map(|i| line(corners[i], corners[(i + 1) % 4]))
+            .collect();
+        document["boards"]["b"]["copper_regions"] = json!({"r":{"layer":"top",
+            "net":{"state":"unconnected"},"owner":{"kind":"component","id":"c"},
+            "regions":[{"outer":outer}]}});
+    });
+    let paths = paths(&notes);
+    for expected in ["/source_fidelity", "/boards/b/copper_regions/r/owner"] {
+        assert!(paths.contains(&expected), "{expected}: {paths:?}");
+    }
+}
+
+#[test]
+fn unwritten_collections_keep_their_notes_with_locks_and_line_styles() {
+    let (_, notes) = written(|document| {
+        let board = &mut document["boards"]["b"];
+        board["layers"]["silk"] = json!({"kind":"silkscreen","side":"top"});
+        board["nets"]["n"] = json!({"net_name":"one"});
+
+        board["frames"] = json!({"f":{"layer":"silk","min":{"x":1,"y":1},
+        "max":{"x":2,"y":2},"locked":true,"border":{"width":0.1,"style":"dotted"}}});
+        board["tables"] = json!({"t":{"layer":"silk","position":{"x":1,"y":1},
+        "column_widths":[2],"row_heights":[1],"rows":[[{"text":"A"}]],"locked":true}});
+        board["barcodes"] = json!({"q":{"layer":"silk","symbology":"qr","content":"A",
+        "position":{"x":3,"y":1},"locked":true}});
+        board["dimensions"] = json!({"d":{"layer":"silk","dimension_type":"linear",
+        "references":[{"type":"point","point":{"x":1,"y":1}},
+                      {"type":"point","point":{"x":2,"y":1}}],
+        "units":"mm","precision":2,"locked":true}});
+        board["bodies"] = json!({"s":{"shape":{"type":"sphere","center":[1,1,1],"radius":0.5},
+        "locked":true}});
+        board["nets"]["other"] = json!({"net_name":"other"});
+        board["differential_pairs"] = json!({"pair":{"positive":"n","negative":"other"}});
+    });
+    for (family, label) in [
+        ("barcodes", "The barcodes"),
+        ("bodies", "The 3D bodies"),
+        ("differential_pairs", "The differential pairs"),
+        ("dimensions", "The dimensions"),
+        ("frames", "The drawing frames"),
+        ("tables", "The tables"),
+    ] {
+        assert_eq!(message(&notes, &format!("/boards/b/{family}")),
+            format!("{label} could not all be written to the Circuit JSON file. Compare the file with the original board."));
+    }
+}
+
+#[test]
+fn known_extensions_and_picture_resources_get_no_second_note() {
+    for other_resource in [false, true] {
+        let (_, notes) = written(|document| {
+            // The reader already accounts for these records. Their files get no second note.
+            for (name, value) in [
+                ("title_block", json!({"title":"A"})),
+                ("pictures", json!({"pictures":[{"resource":"image"}]})),
+                ("tables", json!({"tables":[{}]})),
+                ("barcodes", json!({"barcodes":[{}]})),
+                ("variants", json!({"variants":[{}]})),
+            ] {
+                document["extensions"][format!("board_neutral.{name}")] =
+                    json!({"version":"1","required":false,"value":value});
+            }
+            let resource = json!({"media_type":"image/png","byte_length":0,
+                "sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "data":{"storage":"embedded","base64":""}});
+            document["resources"] = json!({"image":resource});
+            if other_resource {
+                document["resources"]["other"] = resource;
+            }
+        });
+        if other_resource {
+            assert_eq!(paths(&notes), ["/resources"]);
+            assert_eq!(message(&notes, "/resources"),
+                "The embedded files could not all be written to the Circuit JSON file. Compare the file with the original board.");
+        } else {
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+    }
+}
+
+#[test]
+fn an_empty_net_class_and_an_empty_group_still_get_collection_notes() {
+    // Circuit JSON tests only whether the collection is empty; KiCad inspects its values.
+    let (_, notes) = written(|document| {
+        let board = &mut document["boards"]["b"];
+        board["netclasses"] = json!({"empty":{}});
+        board["groups"] = json!({"empty":{"members":[]}});
+    });
+    assert_eq!(paths(&notes), ["/boards/b/groups", "/boards/b/netclasses"]);
+}
+
+#[test]
+fn variants_and_component_status_keep_their_notes() {
+    let (_, notes) = written(|document| {
+        let board = &mut document["boards"]["b"];
+        board["variants"] = json!({"v":{"name":"Spare","overrides":{"c":{"fitted":false}}}});
+        let part = &mut board["components"]["c"];
+        part["locked"] = json!(true);
+        part["exclude_from_bom"] = json!(true);
+        part["exclude_from_position_files"] = json!(true);
+        part["board_only"] = json!(true);
+        part["allow_missing_courtyard"] = json!(true);
+        part["allow_solder_mask_bridges"] = json!(true);
+    });
+    assert_eq!(
+        paths(&notes),
+        [
+            "/boards/b/components/c/allow_missing_courtyard",
+            "/boards/b/components/c/allow_solder_mask_bridges",
+            "/boards/b/components/c/board_only",
+            "/boards/b/components/c/exclude_from_bom",
+            "/boards/b/components/c/exclude_from_position_files",
+            "/boards/b/components/c/locked",
+            "/boards/b/variants/v",
+        ]
+    );
+    assert_eq!(message(&notes, "/boards/b/components/c/locked"),
+        "A part does not say whether it is locked in the Circuit JSON file. Lock it there if nobody should move it.");
+    assert_eq!(message(&notes, "/boards/b/variants/v"),
+        "An assembly variant could not be written and is missing from the Circuit JSON file. Add it there if you need it.");
+}

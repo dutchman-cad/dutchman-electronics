@@ -4,8 +4,8 @@ use super::beyond::{Lost, Tally};
 use super::growth::Growth;
 use super::shapes::chords_within;
 use super::{
-    extras, full_circle, loose, loss, mask, one_turn, polygon, serialized, side, transform,
-    SAME_POINT,
+    bare_graphic, extras, full_circle, loose, loss, mask, one_turn, polygon, serialized, side,
+    transform, SAME_POINT,
 };
 use dutchman_board_core::{Disposition, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
@@ -743,7 +743,7 @@ pub(super) fn pours<'a>(
                 if exposed.insert(*graphic) {
                     let path = format!("/boards/{bid}/graphics/{graphic}");
                     extras(
-                        &serialized(g),
+                        &bare_graphic(g),
                         &["layer", "geometry", "filled"],
                         &path,
                         notes,
@@ -784,7 +784,12 @@ pub(super) fn pours<'a>(
         if matches!(c.net, NetRef::Unknown) {
             loss(notes, &format!("{path}/net"));
         }
-        extras(&serialized(c), &["layer", "regions", "net"], &path, notes);
+        extras(
+            &super::scan::copper_value(c),
+            &["layer", "regions", "net"],
+            &path,
+            notes,
+        );
         growth.report(notes)?;
     }
     for (id, zone) in &copper.board.zones {
@@ -839,13 +844,16 @@ pub(super) fn pours<'a>(
             loss(notes, &format!("{path}/net"));
         }
         extras(
-            &serialized(zone),
+            &super::scan::zone_value(zone),
             &["net", "layers", "boundary", "fill"],
             &path,
             notes,
         );
         extras(
-            &serialized(&zone.fill),
+            &zone
+                .fill
+                .as_ref()
+                .map_or(Value::Null, super::scan::fill_value),
             &["validity", "regions"],
             &format!("{path}/fill"),
             notes,

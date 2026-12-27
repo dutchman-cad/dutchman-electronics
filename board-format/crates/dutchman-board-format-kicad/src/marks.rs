@@ -1,7 +1,7 @@
 //! Locks, groups, and net ties, in the forms of our CC0 board `k10-marks`, which KiCad 10.0.9
 //! saved. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{quoted, Growth};
-use dutchman_board_core::{Note, Refusal, Stage};
+use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{Board, Group, Id, ObjectKind, ObjectRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -128,22 +128,30 @@ pub(super) struct Marks {
 }
 
 impl Marks {
-    pub(super) fn new(board: &Board) -> Marks {
+    pub(super) fn new(board: &Board, budget: &Budget) -> Result<Marks, Refusal> {
+        let mut work = WorkMeter::new(budget);
+        let mut bytes = 0usize;
         let mut marks = Marks {
             members: BTreeMap::new(),
             groups: BTreeMap::new(),
             issued: taken_numbers(board),
         };
         for (id, group) in ordinary(board) {
+            work.spend(1)?;
+            bytes = bytes.saturating_add(id.len());
+            budget.check("max_output_bytes", budget.max_output_bytes, bytes as u64)?;
             let written = marks.issue();
             marks.groups.insert(id.clone(), written);
             for member in &group.members {
-                if member.kind != ObjectKind::Group {
+                work.spend(1)?;
+                if member.kind != ObjectKind::Group && !marks.members.contains_key(member) {
+                    bytes = bytes.saturating_add(member.id.len());
+                    budget.check("max_output_bytes", budget.max_output_bytes, bytes as u64)?;
                     marks.members.entry(member.clone()).or_default();
                 }
             }
         }
-        marks
+        Ok(marks)
     }
 
     /// A new ID. The same board gets the same IDs.
@@ -231,12 +239,17 @@ impl Marks {
         notes: &mut Vec<Note>,
         path: &str,
     ) -> Result<(), Refusal> {
+        // The default allows a hundred million memberships or expanded forms, far beyond a
+        // board's groups. Shared multi-form objects are looked up only once.
+        let mut work = WorkMeter::new(growth.budget);
         // The groups that hold something written, themselves or in a group of theirs.
         let mut parents: BTreeMap<&Id, Vec<&Id>> = BTreeMap::new();
         let mut waiting: Vec<&Id> = Vec::new();
         let mut written: BTreeSet<&Id> = BTreeSet::new();
         for (id, group) in ordinary(board) {
+            work.spend(1)?;
             for member in &group.members {
+                work.spend(1)?;
                 if member.kind == ObjectKind::Group {
                     parents.entry(&member.id).or_default().push(id);
                 } else if self.members.get(member).is_some_and(|f| !f.is_empty())
@@ -249,12 +262,14 @@ impl Marks {
         // Each group waits once.
         while let Some(child) = waiting.pop() {
             for &parent in parents.get(child).into_iter().flatten() {
+                work.spend(1)?;
                 if written.insert(parent) {
                     waiting.push(parent);
                 }
             }
         }
         let mut taken: BTreeSet<&str> = BTreeSet::new();
+        let mut seen = BTreeSet::<&ObjectRef>::new();
         for (id, group) in ordinary(board) {
             growth.report(notes)?;
             let field = format!("{path}/groups/{id}");
@@ -263,9 +278,18 @@ impl Marks {
                 continue;
             };
             let mut members = Vec::new();
+            let mut member_bytes = output.len();
             // One form, such as a table, may stand for several members.
             let mut added: BTreeSet<&str> = BTreeSet::new();
             for member in &group.members {
+                work.spend(1)?;
+                // A group's members are a set. A repeated object therefore belongs to an
+                // earlier group; do not expand its forms again.
+                if !seen.insert(member) {
+                    super::dropped(notes, &format!("{field}/members"));
+                    growth.report(notes)?;
+                    continue;
+                }
                 let found: Vec<&str> = if member.kind == ObjectKind::Group {
                     self.groups
                         .get(&member.id)
@@ -279,7 +303,10 @@ impl Marks {
                 };
                 let before = members.len();
                 for found in &found {
+                    work.spend(1)?;
                     if taken.insert(found) {
+                        member_bytes = member_bytes.saturating_add(found.len()).saturating_add(3);
+                        growth.room(member_bytes)?;
                         added.insert(found);
                         members.push(quoted(found));
                     }
