@@ -23,7 +23,8 @@ so much of what a design file holds is not there to be kept.
 | Outlines and pins of parts | Only in component layers | A line for each outline; a mark with its number and function for each pin |
 | Glue, drill maps, and drawings | One file each | Lines and arcs with their width, and filled shapes for the rest, on a layer with the side and the purpose the file states. Each belongs to the part it names |
 | Pads of parts | Only when the copper names the part and the pad, and every pad of that part is a flash that can be taken whole | Pads with their number and outline. All others stay filled shapes |
-| Silkscreen and solder mask | One file for each side | Filled shapes |
+| Silkscreen | One file for each side | In `convert`, lines and arcs with their width, and filled shapes for the rest. A package reads filled shapes |
+| Solder mask | One file for each side | Filled shapes |
 | Texts, zones, variants, and design rules | Never. Texts and zones are only drawn | Nothing |
 | Via filling, capping, plugging, and covering | Not in our sets | A note |
 

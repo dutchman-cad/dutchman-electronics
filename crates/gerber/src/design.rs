@@ -7,10 +7,10 @@
 //! opening is not drawn a second time; the other pads of a side with a paste file say they have
 //! none, and every opening that is not a pad's shape stays a filled area of its own.
 //!
-//! On the silkscreen and the other layers, a draw with a round aperture is a line or an arc as wide as the aperture,
-//! and draws that go on where the last one ended are one path. Our board `tests/fab-set` shows it:
-//! KiCad 10.0.9 plots each of its lines as such a draw, with the line's own ends and width. What
-//! would look different as a line stays a filled area.
+//! On the silkscreen and the other layers, a draw with a round aperture is a line or an arc as
+//! wide as the aperture, and draws that go on where the last one ended are one path. Our board
+//! `tests/fab-set` shows it: KiCad 10.0.9 plots each of its lines as such a draw, with the line's
+//! own ends and width. What would look different as a line stays a filled area.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -217,8 +217,8 @@ enum Piece {
     },
 }
 
-/// The draws of the silkscreen and drawing layers that did not become lines, by the reason, and the drawings
-/// that lost their part with it.
+/// The draws of the silkscreen and drawing layers that did not become lines, by the reason, and
+/// the drawings that lost their part with it.
 #[derive(Clone, Copy, Debug, Default)]
 struct Kept {
     /// Drawn with an aperture that is not a circle.
@@ -265,7 +265,8 @@ impl Kept {
             notes.add(
                 Severity::Info,
                 format!(
-                    "draws on the silkscreen and drawing layers that are kept as filled areas, not as lines: {}",
+                    "draws on the silkscreen and drawing layers that are kept as filled areas, not \
+                     as lines: {}",
                     board_model::english_list(&said, board_model::Conjunction::And)
                 ),
             );
@@ -1092,3 +1093,7 @@ pub(crate) fn add_components(
         );
     }
 }
+
+#[cfg(test)]
+#[path = "design_tests.rs"]
+mod design_tests;
