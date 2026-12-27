@@ -82,6 +82,12 @@ pub fn encode_zone_rules(
          fills them again. The rules are measured on that fill, so keep the file beside the \
          board under the board's name",
     );
+    // The rules stand for the edge and hole distances of the board.
+    let board = document.boards.keys().next();
+    let note = match board {
+        Some(id) => note.with_path(format!("/boards/{id}/rules")),
+        None => note,
+    };
     // The project's notes tell of the rules for nets and classes.
     let notes = if zones { vec![note] } else { Vec::new() };
     Ok(Some(Encoded { bytes, notes }))
