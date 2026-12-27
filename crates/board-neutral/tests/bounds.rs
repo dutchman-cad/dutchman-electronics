@@ -35,9 +35,17 @@ fn a_non_finite_shape_leaves_only_that_shape_out_with_a_note() {
             owner: None,
         };
         // The bad number is a place in one drawing, and the width in another.
-        for bad in [
-            [drawing(1.0, 0.2), drawing(number, 0.2), drawing(2.0, 0.2)],
-            [drawing(1.0, 0.2), drawing(1.5, number), drawing(2.0, 0.2)],
+        for (path, reason, bad) in [
+            (
+                "/boards/board/graphics/graphic-1",
+                "number.not_finite",
+                [drawing(1.0, 0.2), drawing(number, 0.2), drawing(2.0, 0.2)],
+            ),
+            (
+                "/graphics/1",
+                "a width that is not a number",
+                [drawing(1.0, 0.2), drawing(1.5, number), drawing(2.0, 0.2)],
+            ),
         ] {
             let source = Board {
                 outline: Outline {
@@ -65,15 +73,11 @@ fn a_non_finite_shape_leaves_only_that_shape_out_with_a_note() {
             let notes: Vec<_> = document
                 .notes
                 .iter()
-                .filter(|n| {
-                    n.field_paths
-                        .iter()
-                        .any(|p| p == "/boards/board/graphics/graphic-1")
-                })
+                .filter(|n| n.field_paths.iter().any(|p| p == path))
                 .collect();
             assert_eq!(notes.len(), 1);
             assert_eq!(notes[0].code, "target.feature_dropped");
-            assert!(notes[0].message.contains("number.not_finite"));
+            assert!(notes[0].message.contains(reason));
         }
     }
 }
