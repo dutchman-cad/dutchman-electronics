@@ -784,3 +784,24 @@ We report assumptions and omitted details on the generated part.
 | `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: We assume drawings of mirrored packages stay on the side the custom layer's name states; no pairing rule is established. |
 | `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
 | `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
+
+## Connector notes in board data
+
+We group these messages by reason under `Board data` and name the affected references.
+
+| Source | Message or dynamic fragment |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | unnumbered connector pads are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | long connector net names are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | one connector pin has several positions |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | one connector pin has conflicting nets |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pins beyond the size or count limit are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | schematic connector pins without matching pads are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pin names disagree |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | a connector pin name is unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connectors beyond the count limit are left out |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connectors sharing a reference have no pin assignments |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | connector pin heights are unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector footprint center is unknown |
+| `crates/dutchman-electronics/src/board_data/connectors.rs` | the connector facing is unknown |

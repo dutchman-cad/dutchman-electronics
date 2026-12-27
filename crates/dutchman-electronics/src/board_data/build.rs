@@ -48,12 +48,12 @@ pub(crate) struct Built {
     pub notes: Vec<String>,
 }
 
-/// Notes about LEDs, each reason once with the parts it is true of.
+/// Notes about parts, each reason once with the parts it is true of.
 #[derive(Default)]
-struct Notes(BTreeMap<String, Vec<String>>);
+pub(super) struct Notes(BTreeMap<String, Vec<String>>);
 
 impl Notes {
-    fn add(&mut self, why: &str, reference: &str) {
+    pub(super) fn add(&mut self, why: &str, reference: &str) {
         let parts = self.0.entry(why.to_string()).or_default();
         if parts.last().is_none_or(|last| last != reference) {
             parts.push(reference.to_string());
@@ -114,9 +114,9 @@ fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
 
 /// The facts of the board file and of its schematic.
 #[derive(Default)]
-struct Facts {
-    layout: CircuitFacts,
-    schematic: CircuitFacts,
+pub(super) struct Facts {
+    pub(super) layout: CircuitFacts,
+    pub(super) schematic: CircuitFacts,
     /// The names of the files that were read.
     files: Vec<String>,
 }
@@ -653,8 +653,8 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
-/// The board's LEDs, or `None` when we find none or the format is not one we look in. `body`
-/// gives the name of a component's body in the design, by its index.
+/// The board's LEDs and connectors, or `None` when we find neither. We look up each
+/// component's body name in the design by its index.
 pub(crate) fn build(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
@@ -701,16 +701,32 @@ pub(crate) fn build(
     let none = Facts::default();
     if !may_name_leds(request.bytes)
         && schematic_path(request).is_none()
-        && !board.components.iter().any(|p| is_led(p, &none))
+        && !board
+            .components
+            .iter()
+            .any(|p| is_led(p, &none) || super::connectors::layout_match(p))
     {
         return None;
     }
-    let facts = facts(request, &mut lines);
+    let mut facts = facts(request, &mut lines);
     let mut found: Vec<usize> = (0..board.components.len())
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
-    if found.is_empty() {
+    let mut notes = Notes::default();
+    let connectors = super::connectors::collect(request, &facts, &shared, body, &mut notes);
+    if found.is_empty() && connectors.is_empty() {
         return None;
+    }
+    let mut data = BoardData {
+        board: request.name.to_string(),
+        format: request.format.to_string(),
+        files: std::mem::take(&mut facts.files),
+        connectors,
+        ..BoardData::default()
+    };
+    if found.is_empty() {
+        lines.extend(notes.lines());
+        return Some(Built { data, notes: lines });
     }
     if found.len() > MAX_LEDS {
         lines.push(format!(
@@ -768,7 +784,6 @@ pub(crate) fn build(
             texts.entry(component).or_default().push(text);
         }
     }
-    let mut notes = Notes::default();
     let mut types = BTreeMap::new();
     let mut leds = Vec::new();
     for index in found {
@@ -848,14 +863,7 @@ pub(crate) fn build(
     }
     number_chains(&mut leds, &graph);
     lines.extend(notes.lines());
-    Some(Built {
-        data: BoardData {
-            board: request.name.to_string(),
-            format: request.format.to_string(),
-            files: facts.files,
-            led_types: types,
-            leds,
-        },
-        notes: lines,
-    })
+    data.led_types = types;
+    data.leds = leds;
+    Some(Built { data, notes: lines })
 }

@@ -70,7 +70,7 @@ pub enum Source {
 }
 
 impl Source {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Schematic => "schematic",
             Self::Layout => "layout",
@@ -187,10 +187,11 @@ pub struct BoardData {
     pub files: Vec<String>,
     pub led_types: BTreeMap<String, LedType>,
     pub leds: Vec<Led>,
+    pub connectors: Vec<super::Connector>,
 }
 
 /// A coordinate, rounded to a millionth of a millimeter, without a negative zero.
-fn number(value: f64) -> Value {
+pub(super) fn number(value: f64) -> Value {
     let rounded = (value * 1e6).round() / 1e6;
     json!(if rounded == 0.0 { 0.0 } else { rounded })
 }
@@ -262,6 +263,7 @@ impl BoardData {
             "units": "mm",
             "source": {"format": self.format, "files": self.files},
             "led_types": types,
+            "connectors": self.connectors.iter().map(super::Connector::to_json).collect::<Vec<_>>(),
             "leds": self.leds.iter().map(led).collect::<Vec<_>>(),
         })
     }

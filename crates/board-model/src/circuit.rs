@@ -25,6 +25,8 @@ pub struct PinFact {
 pub struct PartFacts {
     /// The names of the part's library, symbol, and device.
     pub names: Vec<String>,
+    /// Symbol names confirmed by the schematic, separate from library and device names.
+    pub symbols: BTreeSet<String>,
     /// The part's value, when this file is not the board itself.
     pub value: Option<String>,
     /// The part's package or footprint, when this file is not the board itself.

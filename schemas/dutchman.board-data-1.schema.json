@@ -20,6 +20,11 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/led_type" }
     },
+    "connectors": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/connector" },
+      "maxItems": 10000
+    },
     "leds": {
       "type": "array",
       "items": { "$ref": "#/$defs/led" },
@@ -32,6 +37,59 @@
     "text_or_null": { "type": ["string", "null"] },
     "color": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
     "from": { "enum": ["schematic", "parts list", "layout", null] },
+    "point_or_null": {
+      "type": ["array", "null"],
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "connector": {
+      "type": "object",
+      "properties": {
+        "body": { "$ref": "#/$defs/text_or_null" },
+        "ref": { "type": "string" },
+        "at": { "$ref": "#/$defs/point_or_null" },
+        "rotation_deg": { "type": "number" },
+        "side": { "enum": ["top", "bottom"] },
+        "facing": { "enum": ["up", "down", "horizontal", "unknown"] },
+        "from": {
+          "type": "object",
+          "properties": {
+            "connector": { "enum": ["layout", "schematic"] },
+            "facing": { "$ref": "#/$defs/from" }
+          },
+          "required": ["connector", "facing"],
+          "additionalProperties": false
+        },
+        "pins": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/connector_pin" },
+          "maxItems": 512
+        }
+      },
+      "required": ["body", "ref", "at", "rotation_deg", "side", "facing", "from", "pins"],
+      "additionalProperties": false
+    },
+    "connector_pin": {
+      "type": "object",
+      "properties": {
+        "number": { "type": "string", "minLength": 1 },
+        "name": { "$ref": "#/$defs/text_or_null" },
+        "net": { "$ref": "#/$defs/text_or_null" },
+        "at": { "$ref": "#/$defs/point_or_null" },
+        "from": {
+          "type": "object",
+          "properties": {
+            "name": { "$ref": "#/$defs/from" },
+            "net": { "$ref": "#/$defs/from" }
+          },
+          "required": ["name", "net"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["number", "name", "net", "at", "from"],
+      "additionalProperties": false
+    },
     "led_type": {
       "type": "object",
       "properties": {
