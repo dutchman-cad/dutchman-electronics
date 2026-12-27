@@ -1,4 +1,4 @@
-//! The copper of an item on each layer. A shape that several layers share is worked out once.
+//! The copper of an item on the requested physical layers, with shared shapes within a request.
 use std::rc::Rc;
 
 use super::round::{Body, Fit};
@@ -157,6 +157,7 @@ fn via(
     board: &Board,
     item: &CopperItem,
     layers: &[usize],
+    target: Option<usize>,
     budget: &mut Budget,
 ) -> Result<Vec<Placed>, &'static str> {
     let CopperItem::Via {
@@ -190,7 +191,7 @@ fn via(
     let made = make(land, Some((&barrel, true)), budget)?;
     Ok(layers
         .iter()
-        .filter(|&&l| span.is_none_or(|(a, b)| within(l, a, b)))
+        .filter(|&&l| target.is_none_or(|t| t == l) && span.is_none_or(|(a, b)| within(l, a, b)))
         .map(|&layer| Placed {
             layer,
             made: Rc::clone(&made),
@@ -199,10 +200,22 @@ fn via(
         .collect())
 }
 
+#[cfg(any(test, feature = "connectivity-reference"))]
 pub(super) fn geometry(
     board: &Board,
     item: &CopperItem,
     layers: &[usize],
+    budget: &mut Budget,
+) -> Result<Vec<Placed>, &'static str> {
+    geometry_on(board, item, layers, None, budget)
+}
+
+/// Expands only the requested physical layer, retaining the full stack for via spans.
+pub(super) fn geometry_on(
+    board: &Board,
+    item: &CopperItem,
+    layers: &[usize],
+    target: Option<usize>,
     budget: &mut Budget,
 ) -> Result<Vec<Placed>, &'static str> {
     let (layer, front, back, inner, mut pad) = match item {
@@ -257,7 +270,7 @@ pub(super) fn geometry(
                 })
                 .collect();
         }
-        CopperItem::Via { .. } => return via(board, item, layers, budget),
+        CopperItem::Via { .. } => return via(board, item, layers, target, budget),
         CopperItem::Pad {
             layer,
             at,
@@ -326,7 +339,7 @@ pub(super) fn geometry(
     // The front and the back, once a layer needed them.
     let mut shared: [Option<Vec<Rc<Made>>>; 2] = [None, None];
     let mut result = Vec::new();
-    for &target in targets {
+    for &target in targets.iter().filter(|&&l| target.is_none_or(|t| t == l)) {
         let stated = inner.iter().find(|(l, _)| *l == target);
         let lands = if let Some((_, shapes)) = stated {
             pad.lands(&Stated::Contours(shapes), budget)?

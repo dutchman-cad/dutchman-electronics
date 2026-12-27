@@ -41,6 +41,7 @@ use geo::buffer::Buffer;
 use geo::winding_order::{Winding, WindingOrder};
 mod arcs;
 mod area_budget;
+mod joined;
 mod path_budget;
 mod shrink;
 mod spatial;
@@ -667,7 +668,7 @@ fn region(
     }
     let cut = catch_unwind(AssertUnwindSafe(|| {
         outer
-            .difference(&geo::unary_union(&cuts))
+            .difference(&joined::union(&cuts))
             .0
             .into_iter()
             .collect::<Vec<Polygon>>()
@@ -801,7 +802,7 @@ impl Pile {
 
     /// The letter outlines alone, as one shape.
     fn outlined_union(&self) -> MultiPolygon {
-        geo::unary_union(&self.outlined)
+        joined::union(&self.outlined)
     }
 }
 
@@ -814,7 +815,7 @@ fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
         ink.extend(shape.holes.iter().filter_map(contour));
     }
     if let Some(frame) = text.knockout_frame.as_ref().and_then(contour) {
-        return frame.difference(&geo::unary_union(&ink)).0;
+        return frame.difference(&joined::union(&ink)).0;
     }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
@@ -871,7 +872,7 @@ fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
         ]),
         vec![],
     );
-    rectangle.difference(&geo::unary_union(&ink)).0
+    rectangle.difference(&joined::union(&ink)).0
 }
 
 /// What happened to a board's texts, for the notes.
