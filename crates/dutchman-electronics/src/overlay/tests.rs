@@ -7197,3 +7197,111 @@ fn a_used_up_area_budget_keeps_the_largest_and_names_the_layer() {
     );
     assert!((area(named(&list, "Silkscreen top")) - (64.0 + 2.0 * 0.04)).abs() < 0.001);
 }
+
+/// A polygon pad 3.0 x 1.5 obround at (5, 5), turned `turn`, with this mask expansion.
+fn obround_pad(turn: f64, hole: Option<board_model::Hole>, expansion: f64) -> CopperItem {
+    CopperItem::PolygonPad {
+        number: None,
+        net: None,
+        inner: Vec::new(),
+        bottom: None,
+        layer: 0,
+        at: p(5.0, 5.0),
+        shapes: vec![board_model::pad_outline(
+            PadShape::Oval,
+            3.0,
+            1.5,
+            p(5.0, 5.0),
+            turn,
+        )],
+        hole,
+        plated: hole.is_some(),
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [Some(expansion); 2],
+    }
+}
+
+/// How much of the top mask of a 20 x 10 board with this copper is open, and the notes.
+fn opened_area(copper: Vec<CopperItem>) -> (f64, Vec<String>) {
+    let mut b = board(copper, vec![]);
+    b.outline.outer = square(0.0, 0.0, 20.0, 10.0);
+    let (list, notes) = overlays(&b, 1.6, "Board");
+    (
+        200.0 - area(&whole(&list, "Solder mask top")),
+        messages(&notes),
+    )
+}
+
+#[test]
+fn a_negative_expansion_shrinks_a_convex_polygon_pad() {
+    // 3.0 x 1.5 shrunk by 0.2 is 2.6 x 1.1 with round ends: 1.5 * 1.1 + pi * 0.55^2.
+    let expected = 1.5 * 1.1 + PI * 0.55 * 0.55;
+    for turn in [0.0, 30.0] {
+        let (open, notes) = opened_area(vec![obround_pad(turn, None, -0.2)]);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!((open - expected).abs() < 0.02, "{turn}: {open}");
+    }
+}
+
+#[test]
+fn a_polygon_pad_shrunk_to_nothing_has_no_opening() {
+    let (open, notes) = opened_area(vec![obround_pad(30.0, None, -0.914)]);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(open.abs() < 1e-6, "{open}");
+}
+
+#[test]
+fn a_shrunk_away_drilled_pad_leaves_one_round_mask_pad_opening_per_side() {
+    let mut b = board(
+        vec![obround_pad(
+            0.0,
+            Some(board_model::Hole::Round { diameter: 0.9 }),
+            -0.914,
+        )],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 0.0, 20.0, 10.0);
+    b.mask_openings = [board_model::Side::Top, board_model::Side::Bottom]
+        .map(|side| board_model::MaskOpening {
+            side,
+            contour: board_model::pad_outline(PadShape::Round, 1.6, 1.6, p(5.0, 5.0), 0.0),
+            holes: Vec::new(),
+        })
+        .to_vec();
+    let (list, _) = overlays(&b, 1.6, "Board");
+    for name in ["Solder mask top", "Solder mask bottom"] {
+        let open = 200.0 - area(&whole(&list, name));
+        assert!((open - PI * 0.8 * 0.8).abs() < 0.02, "{name}: {open}");
+    }
+}
+
+#[test]
+fn a_negative_expansion_keeps_a_polygon_pad_that_is_not_convex() {
+    use board_model::{Contour, Segment};
+    // An L of 3 mm2.
+    let corners = [
+        p(4.0, 4.0),
+        p(6.0, 4.0),
+        p(6.0, 5.0),
+        p(5.0, 5.0),
+        p(5.0, 6.0),
+        p(4.0, 6.0),
+    ];
+    let mut pad = obround_pad(0.0, None, -0.2);
+    if let CopperItem::PolygonPad { shapes, .. } = &mut pad {
+        *shapes = vec![Contour {
+            segments: corners
+                .iter()
+                .zip(corners.iter().cycle().skip(1))
+                .map(|(&from, &to)| Segment::Line { from, to })
+                .collect(),
+        }];
+    }
+    let (open, notes) = opened_area(vec![pad]);
+    assert!((open - 3.0).abs() < 1e-3, "{open}");
+    assert!(
+        notes.iter().any(|n| n.contains("negative mask expansion")),
+        "{notes:?}"
+    );
+}
