@@ -1,5 +1,7 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
+mod joined;
 mod pen;
+use joined::batch;
 
 use super::{
     copper::{Attrs, Islands},
@@ -133,9 +135,6 @@ struct Drawn {
     net: String,
     rank: u8,
     width: f64,
-    /// The minimum width of the zone: `width`, or less where a refill at `width` would cut wide
-    /// copper apart. See `zone_width`.
-    min_width: f64,
     isolate: f64,
     thermals: bool,
     remove_islands: bool,
@@ -146,7 +145,6 @@ struct Drawn {
     fill: Area,
     /// Copper before fitting the pen, only when fitting removed measurable copper.
     before_pen: Option<Area>,
-    fit_pen: bool,
     /// The fill in `Board::copper`.
     items: Vec<usize>,
     fixed: Option<Fixed>,
@@ -434,42 +432,6 @@ fn on_layer(item: &CopperItem, layer: usize, board: &Board) -> bool {
         | CopperItem::Region { layer: l, .. } => *l == layer,
     }
 }
-// Unary union requires consistent exterior and hole winding, including when
-// saved package contours and engine-produced contours share a batch.
-fn oriented(ring: &LineString<f64>, counterclockwise: bool) -> LineString<f64> {
-    let signed: f64 = ring
-        .0
-        .windows(2)
-        .filter_map(|w| {
-            let (a, b) = (w.first()?, w.get(1)?);
-            Some(a.x * b.y - b.x * a.y)
-        })
-        .sum();
-    let mut ring = ring.clone();
-    if (signed > 0.0) != counterclockwise {
-        ring.0.reverse();
-    }
-    ring
-}
-fn batch(shapes: Vec<Polygon<f64>>) -> Result<Area, ReadError> {
-    let shapes = MultiPolygon(shapes);
-    check(&shapes)?;
-    if shapes.0.is_empty() {
-        return Ok(shapes);
-    }
-    let shapes: Vec<_> = shapes
-        .0
-        .iter()
-        .map(|p| {
-            Polygon::new(
-                oriented(p.exterior(), true),
-                p.interiors().iter().map(|r| oriented(r, false)).collect(),
-            )
-        })
-        .collect();
-    checked(geo::unary_union(&shapes))
-}
-
 // Stroke sampled boundaries with circumscribed capsules instead of relying on
 // the offset engine's default round-join resolution. The extra tolerance covers
 // the chord error of sampled input curves.
@@ -1086,7 +1048,6 @@ fn fill(
             net,
             rank,
             width,
-            min_width: width,
             isolate,
             thermals: a.get("thermals").is_none_or(|v| v != "no"),
             remove_islands: leaves_out_islands(a.get("orphans"), unsaid),
@@ -1094,7 +1055,6 @@ fn fill(
             boundary,
             fill: result,
             before_pen,
-            fit_pen: style == "solid",
             items: Vec::new(),
             fixed,
         });
@@ -1113,8 +1073,7 @@ fn fill(
             });
         }
     }
-    let floor = least_width(rules, &out.board);
-    zones(drawn, edge.unwrap_or(0.0), floor, out);
+    zones(drawn, edge.unwrap_or(0.0), out);
     Ok(())
 }
 
@@ -1615,7 +1574,7 @@ fn refilled(d: &Drawn, board: &Board, edge: f64, extra: f64) -> Result<Area, Rea
     if !texts.is_empty() {
         left = checked(left.difference(&batch(texts)?))?;
     }
-    let half = d.min_width / 2.0;
+    let half = d.width / 2.0;
     checked(left.buffer(-(half + extra)).buffer(half))
 }
 
@@ -2117,123 +2076,6 @@ fn refill_check(drawn: &mut [Drawn], board: &Board, edge: f64) {
     }
 }
 
-/// The piece that a wide part lies in. What is left of a fill at a smaller width holds everything
-/// left at a larger one, so a wide part lies wholly in one piece, and a corner of it tells which.
-/// Comparing whole boundaries, each with thousands of edges, took minutes on a dense board.
-fn holder(part: &Polygon<f64>, left: &Area, bounds: &[Option<Rect<f64>>]) -> Option<usize> {
-    let near = |corner: &Coord<f64>| {
-        left.0.iter().zip(bounds).position(|(piece, bounds)| {
-            bounds.is_some_and(|b| b.intersects(corner)) && piece.intersects(corner)
-        })
-    };
-    // A corner can lie outside by a rounding error, so a few are tried before the slow way.
-    let corners = part.exterior().0.iter().take(8);
-    corners
-        .into_iter()
-        .find_map(near)
-        .or_else(|| left.0.iter().position(|piece| piece.intersects(part)))
-}
-
-/// The narrowest width that a zone may have: the design rule `msWidth`, which we assume from its
-/// name to be the board's smallest copper width, or else the narrowest track. Infinite when the
-/// board states neither. A rule in a form that we cannot read is not used. True with a width from
-/// the rule.
-fn least_width(rules: &Attrs, board: &Board) -> (f64, bool) {
-    let stated = rules
-        .get("msWidth")
-        .and_then(|v| copper::rule_length(v).ok())
-        .filter(|width| *width > 0.0);
-    let narrowest = || {
-        board
-            .copper
-            .iter()
-            .filter_map(|item| match item {
-                CopperItem::Track { width, .. } | CopperItem::TrackArc { width, .. } => {
-                    Some(*width)
-                }
-                _ => None,
-            })
-            .filter(|width| *width > 0.0)
-            .fold(f64::INFINITY, f64::min)
-    };
-    (
-        stated.unwrap_or_else(narrowest).max(MIN_ZONE_WIDTH),
-        stated.is_some(),
-    )
-}
-
-/// The minimum width with which a refill keeps this fill's wide copper together, where wide is
-/// at least `width`, the polygon's edge width. KiCad cuts a neck that is narrower than the
-/// minimum width, and may leave out what it cut off. So this is `width` where no neck joins two
-/// wide parts, and else just under the narrowest such neck, but never under `floor`. Fails when
-/// the comparisons of wide parts with pieces use up `work`.
-fn zone_width(fill: &Area, width: f64, floor: f64, work: &Work) -> Result<f64, ReadError> {
-    if floor >= width {
-        return Ok(width);
-    }
-    let wide = checked(fill.buffer(-width / 2.0))?;
-    let wide: Vec<&Polygon<f64>> = wide
-        .0
-        .iter()
-        .filter(|part| part.unsigned_area() > SHARED)
-        .collect();
-    // How many separate pieces hold the wide parts when what is narrower than `least` is gone.
-    let pieces = |least: f64| -> Result<usize, ReadError> {
-        let left = checked(fill.buffer(-least / 2.0))?;
-        work.spend(wide.len().saturating_mul(left.0.len()))?;
-        let bounds: Vec<_> = left.0.iter().map(BoundingRect::bounding_rect).collect();
-        Ok(wide
-            .iter()
-            .map(|part| holder(part, &left, &bounds))
-            .collect::<BTreeSet<_>>()
-            .len())
-    };
-    if wide.len() < 2 {
-        return Ok(width);
-    }
-    let fewest = pieces(floor)?;
-    if fewest >= wide.len() {
-        return Ok(width);
-    }
-    let (mut low, mut high) = (floor, width);
-    for _ in 0..12 {
-        let middle = (low + high) / 2.0;
-        if pieces(middle)? > fewest {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
-    // 0.01 mm under the neck, for the chords that KiCad draws its arcs as; to a micrometer.
-    Ok((((low - 0.01) * 1000.0).floor() / 1000.0).max(floor))
-}
-
-/// Gives each zone its minimum width. A zone with a smaller one than the polygon's edge width
-/// takes the pen's rounded edge as its boundary: a refill rounds a sharp corner with half the
-/// minimum width, which would add copper outside the pen.
-fn narrow_zones(drawn: &mut [Drawn], floor: f64) {
-    // One budget for all zones: a zone past it keeps the polygon's edge width.
-    let work = Work::new();
-    for d in drawn {
-        if d.fit_pen || d.fixed.is_some() || d.boundary.is_none() || d.items.is_empty() {
-            continue;
-        }
-        let width = catch_unwind(AssertUnwindSafe(|| {
-            zone_width(&d.fill, d.width, floor, &work)
-        }))
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or(d.width);
-        let [pen] = d.pen.0.as_slice() else {
-            continue;
-        };
-        if width < d.width && pen.interiors().is_empty() {
-            d.boundary = Some(contour(pen.exterior()));
-            d.min_width = width;
-        }
-    }
-}
-
 /// Keeps fixed each polygon that a refill would cut back, or that would make a refill cut
 /// another. KiCad keeps a zone's clearance from the fixed copper of another net, and the larger
 /// clearance of two zones from the one of lower priority. So a polygon whose fill lies closer to
@@ -2271,10 +2113,9 @@ fn clearance_check(drawn: &mut [Drawn]) {
 }
 
 /// Lists the polygons that can be filled again as pours, and says why the others cannot.
-fn zones(mut drawn: Vec<Drawn>, edge: f64, (floor, ruled): (f64, bool), out: &mut ReadOutcome) {
+fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
     drawn.retain(|d| d.pen.bounding_rect().is_some());
     equal_ranks(&mut drawn);
-    narrow_zones(&mut drawn, floor);
     refill_check(&mut drawn, &out.board, edge);
     clearance_check(&mut drawn);
     let mut fixed = BTreeMap::<Fixed, usize>::new();
@@ -2330,11 +2171,8 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, (floor, ruled): (f64, bool), out: &mu
             .layers
             .get(d.layer)
             .map_or("", |l| l.name.as_str());
-        let refill = if d.fit_pen {
-            format!("The copper zone(s) of net {} on {} use the polygon fill pen width, {:.3} mm, as minimum width; computed copper excludes places where that pen does not fit; KiCad leaves out copper narrower than that when it fills them again", printable(&d.net), printable(on), d.width)
-        } else {
-            refill_words(&d.net, on, d.min_width, d.width, ruled)
-        };
+        // Only solid pours can reach zone output; hatch pours always stay fixed copper.
+        let refill = format!("The copper zone(s) of net {} on {} use the polygon fill pen width, {:.3} mm, as minimum width; computed copper excludes places where that pen does not fit; KiCad leaves out copper narrower than that when it fills them again", printable(&d.net), printable(on), d.width);
         note(
             out.board
                 .zone_settings
@@ -2352,7 +2190,7 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, (floor, ruled): (f64, bool), out: &mu
             copper: d.items,
             clearance: Some(d.isolate),
             thermal: Some(PourThermal::Solid),
-            min_width: Some(d.min_width),
+            min_width: Some(d.width),
             islands: Some(if d.remove_islands {
                 PourIslands::Remove
             } else {
@@ -2363,27 +2201,6 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, (floor, ruled): (f64, bool), out: &mu
     }
 }
 
-/// What a refill does to the zones of one net on one layer, and why their minimum width is less
-/// than the polygon's edge width where it is. `scripts/kicad_acceptance.py` finds the note by the
-/// words about KiCad.
-fn refill_words(net: &str, layer: &str, least: f64, width: f64, ruled: bool) -> String {
-    let taken = if least < width {
-        let rule = if ruled {
-            ", and no narrower than the design rule msWidth, which we assume from its name is the board's smallest copper width"
-        } else {
-            ""
-        };
-        format!("{least:.3} mm as minimum width, less than the polygon's edge width of {width:.3} mm, so that a refill keeps wide copper that only narrower copper joins{rule}")
-    } else {
-        format!("the polygon's edge width, {width:.3} mm, as minimum width")
-    };
-    format!(
-        "The copper zone(s) of net {} on {} take {taken}; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it",
-        printable(net),
-        printable(layer)
-    )
-}
-
 /// The area of the box around a shape, to order outlines by size.
 fn size(area: &Area) -> f64 {
     area.bounding_rect().map_or(0.0, |r| r.width() * r.height())
@@ -2392,3 +2209,7 @@ fn size(area: &Area) -> f64 {
 #[cfg(test)]
 #[path = "pour_tests.rs"]
 mod pour_tests;
+
+#[cfg(test)]
+#[path = "pour/joined_tests.rs"]
+mod joined_tests;

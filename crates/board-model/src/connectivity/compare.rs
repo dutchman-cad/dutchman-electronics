@@ -554,6 +554,7 @@ fn a_drill_that_only_touches_the_edge_does_not_cross_it() {
 fn a_ring_stores_each_point_once() {
     let points = |contour: &Contour| {
         let mut budget = Budget {
+            point_work: false,
             vertices: 0,
             work: 0,
             max_vertices: 1_000,

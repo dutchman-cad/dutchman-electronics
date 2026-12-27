@@ -678,10 +678,9 @@ What a zone says, and where each value comes from:
   with a round pen of that width. We fit this pen for every readable version;
   [Circular fill pens](#circular-fill-pens) distinguishes measurements from assumptions.
   When we retain a neck to preserve a connection, we write that pour as fixed copper:
-  filling it again with the pen's minimum width could cut the neck. Hatched fallbacks
-  retain the earlier smaller-width policy: a zone may use 0.01 mm less than its
-  narrowest neck, bounded by `msWidth` or the narrowest track. The `msWidth` meaning
-  remains an assumption from its name, disclosed by the note.
+  filling it again with the pen's minimum width could cut the neck. Hatched pours
+  always stay fixed copper. Older readable versions use the same pen policy, so no
+  zone uses a smaller width derived from a neck, `msWidth`, or a track.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
   as in our fill.
 - Pad connections: solid, as in our fill, also when the polygon asks for thermal
@@ -715,11 +714,10 @@ A layer mapping that changes the copper also leaves every polygon as fixed coppe
 A refill in KiCad keeps the edge distance and the distance from unplated holes of our fill by the
 custom rules file written beside the board (see
 [Zones that are filled again](../neutral-format/kicad-writer.md#zones-that-are-filled-again)).
-It still leaves out copper narrower than the minimum width, which our fill keeps: our fill is the
-polygon less its obstacles, with no least width. None of our test boards shows what Fusion does with
-such a neck, so we keep both and say so: one note for each net and layer, with the width, and with
-the path of each zone in the `--notes` file. The note names every zone that a refill may change this
-way; it does not work out which of them have such a neck.
+We fit the round pen before writing solid pours. Each zone note states that pen's
+width and that KiCad leaves out narrower copper when it fills the zone again.
+Pours with retained necks stay fixed copper, as described in
+[Circular fill pens](#circular-fill-pens).
 
 ### Thermal and hatch evidence audit
 
