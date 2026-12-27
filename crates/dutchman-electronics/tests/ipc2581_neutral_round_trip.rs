@@ -354,9 +354,24 @@ fn planes_and_protected_vias_keep_their_recorded_numbers() {
             assert_eq!(planes.count(), 1, "{target:?}: {name}");
         }
         for (i, item) in trip.source.copper.iter().enumerate() {
-            if let CopperItem::Via { protection, .. } = item {
-                let noted = trip.is_lost(&format!("/copper/{i}/protection"));
-                assert_eq!(noted, !protection.is_unknown(), "{target:?}: via {i}");
+            if let CopperItem::Via { at, protection, .. } = item {
+                assert!(!trip.is_lost(&format!("/copper/{i}/protection")));
+                let path = format!("/boards/board/vias/copper-{i}/protection");
+                let noted = ["filled", "capped", "plugged", "covered"]
+                    .iter()
+                    .any(|property| trip.is_lost(&format!("{path}/{property}")));
+                // Circuit JSON names what it cannot hold. KiCad holds all of it.
+                let circuit = target == Target::Circuit;
+                assert_eq!(
+                    noted,
+                    circuit && !protection.is_unknown(),
+                    "{target:?}: {i}"
+                );
+                let kept = trip.back.copper.iter().any(|c| {
+                    matches!(c, CopperItem::Via { at: place, protection: back, .. }
+                        if close(*place, *at) && back == protection)
+                });
+                assert!(kept || circuit, "{target:?}: via {i}: {protection:?}");
             }
         }
     }

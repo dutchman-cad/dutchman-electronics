@@ -5102,6 +5102,10 @@
         "position": {
           "$ref": "#/$defs/Point"
         },
+        "protection": {
+          "$ref": "#/$defs/ViaProtection",
+          "description": "Whether the via is filled, capped, plugged, and covered. Absent means unknown."
+        },
         "source_ref": {
           "description": "Where the object came from in its source, such as a source ID or record location.",
           "type": [
@@ -5140,13 +5144,61 @@
       "type": "object"
     },
     "ViaFill": {
-      "description": "How a via is filled.",
+      "description": "How a via is filled, in one word. [`ViaProtection`] says it property by property.",
       "enum": [
         "plugged",
         "filled",
         "capped"
       ],
       "type": "string"
+    },
+    "ViaProtection": {
+      "additionalProperties": false,
+      "description": "How a via is protected: each property is yes, no, or unknown, on its own. None of them follows\nfrom another, from the padstack's tenting, or from a setting of the board.",
+      "properties": {
+        "capped": {
+          "description": "Whether metal caps close the ends of the barrel.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "covered": {
+          "$ref": "#/$defs/ViaSides",
+          "description": "Whether a protective cover lies over the via on this side. Tenting with solder mask is a\nsetting of the padstack."
+        },
+        "filled": {
+          "description": "Whether material fills the barrel over the whole span of the via.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "plugged": {
+          "$ref": "#/$defs/ViaSides",
+          "description": "Whether a plug closes the barrel from this side."
+        }
+      },
+      "type": "object"
+    },
+    "ViaSides": {
+      "additionalProperties": false,
+      "description": "One property of a via for each side of the board. Absent means unknown, not no.",
+      "properties": {
+        "bottom": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "top": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "ViaType": {
       "description": "The type of a via.",

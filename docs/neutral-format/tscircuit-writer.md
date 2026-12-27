@@ -359,8 +359,8 @@ The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, 
 
 | Neutral content | Circuit JSON output | Left out with a note |
 | --- | --- | --- |
-| Through via | `pcb_via` with `through_hole` set to true | Fill, and a stated span that does not run from the top to the bottom |
-| Blind or buried via | `pcb_via` with `topmost_drill_layer`, `bottommost_drill_layer`, and `through_hole` set to false | Fill |
+| Through via | `pcb_via` with `through_hole` set to true | Fill, each stated value of `protection`, and a stated span that does not run from the top to the bottom |
+| Blind or buried via | `pcb_via` with `topmost_drill_layer`, `bottommost_drill_layer`, and `through_hole` set to false | Fill, and each stated value of `protection` |
 | Microvia with a partial span | The same | That it is a microvia, at `via_type` |
 | Via with an unknown span | Nothing | The whole via |
 | Net of a pad with a number | A port named by that number | |
@@ -693,7 +693,7 @@ in the neutral document. The fields of the vendored `src/pcb/pcb_board.ts` hold 
 | Solder mask color | `solder_mask_color`, as `#rrggbb` or `#rrggbbaa`, or as the source's word when it states no red, green, and blue | Line 60, `solder_mask_color: z.string().optional(),` |
 | Silkscreen color | `silkscreen_color`, written the same way | Line 61, `silkscreen_color: z.string().optional(),` |
 | Material of the substrate: FR-4, FR-1, or flex, when every dielectric sheet that states a material states that one | `material` | Line 59, `material: z.enum(["fr4", "fr1", "flex"]).default("fr4"),` |
-| Every via of the board is plugged | `default_via_plugged` set to true | `default_via_plugged: z.boolean().optional(),` |
+| Every via of the board is plugged, from both sides where its `protection` says so | `default_via_plugged` set to true | `default_via_plugged: z.boolean().optional(),` |
 | Preferred width of the only track width rule for every object that states one | `default_nominal_trace_width` | Line 29, `default_nominal_trace_width: length` |
 
 The format has one color for both sides. We write the top's, or else the bottom's, and a side
@@ -773,7 +773,7 @@ The document holds these, and we write no element or field for them. Each has a 
 
 | Neutral content | Why |
 |---|---|
-| Plugging of single vias, filling, and capping | `pcb_via.ts` has no field. `default_via_plugged` of `pcb_board.ts` is true only when every via of the board is plugged |
+| Plugging of single vias, filling, capping, and covering, also where the document says no | `pcb_via.ts` has no field. `default_via_plugged` of `pcb_board.ts` is true only when every via of the board is plugged |
 | Netclasses, and clearance, hole, and via size rules | A class or rule value may be a default or a limit, and no vendored field says the same. `pcb_board.ts` takes its other limits from `manufacturing_drc_properties`, which is not vendored |
 | Tracks of changing width | The wire points of `pcb_trace.ts` have `start_width`, `end_width`, and `width_interpolation_mode`; we have not established how our width stations map to them |
 | Drawings and texts that a footprint holds | Not written yet. Our conversions put these on the board |

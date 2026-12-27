@@ -16,7 +16,7 @@ so this page says nothing about jobs that other programs write.
 | Stack | Each sheet with its thickness, material, kind, and dielectric values |
 | Thickness | The sum of the stack's layers. `k10-via-fill` rounds each layer to 0.01 mm, so its 1.6 mm board reads as 1.58 mm |
 | Tracks, arcs, and filled copper | One object each, with its net |
-| Vias | Place, ring, drill, net, span, and tenting. Filling, capping, and plugging where the job has such layers |
+| Vias | Place, ring, drill, net, span, and tenting. Filling, capping, plugging, and covering where the job has such layers |
 | Pads without a hole | Part, number, place, size, and turn |
 | Drilled pads | One pad on each copper layer, each with the hole |
 | Holes without copper | A pad on the first copper layer that is exactly as wide as the hole |
@@ -36,7 +36,7 @@ so this page says nothing about jobs that other programs write.
 | Track arcs | Kept as arcs | Chords, with a `geometry.approximated` note |
 | Filled copper | One filled shape on each layer, with its net | Kept with its net |
 | Vias | Through, blind, and buried, with ring, drill, and net. Tenting is kept on through and blind vias, and gets a note on buried ones | The same, but tenting gets a note |
-| Filling, capping, and plugging of vias | **Left out, with a note at each via** | **The same** |
+| Filling, capping, plugging, and covering of vias | Kept | **Left out, with a note for each setting of a via** |
 | Pads without a hole | Kept with number, size, and turn | The same |
 | Drilled pads | One pad through all copper, with number, copper, hole, and plating | The same. The oval is written as a rectangle with corners of half its shorter side |
 | Unplated holes without copper | Each is a pad of the hole's own size, without copper | Each is a `pcb_hole`, which our reader gives back as a cutout |
