@@ -461,7 +461,7 @@ values, bodies, and model matching stay unchanged. See
 
 #### Your own table of heat sinks
 
-`--heatsink-map FILE.csv` names the chips that take a heat sink, in both `read` and `convert`, for KiCad and Eagle or Fusion Electronics boards. The board data then says where each sink can sit: its center, direction, and size, and for copper also the net, the solder mask, and the nets beside it. The first line names the columns, in any order:
+`--heatsink-map FILE.csv` names the chips that take a heat sink, in both `read` and `convert`, for KiCad, Eagle, Fusion Electronics, Altium, IPC-2581, ODB++, LibrePCB, and tscircuit boards. The board data then says where each sink can sit: its center, direction, and size, and for copper also the net, the solder mask, and the nets beside it. The first line names the columns, in any order:
 
 ```csv
 board,reference,footprint,value,kind
@@ -473,7 +473,7 @@ The first four columns choose parts as in the table below. `kind` is `chip` for 
 
 #### Your own table of 3D models
 
-`--model-map FILE.csv` gives parts the STEP files and body colors that you choose, for every board format, in both `read` and `convert`. The first line names the columns, in any order:
+`--model-map FILE.csv` gives parts the STEP files, body colors, and LED light colors that you choose, for every board format, in both `read` and `convert`. The first line names the columns, in any order:
 
 ```csv
 board,reference,footprint,value,model,dx,dy,dz,rx,ry,rz
@@ -484,8 +484,9 @@ old-board.brd,X1,,,usb-b.step,1.5,0,0,,,
 
 - `board` (the board file's name or the chosen board's name within an Altium or LibrePCB project), `reference`, `footprint`, and `value` say which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three. A footprint may be written with its library, as in `Connector:Plug_1x04`; we compare the name after the colon, since we don't read which library a part came from.
   We match the board chosen by `--board NAME`, or the only board when the project has one. Altium board names omit `.PcbDoc`; LibrePCB board names are the names shown in the project. File names keep matching as before, including `board.lp`. KiCad outlines have no separate board names in our reader, so this does not apply to individual outlines in a KiCad file. One table may serve many boards: a note lists the rows that no part used, and another the rows that name another board, so a misspelled board name shows.
-- `model` is a STEP file, looked up from the table's own folder, or `none` for a part that has no body, such as a logo. An empty model cell with no color still means no body, as before. An empty model cell with a color keeps the existing or standard body and changes its color. The header may omit `model` when it has `color`.
+- `model` is a STEP file, looked up from the table's own folder, or `none` for a part that has no body, such as a logo. An empty model cell with neither `color` nor `light` still means no body, as before. An empty model cell with either keeps the existing or standard body. The header may omit `model` when it has `color` or `light`.
 - Optional `color` is `#RRGGBB`, with exactly six hexadecimal digits. For a standard body, we color only its main body piece; leads, metal extras, and printing keep their colors. For a STEP model from the table or board file, we change its color only if the file has one distinct RGB color or none. A file with several colors, or a color scheme we cannot safely read, keeps its colors and receives a warning with the table line number. Different parts sharing a STEP file may have different colors. An invalid color stops the command with its line number. `none` still removes the body even when a color is present; the unused color receives a warning.
+- Optional `light` states what a single-channel LED shines in: `red`, `orange`, `amber`, `yellow`, `green`, `blue`, `purple`, `pink`, or `white`, in any case. It is independent of `color`, which colors the unlit body. We write it to board data with `from.color` set to `"parts table"`, ahead of a color found in the files; an Info note names both colors when they differ. A part that is not an LED, an LED with several channels, or an addressable LED keeps its channel data and receives a Warning naming the part and the table line. Any other word is an error with its line. `none` still removes the body. The first nonempty `light` in the winning row and its consecutive rows for the same part wins. A path that writes no board data receives an Info note that `light` only matters there.
 - We turn the model about its X, then Y, then Z axis by `rx`, `ry`, and `rz` (degrees, counter-clockwise), and then move it by `dx`, `dy`, and `dz` (mm). All of them are in the part's own frame, with Z pointing away from the board, and may be left empty for 0. The numbers of a `model` entry in a KiCad footprint mean the same with the signs of the three turns changed.
 - The first line that matches a part wins, also over a model that the board file names. To give one part several models, such as the two sockets under a module, write a line for each, right after one another, with the same `board`, `reference`, `footprint`, and `value`. A file that is missing or is no STEP file stops the command. A mesh name such as `.wrl` or `.stl` is refused with its line, also when a STEP file of the same name lies beside it. A note counts the lines that no part of the board used and gives the first line numbers. We name other columns in a note and do not use them, so you can keep a license or a source there. A line that starts with `#` is a comment; put a cell that starts with `#`, such as `"#6-32 nut"`, in quotes. A table from somebody else can name any path, also one on a network share.
 
@@ -498,9 +499,18 @@ main,J1,#000000
 
 A row may also name both a STEP file and a color. Consecutive rows for the same part color their respective models. A color-only row changes the main body. Tables with no color values keep their previous model behavior and STEP bytes.
 
+For example, we can state an unknown LED's light while keeping its body:
+
+```csv
+board,reference,light
+controller.kicad_pcb,D3,amber
+```
+
+Tables without `light` keep their previous output, including board data.
+
 #### Sockets and plugs
 
-`--module-map FILE.csv` adds the sockets and plugs of a KiCad or Eagle board to its [board data file](docs/board-data.md#sockets-plugs-and-thickness), in both `read` and `convert`, so that a program can put one board into another. Your table says which parts are sockets or plugs, and a small JSON file names the places of their contacts:
+`--module-map FILE.csv` adds the sockets and plugs of a board to its [board data file](docs/board-data.md#sockets-plugs-and-thickness), in both `read` and `convert`, so that a program can put one board into another. Your table says which parts are sockets or plugs, and a small JSON file names the places of their contacts:
 
 ```csv
 board,reference,footprint,kind,interface,group,anchor,side
@@ -509,7 +519,7 @@ printer.*,J2,,socket,driver.json,X,,
 driver.*,J1,,plug,driver.json,,1=EN,
 ```
 
-We find the position of each pad by its place alone. When the pads fit in more than one way, or do not fit, we write no socket, and a note says why. Without the option the output stays the same.
+This works for every format whose parts and pads we read, so not for EasyEDA and Gerber files. We find the position of each pad by its place alone. When the pads fit in more than one way, or do not fit, we write no socket, and a note says why. Without the option the output stays the same.
 
 `read --fail-on-boxes` writes nothing and fails while any part has no real 3D body: only a plain box over its footprint, or nothing. With `--json`, the reply then lists these parts in `without_model`, each with its `designator`, `footprint`, `value`, and `body` (`box` or `none`).
 
@@ -551,10 +561,10 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
   - One plain block gives way only to a body that agrees with it: length and width each within 25% or 0.5 mm, whichever is more, and the middles of the two no more than 0.5 mm apart along x and along y. A block that starts more than 0.5 mm above the board stays. A body that can take a height gets the block's height; one of several pieces, which cannot, must be within 10% or 0.2 mm of it, whichever is more.
   - When the file's block cannot be built (its outline crosses itself, for example), the body of the package stands in.
 
-  A note on each such part says what was replaced, and that the size follows the pads. The older standard bodies (chips, gull-wing packages, and the like) differ: they replace any extruded body of a part that they recognize, at their own height, and keep its extra bodies.
+  A note on each such part says what was replaced, and that the size follows the pads. The older standard bodies (chips, gull-wing packages, and the like) replace the main extruded body of a part that they recognize and keep its extra bodies. Their height follows the file's one plain rectangular block when it overlaps the part, is upright along the part's axes, and starts on the part's side from 0 to 0.5 mm above the board. We use the block's top above the board, including that small standoff once, on either face. A height above four times the package's standard height is refused as implausible; this is a conservative guard, not a package tolerance. We keep the previous body and add a `Degraded` note when the file gives several blocks, a tilted block, a block away from the part, or a block on the other side. We do the same when the package cannot take the stated height. Chip LEDs keep their separate rule, including the top of a lens on a base. Linked and embedded 3D models still win.
 - `--bodies none`, for every format, gives the parts no bodies at all: no embedded or linked STEP model, no extruded body, no standard or generic body, and no free bodies. Each part is treated as one whose 3D models are all hidden: it is not in the manifest's `parts`, `model_sources` counts zero and `missing_models` is empty, and there are no missing-model notes. Linked models are not looked for in any folder or KiCad install, and nothing is downloaded. `board.step`, the plating and the overlays are as with the other choices. One Info note counts the components (and free bodies) that got no body.
 - We lift an extra body onto the standard body's top only when both it and the replaced body are upright (a turn about Z is allowed), its base was on the old top within 0.001 mm, its outline overlaps both bodies in X/Y (using our sampled outlines), and the new top is higher than its base. We change only its height offset, on either board side. Otherwise we keep its placement; we warn if it may overlap the standard body or a tilt prevents us from establishing attachment. We never lower an extra body when the standard body is shorter.
-- A part whose file gives its height (a Gerber X3 component layer's `.CHgt`, the board model's `Placement.height`) gets a body that high: every body solid reaching the body's top ends at that height, so the outline, the underside, and the leads stay; an upright lead or termination taller than that height is cut to it. The body part's notes say so (`Info`: "height 0.800 mm, the part's height as the file gives it (.CHgt in a Gerber set), in place of the standard 0.450 mm"); a height not above the body's underside, or below the top of a gull-wing lead, is not used, with a `Degraded` note on the part. Without a height the standard numbers stay.
+- A part whose file gives its height (a Gerber X3 component layer's `.CHgt`, the board model's `Placement.height`) gets a body that high: every body solid reaching the body's top ends at that height, so the outline, the underside, and the leads stay; an upright lead or termination taller than that height is cut to it. The body part's notes say so (`Info`: "height 0.800 mm, the part's height as the file gives it (.CHgt in a Gerber set), in place of the standard 0.450 mm"); a height not above the body's underside, or below the top of a gull-wing lead, is not used, with a `Degraded` note on the part. An explicit part height takes precedence over an extruded block. A block-derived height names the file's own body in its `Info` note. Without either source the standard numbers stay. Heat sink surfaces and LED light positions use the selected body. Socket seating heights continue to use the file's own body; moving pieces that cannot be resized keep their geometry and motion. Extra markings follow the attachment rule above.
 - A package is recognized from the part's pads first (their number, pitch, size, and the distance between rows, in the part's own frame, so a turned or bottom-side part works), and the footprint name only breaks a tie or refuses a lookalike (a SOD-123 diode has chip pads). With `--bodies standard`, we give an unrecognized part with no usable model a plain footprint box. We bound its pads plus its courtyard, or its silkscreen and assembly outline when it has no courtyard, in the part’s own frame. We assume 1 mm height for surface-mount parts and 3 mm when any pad has a hole; the part note records that assumption. The box follows the part’s rotation and board side. We omit this fallback with `--bodies file` and `--bodies none`.
 - Each generated body carries an `Info` note on both parts naming the package, and the package has one `Info` note per package listing the parts.
 - A part in the manifest has one color, so a body is two parts in the same group: the part named by the designator (the molded body, ceramic or plastic) and `<designator> leads` (tin gray terminations and leads, gold pins). Equal bodies share their model files.

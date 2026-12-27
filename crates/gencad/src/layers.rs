@@ -105,6 +105,7 @@ impl Layers {
             counts: None,
         });
         board.thickness = Some(BOARD);
+        board.thickness_assumed = true;
         board.stack = Some(Stack {
             body_top: body,
             copper: [COPPER; 2],

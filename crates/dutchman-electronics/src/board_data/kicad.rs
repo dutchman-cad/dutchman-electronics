@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
-use board_model::circuit::{CircuitFacts, PartFacts, PinFact, MAX_FACT_PARTS, MAX_FACT_PINS};
+use board_model::circuit::{
+    CircuitFacts, PartFacts, PinFact, MAX_FACT_BYTES, MAX_FACT_FIELDS, MAX_FACT_PARTS,
+    MAX_FACT_PINS,
+};
 use kicad_sch::{field, Schematic};
 
 /// The facts of the schematic at `path`, and the names of the files that were read.
@@ -32,6 +35,51 @@ pub(super) fn read(path: &Path) -> Result<(CircuitFacts, Vec<String>), String> {
             })
             .map(|f| f.value.clone())
             .collect();
+        found.fields = part
+            .fields
+            .iter()
+            .filter(|f| f.name.len() <= MAX_FACT_BYTES && f.value.len() <= MAX_FACT_BYTES)
+            .filter(|f| {
+                let text = format!("{} {}", f.name, f.value).to_ascii_lowercase();
+                ["detent", "pulse", "ppr"].iter().any(|w| text.contains(w))
+            })
+            .take(MAX_FACT_FIELDS)
+            .map(|f| (f.name.clone(), f.value.clone()))
+            .collect();
+        // Keep the existing control fields first so their bounded selection is unchanged.
+        for f in part
+            .fields
+            .iter()
+            .filter(|f| f.name.len() <= MAX_FACT_BYTES && f.value.len() <= MAX_FACT_BYTES)
+        {
+            if found.fields.len() >= MAX_FACT_FIELDS {
+                break;
+            }
+            let text = format!("{} {}", f.name, f.value).to_ascii_lowercase();
+            if [
+                "display",
+                "screen",
+                "lcd",
+                "oled",
+                "tft",
+                "epaper",
+                "motor",
+                "stepper",
+                "servo",
+                "haptic",
+                "vibration",
+                "erm",
+                "lra",
+                "controller",
+                "touch",
+                "digits",
+            ]
+            .iter()
+            .any(|w| text.contains(w))
+            {
+                found.fields.insert(f.name.clone(), f.value.clone());
+            }
+        }
         facts.parts.insert(part.reference.clone(), found);
     }
     for pin in schematic.nets.iter().flat_map(|n| &n.pins) {

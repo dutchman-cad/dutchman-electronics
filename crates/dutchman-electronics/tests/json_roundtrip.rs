@@ -218,6 +218,7 @@ fn written(outcome: &ReadOutcome) -> ReadOutcome {
     board.zone_settings = Default::default();
     board.shown_names.clear();
     board.outline_width = None;
+    board.thickness_assumed = false;
     board.outline_segment_widths.clear();
     for rule in &mut board.design_rules {
         rule.least_clearance = None;

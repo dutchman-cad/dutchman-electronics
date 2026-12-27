@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Released under CC0 1.0. See README.txt. -->
+<IPC-2581 revision="C" xmlns="http://webstds.ipc.org/2581">
+  <Content roleRef="Owner">
+    <FunctionMode mode="ASSEMBLY"/>
+    <StepRef name="parts"/>
+    <LayerRef name="F.Mask"/>
+    <LayerRef name="F.Cu"/>
+    <LayerRef name="DIELECTRIC_1"/>
+    <LayerRef name="B.Cu"/>
+    <LayerRef name="B.Mask"/>
+    <BomRef name="parts_1"/>
+    <DictionaryStandard units="MILLIMETER">
+      <EntryStandard id="CIRCLE_1"><Circle diameter="1.8"/></EntryStandard>
+      <EntryStandard id="CIRCLE_2"><Circle diameter="0.8"/></EntryStandard>
+      <EntryStandard id="RECT_1"><RectCenter width="1" height="1"/></EntryStandard>
+      <EntryStandard id="RECT_2"><RectCenter width="1" height="1.5"/></EntryStandard>
+      <EntryStandard id="RECT_3"><RectCenter width="1.2" height="1.2"/></EntryStandard>
+      <EntryStandard id="RECT_4"><RectCenter width="1.5" height="1.5"/></EntryStandard>
+      <EntryStandard id="RECT_5"><RectCenter width="4" height="3"/></EntryStandard>
+    </DictionaryStandard>
+  </Content>
+  <Bom name="parts_1">
+    <BomHeader revision="1.0" assembly="parts_2"><StepRef name="parts"/></BomHeader>
+    <BomItem OEMDesignNumberRef="J1_part" quantity="1" pinCount="3" category="ELECTRICAL">
+      <RefDes name="J1" packageRef="Header_3" populate="true" layerRef="F.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue=""/></Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="TP1_part" quantity="1" pinCount="1" category="ELECTRICAL">
+      <RefDes name="TP1" packageRef="TestPoint" populate="true" layerRef="F.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue=""/></Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="TP2_part" quantity="1" pinCount="1" category="ELECTRICAL">
+      <RefDes name="TP2" packageRef="TestPoint_Hole" populate="true" layerRef="B.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue=""/></Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="BTN1_part" quantity="1" pinCount="2" category="ELECTRICAL">
+      <RefDes name="BTN1" packageRef="PushButton_NO" populate="true" layerRef="F.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue=""/></Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="JP1_part" quantity="1" pinCount="3" category="ELECTRICAL">
+      <RefDes name="JP1" packageRef="SolderJumper" populate="true" layerRef="F.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue="Open"/></Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="U1_part" quantity="1" pinCount="1" category="ELECTRICAL">
+      <RefDes name="U1" packageRef="Chip" populate="true" layerRef="F.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue=""/></Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="J9_part" quantity="1" pinCount="1" category="ELECTRICAL">
+      <RefDes name="J9" packageRef="Bracket" populate="true" layerRef="F.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue=""/></Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="R9_part" quantity="1" pinCount="2" category="ELECTRICAL">
+      <RefDes name="R9" packageRef="Header_2" populate="true" layerRef="F.Cu"/>
+      <Characteristics category="ELECTRICAL"><Textual definitionSource="TEST" textualCharacteristicName="Value" textualCharacteristicValue=""/></Characteristics>
+    </BomItem>
+  </Bom>
+  <Ecad name="Design">
+    <CadHeader units="MILLIMETER">
+    </CadHeader>
+    <CadData>
+      <Layer name="F.Mask" layerFunction="SOLDERMASK" polarity="POSITIVE" side="TOP"/>
+      <Layer name="F.Cu" layerFunction="CONDUCTOR" polarity="POSITIVE" side="TOP"/>
+      <Layer name="DIELECTRIC_1" layerFunction="DIELCORE" polarity="POSITIVE" side="INTERNAL"/>
+      <Layer name="B.Cu" layerFunction="CONDUCTOR" polarity="POSITIVE" side="BOTTOM"/>
+      <Layer name="B.Mask" layerFunction="SOLDERMASK" polarity="POSITIVE" side="BOTTOM"/>
+      <Layer name="F.Cu_B.Cu" layerFunction="DRILL" polarity="POSITIVE" side="ALL">
+        <Span fromLayer="F.Cu" toLayer="B.Cu"/>
+      </Layer>
+      <Stackup name="Primary_Stackup" overallThickness="1.60" tolPlus="0.0" tolMinus="0.0" whereMeasured="MASK" stackupStatus="PROPOSED">
+        <StackupGroup name="Primary_Stackup_Group" thickness="1.60" tolPlus="0.0" tolMinus="0.0">
+          <StackupLayer layerOrGroupRef="F.Mask" thickness="0.01" tolPlus="0.0" tolMinus="0.0" sequence="0"/>
+          <StackupLayer layerOrGroupRef="F.Cu" thickness="0.035" tolPlus="0.0" tolMinus="0.0" sequence="1"/>
+          <StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.51" tolPlus="0.0" tolMinus="0.0" sequence="2"/>
+          <StackupLayer layerOrGroupRef="B.Cu" thickness="0.035" tolPlus="0.0" tolMinus="0.0" sequence="3"/>
+          <StackupLayer layerOrGroupRef="B.Mask" thickness="0.01" tolPlus="0.0" tolMinus="0.0" sequence="4"/>
+        </StackupGroup>
+      </Stackup>
+      <Step name="parts" type="BOARD">
+        <PadStackDef name="PADSTACK_1"><PadstackHoleDef name="H1" diameter="1.0" platingStatus="PLATED" plusTol="0.0" minusTol="0.0" x="0.0" y="0.0"/><PadstackPadDef layerRef="F.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="CIRCLE_1"/></PadstackPadDef><PadstackPadDef layerRef="F.Mask" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="CIRCLE_1"/></PadstackPadDef><PadstackPadDef layerRef="B.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="CIRCLE_1"/></PadstackPadDef><PadstackPadDef layerRef="B.Mask" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="CIRCLE_1"/></PadstackPadDef></PadStackDef>
+        <PadStackDef name="PADSTACK_2"><PadstackHoleDef name="H2" diameter="0.4" platingStatus="VIA" plusTol="0.0" minusTol="0.0" x="0.0" y="0.0"/><PadstackPadDef layerRef="F.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="CIRCLE_2"/></PadstackPadDef><PadstackPadDef layerRef="B.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="CIRCLE_2"/></PadstackPadDef></PadStackDef>
+        <PadStackDef name="PADSTACK_3"><PadstackPadDef layerRef="F.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_1"/></PadstackPadDef><PadstackPadDef layerRef="F.Mask" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_1"/></PadstackPadDef></PadStackDef>
+        <PadStackDef name="PADSTACK_4"><PadstackPadDef layerRef="F.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_2"/></PadstackPadDef><PadstackPadDef layerRef="F.Mask" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_2"/></PadstackPadDef></PadStackDef>
+        <PadStackDef name="PADSTACK_5"><PadstackPadDef layerRef="F.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_3"/></PadstackPadDef><PadstackPadDef layerRef="F.Mask" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_3"/></PadstackPadDef></PadStackDef>
+        <PadStackDef name="PADSTACK_6"><PadstackPadDef layerRef="F.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_4"/></PadstackPadDef><PadstackPadDef layerRef="F.Mask" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_4"/></PadstackPadDef></PadStackDef>
+        <PadStackDef name="PADSTACK_7"><PadstackPadDef layerRef="F.Cu" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_5"/></PadstackPadDef><PadstackPadDef layerRef="F.Mask" padUse="REGULAR"><Location x="0.0" y="0.0"/><StandardPrimitiveRef id="RECT_5"/></PadstackPadDef></PadStackDef>
+        <Datum x="0.0" y="0.0"/>
+        <Profile>
+          <Polygon><PolyBegin x="0" y="0"/><PolyStepSegment x="50" y="0"/><PolyStepSegment x="50" y="30"/><PolyStepSegment x="0" y="30"/><PolyStepSegment x="0" y="0"/></Polygon>
+        </Profile>
+        <Package name="Header_3" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="THRU"><Location x="0" y="2.54"/><StandardPrimitiveRef id="CIRCLE_1"/></Pin><Pin number="2" electricalType="ELECTRICAL" type="THRU"><Location x="0" y="0"/><StandardPrimitiveRef id="CIRCLE_1"/></Pin><Pin number="3" electricalType="ELECTRICAL" type="THRU"><Location x="0" y="-2.54"/><StandardPrimitiveRef id="CIRCLE_1"/></Pin></Package>
+        <Package name="TestPoint" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="SURFACE"><Location x="0" y="0"/><StandardPrimitiveRef id="RECT_4"/></Pin></Package>
+        <Package name="TestPoint_Hole" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="THRU"><Location x="0" y="0"/><StandardPrimitiveRef id="CIRCLE_1"/></Pin></Package>
+        <Package name="PushButton_NO" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="SURFACE"><Location x="-3" y="0"/><StandardPrimitiveRef id="RECT_3"/></Pin><Pin number="2" electricalType="ELECTRICAL" type="SURFACE"><Location x="3" y="0"/><StandardPrimitiveRef id="RECT_3"/></Pin></Package>
+        <Package name="SolderJumper" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="SURFACE"><Location x="-1.5" y="0"/><StandardPrimitiveRef id="RECT_2"/></Pin><Pin number="2" electricalType="ELECTRICAL" type="SURFACE"><Location x="0" y="0"/><StandardPrimitiveRef id="RECT_2"/></Pin><Pin number="3" electricalType="ELECTRICAL" type="SURFACE"><Location x="1.5" y="0"/><StandardPrimitiveRef id="RECT_2"/></Pin></Package>
+        <Package name="Chip" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="SURFACE"><Location x="0" y="0"/><StandardPrimitiveRef id="RECT_5"/></Pin></Package>
+        <Package name="Bracket" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="THRU"><Location x="0" y="0"/><StandardPrimitiveRef id="CIRCLE_1"/></Pin></Package>
+        <Package name="Header_2" type="OTHER" pinOne="1" pinOneOrientation="LEFT"><Pin number="1" electricalType="ELECTRICAL" type="SURFACE"><Location x="-1" y="0"/><StandardPrimitiveRef id="RECT_1"/></Pin><Pin number="2" electricalType="ELECTRICAL" type="SURFACE"><Location x="1" y="0"/><StandardPrimitiveRef id="RECT_1"/></Pin></Package>
+        <Component refDes="J1" packageRef="Header_3" part="J1_part" layerRef="F.Cu" mountType="OTHER"><Location x="5" y="15"/></Component>
+        <Component refDes="TP1" packageRef="TestPoint" part="TP1_part" layerRef="F.Cu" mountType="OTHER"><Location x="15" y="25"/></Component>
+        <Component refDes="TP2" packageRef="TestPoint_Hole" part="TP2_part" layerRef="B.Cu" mountType="OTHER"><Xform mirror="true"/><Location x="45" y="5"/></Component>
+        <Component refDes="BTN1" packageRef="PushButton_NO" part="BTN1_part" layerRef="F.Cu" mountType="OTHER"><Location x="25" y="25"/></Component>
+        <Component refDes="JP1" packageRef="SolderJumper" part="JP1_part" layerRef="F.Cu" mountType="OTHER"><Location x="37.5" y="25"/></Component>
+        <Component refDes="U1" packageRef="Chip" part="U1_part" layerRef="F.Cu" mountType="OTHER"><Location x="25" y="12"/></Component>
+        <Component refDes="J9" packageRef="Bracket" part="J9_part" layerRef="F.Cu" mountType="OTHER"><Location x="5" y="5"/></Component>
+        <Component refDes="R9" packageRef="Header_2" part="R9_part" layerRef="F.Cu" mountType="OTHER"><Location x="41" y="15"/></Component>
+        <LayerFeature layerRef="F.Cu">
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="17.54"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="15"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="2"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="12.46"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="3"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_6"><Location x="15" y="25"/><StandardPrimitiveRef id="RECT_4"/><PinRef componentRef="TP1" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="45" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="TP2" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_5"><Location x="22" y="25"/><StandardPrimitiveRef id="RECT_3"/><PinRef componentRef="BTN1" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_5"><Location x="28" y="25"/><StandardPrimitiveRef id="RECT_3"/><PinRef componentRef="BTN1" pin="2"/></Pad></Set>
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_4"><Location x="36" y="25"/><StandardPrimitiveRef id="RECT_2"/><PinRef componentRef="JP1" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_4"><Location x="37.5" y="25"/><StandardPrimitiveRef id="RECT_2"/><PinRef componentRef="JP1" pin="2"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_4"><Location x="39" y="25"/><StandardPrimitiveRef id="RECT_2"/><PinRef componentRef="JP1" pin="3"/></Pad></Set>
+          <Set net="HEAT"><Pad padstackDefRef="PADSTACK_7"><Location x="25" y="12"/><StandardPrimitiveRef id="RECT_5"/><PinRef componentRef="U1" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J9" pin="1"/></Pad></Set>
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_3"><Location x="40" y="15"/><StandardPrimitiveRef id="RECT_1"/><PinRef componentRef="R9" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_3"><Location x="42" y="15"/><StandardPrimitiveRef id="RECT_1"/><PinRef componentRef="R9" pin="2"/></Pad></Set>
+          <Set net="HEAT" padUsage="VIA"><Pad padstackDefRef="PADSTACK_2"><Location x="24" y="12"/><StandardPrimitiveRef id="CIRCLE_2"/></Pad></Set>
+          <Set net="HEAT" padUsage="VIA"><Pad padstackDefRef="PADSTACK_2"><Location x="26" y="12"/><StandardPrimitiveRef id="CIRCLE_2"/></Pad></Set>
+        </LayerFeature>
+        <LayerFeature layerRef="B.Cu">
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="17.54"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="15"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="2"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="12.46"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="3"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="45" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="TP2" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J9" pin="1"/></Pad></Set>
+          <Set net="HEAT" padUsage="VIA"><Pad padstackDefRef="PADSTACK_2"><Location x="24" y="12"/><StandardPrimitiveRef id="CIRCLE_2"/></Pad></Set>
+          <Set net="HEAT" padUsage="VIA"><Pad padstackDefRef="PADSTACK_2"><Location x="26" y="12"/><StandardPrimitiveRef id="CIRCLE_2"/></Pad></Set>
+          <Set net="HEAT"><Features><UserSpecial><Contour><Polygon><PolyBegin x="19" y="8"/><PolyStepSegment x="31" y="8"/><PolyStepSegment x="31" y="16"/><PolyStepSegment x="19" y="16"/><PolyStepSegment x="19" y="8"/></Polygon></Contour></UserSpecial></Features></Set>
+          <Set net="GND"><Features><UserSpecial><Contour><Polygon><PolyBegin x="31.5" y="8"/><PolyStepSegment x="34" y="8"/><PolyStepSegment x="34" y="16"/><PolyStepSegment x="31.5" y="16"/><PolyStepSegment x="31.5" y="8"/></Polygon></Contour></UserSpecial></Features></Set>
+        </LayerFeature>
+        <LayerFeature layerRef="F.Mask">
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="17.54"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="15"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="2"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="12.46"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="3"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_6"><Location x="15" y="25"/><StandardPrimitiveRef id="RECT_4"/><PinRef componentRef="TP1" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="45" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="TP2" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_5"><Location x="22" y="25"/><StandardPrimitiveRef id="RECT_3"/><PinRef componentRef="BTN1" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_5"><Location x="28" y="25"/><StandardPrimitiveRef id="RECT_3"/><PinRef componentRef="BTN1" pin="2"/></Pad></Set>
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_4"><Location x="36" y="25"/><StandardPrimitiveRef id="RECT_2"/><PinRef componentRef="JP1" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_4"><Location x="37.5" y="25"/><StandardPrimitiveRef id="RECT_2"/><PinRef componentRef="JP1" pin="2"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_4"><Location x="39" y="25"/><StandardPrimitiveRef id="RECT_2"/><PinRef componentRef="JP1" pin="3"/></Pad></Set>
+          <Set net="HEAT"><Pad padstackDefRef="PADSTACK_7"><Location x="25" y="12"/><StandardPrimitiveRef id="RECT_5"/><PinRef componentRef="U1" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J9" pin="1"/></Pad></Set>
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_3"><Location x="40" y="15"/><StandardPrimitiveRef id="RECT_1"/><PinRef componentRef="R9" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_3"><Location x="42" y="15"/><StandardPrimitiveRef id="RECT_1"/><PinRef componentRef="R9" pin="2"/></Pad></Set>
+        </LayerFeature>
+        <LayerFeature layerRef="B.Mask">
+          <Set net="VIN"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="17.54"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="1"/></Pad></Set>
+          <Set net="SIG"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="15"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="2"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="12.46"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J1" pin="3"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="45" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="TP2" pin="1"/></Pad></Set>
+          <Set net="GND"><Pad padstackDefRef="PADSTACK_1"><Location x="5" y="5"/><StandardPrimitiveRef id="CIRCLE_1"/><PinRef componentRef="J9" pin="1"/></Pad></Set>
+        </LayerFeature>
+        <LayerFeature layerRef="F.Cu_B.Cu">
+          <Set geometry="PADSTACK_1" net="VIN"><Hole name="H1" diameter="1.0" platingStatus="PLATED" plusTol="0.0" minusTol="0.0" x="5" y="17.54"/></Set>
+          <Set geometry="PADSTACK_1" net="SIG"><Hole name="H2" diameter="1.0" platingStatus="PLATED" plusTol="0.0" minusTol="0.0" x="5" y="15"/></Set>
+          <Set geometry="PADSTACK_1" net="GND"><Hole name="H3" diameter="1.0" platingStatus="PLATED" plusTol="0.0" minusTol="0.0" x="5" y="12.46"/></Set>
+          <Set geometry="PADSTACK_1" net="GND"><Hole name="H4" diameter="1.0" platingStatus="PLATED" plusTol="0.0" minusTol="0.0" x="45" y="5"/></Set>
+          <Set geometry="PADSTACK_1" net="GND"><Hole name="H5" diameter="1.0" platingStatus="PLATED" plusTol="0.0" minusTol="0.0" x="5" y="5"/></Set>
+          <Set geometry="PADSTACK_2" net="HEAT"><Hole name="H6" diameter="0.4" platingStatus="VIA" plusTol="0.0" minusTol="0.0" x="24" y="12"/></Set>
+          <Set geometry="PADSTACK_2" net="HEAT"><Hole name="H7" diameter="0.4" platingStatus="VIA" plusTol="0.0" minusTol="0.0" x="26" y="12"/></Set>
+        </LayerFeature>
+      </Step>
+    </CadData>
+  </Ecad>
+</IPC-2581>

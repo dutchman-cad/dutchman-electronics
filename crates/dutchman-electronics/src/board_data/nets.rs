@@ -1,15 +1,18 @@
-//! What lights an LED: from each of its ends we go through series resistors, and through a
-//! transistor whose pins are named, to a supply, to ground, or to a net that something drives.
-//! Every walk is bounded and passes no resistor twice.
+//! What lights an LED or switches a buzzer on: from each of its ends we go through series
+//! resistors, and through a transistor whose pins are named, to a supply, to ground, or to a net
+//! that something drives. Every walk is bounded and passes no resistor twice.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::detect::letters;
 use super::{LitWhen, Source};
 
 /// The most resistors one walk passes.
 const MAX_STEPS: usize = 8;
 /// A net with more resistors than this is not followed.
 const MAX_NET_RESISTORS: usize = 16;
+/// We look for parts beside another one on a net with at most this many diodes and resistors.
+const MAX_BESIDE: usize = 64;
 
 /// Whether a net's name says ground. A sheet's path in front of the name is left off.
 pub(super) fn is_ground(net: &str) -> bool {
@@ -181,7 +184,7 @@ pub(super) struct Node {
 #[derive(Default)]
 struct Net {
     resistors: Vec<usize>,
-    blocking: bool,
+    blocking: Vec<usize>,
     drivers: bool,
     transistors: Vec<(usize, Option<Role>)>,
 }
@@ -241,7 +244,7 @@ impl<'a> Graph<'a> {
                 match node.kind {
                     Kind::Resistor(_) => entry.resistors.push(index),
                     Kind::Ignored => {}
-                    Kind::Blocking => entry.blocking = true,
+                    Kind::Blocking => entry.blocking.push(index),
                     Kind::Transistor(_) => entry.transistors.push((index, role)),
                     Kind::Driver => entry.drivers = true,
                 }
@@ -294,8 +297,45 @@ impl<'a> Graph<'a> {
         found
     }
 
+    /// The diodes and resistors that lie directly between two nets. Beside a part on the same two
+    /// nets, such as a buzzer, they do not change which level switches it.
+    pub fn beside(&self, a: &str, b: &str) -> BTreeSet<usize> {
+        let (Some(first), Some(second)) = (self.nets.get(a), self.nets.get(b)) else {
+            return BTreeSet::new();
+        };
+        let count = |net: &Net| net.blocking.len().saturating_add(net.resistors.len());
+        let fewer = if count(first) <= count(second) {
+            first
+        } else {
+            second
+        };
+        if count(fewer) > MAX_BESIDE {
+            return BTreeSet::new();
+        }
+        let between = |index: &usize| {
+            self.nodes.get(*index).is_some_and(|node| {
+                let nets: BTreeSet<Option<&str>> =
+                    node.pads.iter().map(|(_, net)| net.as_deref()).collect();
+                (matches!(node.kind, Kind::Resistor(_)) || letters(&node.reference) == "D")
+                    && nets == BTreeSet::from([Some(a), Some(b)])
+            })
+        };
+        fewer
+            .blocking
+            .iter()
+            .chain(&fewer.resistors)
+            .copied()
+            .filter(between)
+            .collect()
+    }
+
     /// Goes from one end of an LED, on `start`, away from it. `anode` says which end.
     pub fn walk(&self, start: Option<&str>, anode: bool) -> Walk {
+        self.walk_past(start, anode, &BTreeSet::new())
+    }
+
+    /// The same for any part with a plus and a minus end, past the parts in `beside`.
+    pub fn walk_past(&self, start: Option<&str>, anode: bool, beside: &BTreeSet<usize>) -> Walk {
         let mut out = Walk::default();
         let Some(mut net) = start else {
             return out;
@@ -319,10 +359,14 @@ impl<'a> Graph<'a> {
                 out.end = End::Signal(net.to_string());
                 return out;
             }
-            if here.blocking || here.resistors.len() > MAX_NET_RESISTORS {
+            let blocked = here.blocking.iter().any(|b| !beside.contains(b));
+            if blocked || here.resistors.len() > MAX_NET_RESISTORS {
                 return out;
             }
-            let mut onward = here.resistors.iter().filter(|r| !used.contains(*r));
+            let mut onward = here
+                .resistors
+                .iter()
+                .filter(|r| !used.contains(*r) && !beside.contains(*r));
             let next = onward.next().copied();
             if onward.next().is_some() {
                 return out;
@@ -391,7 +435,10 @@ impl<'a> Graph<'a> {
                 return;
             }
             let other_transistor = here.transistors.iter().any(|t| t.0 != transistor);
-            if here.blocking || other_transistor || here.resistors.len() > MAX_NET_RESISTORS {
+            if !here.blocking.is_empty()
+                || other_transistor
+                || here.resistors.len() > MAX_NET_RESISTORS
+            {
                 return;
             }
             let mut onward = here.resistors.iter().filter_map(|&r| {
@@ -477,7 +524,8 @@ impl<'a> Graph<'a> {
                 return Some(net.to_string());
             }
             let here = self.nets.get(net)?;
-            if here.drivers || here.blocking || here.resistors.len() > MAX_NET_RESISTORS {
+            if here.drivers || !here.blocking.is_empty() || here.resistors.len() > MAX_NET_RESISTORS
+            {
                 return None;
             }
             let mut onward = here.resistors.iter().filter(|r| !used.contains(*r));

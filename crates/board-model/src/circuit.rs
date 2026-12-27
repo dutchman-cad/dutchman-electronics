@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_FACT_PARTS: usize = 100_000;
 /// The most pins of one part that facts are kept for.
 pub const MAX_FACT_PINS: usize = 512;
+/// The most fields of one part that facts are kept for.
+pub const MAX_FACT_FIELDS: usize = 16;
 /// The longest name kept, in bytes; a longer one is left out.
 pub const MAX_FACT_BYTES: usize = 256;
 
@@ -33,6 +35,8 @@ pub struct PartFacts {
     pub package: Option<String>,
     /// The values of fields that say a color.
     pub colors: Vec<String>,
+    /// The fields that speak of detents or pulses, by name, when this file is not the board itself.
+    pub fields: BTreeMap<String, String>,
     /// The pins, by pad number.
     pub pins: BTreeMap<String, PinFact>,
 }

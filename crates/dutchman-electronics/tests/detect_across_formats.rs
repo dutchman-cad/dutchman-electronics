@@ -107,3 +107,18 @@ fn every_fixture_selects_only_its_own_format() -> io::Result<()> {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
+
+#[test]
+fn display_and_motion_sources_are_boards_and_their_schematics_are_supporting_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/displays");
+    for (name, expected) in [
+        ("displays.kicad_pcb", Some("kicad_pcb")),
+        ("displays-eagle.brd", Some("eagle_brd")),
+        ("displays.kicad_sch", None),
+        ("displays-eagle.sch", None),
+    ] {
+        let path = root.join(name);
+        assert!(path.is_file());
+        assert_eq!(expected_format(&path), expected);
+    }
+}

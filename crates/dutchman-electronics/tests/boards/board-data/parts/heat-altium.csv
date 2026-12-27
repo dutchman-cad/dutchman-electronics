@@ -1,0 +1,3 @@
+board,reference,footprint,value,kind
+dense-board.*,U2,,,chip
+small-board.*,R2,,,copper

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Released under CC0 1.0. See README.txt. -->
+<module fritzingVersion="1.0.0">
+  <views><view name="breadboardView"/><view name="schematicView"/><view name="pcbView"/></views>
+  <instances>
+    <instance moduleIdRef="TwoLayerRectanglePCBModuleID" modelIndex="1">
+      <property name="layers" value="2"/>
+      <property name="width" value="50"/>
+      <property name="height" value="30"/>
+      <title>PCB1</title>
+      <views><pcbView layer="board"><geometry z="1" x="0" y="0"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="header-3" modelIndex="2">
+      <title>J1</title>
+      <views><pcbView layer="copper0"><geometry z="2" x="7.440945" y="33.874016"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="testpoint" modelIndex="3">
+      <title>TP1</title>
+      <views><pcbView layer="copper1"><geometry z="2" x="43.405512" y="7.972441"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="testpoint-hole" modelIndex="4">
+      <title>TP2</title>
+      <views><pcbView layer="copper0" bottom="true"><geometry z="2" x="149.173228" y="78.307087"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="pushbutton-no" modelIndex="5">
+      <title>BTN1</title>
+      <views><pcbView layer="copper1"><geometry z="2" x="68.740157" y="8.503937"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="solderjumper-open" modelIndex="6">
+      <title>JP1</title>
+      <views><pcbView layer="copper1"><geometry z="2" x="118.700787" y="7.972441"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="chip" modelIndex="7">
+      <title>U1</title>
+      <views><pcbView layer="copper1"><geometry z="2" x="74.409449" y="51.377953"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="bracket" modelIndex="8">
+      <title>J9</title>
+      <views><pcbView layer="copper0"><geometry z="2" x="7.440945" y="78.307087"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="header-2" modelIndex="9">
+      <title>R9</title>
+      <views><pcbView layer="copper1"><geometry z="2" x="132.874016" y="44.291339"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="NetLabelModuleID" modelIndex="100">
+      <property name="label" value="VIN"/>
+      <title>Net100</title>
+      <views>
+        <pcbView layer="schematic"><geometry z="0" x="0" y="0"/></pcbView>
+        <schematicView layer="schematic"><geometry z="0" x="0" y="0"/>
+          <connectors><connector connectorId="connector0" layer="schematic"><connects><connect connectorId="connector0" modelIndex="2" layer="schematic"/><connect connectorId="connector0" modelIndex="6" layer="schematic"/><connect connectorId="connector0" modelIndex="9" layer="schematic"/></connects></connector></connectors></schematicView>
+      </views>
+    </instance>
+    <instance moduleIdRef="NetLabelModuleID" modelIndex="101">
+      <property name="label" value="SIG"/>
+      <title>Net101</title>
+      <views>
+        <pcbView layer="schematic"><geometry z="0" x="0" y="0"/></pcbView>
+        <schematicView layer="schematic"><geometry z="0" x="0" y="0"/>
+          <connectors><connector connectorId="connector0" layer="schematic"><connects><connect connectorId="connector1" modelIndex="2" layer="schematic"/><connect connectorId="connector0" modelIndex="3" layer="schematic"/><connect connectorId="connector0" modelIndex="5" layer="schematic"/><connect connectorId="connector1" modelIndex="6" layer="schematic"/><connect connectorId="connector1" modelIndex="9" layer="schematic"/></connects></connector></connectors></schematicView>
+      </views>
+    </instance>
+    <instance moduleIdRef="NetLabelModuleID" modelIndex="102">
+      <property name="label" value="GND"/>
+      <title>Net102</title>
+      <views>
+        <pcbView layer="schematic"><geometry z="0" x="0" y="0"/></pcbView>
+        <schematicView layer="schematic"><geometry z="0" x="0" y="0"/>
+          <connectors><connector connectorId="connector0" layer="schematic"><connects><connect connectorId="connector2" modelIndex="2" layer="schematic"/><connect connectorId="connector0" modelIndex="4" layer="schematic"/><connect connectorId="connector1" modelIndex="5" layer="schematic"/><connect connectorId="connector2" modelIndex="6" layer="schematic"/><connect connectorId="connector0" modelIndex="8" layer="schematic"/></connects></connector></connectors></schematicView>
+      </views>
+    </instance>
+    <instance moduleIdRef="NetLabelModuleID" modelIndex="103">
+      <property name="label" value="HEAT"/>
+      <title>Net103</title>
+      <views>
+        <pcbView layer="schematic"><geometry z="0" x="0" y="0"/></pcbView>
+        <schematicView layer="schematic"><geometry z="0" x="0" y="0"/>
+          <connectors><connector connectorId="connector0" layer="schematic"><connects><connect connectorId="connector0" modelIndex="7" layer="schematic"/></connects></connector></connectors></schematicView>
+      </views>
+    </instance>
+  </instances>
+</module>

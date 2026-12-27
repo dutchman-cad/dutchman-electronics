@@ -31,6 +31,7 @@ pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Bare, Recognizer, Standard};
 
+mod block_height;
 mod motion;
 mod over_block;
 
@@ -849,7 +850,7 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
-    /// Include LED data on Altium boards. Off by default to keep existing package hashes.
+    /// Include the board data file for Altium boards. Off by default to keep existing package hashes.
     pub altium_board_data: bool,
     /// One-based tscircuit panel board index.
     pub board: Option<&'a str>,
@@ -1157,7 +1158,7 @@ pub fn build_selected(
         look.apply(&mut outcome);
     }
     crate::part_text::note_ignored(format.as_ref(), selection.look, &mut outcome);
-    let colors = selection
+    let mut colors = selection
         .model_map
         .map(|map| map.apply_path(path, selection.board, &mut outcome))
         .transpose()?
@@ -1216,6 +1217,7 @@ pub fn build_selected(
         );
         outcome.notes.extend(linked_notes);
     }
+    let lights = std::mem::take(&mut colors.1);
     let colored_styles = colors.apply_for(&mut outcome, selection.bodies, format.id());
     let name = if outcome.board.name.trim().is_empty() {
         {
@@ -1241,6 +1243,7 @@ pub fn build_selected(
         selection,
         body_artwork,
         Some((path, bytes)),
+        &lights,
     )?;
     colored_styles.apply(&mut package);
     #[cfg(feature = "tscircuit")]
@@ -1316,6 +1319,7 @@ pub fn build_outcome(
             ..Selection::default()
         },
         None,
+        &[],
     )
 }
 
@@ -1327,9 +1331,10 @@ fn build_outcome_selected(
     name: &str,
     selection: &Selection<'_>,
     source: Option<(&Path, &[u8])>,
+    lights: &[crate::model_map_light::Request],
 ) -> Result<Package, String> {
     let none = (Vec::new(), Vec::new());
-    build_outcome_with_artwork(outcome, format, name, selection, none, source)
+    build_outcome_with_artwork(outcome, format, name, selection, none, source, lights)
 }
 
 fn build_outcome_with_artwork(
@@ -1339,6 +1344,7 @@ fn build_outcome_with_artwork(
     selection: &Selection<'_>,
     body_artwork: (Vec<board_model::Graphic>, Vec<board_model::Layer>),
     source: Option<(&Path, &[u8])>,
+    lights: &[crate::model_map_light::Request],
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1505,6 +1511,7 @@ fn build_outcome_with_artwork(
         if placed.missing_more > 0 {
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
+        let mut table_notes = Vec::new();
         let board_data = source.and_then(|(path, bytes)| {
             if format.id() == "altium_pcbdoc" && !selection.altium_board_data {
                 return None;
@@ -1537,10 +1544,16 @@ fn build_outcome_with_artwork(
                     planes,
                     modules: selection.module_map,
                     heatsinks: selection.heatsink_map,
+                    lights,
                 },
                 &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
+                &mut table_notes,
             )
         });
+        if source.is_none() || (format.id() == "altium_pcbdoc" && !selection.altium_board_data) {
+            table_notes.extend(crate::model_map_light::unavailable(lights, &board));
+        }
+        notes.extend(table_notes.iter().map(note));
         let missing_models = placed.missing_models;
         let kicad_version = placed.kicad_version;
         parts.extend(placed.parts);
@@ -2924,11 +2937,11 @@ pub(crate) fn standard_body(
     })
 }
 
-/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
-/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+/// A recognized package sized to the part's stated height (`.CHgt` in a Gerber set), or to
+/// its own plain block's top, with a note saying so or why the standard height stays.
 fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     let Some(height) = p.height else {
-        return (found, None);
+        return block_height::sized(p, found);
     };
     match found.with_height(height) {
         Ok(resized) => {
@@ -3148,6 +3161,7 @@ mod tests {
             "test",
             &selection,
             None,
+            &[],
         )?;
         // Synthetic signatures test only the package contract, not new Altium layouts.
         let mut iges = vec![b' '; 80];
@@ -3188,6 +3202,7 @@ mod tests {
                 "test",
                 &negotiated,
                 None,
+                &[],
             )?;
             assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
             let entry = pkg.manifest["models"]

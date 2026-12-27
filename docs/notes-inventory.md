@@ -204,6 +204,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
+| `crates/dutchman-electronics/src/package/block_height.rs` | the height of the file's own body of this part was not used ({why}); the body keeps the standard {height} mm |
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
 | `crates/gencad/src/layers.rs` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/gencad/src/tracks.rs` | via(s) whose padstack does not say where they end: they are read as through vias |
@@ -443,6 +444,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 |---|---|
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
 | `crates/dutchman-electronics/src/package/over_block.rs` | height {top} mm, as the file's own body of this part gives it, in place of the typical {height} mm |
+| `crates/dutchman-electronics/src/package/block_height.rs` | height {height} mm, as the file's own body of this part gives it, in place of the standard {height} mm; any standoff up to 0.500 mm is included |
 | `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
 | `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
 | `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
@@ -803,6 +805,34 @@ We group these messages by reason and list the affected references.
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | which pins close when pressed is unknown |
 | `crates/dutchman-electronics/src/board_data/build/controls.rs` | the jumper's kind, positions, or drawn state is unknown |
 
+## Encoders, switches, relays, and buzzers in board data
+
+We group these messages by reason and list the affected references.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | encoders, switches, relays, and buzzers after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give different kinds of control, so it is left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | a control without a reference, or with a very long one, is left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | several parts have this reference, so its pads are not told apart |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its pin names contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | the control's center is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | the net of its A, its B, or its common pin is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | which pins its push button closes is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its texts give different numbers of detents or pulses |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give different kinds of switch |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | which pins the switch joins is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | which pins are the relay's coil is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | some or all of the relay's contacts are unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give different kinds of buzzer |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | whether the buzzer is active or passive is not stated |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | the buzzer's plus or minus pin is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | what switches the buzzer on is unknown |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | unnumbered control pads are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | control pins beyond the size or count limit are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | long control net names are left out |
+| `crates/dutchman-electronics/src/board_data/build/knobs/pads.rs` | pads of one number are on different nets |
+
 ## Sockets and plugs in board data
 
 We write these only with `--module-map`. We group the messages about parts by reason and list the
@@ -837,7 +867,7 @@ affected references. A reason stands after "is written, since".
 | `crates/dutchman-electronics/src/module_map.rs` | No row of the user's module map matches a part of this board |
 | `crates/dutchman-electronics/src/module_map.rs` | {count} row(s) of the user's module map were used for no part of this board, at line(s) {lines} |
 | `crates/dutchman-electronics/src/module_map.rs` | Columns of the user's module map that we do not use: {names} |
-| `crates/dutchman-electronics/src/module_map.rs` | The user's module map is not used: we look for sockets and plugs in KiCad and Eagle boards only |
+| `crates/dutchman-electronics/src/module_map.rs` | The user's module map is not used: files of this format do not give us the parts with their pads |
 
 ## Heat sink surfaces in board data
 
@@ -847,7 +877,7 @@ data.
 
 | Source | Message or dynamic fragment |
 |---|---|
-| `crates/dutchman-electronics/src/heatsink_map.rs` | The user's heat sink map is not used: we look for heat sink surfaces in KiCad and Eagle boards only |
+| `crates/dutchman-electronics/src/heatsink_map.rs` | The user's heat sink map is not used: files of this format do not give us both the parts with their pads and the pours with their nets |
 | `crates/dutchman-electronics/src/heatsink_map.rs` | No row of the user's heat sink map matches a part of this board |
 | `crates/dutchman-electronics/src/heatsink_map.rs` | {count} row(s) of the user's heat sink map were used for no part of this board, at line(s) {lines} |
 | `crates/dutchman-electronics/src/heatsink_map.rs` | Columns of the user's heat sink map that we do not use: {names} |
@@ -872,6 +902,7 @@ data.
 | `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the solder mask is open over a part of the heat sink surface only |
 | `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | the file does not say whether the solder mask covers the vias in the heat sink surface |
 | `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | nets beside the heat sink surface after the first 100 are left out |
+| `crates/dutchman-electronics/src/board_data/build/surfaces/patch.rs` | a pour whose fill is not in the file may lie beside the heat sink surface, so the nets beside it are not known |
 
 ## LED board data
 
@@ -915,6 +946,36 @@ manifest and in the conversion report.
 |---|---|
 | `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
 | `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
+
+### Stated LED light colors
+
+- Info: a parts-table `light` replaces a different file color; names the part, table line, and both colors.
+- Info: consecutive rows state different light colors; names both colors and the first row we keep.
+- Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
+- Info: a matched `light` only matters for board data when the output does not write that file.
+- Error: an invalid `light` word stops table reading and names its line.
+## Displays, motors, and haptics in board data
+
+These lists use the same grouped notes, pad collector, common fields, LED channel code,
+and circuit walk as encoders and buzzers. The existing notes for pad limits, conflicting
+pad nets, duplicate references, missing centers, unknown colors, and circuit walks apply.
+The new notes are below; each reason names references together, up to the existing limit.
+
+| Source | Note |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | displays, motors, and haptics after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | a display or actuator without a bounded reference is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display or actuator kind is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | some display or actuator net roles are not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display bus claims contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what lights the display backlight is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display window and active area are not stated by the board file |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what switches the haptic on is unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display dimensions have no proven unit |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator text beyond the size or count limit is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
 ## Partial copper contact checks
 
 | Source | Message or dynamic fragment |

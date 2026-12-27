@@ -1,6 +1,8 @@
 //! Fills [`BoardData`] from a board that was read.
 
 mod controls;
+mod devices;
+mod knobs;
 mod surfaces;
 
 use std::cell::RefCell;
@@ -15,8 +17,10 @@ use board_model::{
 
 use super::detect::{self, Colors, Words};
 use super::evidence::Evidence;
+use super::formats::{self, looks_beyond_leds};
 use super::lens;
 use super::nets::{self, Graph, Kind, Node, Role, Walk};
+use super::pads as pads_once;
 use super::pins::{self, Light, Pad, PadNames};
 use super::{BoardData, Chain, Channel, Led, LedColor, LedType, LitWhen, Source};
 use crate::heatsink_map::{self, HeatsinkMap};
@@ -45,6 +49,8 @@ pub(crate) struct Request<'a> {
     /// The z of the faces that top and bottom parts stand on; `None` when the board's thickness
     /// is not known.
     pub planes: Option<[f64; 2]>,
+    /// The LED light colors that the parts table states.
+    pub lights: &'a [crate::model_map_light::Request],
     /// The user's table of sockets and plugs.
     pub modules: Option<&'a crate::module_map::ModuleMap>,
     /// The person's own table of the chips that take a heat sink.
@@ -91,9 +97,9 @@ impl Notes {
 /// A part's pads: each number with its net, `None` when pads of one number differ.
 type Pads = BTreeMap<String, Option<String>>;
 
-fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
+fn pads_by_part<'a>(copper: impl Iterator<Item = &'a CopperItem>) -> BTreeMap<&'a str, Pads> {
     let mut parts: BTreeMap<&str, Pads> = BTreeMap::new();
-    for item in &board.copper {
+    for item in copper {
         let (owner, number, net) = match item {
             CopperItem::Pad {
                 owner, number, net, ..
@@ -124,7 +130,7 @@ fn pads_by_part(board: &Board) -> BTreeMap<&str, Pads> {
 /// The facts of the board file and of its schematic.
 #[derive(Default)]
 pub(super) struct Facts {
-    evidence: Evidence,
+    pub(super) evidence: Evidence,
     pub(super) layout: CircuitFacts,
     pub(super) schematic: CircuitFacts,
     /// The names of the files that were read.
@@ -137,7 +143,8 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
+fn layout_facts(request: &Request<'_>) -> Result<CircuitFacts, String> {
+    let (format, bytes) = (request.format, request.bytes);
     #[cfg(feature = "kicad")]
     if format == "kicad_pcb" {
         return kicad_pcb::circuit_facts(bytes).map_err(|e| e.to_string());
@@ -146,8 +153,11 @@ fn layout_facts(format: &str, bytes: &[u8]) -> Result<CircuitFacts, String> {
     if format == "eagle_brd" {
         return eagle_brd::circuit_facts(bytes).map_err(|e| e.to_string());
     }
-    let _ = (format, bytes);
-    Ok(CircuitFacts::default())
+    let _ = bytes;
+    Ok(CircuitFacts {
+        thickness_stated: formats::states_thickness(format, request.board),
+        ..CircuitFacts::default()
+    })
 }
 
 /// The schematic of the board: the file of the same name beside it.
@@ -183,7 +193,7 @@ fn facts(request: &Request<'_>, notes: &mut Vec<String>) -> Facts {
         evidence: Evidence::for_format(request.format),
         ..Facts::default()
     };
-    match layout_facts(request.format, request.bytes) {
+    match layout_facts(request) {
         Ok(found) => out.layout = found,
         Err(why) => notes.push(format!(
             "Board data: the board's pin and library names are not read ({why})"
@@ -398,6 +408,7 @@ fn lights(
     from: Source,
     reference: &str,
     notes: &mut Notes,
+    stated: bool,
 ) -> Vec<Light> {
     let text = match detect::colors(words) {
         Colors::Named(colors) => Some(colors),
@@ -449,7 +460,7 @@ fn lights(
         light.color = Some(color);
         light.color_from = Some(from);
     }
-    if light.color.is_none() {
+    if light.color.is_none() && !stated {
         notes.add("its color is not stated", reference);
     }
     vec![light]
@@ -654,9 +665,52 @@ fn type_key(types: &mut BTreeMap<String, LedType>, channels: &[Channel], new: Le
     key
 }
 
-/// Do we look for connectors, test points, buttons, and jumpers in this format?
-pub(crate) fn looks_beyond_leds(format: &str) -> bool {
-    matches!(format, "kicad_pcb" | "eagle_brd")
+/// The board's parts for the walks along its nets. We pass the parts in `ignored`: they drive
+/// nothing and stand in no way.
+fn nodes(
+    board: &Board,
+    pads: &BTreeMap<&str, Pads>,
+    shared: &BTreeSet<&str>,
+    facts: &Facts,
+    ignored: &BTreeSet<usize>,
+) -> Vec<Node> {
+    let empty = Pads::new();
+    let mut listed = BTreeSet::new();
+    board
+        .components
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| listed.insert(part.designator.as_str()))
+        .map(|(i, part)| {
+            let pads = pads.get(part.designator.as_str()).unwrap_or(&empty);
+            let kind = if shared.contains(part.designator.as_str()) {
+                Kind::Blocking
+            } else if ignored.contains(&i) {
+                Kind::Ignored
+            } else {
+                kind(part, pads, facts)
+            };
+            Node {
+                reference: part.designator.clone(),
+                kind,
+                pads: pads
+                    .iter()
+                    .map(|(n, net)| (n.clone(), net.clone()))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// The nets that a file marks as supplies, each with the file.
+fn supplies(facts: &Facts) -> BTreeMap<String, Source> {
+    [
+        (&facts.schematic.supplies, Source::Schematic),
+        (&facts.layout.supplies, Source::Layout),
+    ]
+    .iter()
+    .flat_map(|(names, source)| names.iter().map(|n| (n.clone(), *source)))
+    .collect()
 }
 
 /// The board's LEDs, connectors, and controls, or `None` when we find none of them and the user
@@ -664,18 +718,21 @@ pub(crate) fn looks_beyond_leds(format: &str) -> bool {
 pub(crate) fn build(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
+    table_notes: &mut Vec<board_model::Note>,
 ) -> Option<Built> {
     let board = request.board;
     let kicad = request.format == "kicad_pcb";
     let heatsinks = request
         .heatsinks
         .filter(|_| heatsink_map::applies_to(request.format));
-    if (board.components.is_empty() && request.modules.is_none() && heatsinks.is_none())
-        || request.format == "gerber_x2"
-    {
+    if request.format == "gerber_x2" {
+        table_notes.extend(crate::model_map_light::unavailable(request.lights, board));
         return None;
     }
-    let pads = pads_by_part(board);
+    if board.components.is_empty() && request.modules.is_none() && heatsinks.is_none() {
+        return None;
+    }
+    let pads = pads_by_part(board.copper.iter());
     let empty = Pads::new();
     let pads_of = |part: &Placement| pads.get(part.designator.as_str()).unwrap_or(&empty);
     let mut references = BTreeSet::new();
@@ -713,24 +770,42 @@ pub(crate) fn build(
     let mut found: Vec<usize> = (0..board.components.len())
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
+    crate::model_map_light::warn_non_leds(request.lights, board, &found, table_notes);
     let mut notes = Notes::default();
-    // We have no test boards with these parts in the other formats yet, so we do not look there.
-    let (connectors, controls) = if looks_beyond_leds(request.format) {
+    let looks = looks_beyond_leds(request.format);
+    let own = if looks {
+        pads_once::of_parts(board, request.format)
+    } else {
+        Vec::new()
+    };
+    let (connectors, controls, knobs) = if looks {
+        let connected =
+            super::connectors::collect(request, &own, &facts, &shared, body, &mut notes);
+        // A board without connectors keeps the file it had before we looked in its format.
+        let list = Some(connected).filter(|l| !l.is_empty() || formats::is_first(request.format));
+        // We have no test boards with encoders, switches, relays, and buzzers in the other formats.
+        let knobs = if formats::is_first(request.format) {
+            knobs::read(request, body, &facts, &pads, &shared, &found, &mut notes)
+        } else {
+            Default::default()
+        };
         (
-            Some(super::connectors::collect(
-                request, &facts, &shared, body, &mut notes,
-            )),
-            controls::read(request, body, &facts, &pads, &shared, &mut notes),
+            list,
+            controls::read(request, body, &facts, &own, &shared, &mut notes),
+            knobs,
         )
     } else {
         Default::default()
     };
-    let modules = request
-        .modules
-        .filter(|_| looks_beyond_leds(request.format))
-        .map(|map| {
-            super::modules::collect(request, map, &facts, &shared, (&mut lines, &mut notes))
-        });
+    let devices = if formats::is_first(request.format) {
+        devices::read(request, body, &facts, &pads, &shared, &found, &mut notes)
+    } else {
+        Default::default()
+    };
+    let modules = request.modules.filter(|_| looks).map(|map| {
+        let said = (&mut lines, &mut notes);
+        super::modules::collect(request, &own, map, &facts, &shared, said)
+    });
     let surfaces = heatsinks.map(|table| {
         let sinks = surfaces::Sinks {
             request,
@@ -743,6 +818,8 @@ pub(crate) fn build(
     if found.is_empty()
         && connectors.as_ref().is_none_or(Vec::is_empty)
         && controls.is_empty()
+        && knobs.is_empty()
+        && devices.is_empty()
         && modules.is_none()
         && surfaces.is_none()
     {
@@ -754,6 +831,8 @@ pub(crate) fn build(
         files: std::mem::take(&mut facts.files),
         connectors,
         controls,
+        knobs,
+        devices,
         modules,
         surfaces,
         ..BoardData::default()
@@ -770,40 +849,14 @@ pub(crate) fn build(
         found.truncate(MAX_LEDS);
     }
     let leds_at: BTreeSet<usize> = found.iter().copied().collect();
-    let mut listed = BTreeSet::new();
-    let nodes: Vec<Node> = board
-        .components
-        .iter()
-        .enumerate()
-        .filter(|(_, part)| listed.insert(part.designator.as_str()))
-        .map(|(i, part)| {
-            let pads = pads_of(part);
-            let kind = if shared.contains(part.designator.as_str()) {
-                Kind::Blocking
-            } else if leds_at.contains(&i) {
-                Kind::Ignored
-            } else {
-                kind(part, pads, &facts)
-            };
-            Node {
-                reference: part.designator.clone(),
-                kind,
-                pads: pads
-                    .iter()
-                    .map(|(n, net)| (n.clone(), net.clone()))
-                    .collect(),
-            }
-        })
-        .collect();
-    let supplies: BTreeMap<String, Source> = [
-        (&facts.schematic.supplies, Source::Schematic),
-        (&facts.layout.supplies, Source::Layout),
-    ]
-    .iter()
-    .flat_map(|(names, source)| names.iter().map(|n| (n.clone(), *source)))
-    .collect();
+    let nodes = nodes(board, &pads, &shared, &facts, &leds_at);
+    let supplies = supplies(&facts);
     let graph = Graph::new(&nodes, &supplies);
     let texts = own_texts(request, &leds_at, &mut lines);
+    let mut stated: BTreeMap<usize, Vec<crate::model_map_light::Request>> = BTreeMap::new();
+    for r in request.lights {
+        stated.entry(r.part).or_default().push(*r);
+    }
     let mut types = BTreeMap::new();
     let mut leds = Vec::new();
     for index in found {
@@ -822,7 +875,9 @@ pub(crate) fn build(
         } else {
             pads_of(part)
         };
-        let (channels, chain) = if protocol.is_some() {
+        let statements: &[crate::model_map_light::Request] =
+            stated.get(&index).map_or(&[], Vec::as_slice);
+        let (mut channels, chain) = if protocol.is_some() {
             addressable(part, own, &facts, &words)
         } else {
             let pads = pins::read(&pad_names(part, own, &facts)).unwrap_or_else(|| {
@@ -835,13 +890,21 @@ pub(crate) fn build(
                     .collect()
             });
             let from = color_source(part, &facts, |w| detect::colors(w) != Colors::None);
-            let lights = lights(&pads, &words, from, reference, &mut notes);
+            let lights = lights(
+                &pads,
+                &words,
+                from,
+                reference,
+                &mut notes,
+                !statements.is_empty(),
+            );
             let channels: Vec<Channel> = lights.iter().map(|l| channel(l, own, &graph)).collect();
             if channels.iter().any(|c| c.lit_when == LitWhen::Unknown) {
                 notes.add("what lights it is not proven", reference);
             }
             (channels, None)
         };
+        crate::model_map_light::apply(statements, reference, protocol, &mut channels, table_notes);
         let shape = lens::body(part, request.embedded, &recognizer, request.bodies);
         let top = shape.top.and_then(|top| {
             let planes = request.planes.ok_or("the board's thickness is not known")?;
