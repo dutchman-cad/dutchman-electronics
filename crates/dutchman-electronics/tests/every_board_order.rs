@@ -18,6 +18,9 @@
 use board_model::{Point, ReadOutcome};
 use dutchman_electronics::convert::Target;
 use every_board::{every_format, fail_with, write, Source};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 
 #[path = "support/board_pieces.rs"]
 mod board_pieces;
@@ -52,6 +55,59 @@ fn without_numbers(read: &ReadOutcome) -> Vec<Piece> {
     all
 }
 
+/// How a name starts that the Gerber reader or a writer gave by counting, for a net or a pad
+/// that the files do not name.
+const MADE_UP: [&str; 2] = ["Net-", "unnumbered-pad-"];
+
+/// The made-up names in quotes in a label.
+fn made_up(label: &str) -> Vec<String> {
+    let made = |name: &&str| {
+        MADE_UP.iter().any(|start| {
+            let number = name.strip_prefix(start);
+            number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+    };
+    let quoted = label.split('"').skip(1).step_by(2);
+    quoted
+        .filter(made)
+        .map(|name| format!("\"{name}\""))
+        .collect()
+}
+
+/// The pieces with each made-up name replaced by what has the name: the number says only how
+/// far the counting was, so two boards agree when the same pieces share a name.
+fn by_connection(mut all: Vec<Piece>) -> Vec<Piece> {
+    let mut joined: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for piece in &all {
+        let names = made_up(&piece.label);
+        let mut plain = piece.label.clone();
+        for name in &names {
+            plain = plain.replace(name, "?");
+        }
+        let sizes = piece.sizes.iter().map(|(v, _)| format!("{v:.2}"));
+        let sizes: Vec<String> = sizes.collect();
+        for name in names {
+            let own = joined.entry(name).or_default();
+            own.push(format!("{plain} {sizes:?}"));
+        }
+    }
+    let joined: BTreeMap<String, String> = joined
+        .into_iter()
+        .map(|(name, mut own)| {
+            own.sort();
+            let mut hash = DefaultHasher::new();
+            own.hash(&mut hash);
+            (name, format!("made-up {:016x}", hash.finish()))
+        })
+        .collect();
+    for piece in &mut all {
+        for name in made_up(&piece.label) {
+            piece.label = piece.label.replace(&name, &joined[&name]);
+        }
+    }
+    all
+}
+
 fn compare(read: &ReadOutcome, from_kicad: bool, target: Target) -> Vec<String> {
     let other = ReadOutcome {
         board: reordered(&read.board),
@@ -66,8 +122,8 @@ fn compare(read: &ReadOutcome, from_kicad: bool, target: Target) -> Vec<String> 
         (Err(why), Ok(_)) => return vec![format!("{target:?}: refused in this order: {why}")],
     };
     let mut wrong = differences(
-        &without_numbers(&first.back),
-        &without_numbers(&second.back),
+        &by_connection(without_numbers(&first.back)),
+        &by_connection(without_numbers(&second.back)),
     );
     let count = |notes: &[dutchman_board_core::Note]| {
         let mut counts: Vec<(String, u64)> =
