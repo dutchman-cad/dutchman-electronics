@@ -1433,11 +1433,9 @@
     "shorts": []
   },
   "k10-zero-strokes.kicad_pcb": {
-    "complete": false,
+    "complete": true,
     "isolated": {},
-    "notes": [
-      "Copper connectivity was not checked: a track has an invalid width, coordinate, or arc"
-    ],
+    "notes": [],
     "shorts": []
   }
 }

@@ -9,6 +9,7 @@ struct Via {
     span: Option<[String; 2]>,
     tented: [Option<bool>; 2],
     plugged: [Option<bool>; 2],
+    covered: [Option<bool>; 2],
     filled: Option<bool>,
     capped: Option<bool>,
 }
@@ -36,6 +37,7 @@ fn via(out: &ReadOutcome, x: f64, y: f64) -> Via {
                     span: layers.map(|(a, b)| [a, b].map(|l| layer(out, l).to_string())),
                     tented: *tented,
                     plugged: protection.plugged,
+                    covered: protection.covered,
                     filled: protection.filled,
                     capped: protection.capped,
                 })
@@ -92,6 +94,7 @@ fn plugging_filling_and_capping_are_read_apart() {
     for (x, sides) in ROW {
         let read = via(&out, x, 23.0);
         assert_eq!(read.plugged, sides.map(Some), "x = {x}");
+        assert_eq!(read.covered, [None, None], "x = {x}");
         assert_eq!((read.filled, read.capped), (None, None), "x = {x}");
         assert_eq!(via(&out, x, 11.0).plugged, [None, None], "x = {x}");
     }
@@ -109,12 +112,16 @@ fn plugging_filling_and_capping_are_read_apart() {
     }
 }
 
-/// Covering is not read yet. The note counts the three vias that are covered on a side.
+/// Covering is a setting of its own: it says nothing about tenting or plugging.
 #[test]
-fn covering_is_noted() {
+fn covering_is_read_on_each_side() {
     let out = design(BOARD);
-    assert!(out
-        .notes
-        .iter()
-        .any(|n| n.message == "3 via covering is not read"));
+    for (x, sides) in ROW {
+        let read = via(&out, x, 17.0);
+        assert_eq!(read.covered, sides.map(Some), "x = {x}");
+        assert_eq!(read.plugged, [None, None], "x = {x}");
+        assert_eq!((read.filled, read.capped), (None, None), "x = {x}");
+        assert_eq!(via(&out, x, 11.0).covered, [None, None], "x = {x}");
+    }
+    assert!(!said(&out, "covering"));
 }

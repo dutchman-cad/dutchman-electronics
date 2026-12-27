@@ -1536,26 +1536,59 @@ impl Trip {
             && earlier.all(|c| !matches!(c, CopperItem::Pad { layer: on, .. } if on == layer))
     }
 
-    /// The edge of an unplated hole that leaves copper of its pad. Our Circuit JSON writer makes a
-    /// hole of its own out of it, and surface pads of the copper.
+    /// The edge of an unplated hole that leaves copper of its pad, plain or drawn. Our Circuit
+    /// JSON writer makes a hole of its own out of it, and surface pads of the copper.
     fn hole_in_copper(&self, i: usize, item: &CopperItem) -> Option<Contour> {
-        let CopperItem::Pad {
-            at,
-            rotation_deg,
-            hole: Some(hole),
-            plated: false,
-            ..
-        } = item
-        else {
-            return None;
+        let (at, hole, pad_turn) = match item {
+            CopperItem::Pad {
+                at,
+                rotation_deg,
+                hole: Some(hole),
+                plated: false,
+                ..
+            } => (at, hole, *rotation_deg),
+            // The turn of a drawn pad's hole is its turn on the board.
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                hole: Some(hole),
+                plated: false,
+                ..
+            } if !shapes.is_empty() => (at, hole, 0.0),
+            _ => return None,
         };
         let later = self.drawings(item).first().is_some_and(|first| *first != i);
         if self.target == Target::Kicad || self.unplated_opening(item).is_some() || later {
             return None;
         }
         let (length, width, turn) = Self::hole_size(*hole)?;
-        let turn = rotation_deg + turn;
+        let turn = pad_turn + turn;
         Some(plain_contour(PadShape::Round, length, width, *at, turn))
+    }
+
+    /// The copper of a drawn pad around an unplated hole: surface pads on each of its layers,
+    /// compared by the area they cover. `check_board` compares the hole.
+    fn drawn_copper_around_hole(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
+        let CopperItem::PolygonPad { layer, .. } = item else {
+            return;
+        };
+        let on: &Layer = &self.source.layers[*layer];
+        let layers = if on.side.is_none() && on.position.is_none() {
+            self.faced_stack()
+        } else {
+            vec![*layer]
+        };
+        assert!(!layers.is_empty(), "{}: no layer of {item:?}", self.label);
+        for on in layers {
+            let mut copper = item.clone();
+            if let CopperItem::PolygonPad { layer, hole, .. } = &mut copper {
+                *layer = on;
+                *hole = None;
+            }
+            let found = self.kept_pieces(i, &copper, left);
+            assert!(found, "{}: layer {on} of {item:?}: {left:?}", self.label);
+        }
+        self.check_number(i, item);
     }
 
     /// The copper around an unplated hole: one surface pad on each layer. `check_board` compares
@@ -1980,6 +2013,14 @@ impl Trip {
         };
         if shapes.is_empty() {
             return self.bare_hole(i, item, left);
+        }
+        if self.hole_in_copper(i, item).is_some() {
+            assert!(
+                inner.is_empty() && bottom.is_none(),
+                "{}: {item:?}",
+                self.label
+            );
+            return self.drawn_copper_around_hole(i, item, left);
         }
         let owner = self.owner_name(item);
         let circuit = self.target == Target::Circuit;

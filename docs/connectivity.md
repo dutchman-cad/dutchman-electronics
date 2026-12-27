@@ -26,7 +26,8 @@ editor's design rule check.
 ## Geometry
 
 On each copper layer, overlapping or touching areas form an island. Tracks have
-round ends and their stated width. The check includes track arcs and rotated pads. It also includes separate pad
+round ends and their stated width. A track or arc of zero width is no copper: it is left out of
+the check, and an Info note counts such tracks. The check includes track arcs and rotated pads. It also includes separate pad
 shapes on bottom or inner layers, polygon pads, region holes, and drilled openings.
 Vias connect their stated layer span, or all copper layers for a through via.
 Plated through-hole pads connect their layer shapes through the barrel. Unplated

@@ -138,11 +138,15 @@ fn each_via_keeps_its_span_its_mask_and_its_protection() {
     check(&Ipc2581.read(C.as_bytes()).unwrap());
 }
 
-/// Read as if it were revision C, the revision B export says the same.
+/// Read as if it were revision C, with the step type that revision C states and revision B does
+/// not, the revision B export says the same.
 #[test]
 fn a_revision_b_export_has_the_same_vias() {
     assert_eq!(B.matches("revision=\"B\"").count(), 1);
-    let text = B.replace("revision=\"B\"", "revision=\"C\"");
+    assert_eq!(B.matches("<Step name=").count(), 1);
+    let text = B
+        .replace("revision=\"B\"", "revision=\"C\"")
+        .replace("<Step name=", "<Step type=\"BOARD\" name=");
     check(&Ipc2581.read(text.as_bytes()).unwrap());
 }
 

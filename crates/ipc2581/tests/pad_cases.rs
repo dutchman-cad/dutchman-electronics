@@ -40,10 +40,13 @@ fn read(text: &str) -> ReadOutcome {
     Ipc2581.read(text.as_bytes()).unwrap()
 }
 
-/// A revision B export with its root saying that it is revision C.
+/// A revision B export with its root saying that it is revision C, and with the step type that
+/// revision C states and revision B does not.
 fn as_revision_c(text: &str) -> String {
     assert_eq!(text.matches("revision=\"B\"").count(), 1);
+    assert_eq!(text.matches("<Step name=").count(), 1);
     text.replace("revision=\"B\"", "revision=\"C\"")
+        .replace("<Step name=", "<Step type=\"BOARD\" name=")
 }
 
 /// One pad of the board on one copper layer.
