@@ -641,6 +641,24 @@ pub fn reordered(board: &Board) -> Board {
             .for_each(|i| *i = at(&graphics, *i));
         size.text = size.text.map(|text| at(&texts, text));
     }
+    for table in &mut board.kept.tables {
+        table
+            .graphics
+            .iter_mut()
+            .for_each(|i| *i = at(&graphics, *i));
+        table.texts.iter_mut().for_each(|i| *i = at(&texts, *i));
+        table.graphics.sort_unstable();
+        table.texts.sort_unstable();
+    }
+    for picture in &mut board.kept.pictures {
+        picture.component = picture.component.map(|part| at(&parts, part));
+    }
+    for code in &mut board.kept.barcodes {
+        code.component = code.component.map(|part| at(&parts, part));
+    }
+    for variant in board.kept.variants.values_mut() {
+        rekey(&mut variant.parts, &parts);
+    }
     rekey(&mut board.pad_paste, &copper);
     rekey(&mut board.hole_paste, &copper);
     rekey(&mut board.zone_settings.pads, &copper);
@@ -650,6 +668,7 @@ pub fn reordered(board: &Board) -> Board {
         &mut board.footprint_mask,
         &mut board.footprint_paste,
         &mut board.further_layers,
+        &mut board.outer_pads,
     ] {
         *own = own.iter().map(|&i| at(&copper, i)).collect();
     }
