@@ -1117,6 +1117,7 @@ fn write(
             "the document has validation findings",
         ));
     }
+    dutchman_board_model::check_paths(doc, budget)?;
     let mut notes = doc.notes.clone();
     notes.extend(checked.notes);
     // A connection in Circuit JSON goes by ID, but what reads the file back knows a net by its

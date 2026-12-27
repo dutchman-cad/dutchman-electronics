@@ -55,7 +55,9 @@ regenerate it with the `schema` command above and review the difference.
 
 The schema decides shape: closed core fields, types, and required members. The validator decides
 meaning: references; ownership; finite and ranged numbers; curve parameters; region closure and
-winding; stack order; layer spans; resource lengths and digests; and transforms. A document can
+winding; stack order; layer spans; resource lengths and digests; and transforms. A finding gives
+the JSON pointer of the value; an ID longer than 256 characters is shortened in it, and a report
+larger than the output limit is refused. A document can
 pass the schema and still have findings; neither replaces the other.
 
 ## Testing

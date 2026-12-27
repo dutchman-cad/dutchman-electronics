@@ -70,5 +70,6 @@ for f in "$root"/crates/gerber/tests/boards/* \
     seed_gerber "$f"
 done
 
-# Recursive Eagle, IPC-2581, and GenCAD files, and complete ODB++ jobs and archives.
+# Recursive single-file readers, complete ODB++ and LibrePCB projects and archives,
+# neutral format examples, and our boards for neutral conversion.
 python3 "$here/seed_readers.py" "$root" "$corpus" "$max"

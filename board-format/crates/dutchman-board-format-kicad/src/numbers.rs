@@ -2,6 +2,7 @@
 //! we wrote gives the same bytes.
 
 use crate::pad_shapes::num;
+use dutchman_board_core::{Budget, BudgetExceeded, WorkMeter};
 
 /// The most degrees of an arc that stays one arc. Rounding the points of a half circle can leave
 /// it a little over 180 degrees when it is read back.
@@ -156,7 +157,15 @@ fn put(word: &mut String, arc: &mut Arc, output: &mut String) {
 
 /// The board file with every number rounded to a picometer, and the middle of every arc worked
 /// out from its rounded points. Quoted text stays as it is.
-pub(super) fn settle(text: &str) -> String {
+pub(super) fn settle(text: &str, budget: &Budget) -> Result<String, BudgetExceeded> {
+    // A unit covers 64 bytes: the default permits over six gigabytes of scanning, well beyond
+    // a board file. Count before allocating, including quoted text and picture data.
+    WorkMeter::new(budget).spend(text.len().div_ceil(64) as u64)?;
+    budget.check(
+        "max_output_bytes",
+        budget.max_output_bytes,
+        text.len() as u64,
+    )?;
     let mut output = String::with_capacity(text.len());
     let mut word = String::new();
     let mut arc = Arc::default();
@@ -178,12 +187,19 @@ pub(super) fn settle(text: &str) -> String {
         }
     }
     put(&mut word, &mut arc, &mut output);
-    output
+    budget.check(
+        "max_output_bytes",
+        budget.max_output_bytes,
+        output.len() as u64,
+    )?;
+    Ok(output)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::settle;
+    fn settle(text: &str) -> String {
+        super::settle(text, &dutchman_board_core::Budget::default()).unwrap_or_default()
+    }
 
     #[test]
     fn numbers_lose_the_digits_of_rounding_and_text_stays() {

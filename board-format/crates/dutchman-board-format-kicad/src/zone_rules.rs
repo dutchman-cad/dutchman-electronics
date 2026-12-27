@@ -58,7 +58,10 @@ pub fn encode_zone_rules(
     // The same names as in the board and its project file.
     let (nets_named, _) = name_nets(document);
     let (named, _) = name_net_classes(&nets_named);
-    let own: String = named.boards.values().map(net_rules::text).collect();
+    let mut own = String::new();
+    for board in named.boards.values() {
+        own.push_str(&net_rules::text(board, budget)?);
+    }
     if rules.is_empty() && own.is_empty() {
         return Ok(None);
     }

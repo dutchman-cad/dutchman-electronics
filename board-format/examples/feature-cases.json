@@ -1,0 +1,91 @@
+[
+  {"name": "part-fields", "base": "unknown-values", "ops": [
+    {"op": "add", "path": "/boards/b1/boundary", "value": [{"outer": [{"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 40, "y": 0}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 0}, "end": {"x": 40, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 20}, "end": {"x": 0, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 0, "y": 20}, "end": {"x": 0, "y": 0}}}]}]},
+    {"op": "add", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.6, "strata": [{"id": "s1", "layer": "top_cu"}, {"id": "s2", "layer": "bot_cu"}]}},
+    {"op": "add", "path": "/boards/b1/components/c1/value", "value": "10k"},
+    {"op": "add", "path": "/boards/b1/components/c1/properties", "value": {"Datasheet": "https://example.com/a.pdf", "Description": "A \"part\"", "MPN": "EXAMPLE-1", "Reference": "R9", "ki_fp_filters": "R_*"}},
+    {"op": "add", "path": "/boards/b1/components/c1/fitted", "value": false},
+    {"op": "add", "path": "/boards/b1/components/c1/exclude_from_bom", "value": true},
+    {"op": "add", "path": "/boards/b1/components/c1/exclude_from_position_files", "value": true},
+    {"op": "add", "path": "/boards/b1/components/c1/board_only", "value": true},
+    {"op": "add", "path": "/boards/b1/components/c1/allow_missing_courtyard", "value": true},
+    {"op": "add", "path": "/boards/b1/components/c1/allow_solder_mask_bridges", "value": true},
+    {"op": "add", "path": "/boards/b1/components/c1/locked", "value": true},
+    {"op": "add", "path": "/boards/b1/components/c1/schematic", "value": {"id": "symbol-1", "sheet": "sheet-1"}},
+    {"op": "add", "path": "/boards/b1/footprints/fp/pads/p2", "value": {"number": "2", "position": {"x": 2, "y": 0}, "padstack": {"layers": {"top_cu": {"state": "shape", "shape": {"type": "circle", "diameter": 1}}}}}},
+    {"op": "add", "path": "/boards/b1/footprints/fp/net_tie_pad_groups", "value": [["1", "2"]]}
+  ]},
+  {"name": "component-classes", "base": "unknown-values", "ops": [
+    {"op": "add", "path": "/boards/b1/boundary", "value": [{"outer": [{"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 40, "y": 0}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 0}, "end": {"x": 40, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 20}, "end": {"x": 0, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 0, "y": 20}, "end": {"x": 0, "y": 0}}}]}]},
+    {"op": "add", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.6, "strata": [{"id": "s1", "layer": "top_cu"}, {"id": "s2", "layer": "bot_cu"}]}},
+    {"op": "add", "path": "/boards/b1/components/c2", "value": {"footprint": "fp", "designator": "U2", "placement": {"position": {"x": 20, "y": 5}, "side": "bottom"}, "body_mode": "unknown"}},
+    {"op": "add", "path": "/boards/b1/groups", "value": {"power": {"name": "POWER", "attributes": {"kind": "component_class"}, "members": [{"kind": "component", "id": "c1"}, {"kind": "component", "id": "c2"}]}, "fast": {"name": "FAST, 1", "attributes": {"kind": "component_class"}, "members": [{"kind": "component", "id": "c1"}]}, "plain": {"name": "plain", "locked": true, "members": [{"kind": "component", "id": "c2"}, {"kind": "via", "id": "v1"}, {"kind": "group", "id": "inner"}]}, "inner": {"members": [{"kind": "text", "id": "t2"}]}}}
+  ]},
+  {"name": "dimensions", "base": "unknown-values", "ops": [
+    {"op": "add", "path": "/boards/b1/boundary", "value": [{"outer": [{"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 40, "y": 0}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 0}, "end": {"x": 40, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 20}, "end": {"x": 0, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 0, "y": 20}, "end": {"x": 0, "y": 0}}}]}]},
+    {"op": "add", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.6, "strata": [{"id": "s1", "layer": "top_cu"}, {"id": "s2", "layer": "bot_cu"}]}},
+    {"op": "add", "path": "/boards/b1/graphics", "value": {"g0": {"layer": "silk", "stroke": {"width": 0.1}, "geometry": {"type": "path", "path": [{"curve": {"type": "line", "start": {"x": 0, "y": 2}, "end": {"x": 10, "y": 2}}}]}}, "g1": {"layer": "silk", "stroke": {"width": 0.1}, "geometry": {"type": "path", "path": [{"curve": {"type": "line", "start": {"x": 0, "y": 0.5}, "end": {"x": 0, "y": 2.58}}}]}}, "g2": {"layer": "silk", "stroke": {"width": 0.1}, "geometry": {"type": "path", "path": [{"curve": {"type": "line", "start": {"x": 10, "y": 0.5}, "end": {"x": 10, "y": 2.58}}}]}}, "g3": {"layer": "silk", "stroke": {"width": 0.1}, "geometry": {"type": "path", "path": [{"curve": {"type": "line", "start": {"x": 20, "y": 0}, "end": {"x": 22, "y": 0}}}]}}, "g4": {"layer": "silk", "stroke": {"width": 0.1}, "geometry": {"type": "path", "path": [{"curve": {"type": "line", "start": {"x": 21, "y": -1}, "end": {"x": 21, "y": 1}}}]}}}},
+    {"op": "add", "path": "/boards/b1/texts/t3", "value": {"text": "10 mm", "layer": "silk", "anchor": "center", "position": {"x": 5, "y": 3}, "size": 1, "pen_width": 0.15}},
+    {"op": "add", "path": "/extensions", "value": {"board_neutral.dimensions": {"version": "1", "required": false, "value": {"dimensions": [{"kind": "aligned", "layer": "silk", "from": [0, 0], "to": [10, 0], "height": 2, "vertical": false, "leader_length": 1.5, "line_width": 0.1, "arrow_length": 1.27, "arrows_inward": true, "extension_offset": 0.5, "extension_height": 0.58, "keep_text_aligned": true, "text_position_mode": 0, "text_frame": 1, "format": {"prefix": "", "suffix": " mm", "units": 2, "units_format": 1, "precision": 4, "suppress_zeroes": true, "override_value": null}, "graphics": ["g0", "g1", "g2"], "lines": [[0, 2, 10, 2], [0, 0.5, 0, 2.58], [10, 0.5, 10, 2.58]], "text": "t3"}, {"kind": "center", "layer": "silk", "from": [21, 0], "to": [22, 0], "height": 2, "vertical": false, "leader_length": 1.5, "line_width": 0.1, "arrow_length": 1.27, "arrows_inward": true, "extension_offset": 0.5, "extension_height": 0.58, "keep_text_aligned": true, "text_position_mode": 0, "text_frame": 1, "format": null, "graphics": ["g3", "g4"], "lines": [[20, 0, 22, 0], [21, -1, 21, 1]], "text": null}]}}}}
+  ]},
+  {"name": "layer-stack", "base": "four-layer-vias", "ops": [
+    {"op": "add", "path": "/boards/b1/layers/mask_t", "value": {"kind": "solder_mask", "side": "top"}},
+    {"op": "add", "path": "/boards/b1/layers/mask_b", "value": {"kind": "solder_mask", "side": "bottom"}},
+    {"op": "add", "path": "/boards/b1/layers/silk", "value": {"kind": "silkscreen", "side": "top", "attributes": {"material": "Liquid Photo"}}},
+    {"op": "replace", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.56, "strata": [{"id": "mask-t", "layer": "mask_t", "thickness": 0.01, "material": "Dry Film", "dielectric_constant": 3.3, "attributes": {"color": "Green"}}, {"id": "cu0", "layer": "top_cu", "thickness": 0.035, "finish": "ENIG"}, {"id": "d0a", "thickness": 0.1, "material": "FR408", "dielectric_type": "prepreg", "dielectric_constant": 3.69, "loss_tangent": 0.0091, "locked": true}, {"id": "d0b", "thickness": 0.1, "material": "FR4", "dielectric_type": "prepreg", "dielectric_constant": 4.5, "loss_tangent": 0.02}, {"id": "cu1", "layer": "in1", "thickness": 0.035}, {"id": "d1", "thickness": 1.0, "material": "FR4", "dielectric_type": "core", "attributes": {"color": "#80402080"}}, {"id": "cu2", "layer": "in2", "thickness": 0.035}, {"id": "d2", "thickness": 0.2, "dielectric_type": "prepreg"}, {"id": "cu3", "layer": "bot_cu", "thickness": 0.035, "finish": "ENIG"}, {"id": "mask-b", "layer": "mask_b", "thickness": 0.01, "attributes": {"color": "#00FF00"}}], "impedance_controlled": true, "edge_connector": true, "bevelled_edge_connector": true, "castellated_pads": true, "edge_plating": true}},
+    {"op": "add", "path": "/boards/b1/appearance", "value": {"solder_mask": {"top": {"source": "Green"}, "bottom": {"source": "#00FF00", "rgba": [0, 1, 0, 1]}}, "silkscreen": {"top": {"source": "White"}}, "surface_finish": {"rgba": [1, 0.8, 0.2, 1]}}}
+  ]},
+  {"name": "mask-and-paste-margins", "base": "unknown-values", "ops": [
+    {"op": "add", "path": "/boards/b1/boundary", "value": [{"outer": [{"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 40, "y": 0}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 0}, "end": {"x": 40, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 20}, "end": {"x": 0, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 0, "y": 20}, "end": {"x": 0, "y": 0}}}]}]},
+    {"op": "add", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.6, "strata": [{"id": "s1", "layer": "top_cu"}, {"id": "s2", "layer": "bot_cu"}]}},
+    {"op": "add", "path": "/boards/b1/layers/mask_t", "value": {"kind": "solder_mask", "side": "top"}},
+    {"op": "add", "path": "/boards/b1/layers/mask_b", "value": {"kind": "solder_mask", "side": "bottom"}},
+    {"op": "add", "path": "/boards/b1/layers/paste_t", "value": {"kind": "paste", "side": "top"}},
+    {"op": "add", "path": "/boards/b1/layers/paste_b", "value": {"kind": "paste", "side": "bottom"}},
+    {"op": "add", "path": "/boards/b1/footprints/fp/pads/p2", "value": {"number": "2", "position": {"x": 2, "y": 0}, "padstack": {"layers": {"top_cu": {"state": "shape", "shape": {"type": "rectangle", "width": 1, "height": 2}}}, "margins": {"mask_t": {"absolute": 0.05, "inherited_from": "board_rule"}, "paste_t": {"absolute": -0.05, "ratio": -0.1, "inherited_from": "board_rule"}}}}},
+    {"op": "add", "path": "/boards/b1/footprints/fp/pads/p3", "value": {"number": "3", "position": {"x": 4, "y": 0}, "padstack": {"layers": {"top_cu": {"state": "shape", "shape": {"type": "rectangle", "width": 1, "height": 2}}}, "margins": {"mask_t": {"absolute": 0.1}, "paste_t": {"absolute": -0.02, "ratio": 0, "order": "absolute_then_ratio", "inherited_from": "footprint"}}}}},
+    {"op": "add", "path": "/boards/b1/footprints/fp/pads/p4", "value": {"number": "4", "position": {"x": 6, "y": 0}, "padstack": {"layers": {"top_cu": {"state": "shape", "shape": {"type": "rectangle", "width": 1, "height": 2}}, "paste_t": {"state": "no_copper"}}, "margins": {"mask_t": {"absolute": 0.05, "inherited_from": "board_rule"}}, "tenting": {"mask_t": true}}}},
+    {"op": "replace", "path": "/boards/b1/vias/v1", "value": {"position": {"x": 8, "y": 8}, "via_type": "through", "padstack": {"layers": {"top_cu": {"state": "shape", "shape": {"type": "circle", "diameter": 0.8}}, "bot_cu": {"state": "shape", "shape": {"type": "circle", "diameter": 0.8}}}, "margins": {"mask_t": {"absolute": 0.05, "inherited_from": "board_rule"}, "mask_b": {"absolute": 0.2}}, "tenting": {"mask_t": false}}, "drills": [{"id": "drl_v1", "profile": {"type": "round", "diameter": 0.4}, "plating": "plated", "span": {"type": "through"}}]}},
+    {"op": "add", "path": "/boards/b1/vias/v2", "value": {"position": {"x": 12, "y": 8}, "via_type": "through", "padstack": {"layers": {"top_cu": {"state": "shape", "shape": {"type": "circle", "diameter": 0.8}}, "bot_cu": {"state": "shape", "shape": {"type": "circle", "diameter": 0.8}}}, "tenting": {"mask_t": true, "mask_b": true}}, "drills": [{"id": "drl_v2", "profile": {"type": "round", "diameter": 0.4}, "plating": "plated", "span": {"type": "through"}}]}}
+  ]},
+  {"name": "models-of-no-part", "base": "unknown-values", "ops": [
+    {"op": "add", "path": "/boards/b1/boundary", "value": [{"outer": [{"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 40, "y": 0}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 0}, "end": {"x": 40, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 20}, "end": {"x": 0, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 0, "y": 20}, "end": {"x": 0, "y": 0}}}]}]},
+    {"op": "add", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.6, "strata": [{"id": "s1", "layer": "top_cu"}, {"id": "s2", "layer": "bot_cu"}]}},
+    {"op": "add", "path": "/resources/res_step", "value": {"media_type": "model/step", "byte_length": 13, "sha256": "f173fe44447b57a79ca85a732c31c5fb5fca41fcef440054a099df01e02a037b", "original_name": "body.step", "data": {"storage": "embedded", "base64": "SVNPLTEwMzAzLTIxOw=="}}},
+    {"op": "add", "path": "/boards/b1/footprints/none", "value": {"pads": {}}},
+    {"op": "add", "path": "/boards/b1/footprints/pad", "value": {"pads": {"p": {"position": {"x": 0, "y": 0}, "padstack": {"layers": {"top_cu": {"state": "shape", "shape": {"type": "circle", "diameter": 1}}}}}}}},
+    {"op": "add", "path": "/boards/b1/components/c1/body_mode", "value": "shown"},
+    {"op": "add", "path": "/boards/b1/components/c1/models", "value": [{"resource": "res_step", "transform": {"matrix": [1, 0, 0, 2, 0, 1, 0, 3, 0, 0, 1, 0.5]}, "unit_scale": 1, "appearance": {"source": "(opacity 0.5)"}}, {"resource": "res_linked", "transform": {"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}}]},
+    {"op": "add", "path": "/boards/b1/components/free", "value": {"attributes": {"holds": "bodies_of_no_part"}, "footprint": "none", "designator": "", "placement": {"position": {"x": 0, "y": 0}, "side": "top"}, "body_mode": "shown", "models": [{"resource": "res_step", "transform": {"matrix": [1, 0, 0, 2, 0, 1, 0, 3, 0, 0, 1, 0]}}, {"resource": "res_step", "transform": {"matrix": [1, 0, 0, 2, 0, 1, 0, 3, 0, 0, 1, 1.6]}, "visible": false}]}},
+    {"op": "add", "path": "/boards/b1/components/loose", "value": {"attributes": {"holds": "pads_of_no_part"}, "footprint": "pad", "designator": "", "placement": {"position": {"x": 20, "y": 5}, "side": "top"}, "body_mode": "unknown"}}
+  ]},
+  {"name": "zones-without-a-fill", "base": "unknown-values", "ops": [
+    {"op": "add", "path": "/boards/b1/boundary", "value": [{"outer": [{"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 40, "y": 0}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 0}, "end": {"x": 40, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 40, "y": 20}, "end": {"x": 0, "y": 20}}}, {"curve": {"type": "line", "start": {"x": 0, "y": 20}, "end": {"x": 0, "y": 0}}}]}]},
+    {"op": "add", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.6, "strata": [{"id": "s1", "layer": "top_cu"}, {"id": "s2", "layer": "bot_cu"}]}},
+    {"op": "add", "path": "/boards/b1/nets", "value": {"n1": {"net_name": "GND"}}},
+    {"op": "remove", "path": "/boards/b1/zones/z1/fill"},
+    {"op": "add", "path": "/boards/b1/zones/z1/net", "value": {"state": "net", "id": "n1"}},
+    {"op": "add", "path": "/boards/b1/zones/z1/priority", "value": 1},
+    {"op": "add", "path": "/boards/b1/zones/z1/clearance", "value": 0.3},
+    {"op": "add", "path": "/boards/b1/zones/z1/min_width", "value": 0.2},
+    {"op": "add", "path": "/boards/b1/zones/z1/thermal", "value": {"mode": "relief", "spoke_width": 0.3, "gap": 0.25}},
+    {"op": "add", "path": "/boards/b1/zones/z2", "value": {"layers": ["top_cu", "bot_cu"], "net": {"state": "unconnected"}, "island_removal": {"enabled": true, "min_area": 0.5}, "hatch": {"pitch": 1, "angle": 45, "width": 0.2}, "fill_style": "hatched", "boundary": [{"outer": [{"curve": {"type": "line", "start": {"x": 2, "y": 2}, "end": {"x": 8, "y": 2}}}, {"curve": {"type": "line", "start": {"x": 8, "y": 2}, "end": {"x": 8, "y": 8}}}, {"curve": {"type": "line", "start": {"x": 8, "y": 8}, "end": {"x": 2, "y": 8}}}, {"curve": {"type": "line", "start": {"x": 2, "y": 8}, "end": {"x": 2, "y": 2}}}], "holes": [[{"curve": {"type": "line", "start": {"x": 4, "y": 4}, "end": {"x": 4, "y": 6}}}, {"curve": {"type": "line", "start": {"x": 4, "y": 6}, "end": {"x": 6, "y": 6}}}, {"curve": {"type": "line", "start": {"x": 6, "y": 6}, "end": {"x": 6, "y": 4}}}, {"curve": {"type": "line", "start": {"x": 6, "y": 4}, "end": {"x": 4, "y": 4}}}]]}]}}
+  ]},
+  {"name": "pairs-and-class-rules", "base": "project-rules", "ops": [
+    {"op": "add", "path": "/boards/b1/stackup", "value": {"nominal_thickness": 1.6}},
+    {"op": "add", "path": "/boards/b1/netclasses/usb/attributes", "value": {"kicad_priority": "0"}},
+    {"op": "add", "path": "/boards/b1/netclasses/slow", "value": {"name": "SLOW", "attributes": {"kicad_priority": "1"}, "clearance": 0.25}},
+    {"op": "replace", "path": "/boards/b1/nets/n2/classes", "value": ["usb", "slow"]},
+    {"op": "add", "path": "/boards/b1/nets/n5", "value": {"net_name": "CLK+"}},
+    {"op": "add", "path": "/boards/b1/nets/n6", "value": {"net_name": "CLK-"}},
+    {"op": "add", "path": "/boards/b1/differential_pairs/clock", "value": {"positive": "n5", "negative": "n6"}},
+    {"op": "add", "path": "/boards/b1/differential_pairs/odd", "value": {"name": "ODD", "positive": "n1", "negative": "n4"}},
+    {"op": "add", "path": "/boards/b1/rules/clearance/priority", "value": 1},
+    {"op": "add", "path": "/boards/b1/rules/usb_clearance", "value": {"name": "USB room", "scope": [{"type": "net_class", "id": "usb"}], "priority": 3, "constraint": {"type": "clearance", "min": 0.3}}},
+    {"op": "add", "path": "/boards/b1/rules/usb_width", "value": {"scope": [{"type": "net_class", "id": "usb"}], "priority": 2, "constraint": {"type": "track_width", "min": 0.2, "preferred": 0.25, "max": 0.5}}},
+    {"op": "add", "path": "/boards/b1/rules/gnd_clearance", "value": {"scope": [{"type": "net", "id": "n1"}], "priority": 4, "constraint": {"type": "clearance", "min": 0.4}}},
+    {"op": "add", "path": "/boards/b1/rules/unranked", "value": {"scope": [{"type": "net", "id": "n4"}], "constraint": {"type": "track_width", "min": 0.3}}},
+    {"op": "add", "path": "/boards/b1/rules/ring", "value": {"scope": [{"type": "all"}], "constraint": {"type": "opaque", "language": "board-minimum", "expression": "annular_ring 0.1"}}},
+    {"op": "add", "path": "/extensions", "value": {"kicad.design_rules": {"version": "1", "required": false, "value": {"minimums": {"min_clearance": 0.15, "min_hole_to_hole": 0.25, "unknown": 1}, "severities": {"clearance": "error", "silk_overlap": "ignore", "Not a check": "error"}, "zones_allow_external_fillets": true}}}}
+  ]}
+]
