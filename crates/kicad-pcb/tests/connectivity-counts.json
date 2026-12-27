@@ -74,11 +74,9 @@
     "shorts": []
   },
   "copper-rule-custom-offset-drill.kicad_pcb": {
-    "complete": false,
+    "complete": true,
     "isolated": {},
-    "notes": [
-      "Copper connectivity was not checked: a drill partly crosses its land boundary"
-    ],
+    "notes": [],
     "shorts": []
   },
   "copper-rule-ring-w0.2-d0.3.kicad_pcb": {
@@ -410,11 +408,9 @@
     "shorts": []
   },
   "k10-oval-drills.kicad_pcb": {
-    "complete": false,
+    "complete": true,
     "isolated": {},
-    "notes": [
-      "Copper connectivity was not checked: a drill partly crosses its land boundary"
-    ],
+    "notes": [],
     "shorts": []
   },
   "k10-pad-layers.kicad_pcb": {
