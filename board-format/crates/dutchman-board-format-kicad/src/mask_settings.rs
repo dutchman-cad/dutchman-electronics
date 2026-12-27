@@ -170,7 +170,7 @@ pub(super) fn via_tenting(
             .iter()
             .find(|(id, _)| on_side(board, id, side))
         else {
-            for id in stack.tenting.keys().filter(|id| on_side(board, id, side)) {
+            if stack.tenting.keys().any(|id| on_side(board, id, side)) {
                 lost(notes, format!("{path}/padstack/margins"), unknown.clone());
             }
             continue;
