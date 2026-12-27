@@ -1793,3 +1793,17 @@ fn a_zone_in_a_group_states_one_id_and_the_group_lists_it() {
     )));
     assert!(!dropped(&encoded, "groups/g/members"));
 }
+
+#[test]
+fn a_hole_in_saved_copper_is_named_by_the_path_of_its_region() {
+    let mut value = only("zones");
+    let fill = &mut value["boards"]["b1"]["zones"]["plain"]["fill"];
+    let square = [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0]];
+    let hole = [[12.0, 12.0], [14.0, 12.0], [14.0, 14.0], [12.0, 14.0]];
+    fill["regions"] = json!({"bot_cu": [{"outer": contour(&square), "holes": [contour(&hole)]}]});
+    let (_, encoded) = write(&value);
+    assert!(flattened(
+        &encoded,
+        "zones/plain/fill/regions/bot_cu/0/holes"
+    ));
+}
