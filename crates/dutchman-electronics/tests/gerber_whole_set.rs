@@ -188,6 +188,92 @@ fn a_full_export_keeps_its_glue_and_every_drawing_in_kicad() {
     assert!(lost.is_empty(), "{lost:#?}");
 }
 
+/// A straight line: its ends, its width, and its part.
+type Stroke = (Point, Point, f64, Option<String>);
+
+/// Every straight line of the layer that shows this name, one for each piece of a path. The layer
+/// has nothing else.
+fn strokes(board: &Board, name: &str) -> Vec<Stroke> {
+    let index = board.layers.iter().position(|l| {
+        let shown = board.shown_names.get(&l.name);
+        l.name == name || shown.is_some_and(|shown| shown == name)
+    });
+    let index = index.unwrap_or_else(|| panic!("no {name}"));
+    let mut out = Vec::new();
+    for graphic in &board.graphics {
+        match graphic {
+            Graphic::Line {
+                layer,
+                from,
+                to,
+                width,
+                owner,
+            } if *layer == index => out.push((*from, *to, *width, owner.clone())),
+            Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner,
+            } if *layer == index => {
+                for s in &contour.segments {
+                    let Segment::Line { from, to } = s else {
+                        panic!("{name}: {s:?}");
+                    };
+                    out.push((*from, *to, *width, owner.clone()));
+                }
+            }
+            Graphic::Arc { layer, .. } | Graphic::Area { layer, .. } => {
+                assert!(*layer != index, "{name}: {graphic:?}");
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn the_lines_of_the_drawings_are_the_lines_of_the_board_in_kicad() {
+    let (_, text, _) = converted("full/k10-fab-set-job.gbrjob", "kicad", "lines.kicad_pcb");
+    let back = kicad(&text);
+    let source = kicad(&std::fs::read_to_string(fab_set("k10-fab-set.kicad_pcb")).unwrap());
+    let near = |a: Point, b: Point| (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001;
+    for (mine, theirs, count) in [
+        ("F.Fab", "F.Fab", 16),
+        ("B.Fab", "B.Fab", 8),
+        ("k10-fab-set-F_Courtyard.gbr", "F.CrtYd", 16),
+        ("k10-fab-set-B_Courtyard.gbr", "B.CrtYd", 8),
+        ("k10-fab-set-User_1.gbr", "User.1", 4),
+        ("k10-fab-set-User_Comments.gbr", "Cmts.User", 1),
+        ("F.SilkS", "F.SilkS", 1),
+    ] {
+        let found = strokes(&back, mine);
+        let mut wanted = strokes(&source, theirs);
+        assert_eq!((found.len(), wanted.len()), (count, count), "{mine}");
+        for (from, to, width, owner) in found {
+            let same = |w: &Stroke| {
+                let ends = near(from, w.0) && near(to, w.1) || near(from, w.1) && near(to, w.0);
+                ends && (width - w.2).abs() < 0.001 && owner == w.3
+            };
+            let at = wanted.iter().position(same);
+            let at = at.unwrap_or_else(|| panic!("{mine}: {from:?} {to:?} {width} {owner:?}"));
+            wanted.swap_remove(at);
+        }
+    }
+    // A line of a part is in its footprint, and one of no part is on the board.
+    let count = |form: &str, layer: &str| {
+        let layer = format!("(layer \"{layer}\")");
+        let lines = text.lines();
+        lines
+            .filter(|l| l.contains(form) && l.contains(&layer))
+            .count()
+    };
+    assert_eq!(count("(fp_line ", "F.Fab"), 16);
+    assert_eq!(count("(gr_line ", "F.Fab"), 0);
+    // Each glue dot is one circle that can be edited.
+    assert_eq!(count("(fp_circle ", "F.Adhes"), 4);
+    assert_eq!(count("(fp_circle ", "B.Adhes"), 2);
+}
+
 #[test]
 fn circuit_json_keeps_the_drawings_it_can_or_names_the_layer() {
     let (source, text, notes) = converted(
@@ -195,15 +281,77 @@ fn circuit_json_keeps_the_drawings_it_can_or_names_the_layer() {
         "tscircuit",
         "full.circuit.json",
     );
-    // Courtyards of parts and assembly drawings have elements of their own; a note names every
-    // other layer, whose filled shapes Circuit JSON cannot hold.
+    let elements: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+    let field = |e: &serde_json::Value, name: &str| {
+        let value = e.get(name).and_then(serde_json::Value::as_str);
+        value.unwrap_or_default().to_string()
+    };
+    let of = |kind: &str| {
+        elements
+            .iter()
+            .filter(|e| field(e, "type") == kind)
+            .collect::<Vec<_>>()
+    };
+    let width = |e: &serde_json::Value| e.get("stroke_width").and_then(serde_json::Value::as_f64);
     assert!(text.contains("pcb_courtyard"), "no courtyard");
-    assert!(text.contains("pcb_fabrication_note"), "no drawing");
-    for name in drawn(&source).keys() {
-        let named = notes.iter().any(|n| n.message.contains(name.as_str()));
-        let kept = name.ends_with("(courtyards)") || name.ends_with("_Fab.gbr");
-        assert!(named || kept, "{name}: {notes:#?}");
+    // The assembly drawings: the four lines of each of six parts.
+    let assembly = of("pcb_fabrication_note_path");
+    assert_eq!(assembly.len(), 24);
+    // The glue: two half circles for each dot, with the name of the file.
+    let dots = of("pcb_note_path");
+    let glue = |file: &str, side: &str| {
+        let own = dots
+            .iter()
+            .filter(|e| field(e, "name") == file && field(e, "layer") == side);
+        own.count()
+    };
+    assert_eq!(glue("k10-fab-set-F_Adhesive.gta", "top"), 8);
+    assert_eq!(glue("k10-fab-set-B_Adhesive.gba", "bottom"), 4);
+    // The silkscreen: one line from (102, 126) to (112, 126), 0.2 wide.
+    let silk = of("pcb_silkscreen_line");
+    assert_eq!(silk.len(), 1, "{silk:#?}");
+    for (name, value) in [
+        ("x1", 102.0),
+        ("y1", -126.0),
+        ("x2", 112.0),
+        ("y2", -126.0),
+        ("stroke_width", 0.2),
+    ] {
+        let is = silk[0].get(name).and_then(serde_json::Value::as_f64);
+        assert!((is.unwrap() - value).abs() < 1e-9, "{name}: {is:?}");
     }
+    for (list, pen) in [(&assembly, 0.05), (&dots, 0.2)] {
+        for e in list {
+            // The glue dot of D1 has a pen of 0.199999.
+            assert!((width(e).unwrap() - pen).abs() < 0.001, "{e}");
+            assert!(!field(e, "pcb_component_id").is_empty(), "{e}");
+        }
+    }
+    // A file that states no side has no place in Circuit JSON, and a note counts its drawings.
+    let mut without_side = 0;
+    for (index, layer) in source.layers.iter().enumerate() {
+        let drawings = source.graphics.iter().filter(|g| {
+            let (Graphic::Path { layer, .. }
+            | Graphic::Area { layer, .. }
+            | Graphic::Line { layer, .. }
+            | Graphic::Arc { layer, .. }) = g;
+            *layer == index
+        });
+        let count = drawings.count();
+        if layer.kind != LayerKind::Other || layer.side.is_some() || count == 0 {
+            continue;
+        }
+        without_side += 1;
+        let said = format!(
+            "Layer {:?} (mechanical, side none), {count} drawing(s) in all",
+            layer.name
+        );
+        let note = notes.iter().find(|n| n.message.starts_with(&said));
+        let note = note.unwrap_or_else(|| panic!("{said}: {notes:#?}"));
+        assert!(note.message.ends_with("so it is left out"), "{note:?}");
+    }
+    // Two drill maps, KiCad's two courtyard layers, User.1, and User.Comments.
+    assert_eq!(without_side, 6);
 }
 
 /// Each pad and via: its place in 0.01 mm, its part and number, and its net.
