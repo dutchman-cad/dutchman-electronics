@@ -85,8 +85,10 @@ added otherwise), and tent a via on each side where no opening lies at its cente
 number of openings per side and how much larger each is than the copper pad or via under it (our
 exports: exactly as large). Lines, arcs, rings, and surfaces on a mask layer are openings too; a via
 in the box of one is not said to be tented on that side. The `TENTING_FRONT` and `TENTING_BACK` layers name covered
-vias; they count only on a side without a mask layer. A mask layer between copper layers, a side
-with no mask layer or tenting mark (its vias' tenting is unknown), and a via in such a box are counted in notes.
+vias; they count only on a side without a mask layer. The `COVERING_FRONT` and `COVERING_BACK` layers
+name vias with a cover, which is kept beside filling, capping, and plugging and says nothing about the mask.
+A mask layer between copper layers, a side with no mask layer or tenting mark (its vias' tenting is
+unknown), and a via in such a box are counted in notes.
 
 The reader reads the pads of the solder paste layers as the stencil's openings, on a paste layer of
 the board for each side. A conversion to KiCad, Circuit JSON, or the neutral document keeps them.

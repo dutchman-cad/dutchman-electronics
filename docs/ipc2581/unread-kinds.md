@@ -20,7 +20,7 @@ approved vendor list for part fields, so of the BOM and sourcing references only
 | paste features | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 8 | 8 | 20 |
 | text records retained as strokes; font and anchor unavailable | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 0 | 1 | 0 | 4 | 4 | 12 |
 | BOM entries | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 1 | 5 |
-| mask and coating features | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 |
+| pads that cover or tent a via (the file does not say which) | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 |
 
 ## Selection
 

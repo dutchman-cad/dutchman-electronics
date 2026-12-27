@@ -239,12 +239,22 @@ HOLEFILL layers F.Cu_B.Cu_1 and F.Cu_In1.Cu_1 contain pads at (120,-110),
 (130,-110), and (120,-120), matching the filled vias. The spanned COATINGCOND
 layer F.Cu_B.Cu_2 contains (130,-110), matching the capped via. Padstack
 references associate these pads with the drilled vias. We retain only positive
-declarations; missing pads do not establish false values. We observe no covering
-declaration or per-via protection attributes in this export.
+declarations; missing pads do not establish false values. We observe no per-via
+protection attributes in this export.
 
 The fixture README's statement that the XML carries no protection disagrees
 with these layer features. We preserve the README unchanged and base this
 mapping on the actual XML and its known via list. We consulted no standard or XSD.
+
+### Each protection alone, in k10-via-protection
+
+`crates/ipc2581/tests/cases/k10-via-protection-c.xml` has one row of vias for each setting. Filling,
+plugging, and capping are written as above. A via that is covered and a via that is tented by its
+own setting are each a pad on a `COATINGNONCOND` layer without a `Span`, on the side `TOP` or
+`BOTTOM`. The covering and the tenting layers have the same function, polarity, side, and pad
+size; only the number at the end of their names differs, and a board with tenting alone counts from
+the same number (`k10-via-tenting-spans.xml`). So the file does not say which of the two it means.
+We leave `covered` unknown, take tenting from the solder mask, and count these pads in a note.
 
 ## Part fields
 
@@ -284,6 +294,13 @@ boards agree for the first three.
   and a pad's `Xform` holds only `rotation` (our boards and openly licensed boards). Square
   corners beside a radius, and a mirror or any other Xform setting on a pad, are counted in notes:
   nothing we have shows what they draw.
+- A `RectCham` is a rectangle of `width` x `height` that loses `chamfer` along both sides of each
+  corner it names with `true`: `upperLeft`, `upperRight`, `lowerRight`, `lowerLeft`, before the
+  pad's turn and as seen from the front, also on the back (`tests/cases/k10-cut-corners-b.xml` and
+  `-c.xml`, against KiCad's own Gerber files of the board). A corner that is not cut is not named.
+  KiCad can round the other corners of such a pad, and the file does not say so
+  (`tests/cases/k10-pad-kinds-c.xml`: rounded by 0.2 on the board), so they are read as sharp, with
+  a note. A `RectCham` that names no corner is in none of our files and is left out.
 - Not seen in any of these, so left out or counted: a `Cutout` in a dictionary shape (the whole
   shape is left out), and a `LineDesc` written inside an `Outline` (no stroke is drawn from it). A
   `HOLLOW` fill there is read as it is in the dictionaries: the outline is not filled.
