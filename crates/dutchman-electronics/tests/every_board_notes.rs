@@ -66,6 +66,7 @@ const FIELDS: &[&str] = &[
     "models",
     "not_fitted",
     "number",
+    "opacity",
     "outline",
     "owner",
     "pad_paste",
@@ -152,12 +153,49 @@ fn followed(schema: &'static Value) -> Vec<&'static Value> {
     found
 }
 
+/// A path names a pad, and all that a footprint holds, by the part that has it, so that a note
+/// leads to one object on the board. The document holds them in the footprint of the part. A pad
+/// there also has a net, paste, and mask on a face, which the document says elsewhere or not at
+/// all, so a path ends at the pad.
+fn in_footprint(parts: &[String], document: &Value) -> Vec<String> {
+    let [boards, board, components, id, rest @ ..] = parts else {
+        return parts.to_vec();
+    };
+    let below = rest.first().map(String::as_str);
+    if components != "components" || !matches!(below, Some("pads" | "footprint")) {
+        return parts.to_vec();
+    }
+    let part = document.get(boards).and_then(|b| b.get(board));
+    let part = part.and_then(|b| b.get(components)?.get(id));
+    // A part that was left out is not there: its footprint has its number.
+    let footprint = part.and_then(|part| part.get("footprint")?.as_str());
+    let footprint = footprint.map_or_else(
+        || id.replace("component-", "footprint-"),
+        ToString::to_string,
+    );
+    let mut rest = rest;
+    if below == Some("footprint") {
+        rest = &rest[1..];
+    } else if let [_, _, field @ ..] = rest {
+        let own = match field {
+            [name] => matches!(name.as_str(), "net" | "paste"),
+            [name, face] => name == "mask" && matches!(face.as_str(), "top" | "bottom"),
+            _ => false,
+        };
+        if own {
+            rest = &rest[..2];
+        }
+    }
+    let start = [boards, board, &"footprints".to_string(), &footprint];
+    start.into_iter().chain(rest).cloned().collect()
+}
+
 /// Whether a path of the document names something in it. A field that the document leaves unset
 /// is there when the schema knows it; an entry of a map or a list is there only when it is.
 fn is_in_document(parts: &[String], document: &Value, board: &Board) -> bool {
     let mut schemas = followed(schema());
     let mut value = Some(document);
-    for part in parts {
+    for part in &in_footprint(parts, document) {
         let field = schemas
             .iter()
             .find_map(|s| s.get("properties").and_then(|p| p.get(part)));
