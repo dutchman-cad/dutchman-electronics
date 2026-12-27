@@ -102,6 +102,18 @@ fn size(word: &str) -> Option<[u32; 2]> {
     let (w, h) = word.split_once('x')?;
     Some([count(w)?, count(h)?])
 }
+/// Whether a footprint's name says nothing but rows and pins, such as `1X22` or `2X05/90`: a pin
+/// header that something plugs into, whatever its value names.
+fn pin_header(footprint: &str) -> bool {
+    let name = footprint.rsplit(':').next().unwrap_or(footprint);
+    let lower = name.trim().to_ascii_lowercase();
+    let mut parts = words(&lower).into_iter();
+    let rows_and_pins = parts
+        .next()
+        .and_then(size)
+        .is_some_and(|[rows, pins]| rows <= 4 && pins <= 100);
+    rows_and_pins && !parts.any(|w| ["display", "screen", "lcd", "oled", "tft"].contains(&w))
+}
 impl Description {
     fn scan(&mut self, text: &str, from: Source) {
         if text.len() > MAX_FACT_BYTES {
@@ -277,6 +289,7 @@ impl Description {
             Source::Layout,
         );
         out.scan(&part.footprint, Source::Layout);
+        out.other |= pin_header(&part.footprint);
         out.scan(&part.comment, Source::Layout);
         out.limited |= part.properties.len() > MAX_FACT_FIELDS;
         for (key, value) in part.properties.iter().take(MAX_FACT_FIELDS) {
@@ -367,6 +380,15 @@ mod tests {
         assert_eq!(d.controller.value(), "SSD1306");
         assert!(scan("OLED 0x64").pixels.first.is_none());
         assert!(scan("OLED 100001x64").pixels.first.is_none());
+    }
+    #[test]
+    fn a_footprint_of_rows_and_pins_is_a_header() {
+        for name in ["1X22", "2X05/90", "Pins:2x20", "1x04_P2.54mm"] {
+            assert!(pin_header(name), "{name}");
+        }
+        for name in ["TEXT_LCD", "2X16_LCD", "128X64", "MODULE_1X22", "X4", ""] {
+            assert!(!pin_header(name), "{name}");
+        }
     }
     #[test]
     fn fields_keep_controller_spelling_and_conflicts() {
