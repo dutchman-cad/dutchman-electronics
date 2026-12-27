@@ -311,7 +311,6 @@ fn only_the_note_with_a_size_stays_for_a_moved_text() {
         model_map: None,
         module_map: None,
         heatsink_map: None,
-        layer_map: Default::default(),
     };
     let mut notes = Vec::new();
     let outcome = convert::run_seen(&request, &mut |made| notes = made.notes.to_vec());
