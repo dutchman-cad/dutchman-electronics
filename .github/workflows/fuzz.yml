@@ -18,7 +18,7 @@ jobs:
           - side: heights
             commit: 9bd8063720214788abb4da6a7f7814ce0ba0d171
           - side: outlines
-            commit: 35be32de858f3e7785134f8f2fc71ae16c5fc289
+            commit: 94ca4b037fe677d217f3a4f50293cd846ba6f348
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,7 +41,9 @@ jobs:
       matrix:
         tests:
           - "-p dutchman-electronics --lib"
-          - "-p dutchman-electronics --test board_data_more_formats --test displays --test connectivity_reference"
+          - "-p dutchman-electronics --test board_data_more_formats --test displays --test connectivity_reference --test convert_report --test detect_across_formats"
+          - "-p eagle-brd"
+          - "-p gerber"
     steps:
       - uses: actions/checkout@v4
         with:
