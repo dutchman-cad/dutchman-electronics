@@ -8,7 +8,7 @@ use super::{curve, fit, point, quoted, WELD};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
-    LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
+    LayerKind, LayerRole, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
     KICAD_EM_PER_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -300,7 +300,8 @@ fn note_layer_number(name: &str) -> Option<usize> {
 }
 
 /// The KiCad layer of each mechanical layer that holds a drawing. A layer with the name of one of
-/// KiCad's own layers of notes is that layer, with the name it shows there. The others become
+/// KiCad's own layers of notes is that layer, with the name it shows there. The first layer of glue
+/// on a side is KiCad's adhesive layer of that side, unless one has its name. The others become
 /// user layers in ID order; a layer's own name goes into the table when it cannot be taken for
 /// another layer.
 fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id, UserLayer> {
@@ -336,6 +337,25 @@ fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id,
             _ => String::new(),
         };
         let entry = format!("({number} \"{name}\" user{own})");
+        let name = name.to_string();
+        users.insert(*id, UserLayer { name, entry });
+    }
+    for (id, layer) in &mechanical {
+        let (name, shown) = match layer.side {
+            Side::Top => ("F.Adhes", "F.Adhesive"),
+            Side::Bottom => ("B.Adhes", "B.Adhesive"),
+            _ => continue,
+        };
+        if users.contains_key(id) || !layer.roles.contains(&LayerRole::Adhesive) {
+            continue;
+        }
+        let Some(number) = note_layer_number(name).filter(|_| kicad.insert(name.to_string()))
+        else {
+            continue;
+        };
+        // As every KiCad 10 board of ours lists them: `(9 "F.Adhes" user "F.Adhesive")`.
+        let entry = format!("({number} \"{name}\" user \"{shown}\")");
+        taken.insert(shown);
         let name = name.to_string();
         users.insert(*id, UserLayer { name, entry });
     }

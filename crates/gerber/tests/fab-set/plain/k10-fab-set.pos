@@ -1,0 +1,12 @@
+### Footprint positions - created on 2026-12-24T17:38:40 ###
+### Printed by KiCad version 10.0.9
+## Unit = mm, Angle = deg.
+## Side : All
+# Ref     Val        Package                PosX       PosY       Rot  Side
+D1                   SOT                120.0000  -120.0000  -45.0000  bottom
+R2        4k7        R_0603             120.0000  -110.0000   30.0000  bottom
+C1        100n,_X7R  C_0603             110.0000  -120.0000   90.0000  top
+J1        PIN        Header             130.0000  -110.0000    0.0000  top
+J2        DC         Jack               140.0000  -120.0000    0.0000  top
+R1        10k        R_0603             110.0000  -110.0000    0.0000  top
+## End

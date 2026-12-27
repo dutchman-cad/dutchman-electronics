@@ -2,7 +2,8 @@
 
 We read a board's fab outputs, from one folder or from a ZIP, tar, or gzip-compressed tar archive of them, as listed in
 [our format table](../../README.md#formats): plain RS-274X and Gerber X2 layer files, the Gerber job file when
-there is one, Excellon (XNC) drill files, and Gerber X3 component layers. See the
+there is one, Excellon (XNC) drill files, and Gerber X3 component layers, with the test netlist
+and the placement file beside them. See the
 [label definitions](README.md). Everything the reader knows comes from Ucamco's published
 specifications and from our own exports; the [sources page][sources] says which section gave
 what. Our comparisons of the reader's output with the boards those exports were made from (KiCad 10.0.8 and Altium Designer 26.12.2) were withdrawn, because the tool that ran them depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools.
@@ -10,7 +11,7 @@ what. Our comparisons of the reader's output with the boards those exports were 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
 | Copper net names | Read exactly | Copper areas from draws, flashes, and regions, component pads, and matched drills keep one explicit .N name. Missing, N/C, or multiple names remain unspecified. |
-| Nets of a set with no .N at all | Approximated | Copper that touches, joined through plated holes, is one net (`Net-1` and on) when it has a pad, via, or hole; other copper has no net. A short in the artwork makes one net of two. Very large boards pass a limit, and a note says the nets were omitted. |
+| Nets of a set with no .N at all and no test netlist | Approximated | Copper that touches, joined through plated holes, is one net (`Net-1` and on) when it has a pad, via, or hole; other copper has no net. A short in the artwork makes one net of two. Very large boards pass a limit, and a note says the nets were omitted. |
 | Pads | Approximated | A flash with `.P` and an `SMDPad` or `BGAPad` function is its part's pad, with the pad number. A flash without `.P` under a solder mask opening, with no hole in it, is a pad of no part. A plated through hole with a flashed land at its center on both outer layers is one through-hole pad, with the shape of each face, its net, and with `.P` its part and number. A hole of a `ViaDrill` tool, a `ViaPad` flash, or a plain round land the mask does not open is a via; it takes the diameter of its lands when every copper layer it spans flashes the same circle. Drawn lands, lands set off from their hole, and lands on planes stay plain copper. Without component layers, the parts come from `.P`, at the middle of their pads at rotation 0. |
 | Copper, solder mask, and silkscreen | Approximated | We draw each layer's image (dark and clear objects, negative layers, blocks, and step and repeat). The [cross-check test][cross] compares every face with the board's own reader, with a test tolerance of 0.02 mm mean outline distance (0.04 mm for Altium's silkscreen). No measured bound now. |
 | Layer format features | Read exactly | Units and coordinate formats, the standard apertures with holes, every macro primitive (the deprecated moiré by its extent only) with variables and arithmetic, straight and circular draws (multi-quadrant and the deprecated single-quadrant mode), regions with cut-in holes, dark and clear polarity, mirror, rotate, and scale of flashes; step and repeat, block apertures, and `.FileFunction` and `.FilePolarity` deciding the role. Copper keeps the net its `.N` attribute names, when it names exactly one. The [conformance tests][conformance] give each a small hand-written file and check its geometry against hand-worked numbers within 0.001 mm (0.01 mm² where curves are flattened to combine them). They check the cases listed, not every file. |
@@ -19,11 +20,13 @@ what. Our comparisons of the reader's output with the boards those exports were 
 | Parts from X3 component layers | Read exactly | Designator, footprint, value, side, place, and rotation of each `ComponentMain` flash. The [placement tests][placements] check them against the KiCad board within 0.001 mm, bottom-side rotations included. There are no 3D models: a part whose SMD pads make a known package gets a [standard body](../../README.md#standard-bodies), sized by its `.CHgt` height when the file gives one. A part with a pad drawn other than as a plain flash, or a through-hole pad whose lands are not found, gets no pads of its own and no standard body; a note names it. |
 | Part data fields (`.CMfr`, `.CMPN`, `.CMnt`, `.CPgN`, `.CPgD`, `.CLbN`, `.CLbD`, `.CSup`) | Read exactly | In `convert`, fields of the part named Manufacturer, Manufacturer part number, Mount type, Package name, Package description, Library name, Library description, and Supplier (one for each supplier, written `supplier: part name`). The [design tests][design] check them. A package (`read`) leaves them out, with one note per attribute name counting the parts carrying it. |
 | Other component attributes | Noted and left out | One note per attribute name counts the parts carrying it (the first 64 names; one more note counts the rest). |
-| Component outlines, pins, and embedded-component layers | Noted and left out | They are not placements; a note says so. A component layer has no do-not-populate flag, so every part is read as fitted, and the same note says so. |
-| Plain pick-and-place files (`.pos`, `.csv`) | Not read | We do not parse these files; the [sources page][sources] lists what we do read. |
+| Component outlines and pins | Read exactly | In `convert`, each outline of a component layer is a line of the width the file gives, on a layer of its side: the type `Courtyard` is a courtyard, and `Body`, `Lead2Lead`, and `Footprint` have layers of their own. Each pin is its mark, with its number and function beside it in letters of 0.3 mm (the size is ours). Both belong to their part. A pin makes no pad: only the copper file says which copper is a part's pad. The [drawing tests][drawings] check them against the board. A package (`read`) leaves them out, with a note. |
+| Embedded-component layers | Noted and left out | A component layer of an inner copper layer places parts inside the board, which the board model cannot hold. A component layer has no do-not-populate flag, so every part is read as fitted, and a note says so. |
+| Placement file beside the set (`.pos`, `.csv`) | Read exactly | Designator, value, package, place, turn, and side of each line, within the file's rounding. The [placement file tests][posfiles] check KiCad's text and CSV forms, in mm and inches, against the KiCad board, bottom parts included. The unit must be stated: KiCad's text form states it, and its CSV form does not, so a CSV is left out until it gets a first line `## Unit = mm` or `## Unit = inches`; a note says so. Component layers win: beside them the file only adds what they lack, and a note names each part it disagrees on. A file whose parts do not fit the board is left out. The file does not say which parts are not to be placed. See the [sources page][sources]. |
+| Test netlist beside the set (IPC-D-356) | Read exactly | The net names of a set whose Gerber files state none, and the part and pin of its pads. [How it is read](../gerber/ipc-d-356.md) gives the limits: KiCad writes short names in capitals and cuts designators to 6 characters. The [netlist tests][netlist] check the nets and pads against the KiCad board. |
 | Solder paste | Read exactly | In `convert`, every flash, macro, region, and draw of a `Paste` layer, on its side. An opening with a surface pad's own shape says that the pad has paste, and is not drawn a second time; every other opening is a filled area, and the other pads of a side with a paste file get none. The overlapping pieces of one macro flash are merged into one area (a very detailed macro stays in pieces). A package (`read`) does not draw paste, and its note names the files. The [design tests][design] check openings and pads. |
-| Assembly and fabrication drawings | Approximated | In `convert`, `AssemblyDrawing` of a side and `FabricationDrawing` are filled areas on layers of that purpose; lines become areas. A package (`read`) leaves them out, with a note. |
-| Courtyards, drill maps, and other drawings | Noted and left out | The Layer Format names no courtyard file function, and KiCad writes its courtyard layers as `Other,User`, so we cannot tell them apart from other layers. The [sources page][sources] lists the file names left out. |
+| Glue, assembly drawings, drill maps, and every other drawing | Approximated | In `convert`, each file is a layer with its side, when the file states one, and its purpose; [the table below](#file-functions) has them all. Lines become filled areas. A package (`read`) leaves them out, with a note. The [drawing tests][drawings] check them, also after a trip to KiCad. |
+| Courtyard layers | Approximated | The Layer Format names no courtyard file function, and KiCad writes its courtyard layers as `Other,User`, the same as its user layers. So `convert` keeps such a file as a drawing with the file's name. The courtyards in component layers say what they are, and are read as courtyards. |
 | Layer list and layer mapping (`layers`, `--layer`) | Read exactly | We list file names, roles, sides, and role sources; `--layer FILE=ROLE` overrides an artwork role. For drill files, `plated-holes` and `unplated-holes` set plating for every hole, through the board unless the file specifies a span. A drill file with unknown plating whose name ends in KiCad's `-PTH` or `-NPTH` takes that plating (source `file name`, with a Warning); any other is read as unplated, with a Warning naming the file and the plated-holes mapping (source `default`). We list these as kind `drill`, drawn as `plated-holes` or `unplated-holes`; the [layer list tests][layerlist] and [set tests][sets] cover the listing and the file-name plating. Explicit `unplated-holes` also overrides plating; `none` or `mechanical` leaves the file out. The board model's layers are the copper, silkscreen, mask, and profile files the set draws; none has a purpose or a pair (no file role the reader keeps is a courtyard, assembly, or other mechanical purpose). |
 
 [sources]: ../gerber-sources.md
@@ -34,6 +37,9 @@ what. Our comparisons of the reader's output with the boards those exports were 
 [job]: ../../crates/gerber/src/job.rs
 [layerlist]: ../../crates/dutchman-electronics/tests/layers_command.rs
 [design]: ../../crates/gerber/tests/design.rs
+[drawings]: ../../crates/gerber/tests/drawings.rs
+[posfiles]: ../../crates/gerber/tests/placement.rs
+[netlist]: ../../crates/gerber/tests/netlist.rs
 
 Without attributes or a job-file role, we recognize the KiCad and Altium X2 names documented on the [sources page][sources]. One Degraded note names every fallback; unknown files are left out with a note, and a set where no copper file can be told is refused with the endings to rename to. Eagle's CAM file names are not recognized. Without a stack we retain the even-spacing note. Altium `.GPn` files have no filename fallback and are left out with a note.
 
@@ -70,6 +76,32 @@ describe tenting separately; we do not infer barrel filling from them.
 
 We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
 
+## File functions
+
+Every value that a layer file's `.FileFunction` can have (Layer Format 5.6.3), and what becomes of
+the file. "Kept" is what `convert` does; a package (`read`) shows only the finished board, and a
+note names each file it leaves out. A function that must state a side and does not is left out.
+
+| File function | What happens | Where it goes |
+|---|---|---|
+| `Copper`, `Soldermask`, `Legend`, `Profile` | Kept, also in a package | Copper, mask openings, silkscreen, and outline |
+| `Component` | Kept, also in a package | The parts; in `convert` also their outlines and pins |
+| `Plated`, `NonPlated` | Read in part, with a note | Only the square holes; the drill files give the holes |
+| `Paste` | Kept | Paste of its side |
+| `Glue` | Kept | A layer for glue on its side; KiCad's `F.Adhes` or `B.Adhes` |
+| `AssemblyDrawing` | Kept | An assembly drawing of its side; KiCad's `F.Fab` or `B.Fab` |
+| `Carbonmask`, `Goldmask`, `Heatsinkmask`, `Peelablemask`, `Silvermask`, `Tinmask` | Kept as a drawing | A layer of its side with that purpose |
+| `Depthrout`, `Vcut`, `Viafill` | Kept as a drawing, with a warning | A layer with that purpose. The board itself has no such cut and no such filling |
+| `FabricationDrawing`, `Drillmap`, `Vcutmap`, `ArrayDrawing` | Kept as a drawing | A layer without a side, with that purpose |
+| `Other`, `OtherDrawing` | Kept as a drawing | A layer without a side. Its purpose is the file's own word, such as "user" or "comment" |
+| `Pads` | Left out, with a note | It repeats the pads of the copper files |
+| Any other value | Left out, with a note | |
+
+In KiCad, a drawing without a layer of its own there is on a user layer with the file's name.
+A known drawing never supplies a missing board outline, even when its lines enclose all copper. In
+Circuit JSON, filled shapes have a place only on an assembly drawing or a courtyard; a note names
+each layer that is left out.
+
 ## Neutral-model coverage
 
 We use the [coverage labels](coverage.md) for this compact inventory.
@@ -93,7 +125,7 @@ The descriptions above give the supported cases and limits.
 | Mask | read |
 | Paste | read |
 | Silkscreen | read |
-| Courtyards | not in the format |
+| Courtyards | noted |
 | Components | read |
 | Nets | read |
 | Text | not in the format |
@@ -102,7 +134,8 @@ The descriptions above give the supported cases and limits.
 ## Command and attribute inventory of our CC0 sets
 
 We audited every layer and drill file under
-`crates/gerber/tests/boards`, including `kicad-oval-drills/route`.
+`crates/gerber/tests/boards`, including `kicad-oval-drills/route`, and
+`crates/gerber/tests/fab-set/full`.
 The six sets are `altium-all-features`, `kicad-all-features`,
 `kicad-all-features-plain`, `kicad-all-features-separate-drills`,
 `kicad-oval-drills`, and `k10-via-fill`. Their unchanged README.txt files establish provenance and
@@ -150,7 +183,7 @@ method names belong to `Parser` in `layer.rs` unless otherwise stated.
 | `TF.FileFunction`: Paste (Top, Bot) | Read in part | `design.rs: meaning → add`, for `convert`; a package leaves it out with a note (`assemble.rs: role → Role::Unused`). | `attribute:TF.FileFunction:Paste` |
 | `TF.FileFunction`: Plated,1,4,PTH,Drill; NonPlated,1,4,NPTH,Drill | Read in part | `assemble.rs: role → Squares::new / notes`; square flashes refine matching separate drill holes. Other drill-map artwork is excluded with the square-holes-only note. | `attribute:TF.FileFunction:Plated`, `attribute:TF.FileFunction:NonPlated` |
 | `TF.FileFunction`: AssemblyDrawing | Read in part | `design.rs: meaning → add`, for `convert`; a package leaves it out with a note. |
-| `TF.FileFunction`: Drillmap, Glue, Other, OtherDrawing | Noted as dropped | `assemble.rs: role → Role::Unused → read`; these artwork roles are outside the board model. | `attribute:TF.FileFunction:AssemblyDrawing`, `attribute:TF.FileFunction:Drillmap`, `attribute:TF.FileFunction:Glue`, `attribute:TF.FileFunction:Other`, `attribute:TF.FileFunction:OtherDrawing` |
+| `TF.FileFunction`: Drillmap, Glue, Other, OtherDrawing | Read in part | `design.rs: meaning → add`, for `convert`; a package leaves them out with a note (`assemble.rs: role → Role::Unused`). | `attribute:TF.FileFunction:AssemblyDrawing`, `attribute:TF.FileFunction:Drillmap`, `attribute:TF.FileFunction:Glue`, `attribute:TF.FileFunction:Other`, `attribute:TF.FileFunction:OtherDrawing` |
 | `TF.FilePolarity`: Positive, Negative | Read | `tf → assemble.rs: read`; negative copper and mask image interpretation. | `attribute:TF.FilePolarity:Positive`, `attribute:TF.FilePolarity:Negative` |
 | `TF.GenerationSoftware` | Read in part | `tf` recognizes Altium for export-specific behavior; other generator details are ignored without a note. | `attribute:TF.GenerationSoftware` |
 | `TF.ProjectId` | Read | `tf → assemble.rs: read`; project identity distinguishes sets. | `attribute:TF.ProjectId` |
@@ -158,11 +191,11 @@ method names belong to `Parser` in `layer.rs` unless otherwise stated.
 | `TA.AperFunction`: SMDPad,CuDef | Read | `attach_function → flash → component.rs: pads / pad`; eligible flashes become owned component pads. | `attribute:TA.AperFunction:SMDPad` |
 | `TA.AperFunction`: ComponentPad | Read in part | `lands.rs` makes it a through-hole pad with its drilled hole; without one, its part gets no standard body (`component.rs: pad_notes`). | `attribute:TA.AperFunction:ComponentPad` |
 | `TA.AperFunction`: ComponentMain | Read | `attach_function → flash → component.rs: read`; placement anchor. | `attribute:TA.AperFunction:ComponentMain` |
-| `TA.AperFunction`: ComponentOutline,Footprint; ComponentPin | Noted as dropped | Geometry is decoded in `layer.rs`, but `component.rs: notes` reports that component-layer outlines and pins are excluded. | `attribute:TA.AperFunction:ComponentOutline`, `attribute:TA.AperFunction:ComponentPin` |
+| `TA.AperFunction`: ComponentOutline,Footprint or Courtyard; ComponentPin | Read in part | `design.rs: add_components`, for `convert`; a package leaves them out (`component.rs: notes`). | `attribute:TA.AperFunction:ComponentOutline`, `attribute:TA.AperFunction:ComponentPin` |
 | `TA.AperFunction`: Conductor, NonConductor, ViaPad, Profile | Read in part | `attribute → attach_function`; aperture geometry is read; these labels do not change its interpretation or survive as model metadata, and are counted by name in one information note per file. | `attribute:TA.AperFunction:Conductor`, `attribute:TA.AperFunction:NonConductor`, `attribute:TA.AperFunction:ViaPad`, `attribute:TA.AperFunction:Profile` |
 | `TA.AperFunction`: ComponentDrill; ViaDrill,NotFilled; OtherDrill with a Pad Free description | Read in part | `attribute → attach_function`; drill-map geometry reaches `assemble.rs: Squares`. Descriptions and filling metadata are not retained; the square-holes-only note reports the map restriction. | `attribute:TA.AperFunction:ComponentDrill`, `attribute:TA.AperFunction:ViaDrill`, `attribute:TA.AperFunction:OtherDrill` |
 | `TO.N` | Read in part | `attribute → region_net → draw / flash / end_region`; exactly one nonempty name other than N/C is retained. Missing, N/C, and multiple names remain unspecified. | `attribute:TO.N` |
-| `TO.P` | Read in part | `pad_owner → component.rs: pads`; the designator associates copper with a part, and the second field is the pad number. Component-layer pins are noted as excluded. | `attribute:TO.P` |
+| `TO.P` | Read in part | `pad_owner → component.rs: pads`; the designator associates copper with a part, and the second field is the pad number. On a component layer it names a pin (`design.rs: add_components`). | `attribute:TO.P` |
 | `TO.C` | Read in part | `component.rs: read` retains the placement designator. Copper ownership uses `.P`, not `.C`; redundant copper `.C` metadata is ignored without a note. | `attribute:TO.C` |
 | `TO.CFtp`, `TO.CVal`, `TO.CRot` | Read | `component.rs: read`; footprint, value, and rotation, including bottom-side conversion. | `attribute:TO.CFtp`, `attribute:TO.CVal`, `attribute:TO.CRot` |
 | `TO.CLbN`, `TO.CMnt` | Read in part | `component.rs: read`: part data fields for `convert`; a package leaves them out (`Tally::unread → notes`). | `attribute:TO.CLbN`, `attribute:TO.CMnt` |
@@ -206,7 +239,7 @@ letter sequence; layer function categories retain their first field.
 Of the X2 attributes in our CC0 sets, we read `TF.FileFunction`, `TF.FilePolarity`,
 `TF.ProjectId`, `TF.GenerationSoftware` (to recognize one exporter), `TO.N`, `TO.P`,
 the `TO.C` family on component layers (the data fields only for `convert`), and the aperture functions `SMDPad`, `BGAPad`,
-and `ComponentMain`. Component-layer outlines, pins, library names, and mounting
+and `ComponentMain`; `convert` also keeps `ComponentOutline` and `ComponentPin`. Component-layer outlines, pins, library names, and mounting
 types are reported by the component notes of a package read. The bookkeeping file attributes
 `TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, and `TF.MD5` carry no design
 data and get no note, as the [loss audit](../reader-loss-audit.md) requires. Every

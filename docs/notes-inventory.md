@@ -985,3 +985,63 @@ source-box group and any nets reached through plated holes or shorts. The total 
 also withholds groups that have not been checked. Invalid geometry or an excessive source
 item or layer count still gives `Copper connectivity was not checked: {reason}` and no
 findings. These notes describe the contact check, without dropping source copper.
+
+## Gerber whole sets: retained information
+
+| `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
+| `crates/gerber/src/assemble.rs` | the net names are those of the test netlist {name} (IPC-D-356): {} name(s) on {} connected copper area(s) |
+| `crates/gerber/src/netlist.rs` | {name} measures from another origin than the Gerber files: its points were moved by ({}, {}) mm |
+| `crates/gerber/src/netlist.rs` | {name} has no end record (999): it may be cut off |
+| `crates/gerber/src/netlist.rs` | {} pad(s) or via(s) of the set have no test point in {name} |
+| `crates/gerber/src/netlist.rs` | {capitals} net name(s) of {name} are in capitals, as KiCad writes every name of up to {SHORT_NAME} characters there: small letters of the board's own names are not known |
+| `crates/gerber/src/assemble.rs` | {} part(s) were made from the test netlist {}, each at the middle of its pads at rotation 0, with no footprint name or value; one without a surface pad is put on top |
+| `crates/gerber/src/assemble.rs` | {count} net(s) with no test point in {from} got made-up names, Net-1 and on |
+| `crates/gerber/src/netlist.rs` | {replaced} net name(s) of {name} hold a question mark, which KiCad writes for a space or a character that is not ASCII |
+| `crates/gerber/src/netlist.rs` | {cut} net name(s) of {name} have {LONGEST_NAME} characters, the most the file holds: the start of a longer one is missing |
+| `crates/gerber/src/netlist.rs` | {} pad(s) are pads of {} part(s) because the test netlist {name} has their part and pin exactly there |
+| `crates/gerber/src/netlist.rs` | {name} cuts a designator after {PART_WIDTH} characters and a pin name after {PIN_WIDTH} |
+| `crates/gerber/src/assemble.rs` | {covered_pads} flash(es) without a solder mask opening became pads, because the test netlist has a pad exactly there |
+| `crates/gerber/src/placement.rs` | placed {count} part(s) from the placement file {name}, with no 3D models; it does not say which parts are not to be placed, so every part is read as fitted |
+| `crates/gerber/src/placement.rs` | {name} measures from the origin of the test netlist: its parts were moved by ({}, {}) mm |
+| `crates/gerber/src/placement.rs` | {name} has the X of its bottom parts negated: they fit the board only when it is turned back |
+| `crates/gerber/src/placement.rs` | the bottom parts of {name} would fit the board with their X negated as well; they were read as the file states them |
+| `crates/gerber/src/placement.rs` | {name} has more than one line for a designator; each is a part of its own, and their pads cannot be told apart: {} |
+| `crates/gerber/src/design.rs` | {outlines} outline(s) and {pins} pin(s) of the component layers are drawn on layers of their own; a pin's number and function stand beside it in letters of {PIN_TEXT} mm, and its copper is no pad of the part unless the copper file says so |
+| `crates/gerber/src/design.rs` | component outline(s) that do not end where they start, kept as they are drawn: {} |
+
+## Gerber whole sets: omissions and limits
+
+| `crates/gerber/src/assemble.rs` | {name} was omitted: most of the drilled points of this test netlist are not holes of the set, also when its origin is moved |
+| `crates/gerber/src/assemble.rs` | {name} was omitted: most points of this test netlist lie on no copper of the set, and it has no drilled point that could show another origin |
+| `crates/gerber/src/assemble.rs` | omitted as copies of a test netlist that was read: {} |
+| `crates/gerber/src/assemble.rs` | omitted: {} are different test netlists that fit the set, and nothing says which one holds; keep one of them |
+| `crates/gerber/src/assemble.rs` | {name} is in the set twice; the second was omitted |
+| `crates/gerber/src/netlist.rs` | {name}: {} line(s) that are not laid out as a test netlist's were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} record(s) of a kind that is not read were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} line(s) after the end of the netlist were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} test point(s) past the most a file may give were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} test point(s) that lie on no copper of the set were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} test point(s) name another net than the Gerber files state there; their names were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name} gives several net names to one connected copper area; the copper was not split, it takes the name with the most points, and the others were omitted: {} |
+| `crates/gerber/src/netlist.rs` | more than {MAX_CHECKS} checks for the copper under the points of {name}: the net names of the points left were omitted |
+| `crates/gerber/src/netlist.rs` | part(s) of {name} with a pin that is not at the middle of a pad of the set; which pads are theirs was omitted: {} |
+| `crates/gerber/src/netlist.rs` | designator(s) of {name} with {PART_WIDTH} characters, where the file cuts them, and one pin in two places: they may be several parts, so which pads are theirs was omitted: {} |
+| `crates/gerber/src/placement.rs` | {name} has another {place, turn, side, package, or value} than {the component layers or the placement file read before it} for {} part(s); its {field} was omitted: {} |
+| `crates/gerber/src/placement.rs` | {name} was omitted: the set has no outline and no copper, so nothing shows whether its parts fit the board |
+| `crates/gerber/src/placement.rs` | {name} was omitted: too many of its {} part(s) lie outside the board or off their own pads, so it measures from another origin than the Gerber files |
+| `crates/gerber/src/placement.rs` | {name}: {} line(s) that do not give a part, its place, turn, and side were omitted ({lines}) |
+| `crates/gerber/src/placement.rs` | {name}: {} part(s) without a designator were omitted ({lines}) |
+| `crates/gerber/src/placement.rs` | {name}: {} part(s) past the most a file may give were omitted ({lines}) |
+| `crates/gerber/src/placement.rs` | {name}: {} column(s) with names that are not read were omitted: {} |
+| `crates/gerber/src/placement.rs` | placement pairing passed the limit of {MAX_PAIR_CHECKS} comparisons: repeated designators left were paired without comparing their places |
+| `crates/gerber/src/component.rs` | placed {} part(s) from the component layers {}, with no 3D models; in a design read the layers' objects other than parts, outlines, and pins were omitted |
+| `crates/gerber/src/design.rs` | {name} asks for {work}; it is kept as a drawing, and the board itself was read without it, so that was omitted there |
+| `crates/gerber/src/design.rs` | outlines or pins of the component layers name no part, or none that is there once and on that side, so their tie to a part was omitted: {} |
+| `crates/gerber/src/design.rs` | component outline(s) of a type the Layer Format does not define were omitted: {} |
+| `crates/gerber/src/design.rs` | {over} outline(s) and pin(s) of the component layers past the first {MAX_DRAWN} were omitted |
+| `crates/gerber/src/layer.rs` | {n} ComponentOutline draw(s) were omitted: clear, inside a block or step and repeat, or not drawn with a circle |
+| `crates/gerber/src/layer.rs` | {n} ComponentPin flash(es) were omitted: without a .P, clear, or inside a block or step and repeat |
+
+A netlist or placement file that cannot be parsed uses the existing `{name} was omitted: {reason}` note. Reasons include missing, conflicting, or unsupported units and missing required columns.
+
+| `crates/gerber/src/design.rs` | {shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; the rest of their number and function was omitted |

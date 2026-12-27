@@ -17,9 +17,11 @@ so much of what a design file holds is not there to be kept.
 | Copper | One file for each layer | A filled shape for each flash, stroke, and region. A track is a stroke like any other, so it is not a track anymore |
 | Holes | Excellon drill files | Place, size, plating, and the layers a hole joins |
 | Vias | When a drill tool or a flash says so, when a plain round land is not opened by the mask, or when a hole stops inside the board | Place, drill, and span. The via is as wide as its lands when every layer it joins flashes the same circle; otherwise the lands are filled shapes and it is as wide as its drill |
-| Net names | Only when the file has net attributes | A net on shapes, pads, and holes |
-| Parts | Only when the set has component layers | Designator, footprint name, value, place, turn, and side |
+| Net names | When the files have net attributes, or a test netlist (IPC-D-356) lies beside them | A net on shapes, pads, and holes |
+| Parts | When the set has component layers, or a placement file (`.pos`, `.csv`) lies beside it | Designator, footprint name, value, place, turn, and side |
 | Through-hole pads | Flashes on both outer layers at a plated through hole | Pads with the shape of each face |
+| Outlines and pins of parts | Only in component layers | A line for each outline; a mark with its number and function for each pin |
+| Glue, drill maps, and drawings | One file each | Filled shapes on a layer with the side and the purpose the file states |
 | Pads of parts | Only when the copper names the part and the pad, and every pad of that part is a flash that can be taken whole | Pads with their number and outline. All others stay filled shapes |
 | Silkscreen and solder mask | One file for each side | Filled shapes |
 | Texts, zones, variants, and design rules | Never. Texts and zones are only drawn | Nothing |
@@ -42,8 +44,23 @@ so much of what a design file holds is not there to be kept.
 | Solder mask openings | Kept as filled shapes | A note for each |
 
 `convert` also keeps the solder paste (on the pads whose own shape an opening is, else as filled
-shapes), the assembly and fabrication drawings, and the part data fields of the component layers
-(`crates/dutchman-electronics/tests/gerber_design_convert.rs`).
+shapes) and the part data fields of the component layers
+(`crates/dutchman-electronics/tests/gerber_design_convert.rs`), and every other layer
+(`crates/dutchman-electronics/tests/gerber_whole_set.rs`):
+
+| In the set | In KiCad | In Circuit JSON |
+|---|---|---|
+| Glue of a side | `F.Adhes` or `B.Adhes` | A note |
+| Assembly drawing of a side | `F.Fab` or `B.Fab` | Fabrication paths |
+| Courtyards of a component layer | `F.CrtYd` or `B.CrtYd`, in the footprint of the part | Courtyard outlines of the part |
+| Other outlines, and pins with their number and function | A user layer with the name of the file and of what it is | Notes with lines and texts; a note for the marks |
+| Drill maps and every other drawing | A user layer with the file's name | A note |
+
+A file is a courtyard only when it says so. KiCad's own export calls its courtyard layers "user", so
+they come back as user layers, beside the courtyards of the component layers.
+
+A set without any attribute, with its netlist and its placement file beside it, comes back in KiCad
+with the nets, the parts, and the pads of the parts (the last test of the same file).
 
 ## The second trip
 
