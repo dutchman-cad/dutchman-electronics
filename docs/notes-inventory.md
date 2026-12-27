@@ -204,6 +204,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
+| `crates/dutchman-electronics/src/package/block_height.rs` | the height of the file's own body of this part was not used ({why}); the body keeps the standard {height} mm |
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
 | `crates/gencad/src/layers.rs` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/gencad/src/tracks.rs` | via(s) whose padstack does not say where they end: they are read as through vias |
@@ -443,6 +444,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 |---|---|
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
 | `crates/dutchman-electronics/src/package/over_block.rs` | height {top} mm, as the file's own body of this part gives it, in place of the typical {height} mm |
+| `crates/dutchman-electronics/src/package/block_height.rs` | height {height} mm, as the file's own body of this part gives it, in place of the standard {height} mm; any standoff up to 0.500 mm is included |
 | `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
 | `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
 | `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
@@ -952,11 +954,32 @@ manifest and in the conversion report.
 - Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
 - Info: a matched `light` only matters for board data when the output does not write that file.
 - Error: an invalid `light` word stops table reading and names its line.
+## Displays, motors, and haptics in board data
+
+These lists use the same grouped notes, pad collector, common fields, LED channel code,
+and circuit walk as encoders and buzzers. The existing notes for pad limits, conflicting
+pad nets, duplicate references, missing centers, unknown colors, and circuit walks apply.
+The new notes are below; each reason names references together, up to the existing limit.
+
+| Source | Note |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | displays, motors, and haptics after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | a display or actuator without a bounded reference is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display or actuator kind is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | some display or actuator net roles are not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display bus claims contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what lights the display backlight is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display window and active area are not stated by the board file |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what switches the haptic on is unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display dimensions have no proven unit |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator text beyond the size or count limit is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
 
 ## Gerber whole sets: retained information
 
 | Source | Message or dynamic fragment |
-|---|---|
 | `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
 | `crates/gerber/src/assemble.rs` | the net names are those of the test netlist {name} (IPC-D-356): {} name(s) on {} connected copper area(s) |
 | `crates/gerber/src/netlist.rs` | {name} measures from another origin than the Gerber files: its points were moved by ({}, {}) mm |
@@ -981,7 +1004,6 @@ manifest and in the conversion report.
 ## Gerber whole sets: omissions and limits
 
 | Source | Message or dynamic fragment |
-|---|---|
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most of the drilled points of this test netlist are not holes of the set, also when its origin is moved |
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most points of this test netlist lie on no copper of the set, and it has no drilled point that could show another origin |
 | `crates/gerber/src/assemble.rs` | omitted as copies of a test netlist that was read: {} |
@@ -1016,5 +1038,4 @@ manifest and in the conversion report.
 A netlist or placement file that cannot be parsed uses the existing `{name} was omitted: {reason}` note. Reasons include missing, conflicting, or unsupported units and missing required columns.
 
 | Source | Message or dynamic fragment |
-|---|---|
 | `crates/gerber/src/design.rs` | {shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; the rest of their number and function was omitted |

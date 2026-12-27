@@ -1,6 +1,7 @@
 //! Fills [`BoardData`] from a board that was read.
 
 mod controls;
+mod devices;
 mod knobs;
 mod surfaces;
 
@@ -796,6 +797,11 @@ pub(crate) fn build(
     } else {
         Default::default()
     };
+    let devices = if formats::is_first(request.format) {
+        devices::read(request, body, &facts, &pads, &shared, &found, &mut notes)
+    } else {
+        Default::default()
+    };
     let modules = request.modules.filter(|_| looks).map(|map| {
         let said = (&mut lines, &mut notes);
         super::modules::collect(request, &own, map, &facts, &shared, said)
@@ -813,6 +819,7 @@ pub(crate) fn build(
         && connectors.as_ref().is_none_or(Vec::is_empty)
         && controls.is_empty()
         && knobs.is_empty()
+        && devices.is_empty()
         && modules.is_none()
         && surfaces.is_none()
     {
@@ -825,6 +832,7 @@ pub(crate) fn build(
         connectors,
         controls,
         knobs,
+        devices,
         modules,
         surfaces,
         ..BoardData::default()
