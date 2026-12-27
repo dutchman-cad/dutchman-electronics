@@ -141,3 +141,12 @@ fn negative_zero_in_a_document_is_written_as_positive_zero() {
     value["x"] = serde_json::Number::from_f64(-0.0).map_or(Value::Null, Value::Number);
     assert_eq!(canon(&value).matches("\"x\":0").count(), 1);
 }
+
+#[test]
+fn a_string_without_escapes_is_written_as_it_is_and_counted() {
+    let value = json!("é / €");
+    assert_eq!(canon(&value), "\"é / €\"");
+    let size = canon(&value).len() as u64;
+    assert!(canonical_bytes(&value, size).is_ok());
+    assert!(canonical_bytes(&value, size - 1).is_err());
+}

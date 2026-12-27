@@ -430,6 +430,12 @@ than 20,000,000 pairs of edges near each other keeps its holes as they were read
 `crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
 takes them through both writers. It checks counts, work, and refusals, never time.
 
+To find unwritten top-level fields, we name the fields of the document and the board instead of
+copying their geometry into JSON. The field lists are exhaustive, so a new model field needs an
+explicit decision. Smaller object views keep metadata, locks, line styles, owners, and fill settings
+while leaving out geometry that we already write. Picture files and known extensions keep their
+existing notes, and each writer keeps its own rules for empty values.
+
 ## Objects that are not valid
 
 A board file can hold an object that the neutral document does not allow. We keep the rest of the
