@@ -482,8 +482,10 @@ fn older_versions_keep_pen_width_zones_and_fixed_hatch_fallbacks() {
                 0.0,
                 &format!(r#"width="0.4" isolate="0.3" thermals="no" pour="{style}""#,),
             );
+            // Copper without a contact is an island, which these versions leave out.
+            let anchor = via(5.0, 5.0);
             let xml = format!(
-                r#"<eagle version="{version}"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules><param name="msWidth" value="0.1mm"/></designrules><signals><signal name="GND">{polygon}</signal></signals></board></drawing></eagle>"#,
+                r#"<eagle version="{version}"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules><param name="msWidth" value="0.1mm"/></designrules><signals><signal name="GND">{polygon}{anchor}</signal></signals></board></drawing></eagle>"#,
             );
             let out = Eagle.read(xml.as_bytes()).unwrap();
             assert!(!out.board.copper.is_empty(), "{version}: {style}");

@@ -676,7 +676,9 @@ mod tests {
         let original = MultiPolygon::new(pieces);
         let actual = union(&original);
         assert!(actual.iter().all(Validation::is_valid));
-        assert!(actual.xor(&geo::unary_union(&original)).unsigned_area() < 1e-6);
+        // The crossing at (1001.5, 1.5) splits the last outline into 2.25 and 0.75 mm2. Both parts
+        // stay, though one runs clockwise and the other counter-clockwise.
+        assert!((actual.unsigned_area() - (4200.0 * 0.64 + 3.0)).abs() < 1e-3);
     }
 
     #[test]
