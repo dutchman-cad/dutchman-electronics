@@ -1087,6 +1087,25 @@ fn thickness(board: &Board, path: &str, notes: &mut Vec<Note>) -> Option<f64> {
     Some(between)
 }
 
+/// Millimeters: what a program takes for a board that states no thickness (the default of
+/// `thickness` in `third_party/circuit-json/src/pcb/pcb_board.ts`).
+const ASSUMED_THICKNESS: f64 = 1.4;
+
+/// A board whose thickness nobody can tell is written without one.
+fn no_thickness(path: String) -> Note {
+    Note::new(
+        "source.recovery_applied",
+        Stage::Encode,
+        format!(
+            "The board does not say how thick it is, so the new file does not either, and Circuit \
+             JSON then takes {ASSUMED_THICKNESS} mm. Add the `thickness` of the `pcb_board` \
+             element if yours is another."
+        ),
+    )
+    .with_disposition(Disposition::Substituted)
+    .with_path(path)
+}
+
 /// Validates, plans losses, and encodes one array. Strict mode refuses any inherited or new loss.
 /// The array alone has no 3D models, and notes say so. Use [`encode_with_models`] to get them.
 pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
@@ -1173,17 +1192,23 @@ fn write(
                 let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
                 let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
                 let maxy = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
-                let thickness = thickness(b, &bp, &mut notes).ok_or_else(|| {
-                    Refusal::new(
-                        RefusalKind::Unsupported,
-                        "encode.thickness",
-                        "board thickness must be known",
-                    )
-                })?;
-                surface = Some(thickness);
+                let stated = thickness(b, &bp, &mut notes);
+                if stated.is_none() {
+                    let stack = b.stackup.is_some();
+                    let field = if stack {
+                        "/stackup/nominal_thickness"
+                    } else {
+                        ""
+                    };
+                    notes.push(no_thickness(format!("{bp}{field}")));
+                }
+                surface = Some(stated.unwrap_or(ASSUMED_THICKNESS));
                 let copper_layers = copper.count();
                 growth.points(out.len(), "outline", &points)?;
-                let mut element = json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers});
+                let mut element = json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"num_layers":copper_layers});
+                if let (Some(thickness), Some(board)) = (stated, element.as_object_mut()) {
+                    board.insert("thickness".into(), json!(thickness));
+                }
                 fields.mark(&mut element);
                 out.push(element);
                 if region.fill_rule.is_some() {

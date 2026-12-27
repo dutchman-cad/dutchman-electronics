@@ -60,7 +60,8 @@ as approximations as described below.
 Unknown drill spans and plating never become through holes. When the nominal
 thickness is missing, we use the distance between the outer faces of the outer
 copper layers, with a `source.recovery_applied` note at `nominal_thickness`. When
-those faces are unknown too, we refuse a polygon board. The board element has a thickness, a
+those faces are unknown too, the board element has no thickness, and a note says that Circuit JSON
+then takes 1.4 mm (the default in `pcb_board.ts`). The board element has a thickness, a
 material, and a number of layers, but no list of sheets. We write the thickness and the number of
 layers, and each sheet that says more has a note at those fields. Multiple boards refuse rather than becoming
 an ambiguous array. This scope makes no claim that Circuit JSON cannot express

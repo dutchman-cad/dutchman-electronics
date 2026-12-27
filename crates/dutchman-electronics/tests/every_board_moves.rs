@@ -158,19 +158,24 @@ fn areas_differ(expected: &Board, found: &Board, strips: bool) -> Vec<String> {
     let mut wrong = Vec::new();
     for key in keys {
         let (one, two) = (union(expected.get(key)), union(found.get(key)));
-        let apart = one.xor(&two).unsigned_area();
+        let apart = one.xor(&two);
         let off = if key.1 == "silkscreen" {
             STRIPS
         } else {
             2.0 * TOLERANCE
         };
-        let may = edge(&one).max(edge(&two)) * off;
-        if apart > may {
-            wrong.push(format!(
-                "areas of {:?} on {}: {apart:.4} mm² lie in one and not the other, where \
-                 {may:.4} mm² may be lost to rounding",
-                key.1, key.0
-            ));
+        // Each piece by itself, so that a small area that is gone does not hide behind the long
+        // edges of the others: what rounding leaves is a sliver along an edge.
+        for piece in apart {
+            let area = piece.unsigned_area();
+            let piece = MultiPolygon::new(vec![piece]);
+            if area > edge(&piece) * off {
+                let at = piece.0.first().and_then(|p| p.exterior().0.first());
+                wrong.push(format!(
+                    "areas of {:?} on {}: {area:.4} mm² near {at:?} lie in one and not the other",
+                    key.1, key.0
+                ));
+            }
         }
     }
     wrong
