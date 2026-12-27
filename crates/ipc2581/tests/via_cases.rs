@@ -129,6 +129,7 @@ fn check(out: &ReadOutcome) {
         assert_eq!(protection.plugged, want.plugged.map(yes), "({x}, {y})");
         assert_eq!(protection.filled, yes(want.filled), "({x}, {y})");
         assert_eq!(protection.capped, yes(want.capped), "({x}, {y})");
+        // The file does not tell covering from tenting.
         assert_eq!(protection.covered, [None; 2], "({x}, {y})");
     }
 }
@@ -150,12 +151,59 @@ fn a_revision_b_export_has_the_same_vias() {
     check(&Ipc2581.read(text.as_bytes()).unwrap());
 }
 
-/// Covering and the tenting set on a via are pads on coating layers, which a note counts.
-#[test]
-fn coating_pads_are_counted() {
-    let out = Ipc2581.read(C.as_bytes()).unwrap();
-    assert!(out
-        .notes
+const UNSAID: &str = "pads that cover or tent a via (the file does not say which) omitted";
+
+/// The notes that count features of a drawn layer or records of a protection.
+fn counted(out: &ReadOutcome) -> Vec<&str> {
+    out.notes
         .iter()
-        .any(|n| n.message == "8 mask and coating features omitted"));
+        .map(|n| n.message.as_str())
+        .filter(|m| {
+            ["features omitted", "cover or tent", "via protection"]
+                .iter()
+                .any(|words| m.contains(words))
+        })
+        .collect()
+}
+
+/// Four pads cover a via and four tent one. The pads on the filling, plugging, and capping layers
+/// are read, so no note counts them.
+#[test]
+fn only_covering_and_tenting_pads_are_counted() {
+    let out = Ipc2581.read(C.as_bytes()).unwrap();
+    assert_eq!(counted(&out), [format!("8 {UNSAID}")]);
+    let fill = include_bytes!("boards/k10-via-fill.xml");
+    assert!(counted(&Ipc2581.read(fill).unwrap()).is_empty());
+}
+
+/// A layer of a protection whose pads are not read has them counted, once each.
+#[test]
+fn pads_of_a_protection_layer_that_is_not_read_are_counted() {
+    let layer = r#"<Layer layerFunction="HOLEFILL" polarity="POSITIVE" name="F.Cu_3" side="TOP"/>"#;
+    assert_eq!(C.matches(layer).count(), 1);
+    let text = C.replace(layer, &layer.replace(r#" side="TOP""#, ""));
+    let out = Ipc2581.read(text.as_bytes()).unwrap();
+    let notes = counted(&out);
+    assert!(
+        notes.contains(&"2 via protection features omitted"),
+        "{notes:?}"
+    );
+    assert!(notes.contains(&"1 via protection layers without a side omitted"));
+    let lone = out.board.copper.iter().any(
+        |c| matches!(c, CopperItem::Via { protection, .. } if protection.plugged[0].is_some()),
+    );
+    assert!(!lone);
+}
+
+/// A pad that states no place protects no via that we know of.
+#[test]
+fn a_protection_pad_without_a_place_is_counted() {
+    let start = C.find(r#"<LayerFeature layerRef="F.Cu_3">"#).unwrap();
+    let (head, tail) = C.split_at(start);
+    let from = tail.find("<Location").unwrap();
+    let to = from + tail[from..].find("/>").unwrap() + 2;
+    let text = format!("{head}{}{}", &tail[..from], &tail[to..]);
+    let out = Ipc2581.read(text.as_bytes()).unwrap();
+    let want = "1 via protection records that cannot be read omitted";
+    assert!(counted(&out).contains(&want), "{:?}", counted(&out));
 }

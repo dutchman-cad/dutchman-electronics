@@ -25,8 +25,6 @@ const SLOT: Option<Hole> = Some(Hole::Slot {
     length: 1.2,
     rotation_deg: 0.0,
 });
-/// The column of the rectangle with two cut corners.
-const CUT: usize = 4;
 
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 0.001
@@ -102,9 +100,19 @@ fn wanted(side: Side) -> Vec<Want> {
     out
 }
 
-/// The corners of the trapezoid and of the custom pad, in the pad's own frame.
+/// The corners of the rectangle with two cut corners, of the trapezoid, and of the custom pad, in
+/// the pad's own frame. The board rounds the other two corners of the first by 0.2, which the file
+/// does not say.
 fn own_corners(column: usize) -> &'static [(f64, f64)] {
     match column {
+        4 => &[
+            (-1.5, 0.6),
+            (-1.5, -1.0),
+            (1.1, -1.0),
+            (1.5, -0.6),
+            (1.5, 1.0),
+            (-1.1, 1.0),
+        ],
         5 => &[(-1.5, -1.3), (1.5, -0.7), (1.5, 0.7), (-1.5, 1.3)],
         6 => &[
             (1.8, -0.5),
@@ -118,6 +126,11 @@ fn own_corners(column: usize) -> &'static [(f64, f64)] {
 }
 
 fn check_corners(contour: &Contour, want: &Want) {
+    check_outline(contour, own_corners(want.column), want.at, want.turn);
+}
+
+/// Checks that a contour of straight lines has these corners, given in a pad's own frame.
+fn check_outline(contour: &Contour, corners: &[(f64, f64)], at: Point, turn: f64) {
     let got: Vec<Point> = contour
         .segments
         .iter()
@@ -126,13 +139,12 @@ fn check_corners(contour: &Contour, want: &Want) {
             other => panic!("not a line: {other:?}"),
         })
         .collect();
-    let corners = own_corners(want.column);
     assert_eq!(got.len(), corners.len(), "{got:?}");
-    let (sin, cos) = want.turn.to_radians().sin_cos();
+    let (sin, cos) = turn.to_radians().sin_cos();
     for (x, y) in corners {
         let corner = Point {
-            x: want.at.x + x * cos - y * sin,
-            y: want.at.y + x * sin + y * cos,
+            x: at.x + x * cos - y * sin,
+            y: at.y + x * sin + y * cos,
         };
         assert!(
             got.iter().any(|g| same(*g, corner)),
@@ -169,10 +181,6 @@ fn check_side(out: &ReadOutcome, side: Side, slots: bool) {
                 _ => false,
             })
             .collect();
-        if want.column == CUT {
-            assert!(found.is_empty(), "{found:?}");
-            continue;
-        }
         let [item] = found.as_slice() else {
             panic!("{side:?} {:?}: {found:?}", want.at);
         };
@@ -258,38 +266,21 @@ fn every_pad_keeps_its_shape_its_turn_and_its_hole() {
     check_side(&out, Side::Bottom, true);
 }
 
-/// `RectCham` is not read: a note counts each such pad, on each layer, and its hole stays.
+/// No hole is left over beside the pads, and a note counts the pads whose sharp corners may be round.
 #[test]
-fn pads_with_cut_corners_are_counted_and_keep_their_holes() {
+fn pads_with_cut_corners_hold_their_holes() {
     let out = read(KINDS_C);
+    assert!(out.board.copper.iter().all(|c| matches!(
+        c,
+        CopperItem::Pad { owner: Some(_), .. } | CopperItem::PolygonPad { owner: Some(_), .. }
+    )));
     assert_eq!(
-        counted(&out, "unsupported pad shape (RECTCHAMFERED_"),
-        5 + 6
+        counted(&out, "with cut corners have their other corners"),
+        11
     );
-    for (y, hole, plated) in [
-        (-111.0, ROUND, true),
-        (-117.0, SLOT, true),
-        (-123.0, ROUND, false),
-        (-129.0, SLOT, false),
-    ] {
-        let at = Point { x: COLUMNS[CUT], y };
-        let bare: Vec<_> = out
-            .board
-            .copper
-            .iter()
-            .filter_map(|c| match c {
-                CopperItem::Pad {
-                    at: a,
-                    hole,
-                    plated,
-                    owner: None,
-                    ..
-                } if same(*a, at) => Some((*hole, *plated)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(bare, [(hole, plated)], "{at:?}");
-    }
+    assert_eq!(counted(&out, "unsupported pad shape"), 0);
+    assert_eq!(counted(&out, "unsupported mask opening shape"), 0);
+    assert_eq!(counted(&out, "unsupported paste shape"), 0);
 }
 
 #[test]
@@ -387,39 +378,121 @@ fn check_openings(out: &ReadOutcome) {
     }
 }
 
-/// `k10-cut-corners.README.txt`: the rectangle and the oval of each part keep their turn, also on a
-/// part on the back, and the twenty pads with cut corners are counted.
+/// The outline of a pad of `k10-cut-corners` in its own frame. `cut` says which corners are cut: top
+/// left, top right, bottom right, bottom left.
+fn cut_corners(cut: [bool; 4]) -> Vec<(f64, f64)> {
+    let signs = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    let mut points = Vec::new();
+    for ((sx, sy), cut) in signs.into_iter().zip(cut) {
+        if cut {
+            points.push((sx * 1.1, sy));
+            points.push((sx * 1.5, sy * 0.6));
+        } else {
+            points.push((sx * 1.5, sy));
+        }
+    }
+    points
+}
+
+const CUTS: [(f64, [bool; 4]); 5] = [
+    (105.0, [true, false, false, false]),
+    (110.0, [false, true, false, false]),
+    (115.0, [false, false, true, false]),
+    (120.0, [false, false, false, true]),
+    (125.0, [true, true, false, false]),
+];
+
+const PARTS: [(&str, f64, f64, Side); 4] = [
+    ("U1", -105.0, 0.0, Side::Top),
+    ("U2", -112.0, 30.0, Side::Top),
+    ("U3", -119.0, 0.0, Side::Bottom),
+    ("U4", -126.0, 30.0, Side::Bottom),
+];
+
+/// `k10-cut-corners.README.txt`: each pad loses the corner it names, on both sides and turned, and
+/// the rectangle and the oval beside them keep their turn.
 #[test]
-fn turned_pads_of_both_sides_keep_their_turn_beside_the_cut_ones() {
+fn each_pad_loses_the_corner_it_names() {
     let b = include_str!("cases/k10-cut-corners-b.xml");
     let c = include_str!("cases/k10-cut-corners-c.xml");
     for out in [read(c), read(&as_revision_c(b))] {
-        let mut wanted = Vec::new();
-        for (part, y, turn, side) in [
-            ("U1", -105.0, 0.0, Side::Top),
-            ("U2", -112.0, 30.0, Side::Top),
-            ("U3", -119.0, 0.0, Side::Bottom),
-            ("U4", -126.0, 30.0, Side::Bottom),
-        ] {
-            for (x, shape) in [(130.0, PadShape::Rectangle), (135.0, PadShape::Oval)] {
-                wanted.push((part, Point { x, y }, turn, side, shape));
+        assert_eq!(out.board.copper.len(), 28);
+        assert_eq!(out.board.mask_openings.len(), 28);
+        for (part, y, turn, side) in PARTS {
+            for (i, (x, cut)) in CUTS.into_iter().enumerate() {
+                let center = Point { x, y };
+                let found: Vec<_> = out
+                    .board
+                    .copper
+                    .iter()
+                    .filter(|c| matches!(c, CopperItem::PolygonPad { at, .. } if same(*at, center)))
+                    .collect();
+                let [CopperItem::PolygonPad {
+                    layer,
+                    shapes,
+                    number,
+                    owner,
+                    hole: None,
+                    ..
+                }] = found.as_slice()
+                else {
+                    panic!("{part} {center:?}: {found:?}");
+                };
+                assert_eq!(out.board.layers[*layer].side, Some(side));
+                assert_eq!(owner.as_deref(), Some(part));
+                assert_eq!(number.as_deref(), Some((i + 1).to_string().as_str()));
+                let [shape] = shapes.as_slice() else {
+                    panic!("{part} {center:?}: {shapes:?}");
+                };
+                check_outline(shape, &cut_corners(cut), center, turn);
+            }
+            for (x, want) in [(130.0, PadShape::Rectangle), (135.0, PadShape::Oval)] {
+                let center = Point { x, y };
+                assert!(
+                    out.board.copper.iter().any(|c| matches!(c,
+                        CopperItem::Pad { layer, at, shape, size_x, size_y, rotation_deg, owner, .. }
+                        if out.board.layers[*layer].side == Some(side)
+                            && same(*at, center)
+                            && *shape == want
+                            && near(*size_x, 3.0)
+                            && near(*size_y, 2.0)
+                            && near(*rotation_deg, turn)
+                            && owner.as_deref() == Some(part))),
+                    "{part}: no {want:?} at {center:?}"
+                );
             }
         }
-        assert_eq!(out.board.copper.len(), wanted.len());
-        for (part, center, turn, side, want) in wanted {
-            assert!(
-                out.board.copper.iter().any(|c| matches!(c,
-                    CopperItem::Pad { layer, at, shape, size_x, size_y, rotation_deg, owner, .. }
-                    if out.board.layers[*layer].side == Some(side)
-                        && same(*at, center)
-                        && *shape == want
-                        && near(*size_x, 3.0)
-                        && near(*size_y, 2.0)
-                        && near(*rotation_deg, turn)
-                        && owner.as_deref() == Some(part))),
-                "{part}: no {want:?} at {center:?}"
-            );
-        }
-        assert_eq!(counted(&out, "unsupported pad shape (RECTCHAMFERED_"), 20);
+        assert_eq!(counted(&out, "unsupported pad shape"), 0);
+        assert_eq!(
+            counted(&out, "with cut corners have their other corners"),
+            20
+        );
+    }
+}
+
+/// A cut that does not fit, a corner that is neither cut nor uncut, and a shape that names no cut
+/// corner are left out, and notes count the shape and its pads.
+#[test]
+fn cut_corners_that_cannot_be_used_are_counted() {
+    let c = include_str!("cases/k10-cut-corners-c.xml");
+    let first = "chamfer=\"0.40\" upperLeft=\"true\"/>";
+    assert_eq!(c.matches(first).count(), 1);
+    for odd in [
+        "chamfer=\"1.1\" upperLeft=\"true\"/>",
+        "chamfer=\"-1\" upperLeft=\"true\"/>",
+        "chamfer=\"0.40\" upperLeft=\"maybe\"/>",
+        "chamfer=\"0.40\"/>",
+    ] {
+        let out = read(&c.replace(first, odd));
+        assert_eq!(out.board.copper.len(), 24, "{odd}");
+        assert_eq!(
+            counted(
+                &out,
+                "dictionary shapes with cut corners that cannot be used omitted"
+            ),
+            1,
+            "{odd}"
+        );
+        assert_eq!(counted(&out, "unsupported pad shape (RECTCHAMFERED_1)"), 4);
     }
 }

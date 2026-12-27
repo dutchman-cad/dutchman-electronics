@@ -37,6 +37,7 @@ fn areas(parts: &[Part]) -> impl Iterator<Item = &Contour> {
 const DRAWN_NET: &str = "nets of drawn outlines and polylines on copper";
 const UNREAD_SLOT: &str =
     "slot cavities that cannot be read (a slot is missing, which can open a net)";
+const UNREAD_PROTECTION: &str = "via protection records that cannot be read";
 /// Whether a shape has a stroke beside its filled area, which [`areas`] leaves out.
 fn stroke_left(parts: &[Part]) -> bool {
     parts.iter().any(|p| !p.hollow) && parts.iter().any(|p| p.hollow && p.width > 0.0)
@@ -113,6 +114,57 @@ fn shape_of(name: &str, a: &Attrs) -> Option<(PadShape, f64, f64)> {
         _ => PadShape::Rectangle,
     };
     Some((shape, x, y))
+}
+/// The outline of a `RectCham`: a rectangle about the origin that loses `chamfer` along both sides
+/// of each corner it names with `true`. `upperLeft` is the corner at -x and +y, before the turn of
+/// the pad and seen from the front, also for a pad on the back (`k10-cut-corners`, against KiCad's
+/// own Gerber files of the board). With the outline, how many corners are cut. `None` when a value
+/// cannot be used, or when no corner is named, which none of our exports explains.
+fn cut_rectangle(a: &Attrs) -> Option<(Contour, usize)> {
+    let (w, h) = (size(a, "width").ok()?, size(a, "height").ok()?);
+    let cut = size(a, "chamfer").ok()?;
+    let half = w.min(h) / 2.0;
+    // At half the shorter side the cuts of two corners meet.
+    if cut > half * (1.0 + 1e-6) {
+        return None;
+    }
+    let cut = cut.min(half);
+    let mut named = 0usize;
+    let mut corner = |key: &str| match a.get(key).map(String::as_str) {
+        Some("true") => {
+            named = named.saturating_add(1);
+            Some(cut)
+        }
+        Some("false") | None => Some(0.0),
+        Some(_) => None,
+    };
+    let lower_right = corner("lowerRight")?;
+    let upper_right = corner("upperRight")?;
+    let upper_left = corner("upperLeft")?;
+    let lower_left = corner("lowerLeft")?;
+    if named == 0 {
+        return None;
+    }
+    let (x, y) = (w / 2.0, h / 2.0);
+    let mut points: Vec<Point> = Vec::new();
+    for (px, py) in [
+        (x - lower_right, -y),
+        (x, lower_right - y),
+        (x, y - upper_right),
+        (x - upper_right, y),
+        (upper_left - x, y),
+        (-x, y - upper_left),
+        (-x, lower_left - y),
+        (lower_left - x, -y),
+        (x - lower_right, -y),
+    ] {
+        let p = Point { x: px, y: py };
+        // A corner that is not cut, and two cuts that meet, give a point twice.
+        if points.last().is_none_or(|q| *q != p) {
+            points.push(p);
+        }
+    }
+    Some((polygon(&points).ok()?, named))
 }
 /// Counts one object that is left out, and says so when it is copper.
 fn lose(losses: &mut BTreeMap<String, usize>, copper: bool, kind: &str) {
@@ -240,6 +292,10 @@ pub(super) fn read(
     let mut primitive_cutout = false;
     let mut polyline_bad = false;
     let mut contour_bad = false;
+    // The rectangles with cut corners that also have corners that are not cut, and how many copper
+    // pads have such a shape.
+    let mut part_cut = std::collections::BTreeSet::<String>::new();
+    let mut sharp_corners = 0usize;
     // Dictionary entries whose outline width or fill cannot be read.
     let mut bad_widths = BTreeSet::<String>::new();
     let mut bad_fills = BTreeSet::<String>::new();
@@ -269,6 +325,8 @@ pub(super) fn read(
     let mut protection_layers = BTreeMap::<String, (String, String)>::new();
     let mut protection_role = None;
     let mut protection_stack = String::new();
+    // Whether the protection pad that is being read has given no place yet.
+    let mut protection_unplaced = false;
     let mut protections = BTreeMap::<(String, u64, u64), ViaProtection>::new();
     let mut net = None;
     let mut geometry = String::new();
@@ -403,6 +461,27 @@ pub(super) fn read(
                             );
                         }
                     }
+                    "RectCham" if path.iter().any(|p| p == "EntryStandard") => {
+                        if let Some((contour, cuts)) = cut_rectangle(&a) {
+                            if parts.len() >= MAX_PARTS {
+                                return Err(bad("a dictionary shape has too many polygons"));
+                            }
+                            parts.push(Part {
+                                contour,
+                                width: 0.0,
+                                hollow: false,
+                            });
+                            if cuts < 4 {
+                                part_cut.insert(entry.clone());
+                            }
+                        } else {
+                            lose(
+                                &mut losses,
+                                false,
+                                "dictionary shapes with cut corners that cannot be used",
+                            );
+                        }
+                    }
                     "Cutout"
                         if path
                             .iter()
@@ -500,19 +579,20 @@ pub(super) fn read(
                     }
                     "Pad" if protection_role.is_some() => {
                         protection_stack = a.get("padstackDefRef").cloned().unwrap_or_default();
+                        protection_unplaced = !empty;
+                        if empty {
+                            lose(&mut losses, false, UNREAD_PROTECTION);
+                        }
                     }
                     "Location"
                         if protection_role.is_some() && path.last().is_some_and(|p| p == "Pad") =>
                     {
+                        protection_unplaced = false;
                         let Some(at) = point(&a, "x", "y")
                             .ok()
                             .filter(|_| !protection_stack.is_empty())
                         else {
-                            lose(
-                                &mut losses,
-                                false,
-                                "via protection records that cannot be read",
-                            );
+                            lose(&mut losses, false, UNREAD_PROTECTION);
                             if !empty {
                                 path.push(name);
                             }
@@ -1304,6 +1384,9 @@ pub(super) fn read(
                         lose(&mut losses, is_copper(out, layer), "features with no width");
                     }
                     b"Pad" => {
+                        if std::mem::take(&mut protection_unplaced) {
+                            lose(&mut losses, false, UNREAD_PROTECTION);
+                        }
                         if let Some(p) = pad.take() {
                             if pads.len() >= MAX_PADS {
                                 return Err(bad("pad matching limit"));
@@ -1547,6 +1630,9 @@ pub(super) fn read(
             }
             if slot.is_some() {
                 slotted.insert(position);
+            }
+            if part_cut.contains(&p.shape) {
+                sharp_corners = sharp_corners.saturating_add(1);
             }
             out.board.copper.push(CopperItem::PolygonPad {
                 number: p.number.clone(),
@@ -1813,6 +1899,16 @@ pub(super) fn read(
         }
     }
     measure_expansion(out, &drawn);
+    if sharp_corners > 0 {
+        // KiCad rounds them: `k10-pad-kinds`, column E.
+        out.notes.push(Note {
+            severity: Severity::Info,
+            message: format!(
+                "{sharp_corners} pad(s) with cut corners have their other corners drawn \
+                 sharp; the file does not say whether those are rounded"
+            ),
+        });
+    }
     if unowned > 0 {
         out.notes.push(Note {
             severity: Severity::Dropped,
