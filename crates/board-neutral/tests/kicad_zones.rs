@@ -200,13 +200,18 @@ fn a_zone_and_a_rule_area_on_two_layers_stay_one_each() {
         assert_eq!(zone.matches(&fill).count(), 1, "{zone}");
     }
     assert_eq!(
-        text.matches("(zone (layers \"F.Cu\" \"B.Cu\") (hatch edge 0.5) (keepout ")
+        text.matches("(zone (layers \"F.Cu\" \"B.Cu\") (name \"area\") (hatch edge 0.5) (keepout ")
             .count(),
         1,
         "{text}"
     );
     assert_eq!(pours(&source.board).len(), pours(&back.board).len());
-    assert_eq!(source.board.keepouts.len(), back.board.keepouts.len());
+    let names = |read: &ReadOutcome| {
+        let keepouts = read.board.keepouts.iter();
+        keepouts.map(|k| k.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&source), [Some("area".to_string())]);
+    assert_eq!(names(&source), names(&back));
 
     // Written and read a second time, the zones are the same.
     let (_, again, _) = round_trip(text.as_bytes());

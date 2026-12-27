@@ -44,6 +44,8 @@ fn keepout(settings: [Option<bool>; 5], layers: Vec<usize>) -> Keepout {
         pads,
         pours,
         parts,
+        owner: None,
+        name: None,
     }
 }
 
@@ -93,6 +95,18 @@ fn a_stated_keepout_goes_in_without_a_note() {
     assert_eq!(k.regions.len(), 1);
     assert_eq!(k.regions[0].holes.len(), 1);
     assert!(notes_at(&doc, "/boards/board/keepouts/keepout-0").is_empty());
+}
+
+#[test]
+fn an_owner_that_the_board_does_not_have_is_named() {
+    let mut own = keepout([YES; 5], vec![0]);
+    own.owner = Some("U9".into());
+    let doc = converted(own);
+    assert_eq!(doc.boards["board"].keepouts["keepout-0"].owner, None);
+    let [note] = notes_at(&doc, "/keepouts/0/owner")[..] else {
+        panic!("{:?}", doc.notes);
+    };
+    assert!(note.message.contains("\"U9\""), "{note:?}");
 }
 
 #[test]
@@ -172,6 +186,7 @@ fn kicad_rule_areas_come_back_from_kicad_as_they_were() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(&back.board, got), names(&source.board, want));
+        assert_eq!(got.owner, want.owner);
         // The writer may move the whole board, so we compare with the outline's first corner.
         let corners = |board: &Board, k: &Keepout| {
             let start = |s: &Segment| match *s {

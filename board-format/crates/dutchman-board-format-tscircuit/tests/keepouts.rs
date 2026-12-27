@@ -93,3 +93,124 @@ fn the_board_says_that_all_vias_are_plugged() {
         }
     }
 }
+
+/// The keepout board with a part on `side`, turned `turn` degrees about (5, 0), whose footprint
+/// has these keepouts.
+fn with_part(side: &str, turn: f64, rule_areas: Value) -> Value {
+    let mut value = keepout_board::value();
+    let board = value["boards"]["b"].as_object_mut().unwrap();
+    board.insert(
+        "footprints".into(),
+        json!({"f":{"pads":{},"rule_areas":rule_areas}}),
+    );
+    board.insert(
+        "components".into(),
+        json!({"u":{"designator":"U1","footprint":"f",
+            "placement":{"position":{"x":5,"y":0},"rotation":turn,"side":side}}}),
+    );
+    value
+}
+
+/// A rectangle, 2 by 1 mm, about (2, 1) of the footprint, on the top as the footprint sees it.
+fn area(affects: Value) -> Value {
+    let corners = [(1.0, 0.5), (3.0, 0.5), (3.0, 1.5), (1.0, 1.5)];
+    let ends = corners.iter().cycle().skip(1);
+    let lines: Vec<Value> = corners
+        .iter()
+        .zip(ends)
+        .map(|(a, b)| {
+            json!({"curve":{"type":"line","start":{"x":a.0,"y":a.1},"end":{"x":b.0,"y":b.1}}})
+        })
+        .collect();
+    json!({"name":"antenna","layers":["top"],"regions":[{"outer":lines}],"affects":affects,
+        "restriction":"prohibit"})
+}
+
+const HELD: &str = "/boards/b/components/u/footprint/rule_areas/k";
+
+#[test]
+fn a_keepout_of_a_footprint_goes_with_its_part() {
+    let every = json!(["track", "via", "pad", "pour", "component"]);
+    // Side and turn, then the center, width, height, and layer on the board.
+    for (side, turn, center, size, layer) in [
+        ("top", 0.0, (7.0, 1.0), (2.0, 1.0), "top"),
+        ("top", 90.0, (4.0, 2.0), (1.0, 2.0), "top"),
+        ("bottom", 0.0, (7.0, -1.0), (2.0, 1.0), "bottom"),
+        ("bottom", 90.0, (6.0, 2.0), (1.0, 2.0), "bottom"),
+    ] {
+        let board = with_part(side, turn, json!({"k":area(every.clone())}));
+        let (elements, notes) = written(board);
+        let keepouts = of(&elements, "pcb_keepout");
+        let found = keepouts.iter().find(|e| e["pcb_keepout_id"] == HELD);
+        let keepout = found.unwrap();
+        assert_eq!(keepout["pcb_component_id"], "b/u", "{side} {turn}");
+        assert_eq!(keepout["shape"], "rect");
+        assert_eq!(keepout["description"], "antenna");
+        assert_eq!(keepout["layers"], json!([layer]));
+        near(&keepout["center"]["x"], center.0);
+        near(&keepout["center"]["y"], center.1);
+        near(&keepout["width"], size.0);
+        near(&keepout["height"], size.1);
+        assert_eq!(said(&notes, HELD), None);
+    }
+}
+
+#[test]
+fn a_keepout_of_a_footprint_that_no_element_holds_is_named() {
+    let every = json!(["track", "via", "pad", "pour", "component"]);
+    for (turn, affects, why) in [
+        (30.0, every, "not exactly one circle or upright rectangle"),
+        (0.0, json!(["pour"]), "it keeps out poured copper"),
+    ] {
+        let (elements, notes) = written(with_part("top", turn, json!({"k":area(affects)})));
+        let keepouts = of(&elements, "pcb_keepout");
+        assert!(keepouts.iter().all(|e| e["pcb_keepout_id"] != HELD));
+        let message = said(&notes, HELD).unwrap();
+        assert!(
+            message.starts_with("This keepout (\"antenna\") of the part U1 is omitted: "),
+            "{message}"
+        );
+        assert!(message.contains(why), "{message}");
+    }
+}
+
+#[test]
+fn a_keepout_of_the_board_names_the_part_it_belongs_to() {
+    let mut value = with_part("top", 0.0, json!({}));
+    value["boards"]["b"]["keepouts"]["all"]["owner"] = json!({"kind":"component","id":"u"});
+    let (elements, notes) = written(value);
+    let keepouts = of(&elements, "pcb_keepout");
+    assert_eq!(keepouts[0]["pcb_component_id"], "b/u");
+    near(&keepouts[0]["center"]["x"], -6.0);
+    assert!(keepouts[1].get("pcb_component_id").is_none());
+    assert_eq!(said(&notes, "/boards/b/keepouts/all/owner"), None);
+}
+
+#[test]
+fn a_keepout_of_a_part_that_is_not_in_the_file_loses_it_with_a_note() {
+    let mut value = with_part("internal", 0.0, json!({}));
+    value["boards"]["b"]["keepouts"]["all"]["owner"] = json!({"kind":"component","id":"u"});
+    let (elements, notes) = written(value);
+    let keepouts = of(&elements, "pcb_keepout");
+    assert_eq!(keepouts[0]["pcb_keepout_id"], "/boards/b/keepouts/all");
+    assert!(keepouts[0].get("pcb_component_id").is_none());
+    assert!(said(&notes, "/boards/b/keepouts/all/owner").is_some());
+}
+
+#[test]
+fn each_part_of_one_footprint_has_its_own_keepout() {
+    let every = json!(["track", "via", "pad", "pour", "component"]);
+    let mut value = with_part("top", 0.0, json!({"k":area(every)}));
+    value["boards"]["b"]["components"]["w"] = json!({"designator":"U2","footprint":"f",
+        "placement":{"position":{"x":-5,"y":2},"rotation":180,"side":"top"}});
+    let (elements, _) = written(value);
+    let keepouts = of(&elements, "pcb_keepout");
+    // (2, 1) of the footprint is (7, 1) for U1, and half a turn about (-5, 2) puts it at (-7, 1).
+    for (part, x) in [("b/u", 7.0), ("b/w", -7.0)] {
+        let found = keepouts.iter().find(|e| e["pcb_component_id"] == part);
+        let keepout = found.unwrap();
+        near(&keepout["center"]["x"], x);
+        near(&keepout["center"]["y"], 1.0);
+        near(&keepout["width"], 2.0);
+    }
+}

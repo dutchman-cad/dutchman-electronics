@@ -62,6 +62,7 @@ fn a_footprints_rule_area_is_a_keepout() {
     assert_eq!(layer_names(&out, keepout), ["B.Cu"]);
     let [yes, no] = [Some(true), Some(false)];
     assert_eq!(settings(keepout), [yes, yes, yes, no, no]);
+    assert_eq!(keepout.owner.as_deref(), Some("U2"));
     // (-3, 6), (3, 6), (3, 8), and (-3, 8) of U2, flipped and turned 150 degrees at (36, 15).
     check_corners(
         keepout,
@@ -84,6 +85,7 @@ fn a_boards_rule_area_is_a_keepout() {
     assert_eq!(layer_names(&out, keepout), ["B.Cu"]);
     let [yes, no] = [Some(true), Some(false)];
     assert_eq!(settings(keepout), [yes, yes, yes, yes, no]);
+    assert_eq!(keepout.owner, None);
     check_corners(
         keepout,
         &[

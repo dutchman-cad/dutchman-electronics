@@ -180,7 +180,7 @@ A text and a drawing belong to the part that their `pcb_component_id` names, und
 the board coordinates the file gives. An empty name means no part. A name that no `pcb_component` has, or one without
 a named source component, gets a note. Parts that share a designator cannot be told apart by it. We note a font other
 than `tscircuit2024` and a value of the wrong kind. A knockout text is drawn as plain ink, without its box and its
-`knockout_padding`, and noted.
+`knockout_padding`, and noted. `convert` keeps it as a text cut out of a box, in the letters of the new program.
 
 In SolidCraft's default display style (shaded with edges) every body is outlined in black. Silkscreen strokes are
 0.04 to 0.15 mm wide, so at a whole-board zoom the outline covers the white ink and the text reads black; zoomed in,

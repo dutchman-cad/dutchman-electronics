@@ -349,14 +349,17 @@ fn a_rule_area_for_each_area_of_a_keepout() {
     let mut value = only("keepouts");
     let keepout = &mut value["boards"]["b1"]["keepouts"]["quiet"];
     keepout["layers"] = json!(["bot_cu", "top_cu"]);
+    keepout["name"] = json!("a \"b\"");
     keepout["regions"] = json!([
         rectangle(5.0, 5.0, 15.0, 15.0),
         rectangle(25.0, 5.0, 37.0, 15.0)
     ]);
     let (text, encoded) = write(&value);
-    let rule_area = "(zone (layers \"F.Cu\" \"B.Cu\") (hatch edge 0.5) (keepout ";
+    let rule_area = "(zone (layers \"F.Cu\" \"B.Cu\") (name \"a \\\"b\\\"\") (hatch edge 0.5) \
+                     (keepout ";
     assert_eq!(text.matches(rule_area).count(), 2, "{text}");
     assert!(flattened(&encoded, "keepouts/quiet"));
+    assert!(!dropped(&encoded, "keepouts/quiet/name"));
 }
 
 #[test]
