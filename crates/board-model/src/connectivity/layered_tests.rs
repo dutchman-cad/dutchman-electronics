@@ -213,12 +213,20 @@ fn legacy_and_layered_contacts_agree_on_generated_multilayer_copper() {
 fn omissions_follow_an_earlier_unnamed_barrel_and_transitive_shorts() {
     let mut board = board();
     board.copper.push(CopperItem::Via {
-        protection: Default::default(), net: None, at: Point { x: 0.0, y: 0.0 },
-        diameter: 0.8, drill: 0.4, tented: [None; 2], mask_expansion: [None; 2], layers: None,
+        protection: Default::default(),
+        net: None,
+        at: Point { x: 0.0, y: 0.0 },
+        diameter: 0.8,
+        drill: 0.4,
+        tented: [None; 2],
+        mask_expansion: [None; 2],
+        layers: None,
     });
     board.copper.extend([
-        track("REACHED", 0, 0.0), track("OTHER", 0, 1.0),
-        track("OTHER", 0, 50.0), track("TRANSITIVE", 0, 51.0),
+        track("REACHED", 0, 0.0),
+        track("OTHER", 0, 1.0),
+        track("OTHER", 0, 50.0),
+        track("TRANSITIVE", 0, 51.0),
         pour("LARGE", 3, 0.0, 64),
     ]);
     faults(&mut board);
@@ -232,12 +240,20 @@ fn omissions_follow_an_earlier_unnamed_barrel_and_transitive_shorts() {
 
 #[test]
 fn an_outline_is_indexed_only_when_a_contact_test_needs_it() {
-    let CopperItem::Region { contour, .. } = pour("P", 0, 0.0, 24) else { return; };
+    let CopperItem::Region { contour, .. } = pour("P", 0, 0.0, 24) else {
+        return;
+    };
     let mut budget = Budget {
-        point_work: true, vertices: 0, work: 0, max_vertices: MAX_VERTICES, max_work: MAX_WORK,
+        point_work: true,
+        vertices: 0,
+        work: 0,
+        max_vertices: MAX_VERTICES,
+        max_work: MAX_WORK,
     };
     let shape = Shape::new(budget.polygon(&contour, &[]).unwrap());
     assert!(shape.edges.get().is_none());
-    assert!(shape.holds_point(Coord { x: 0.0, y: 0.0 }, &mut budget).unwrap());
+    assert!(shape
+        .holds_point(Coord { x: 0.0, y: 0.0 }, &mut budget)
+        .unwrap());
     assert!(shape.edges.get().is_some());
 }
