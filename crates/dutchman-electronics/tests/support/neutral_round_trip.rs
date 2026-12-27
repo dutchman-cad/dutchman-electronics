@@ -1373,6 +1373,7 @@ impl Trip {
             diameter,
             drill,
             layers,
+            protection,
             ..
         } = item
         else {
@@ -1409,6 +1410,26 @@ impl Trip {
         };
         let path = format!("/boards/board/vias/copper-{i}");
         self.settle(found, in_envelope, &path, item);
+        // A via that comes back protected in another way has a note of its own.
+        let kept = self.back.copper.iter().any(|b| {
+            matches!(b, CopperItem::Via { at: p, protection: q, .. }
+                if close(*p, *at) && q == protection)
+        });
+        if found && !kept {
+            let own = [
+                format!("/copper/{i}/protection"),
+                format!("{path}/protection"),
+            ];
+            let noted = self
+                .lost
+                .iter()
+                .any(|l| own.iter().any(|path| l.starts_with(path.as_str())));
+            assert!(
+                noted,
+                "{}: {path} has another protection without a note: {protection:?}",
+                self.label
+            );
+        }
     }
 
     /// Whether KiCad has a hole of this shape. KiCad 10.0.9, run as a program, knows only round
