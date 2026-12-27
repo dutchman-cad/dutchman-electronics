@@ -28,7 +28,6 @@ struct Written {
 }
 
 /// Every case by its name, written with limits no larger than those of the fuzz target.
-#[allow(unreachable_code)]
 fn written() -> BTreeMap<String, Written> {
     let budget = Budget {
         max_input_bytes: 32 * 1024,
@@ -48,26 +47,10 @@ fn written() -> BTreeMap<String, Written> {
 
         dutchman_board_format_tscircuit::encode_with_models(&document, &budget, false)
             .unwrap_or_else(|refusal| panic!("{name}: {refusal:?}"));
-        // Probe only: the work each case needs.
-        for work in (0..200).map(|i| 1000.0 * 1.1_f64.powi(i)) {
-            let tried = Budget {
-                max_work_units: work as u64,
-                ..budget.clone()
-            };
-            if encode_with_project_and_models(&document, "a.kicad_pro", &tried, false).is_ok() {
-                eprintln!("panicked at NEEDS {name}: {work:.0}");
-                break;
-            }
-        }
-        let budget = Budget {
-            max_work_units: 100_000_000,
-            ..budget.clone()
-        };
-        let budget = &budget;
         let (board, project, models) =
-            encode_with_project_and_models(&document, "a.kicad_pro", budget, false)
+            encode_with_project_and_models(&document, "a.kicad_pro", &budget, false)
                 .unwrap_or_else(|refusal| panic!("{name}: {refusal:?}"));
-        let rules = encode_zone_rules(&document, &board, &project, budget).unwrap();
+        let rules = encode_zone_rules(&document, &board, &project, &budget).unwrap();
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         let written = Written {
             board: text(board.bytes),
@@ -77,7 +60,7 @@ fn written() -> BTreeMap<String, Written> {
         };
         assert!(all.insert(name.to_string(), written).is_none(), "{name}");
     }
-    panic!("PROBE END");
+    all
 }
 
 #[test]
