@@ -94,7 +94,7 @@ Tests: `crates/dutchman-electronics/tests/circuit_json_surface_pads.rs`.
 | `shape`, hole, and pad sizes, `x`, `y`, offsets, rotations, `pad_outline` | R | N | P | Oval shapes are pill contours, with a note |
 | `layers` | R | N | Every copper layer | A list without an outer layer gets a note |
 | `is_covered_with_solder_mask`, `soldermask_margin` | R | N | P | - |
-| `pcb_smtpad` elements over the hole, with its `pcb_port_id` and part | LA | N | One pad with a shape for each layer, P | Design read only. Only where each surface pad holds all the copper of the hole's pad. A surface pad with paste, or whose mask covers what the hole leaves open, stays apart, with a note that names the pad |
+| `pcb_smtpad` elements over the hole, with its `pcb_port_id` and part, or its number and part when it has no port | LA | N | One pad with a shape for each layer, P | Design read only. Only where each surface pad holds all the copper of the hole's pad. A surface pad with paste, or whose mask covers what the hole leaves open, stays apart, with a note that names the pad |
 
 Tests: `crates/dutchman-electronics/tests/circuit_json_plated_holes.rs`, `crates/dutchman-electronics/tests/circuit_json_layered_pads.rs`.
 

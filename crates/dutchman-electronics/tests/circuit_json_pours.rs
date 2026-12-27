@@ -106,10 +106,10 @@ fn region_area(item: &CopperItem) -> f64 {
                     center,
                     radius,
                     start_deg,
-                    end_deg,
                     ..
                 } => points.extend((0..256).map(|i| {
-                    let turn = start_deg + (end_deg - start_deg) * f64::from(i) / 256.0;
+                    let sweep = segment.sweep_deg().unwrap();
+                    let turn = start_deg + sweep * f64::from(i) / 256.0;
                     let (sin, cos) = turn.to_radians().sin_cos();
                     (center.x + radius * cos, center.y + radius * sin)
                 })),
