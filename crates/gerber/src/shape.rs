@@ -8,6 +8,9 @@
 use std::f64::consts::PI;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+#[path = "joined.rs"]
+mod joined;
+
 use board_model::{Contour, Point, Segment};
 use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon};
 
@@ -678,9 +681,7 @@ fn points_of(area: &MultiPolygon<f64>) -> usize {
 fn union_of(areas: &[&Area]) -> Result<MultiPolygon<f64>, BooleanFailed> {
     check_areas(areas, MAX_BOOLEAN_POINTS)?;
     let polygons: Vec<Polygon<f64>> = areas.iter().filter_map(|a| to_polygon(a)).collect();
-    let result = guarded(|| geo::unary_union(&polygons))?;
-    check_multi(&result)?;
-    Ok(result)
+    joined::union(polygons)
 }
 
 /// The image a sequence of dark (`true`) and clear objects makes, as areas: each dark object
@@ -1086,3 +1087,7 @@ mod tests {
         assert!((total - 13.0).abs() < 1e-9, "{total}");
     }
 }
+
+#[cfg(test)]
+#[path = "joined_tests.rs"]
+mod joined_tests;

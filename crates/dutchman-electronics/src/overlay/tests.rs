@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::*;
 
+mod joined_outlines;
 mod path_budget;
 
 /// [`super::overlays`] for a board with no embedded fonts.
