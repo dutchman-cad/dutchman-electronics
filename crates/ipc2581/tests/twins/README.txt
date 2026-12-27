@@ -17,6 +17,8 @@ Sources, in crates/kicad-pcb/tests/boards (k10-drawings has its own README here,
     SHA-256 5c8f68697bd72447021be0eb79b5de7d589771cacab0a1ffa798c19dd24b118e
   k10-outline-shapes.kicad_pcb: a rounded corner, a round and two straight cutouts
     SHA-256 f3762aef96cbf20c065131a762a328674dce91d87aed7221533a0388eeac77d5
+  line-styles.kicad_pcb (in crates/kicad-pcb/tests/boards): dashed, dotted, and dash-dot lines on silkscreen
+    SHA-256 bc89e26ff33d9cb5e3adee7dae3c50826b94744c2cd2d92ea1816ef8b362bfab
 
 Outputs, with SHA-256 and size in bytes:
   0d4e559a7affc011c66c67cad5efeeb93f0821ee87321f8d1ceae934f69e5fc2   33633  k10-oval-drills.B.mm.xml
@@ -41,6 +43,7 @@ Outputs, with SHA-256 and size in bytes:
   6e8f45a02e67a721abfbbcd496020eaa27c045cb98ec2307d8bb8c8be0724d68   94743  k10-drawings.B.in.xml
   63a4c280ee03e1b5dccc7a406a2c2d781a1d30ba533f5a2045e733461647b4bd   95763  k10-drawings.B.mm.xml
   a1da432a163ea5c56d16a209dd03fc166c789a8919b2b04efe8e4d0e0b63c296   96383  k10-drawings.C.in.xml
+  2dd9160d713a32a66d1eaa96f48492a035a1fb31d5b2f9cd454c302d6af432e3   12529  line-styles.C.mm.xml
 
 Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only, without a network.
 Command:  kicad-cli pcb export ipc2581 --version <B or C> --units <mm or in> --precision 6 -o <board>.<B or C>.<mm or in>.xml <board>.kicad_pcb
@@ -48,3 +51,8 @@ Command:  kicad-cli pcb export ipc2581 --version <B or C> --units <mm or in> --p
 What differs between the two units, over 38 such pairs of 19 boards: every length and coordinate is the
 one in mm divided by 25.4 and rounded to six decimals, and the word MILLIMETER is INCH. Turns, counts,
 sequence numbers, and material properties are the same text.
+
+The line-styles export uses the numbers in
+crates/kicad-pcb/tests/boards/line-styles.README.txt: lines from x=2 to x=14
+at y=2 (dash), 4 (dot), 6 (dash-dot), 8 (dash-dot-dot), and 10 (solid),
+all 0.2 mm wide. Model Y is the negative of those coordinates.
