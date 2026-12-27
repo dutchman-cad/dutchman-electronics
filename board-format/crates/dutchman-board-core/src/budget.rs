@@ -19,7 +19,7 @@ pub struct Budget {
     pub max_resource_bytes: u64,
     /// Largest total expanded size of all embedded bytes, in bytes.
     pub max_total_resource_bytes: u64,
-    /// Largest output, in bytes.
+    /// Largest output, in bytes. The findings and notes of a validation count as output.
     pub max_output_bytes: u64,
     /// Work units for validation and comparison (about one curve sample or one comparison).
     pub max_work_units: u64,

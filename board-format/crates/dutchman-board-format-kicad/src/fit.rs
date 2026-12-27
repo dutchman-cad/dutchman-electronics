@@ -89,6 +89,7 @@ impl<'a> Variants<'a> {
                 .map(|text| format!(" (description {})", quoted(text)))
                 .unwrap_or_default();
             list.push_str(&format!("(variant (name {}){description})", quoted(name)));
+            growth.room(output.len().saturating_add(list.len()))?;
             for (key, present) in [
                 ("attributes", !variant.attributes.is_empty()),
                 ("source_ref", variant.source_ref.is_some()),
@@ -192,6 +193,11 @@ impl<'a> Variants<'a> {
                     quoted(field),
                     quoted(value)
                 ));
+                budget.check(
+                    "max_output_bytes",
+                    budget.max_output_bytes,
+                    output.len().saturating_add(entry.len()) as u64,
+                )?;
             }
             if !entry.is_empty() {
                 output.push_str(&format!("(variant (name {}){entry})\n", quoted(name)));

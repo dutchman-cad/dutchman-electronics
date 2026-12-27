@@ -6,7 +6,7 @@
 use super::annotations::Writer;
 use super::dimensions::{flag, near, number, pair, unchanged};
 use super::{point, quoted, Growth};
-use dutchman_board_core::{Note, Refusal, Stage};
+use dutchman_board_core::{Budget, Note, Refusal, Stage};
 use dutchman_board_model::{Board, Document, Extension, Id, Point, ResourceData, Side};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,7 +26,9 @@ const KINDS: [(&str, &str); 5] = [
     (BARCODES, "barcode"),
 ];
 
-/// The most pictures, barcodes, and tables, and cells of one table, that are written.
+/// These allow tens of thousands of placed pictures or barcodes and cells per table, and a
+/// thousand tables, beyond the documentation drawings of an ordinary board. Oversized lists
+/// keep a loss note; the caller's work and output budgets are checked before reading them.
 const MAX_PLACED: usize = 20_000;
 const MAX_TABLES: usize = 1_000;
 const MAX_CELLS: usize = 20_000;
@@ -127,7 +129,12 @@ pub(super) struct Table<'a> {
 
 impl Table<'_> {
     /// Writes the table on KiCad's layer `layer`.
-    pub(super) fn write(&self, layer: &str, output: &mut String) {
+    pub(super) fn write(
+        &self,
+        layer: &str,
+        output: &mut String,
+        budget: &Budget,
+    ) -> Result<(), Refusal> {
         output.push_str(&format!(
             "(table (column_count {}){} (layer \"{layer}\") {} (cells",
             self.columns,
@@ -135,9 +142,23 @@ impl Table<'_> {
             self.frame
         ));
         for (before, after) in &self.cells {
+            // Count the cell and its repeated layer before allocating the formatted line.
+            let bytes = output
+                .len()
+                .saturating_add(before.len())
+                .saturating_add(after.len())
+                .saturating_add(layer.len())
+                .saturating_add(13);
+            budget.check("max_output_bytes", budget.max_output_bytes, bytes as u64)?;
             output.push_str(&format!("\n{before} (layer \"{layer}\") {after}"));
         }
         output.push_str("))\n");
+        budget.check(
+            "max_output_bytes",
+            budget.max_output_bytes,
+            output.len() as u64,
+        )?;
+        Ok(())
     }
 }
 
@@ -334,7 +355,12 @@ impl<'a> Kept<'a> {
                         point(*at),
                         locked(*is_locked)
                     ));
-                    // Base64 has ASCII characters only.
+                    // Count the whole picture before copying its data; it can be shared by
+                    // many placements. Base64 has ASCII characters only.
+                    let bytes = data
+                        .len()
+                        .saturating_add(data.len().div_ceil(DATA_LINE).saturating_mul(3));
+                    growth.room(output.len().saturating_add(bytes).saturating_add(3))?;
                     for line in data.as_bytes().chunks(DATA_LINE) {
                         output.push_str("\n\"");
                         output.push_str(std::str::from_utf8(line).unwrap_or_default());

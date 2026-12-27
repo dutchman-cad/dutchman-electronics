@@ -16,6 +16,7 @@ mod nearby;
 mod net_names;
 mod outside_stack;
 mod pads;
+mod paths;
 mod routing;
 mod validate;
 
@@ -32,5 +33,6 @@ pub use nearby::{contours_meet, holes_leave_outline, Bounds, BoxIndex};
 pub use net_names::{name_net_classes, name_nets, used_nets};
 pub use outside_stack::copper_outside_stack;
 pub use pads::*;
+pub use paths::check_paths;
 pub use routing::*;
 pub use validate::{check, validate, CheckReport};

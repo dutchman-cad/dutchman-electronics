@@ -221,10 +221,12 @@ pub(super) fn via_tenting(
         Some(false) => "yes",
         None => "none",
     };
+    // Each side is worked out once: that looks at every entry.
+    let sides = [Side::Top, Side::Bottom].map(|side| (side, tented(board, stack, side)));
     for (id, tented_side) in &stack.tenting {
-        let written = [Side::Top, Side::Bottom].into_iter().any(|side| {
-            on_side(board, id, side) && tented(board, stack, side) == Some(*tented_side)
-        });
+        let written = sides
+            .iter()
+            .any(|(side, said)| *said == Some(*tented_side) && on_side(board, id, *side));
         if !written {
             let state = if *tented_side { "tented" } else { "open" };
             lost(
