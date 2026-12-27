@@ -117,6 +117,10 @@ pub(super) fn lid(
     found.ok_or(NOT_A_BOX)
 }
 
+#[cfg(all(test, feature = "altium"))]
+#[path = "height_tests.rs"]
+mod height_tests;
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
