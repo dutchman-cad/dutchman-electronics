@@ -1,6 +1,7 @@
 //! We unite saved outlines by area, regardless of ring direction or self-contact.
 use geo::algorithm::bool_ops::FillRule;
 use geo::orient::{Direction, Orient};
+use geo::winding_order::{Winding, WindingOrder};
 use geo::{BooleanOps, MultiPolygon, Polygon};
 
 /// Keep the original solver and coordinate order for ordinary valid outlines. Large single
@@ -11,11 +12,17 @@ pub(super) fn union(polygons: &[Polygon]) -> MultiPolygon {
     let mut validity = super::validity::Validity::default();
     let valid = polygons.iter().all(|p| ordinary(p, &mut validity));
     if valid {
-        // Saved graphics, mirrored glyphs, and solver output may wind in opposite directions.
+        // Saved graphics, mirrored glyphs, and solver output may wind in opposite directions. The
+        // first outline sets the direction, so outlines that agree stay exactly as they are: the
+        // solver picks other corner points on a curve when a ring runs the other way.
+        let direction = match polygons.first().and_then(|p| p.exterior().winding_order()) {
+            Some(WindingOrder::Clockwise) => Direction::Reversed,
+            _ => Direction::Default,
+        };
         return geo::unary_union(
             &polygons
                 .iter()
-                .map(|p| p.orient(Direction::Default))
+                .map(|p| p.orient(direction))
                 .collect::<Vec<_>>(),
         );
     }
