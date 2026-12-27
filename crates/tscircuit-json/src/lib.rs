@@ -1211,6 +1211,7 @@ impl Reader {
                             },
                             models: Vec::new(),
                             models_hidden: false,
+                            footprint_library: None,
                             hidden_models: Vec::new(),
                             source_kind: source_kind.to_string(),
                             // Named by `pcb_component.ts` of the definitions; absent is placed.

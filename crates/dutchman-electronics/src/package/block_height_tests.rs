@@ -48,6 +48,7 @@ fn board(name: &str, side: Side, height: f64) -> Board {
             color: None,
         }],
         models_hidden: false,
+        footprint_library: None,
         hidden_models: vec![],
         source_kind: String::new(),
         comment: String::new(),

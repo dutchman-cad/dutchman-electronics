@@ -319,6 +319,7 @@ fn part(fields: &[&str], header: &Header, unit: f64) -> Option<Placement> {
         side,
         models: Vec::new(),
         models_hidden: false,
+        footprint_library: None,
         hidden_models: Vec::new(),
         source_kind: String::new(),
         comment: get(Column::Val).unwrap_or_default().to_string(),
