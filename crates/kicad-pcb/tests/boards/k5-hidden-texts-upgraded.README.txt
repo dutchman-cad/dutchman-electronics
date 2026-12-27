@@ -1,0 +1,10 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+The board k5-hidden-texts after KiCad 10.0.9 opened and saved it
+(`kicad-cli pcb upgrade --force`). KiCad made each hidden `user` text a hidden field, numbered from 4 in the
+file's order, and gave every part an empty Datasheet and Description:
+
+- U1: Field4 "first", Field5 "second", Field6 "${REFERENCE}", Field7 empty, Field8 "first".
+- U2: Field4 "early", Field5 "late".
+
+The texts that are shown stayed `user` texts, and a hidden value stayed the field Value.

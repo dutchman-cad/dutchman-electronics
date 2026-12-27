@@ -162,6 +162,7 @@ fn rewrite(node: &mut Node, layers: &HashMap<String, String>) {
                 if let Some(first) = items.first_mut() {
                     *first = atom("footprint");
                 }
+                hidden_texts(items);
             }
         }
         "pad" => {
@@ -185,6 +186,45 @@ fn rewrite(node: &mut Node, layers: &HashMap<String, String>) {
         "model" => model(node),
         "zone" => zone(node),
         _ => {}
+    }
+}
+
+/// Makes each hidden `user` text of a footprint the field that KiCad 10.0.9 saves for it: a hidden
+/// one named `Field4`, `Field5`, and so on, in the file's order, empty ones too
+/// (`k5-hidden-texts`). The numbers before 4 are those of KiCad's own fields.
+fn hidden_texts(items: &mut [Node]) {
+    let mut number = 4usize;
+    for item in items {
+        let hide = |n: &Node| matches!(n, Node::Atom(word) if word == "hide");
+        // The text itself may be that word.
+        let hidden = item.head() == Some("fp_text")
+            && item.str_at(0) == Some("user")
+            && item.args().iter().skip(2).any(hide);
+        if !hidden {
+            continue;
+        }
+        if let Node::List(text) = item {
+            if let Some(head) = text.first_mut() {
+                *head = atom("property");
+            }
+            if let Some(name) = text.get_mut(1) {
+                *name = Node::Str(format!("Field{number}"));
+            }
+            // A field's text is a string, also when it is written like a word of the format.
+            if let Some(Node::Atom(content)) = text.get(2) {
+                let content = Node::Str(content.clone());
+                if let Some(slot) = text.get_mut(2) {
+                    *slot = content;
+                }
+            }
+            let mut at = 0usize;
+            text.retain(|n| {
+                at = at.saturating_add(1);
+                at <= 3 || !hide(n)
+            });
+            text.push(yes("hide"));
+        }
+        number = number.saturating_add(1);
     }
 }
 

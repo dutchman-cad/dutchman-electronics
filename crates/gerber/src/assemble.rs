@@ -16,6 +16,8 @@ use crate::job::{self, Job};
 use crate::lands;
 use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
 use crate::net_index;
+use crate::netlist::{self, Netlist};
+use crate::placement::{self, PlacementFile};
 use crate::region_net::Corners;
 use crate::shape::{self, Area, Bounds};
 use crate::SetFile;
@@ -186,17 +188,23 @@ enum RoleSource {
 
 /// The file function of a layer file, from the first source that has one: the file itself, its
 /// entry in the job file, Altium's own copper position (which beats a file-name guess), its name.
+/// The names of drawings count only for a `design` read, which keeps them.
 fn function_of(
     file: &LayerFile,
     name: &str,
     job: Option<&job::JobFile>,
+    design: bool,
 ) -> Option<(Vec<String>, RoleSource)> {
     file.function
         .clone()
         .or_else(|| job.map(|f| f.function.clone()))
         .map(|f| (f, RoleSource::Stated))
         .or_else(|| comment_function(file, name).map(|f| (f, RoleSource::Comment)))
-        .or_else(|| filename_function(name).map(|f| (f, RoleSource::FileName)))
+        .or_else(|| {
+            filename_function(name)
+                .or_else(|| design::name_function(name).filter(|_| design))
+                .map(|f| (f, RoleSource::FileName))
+        })
 }
 
 /// Whether a file of another board, by the `.ProjectId` both state.
@@ -251,6 +259,8 @@ fn drill_board_by_name(name: &str, mine: &[&str], others: &[String]) -> Option<b
 enum Kind {
     Layer(Box<LayerFile>),
     Drill(DrillFile),
+    Netlist(Netlist),
+    Placement(PlacementFile),
 }
 
 struct Read {
@@ -264,6 +274,10 @@ pub(crate) enum Looks {
     Job,
     Layer,
     Drill,
+    /// A test netlist (IPC-D-356).
+    Netlist,
+    /// A placement file.
+    Placement,
     Other,
 }
 
@@ -273,6 +287,12 @@ pub(crate) fn looks(head: &[u8]) -> Looks {
     }
     if drill::looks_like_drill(head) {
         return Looks::Drill;
+    }
+    if netlist::looks_like_netlist(head) {
+        return Looks::Netlist;
+    }
+    if placement::looks_like_placement(head) {
+        return Looks::Placement;
     }
     // A layer file is commands from its first byte: an extended command or a word command
     // (a comment, most often). A text that only quotes some, such as a README, is not one.
@@ -407,7 +427,7 @@ pub(crate) fn read_set(
                         return Ok(Some(own));
                     }
                     let function =
-                        function_of(&own, &f.name, job_function(&f.name)).map(|(f, _)| f);
+                        function_of(&own, &f.name, job_function(&f.name), design).map(|(f, _)| f);
                     // A design file keeps some layers that the solid of a board does not use.
                     if design && function.as_deref().and_then(design::meaning).is_some() {
                         return Ok(None);
@@ -422,6 +442,8 @@ pub(crate) fn read_set(
                 })
                 .map(|l| l.map(|l| Kind::Layer(Box::new(l)))),
             Looks::Drill => drill::read(&f.bytes).map(|d| Some(Kind::Drill(d))),
+            Looks::Netlist => netlist::read(&f.bytes).map(|n| Some(Kind::Netlist(n))),
+            Looks::Placement => placement::read(&f.bytes).map(|p| Some(Kind::Placement(p))),
             Looks::Job | Looks::Other => continue,
         };
         match kind.transpose() {
@@ -487,6 +509,8 @@ pub(crate) fn read_set(
     let mut edge_alone = false;
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
+    let mut netlists: Vec<(&str, &Netlist)> = Vec::new();
+    let mut placements: Vec<(&str, &PlacementFile)> = Vec::new();
     let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
     let mut extras: Vec<design::Extra<'_>> = Vec::new();
     for r in &read {
@@ -496,8 +520,8 @@ pub(crate) fn read_set(
                     other_boards.push(r.name.clone());
                     continue;
                 }
-                let function =
-                    function_of(l, &r.name, job_function(&r.name)).map(|(mut function, source)| {
+                let function = function_of(l, &r.name, job_function(&r.name), design).map(
+                    |(mut function, source)| {
                         match source {
                             RoleSource::Stated => {}
                             RoleSource::Comment => commented.push(r.name.clone()),
@@ -512,7 +536,8 @@ pub(crate) fn read_set(
                             }
                         }
                         function
-                    });
+                    },
+                );
                 let Some(role) = function.as_deref().and_then(role) else {
                     no_role.push(r.name.clone());
                     continue;
@@ -528,6 +553,16 @@ pub(crate) fn read_set(
                         .clone()
                         .or_else(|| job_function(&r.name).and_then(|f| f.polarity.clone()))
                         .is_some_and(|p| p.eq_ignore_ascii_case("negative"));
+                    if extras
+                        .iter()
+                        .any(|e| e.name == r.name && e.file.objects == l.objects)
+                    {
+                        notes.add(
+                            Severity::Info,
+                            format!("{} is in the set twice; the second was omitted", r.name),
+                        );
+                        continue;
+                    }
                     extras.push(design::Extra {
                         meaning,
                         name: r.name.as_str(),
@@ -556,6 +591,8 @@ pub(crate) fn read_set(
                 by_role.insert(key, (role, r.name.as_str(), l.as_ref()));
             }
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
+            Kind::Netlist(n) => netlists.push((r.name.as_str(), n)),
+            Kind::Placement(p) => placements.push((r.name.as_str(), p)),
         }
     }
     // A drill file is this board's when it or the job file says so. Beside another board's files,
@@ -617,11 +654,13 @@ pub(crate) fn read_set(
             .filter_map(|(_, _, file)| copper_box(file))
             .reduce(Bounds::join);
         // Of a file without a role we have read the attributes alone, so draw it now.
+        // A known drawing stays a drawing even when this read does not keep its layer.
         let mut around = Vec::new();
-        for f in files
-            .iter()
-            .filter(|f| copper.is_some() && no_role.contains(&f.name))
-        {
+        for f in files.iter().filter(|f| {
+            copper.is_some()
+                && no_role.contains(&f.name)
+                && design::name_function(&f.name).is_none()
+        }) {
             let file = match layer::read_in_set(&f.bytes, &mut set_budget) {
                 Ok(file) => file,
                 Err(e) => {
@@ -957,6 +996,7 @@ pub(crate) fn read_set(
     // The parts of the component layers, before the copper: their pads are taken from it.
     let mut tally = component::Tally::default();
     let mut owners: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
+    let mut component_files: Vec<(&str, Side, &LayerFile)> = Vec::new();
     for (role, name, file) in by_role.values() {
         let Role::Component { layer, side } = role else {
             continue;
@@ -983,13 +1023,14 @@ pub(crate) fn read_set(
             continue;
         }
         let parts = component::read(name, *side, file, &mut tally, design);
+        component_files.push((*name, *side, *file));
         owners
             .entry(*layer)
             .or_default()
             .extend(parts.iter().map(|p| p.designator.clone()));
         board.components.extend(parts);
     }
-    component::notes(&tally, &board.components, &mut notes);
+    component::notes(&tally, &board.components, design, &mut notes);
     let mut refused_pads: Vec<String> = Vec::new();
     let mut pad_checks_over: Vec<String> = Vec::new();
 
@@ -1046,8 +1087,16 @@ pub(crate) fn read_set(
     let has_component_layers = by_role
         .values()
         .any(|(role, _, _)| matches!(role, Role::Component { .. }));
+    let netlist = fitting_netlist(&netlists, &netlist::drilled(&drills), &mut notes);
+    // The part and pin of a test point say whose a pad is only when the Gerber files do not.
+    let states_parts = has_component_layers
+        || by_role.values().any(|(role, _, file)| {
+            matches!(role, Role::Copper { .. })
+                && !(file.pads.is_empty() && file.other_pads.is_empty())
+        });
     let mut made: BTreeMap<String, (Side, Bounds)> = BTreeMap::new();
     let mut bare_pads = 0usize;
+    let mut covered_pads = 0usize;
     let mut bare_over: Vec<String> = Vec::new();
 
     // The holes, before the copper: a hole with flashed lands takes them from the copper, as a
@@ -1181,9 +1230,14 @@ pub(crate) fn read_set(
                         openings.extend(bottom_openings.iter().cloned());
                     }
                     let exposure = component::Exposure::new(&openings, drilled.clone());
-                    match component::exposed(file, layer, &exposure) {
-                        Some(bare) => {
-                            bare_pads = bare_pads.saturating_add(bare.len());
+                    let listed: &dyn Fn(Point) -> bool =
+                        &|at| netlist.as_ref().is_some_and(|n| n.surface_pad(at, *number));
+                    let listed = (netlist.is_some() && !states_parts).then_some(listed);
+                    match component::exposed(file, layer, &exposure, listed) {
+                        Some((bare, covered)) => {
+                            let open = bare.len().saturating_sub(covered);
+                            bare_pads = bare_pads.saturating_add(open);
+                            covered_pads = covered_pads.saturating_add(covered);
                             pads.extend(bare);
                         }
                         None => bare_over.push(name.to_string()),
@@ -1354,6 +1408,15 @@ pub(crate) fn read_set(
             ),
         );
     }
+    if covered_pads > 0 {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{covered_pads} flash(es) without a solder mask opening became pads, because the \
+                 test netlist has a pad exactly there"
+            ),
+        );
+    }
     if !bare_over.is_empty() {
         notes.add(
             Severity::Warning,
@@ -1426,9 +1489,65 @@ pub(crate) fn read_set(
     let stated_nets = by_role
         .values()
         .any(|(role, _, file)| matches!(role, Role::Copper { .. }) && file.net_attributes);
-    if !stated_nets && count > 0 {
-        name_nets(&mut board, &mut notes);
+    if count > 0 && (!stated_nets || netlist.is_some()) {
+        match board_model::connectivity::islands(&board) {
+            Ok(islands) => {
+                let mut given = BTreeMap::new();
+                let mut from = None;
+                if let Some(fitted) = &netlist {
+                    let copper = netlist::Copper {
+                        board: &board,
+                        islands: &islands,
+                        index: &copper_index,
+                        count,
+                    };
+                    let matched = copper.matched(&fitted.list);
+                    if fitted.is_elsewhere(&matched) {
+                        notes.add(
+                            Severity::Warning,
+                            format!(
+                                "{} was omitted: most points of this test netlist lie on no \
+                                 copper of the set, and it has no drilled point that could show \
+                                 another origin",
+                                fitted.name
+                            ),
+                        );
+                    } else {
+                        netlist::notes(fitted, &matched, &mut notes);
+                        if !states_parts {
+                            netlist_parts(&mut board, fitted, &matched, &mut notes);
+                        }
+                        if stated_nets {
+                            netlist::fill_stated(
+                                &mut board.copper,
+                                &islands,
+                                fitted,
+                                &matched,
+                                &mut notes,
+                            );
+                        }
+                        given = matched.names;
+                        from = Some(fitted.name);
+                    }
+                }
+                if !stated_nets {
+                    name_nets(&mut board.copper, &islands, &given, from, &mut notes);
+                }
+            }
+            Err(e) => notes.add(
+                Severity::Warning,
+                format!("nets from copper that touches were omitted: {e}"),
+            ),
+        }
     }
+
+    // After the nets, which say whose the pads are.
+    let moved = netlist.as_ref().and_then(|n| match n.origin {
+        netlist::Origin::Moved(by) => Some(by),
+        netlist::Origin::Same | netlist::Origin::Other => None,
+    });
+    let layers = has_component_layers;
+    placement::apply(&mut board, &placements, layers, moved, &mut notes);
 
     if board
         .copper
@@ -1441,9 +1560,14 @@ pub(crate) fn read_set(
         .values()
         .map(|(_, n, _)| n.to_string())
         .chain(drills.iter().map(|(n, _)| n.to_string()))
+        .chain(netlist.iter().map(|n| n.name.to_string()))
+        .chain(placements.iter().map(|(n, _)| n.to_string()))
         .chain(extras.iter().map(|e| e.name.to_string()))
         .collect();
     design::add(&mut board, &extras, board_area.as_ref(), &mut notes);
+    if design {
+        design::add_components(&mut board, &component_files, &mut notes);
+    }
     notes.add(
         Severity::Info,
         format!("read the Gerber set: {}", names(&read_names)),
@@ -1456,48 +1580,186 @@ pub(crate) fn read_set(
     })
 }
 
-/// Names the nets of a set whose copper states none: each island of touching copper (plated
-/// holes join the layers) that has a pad, via, or hole is one net, `Net-1` and on. Copper that
-/// none of those touch, such as lettering, keeps no net.
-fn name_nets(board: &mut Board, notes: &mut Notes) {
-    let islands = match board_model::connectivity::islands(board) {
-        Ok(islands) => islands,
-        Err(e) => {
-            notes.add(
-                Severity::Warning,
-                format!("nets from copper that touches were omitted: {e}"),
-            );
-            return;
-        }
-    };
-    let mut count = 0usize;
-    for island in islands {
-        let terminal = island.iter().any(|&i| {
-            board
-                .copper
-                .get(i)
-                .is_some_and(|c| !matches!(c, CopperItem::Region { .. }))
-        });
-        if !terminal {
+/// The one test netlist of the set whose holes are the set's. Copies of one file count once; of
+/// several different ones none is used, since nothing says which holds.
+fn fitting_netlist<'a>(
+    netlists: &[(&'a str, &Netlist)],
+    holes: &[(Point, f64)],
+    notes: &mut Notes,
+) -> Option<netlist::Fitted<'a>> {
+    let mut fitting: Vec<netlist::Fitted<'a>> = Vec::new();
+    let mut again: Vec<String> = Vec::new();
+    let mut seen: Vec<&Netlist> = Vec::new();
+    for &(name, list) in netlists {
+        if seen.contains(&list) {
+            again.push(name.to_string());
             continue;
         }
-        count = count.saturating_add(1);
-        let name = format!("Net-{count}");
+        seen.push(list);
+        match netlist::Fitted::new(name, list, holes) {
+            Some(fitted) => fitting.push(fitted),
+            None => notes.add(
+                Severity::Warning,
+                format!(
+                    "{name} was omitted: most of the drilled points of this test netlist are not \
+                     holes of the set, also when its origin is moved, so it is not this board's \
+                     or not of this state of it"
+                ),
+            ),
+        }
+    }
+    if !again.is_empty() {
+        notes.add(
+            Severity::Info,
+            format!(
+                "omitted as copies of a test netlist that was read: {}",
+                names(&again)
+            ),
+        );
+    }
+    if fitting.len() > 1 {
+        let list: Vec<String> = fitting.iter().map(|f| f.name.to_string()).collect();
+        notes.add(
+            Severity::Warning,
+            format!(
+                "omitted: {} are different test netlists that fit the set, and nothing says which \
+                 one holds; keep one of them",
+                names(&list)
+            ),
+        );
+        return None;
+    }
+    fitting.pop()
+}
+
+/// Gives pads to the parts a test netlist names, and makes those parts: each at the middle of its
+/// pads, on the side of its surface pads.
+fn netlist_parts(
+    board: &mut Board,
+    fitted: &netlist::Fitted<'_>,
+    matched: &netlist::Matched,
+    notes: &mut Notes,
+) {
+    let parts = netlist::parts(board, &fitted.list, matched);
+    netlist::part_notes(fitted.name, &parts, notes);
+    let mut made: BTreeMap<String, (Side, Bounds)> = BTreeMap::new();
+    let mut sides: BTreeMap<String, Side> = BTreeMap::new();
+    for (i, part, pin) in &parts.pads {
+        let layers = &board.layers;
+        let Some(CopperItem::PolygonPad {
+            at,
+            layer,
+            hole,
+            number,
+            owner,
+            ..
+        }) = board.copper.get_mut(*i)
+        else {
+            continue;
+        };
+        *owner = Some(part.to_string());
+        *number = Some(pin.to_string());
+        let side = layers.get(*layer).and_then(|l| l.side);
+        if let Some(side) = side.filter(|_| hole.is_none()) {
+            sides.entry(part.to_string()).or_insert(side);
+        }
+        let here = Bounds { min: *at, max: *at };
+        made.entry(part.to_string())
+            .and_modify(|(_, b)| *b = b.join(here))
+            .or_insert((Side::Top, here));
+    }
+    for (part, (side, _)) in &mut made {
+        if let Some(known) = sides.get(part) {
+            *side = *known;
+        }
+    }
+    if made.is_empty() {
+        return;
+    }
+    let parts = component::from_pads(&made);
+    notes.add(
+        Severity::Info,
+        format!(
+            "{} part(s) were made from the test netlist {}, each at the middle of its pads at \
+             rotation 0, with no footprint name or value; one without a surface pad is put on top",
+            parts.len(),
+            fitted.name
+        ),
+    );
+    board.components.extend(parts);
+}
+
+/// Names the nets of a set whose copper states none: each island of touching copper (plated
+/// holes join the layers). `given` has the names that the test netlist `from` gives, by island;
+/// `None` there is copper in no net. Every other island that has a pad, via, or hole is a net of
+/// its own, `Net-1` and on. Copper that none of those touch, such as lettering, keeps no net.
+fn name_nets(
+    copper: &mut [CopperItem],
+    islands: &[Vec<usize>],
+    given: &BTreeMap<usize, Option<std::sync::Arc<str>>>,
+    from: Option<&str>,
+    notes: &mut Notes,
+) {
+    let taken: BTreeSet<&str> = given.values().filter_map(Option::as_deref).collect();
+    let mut number = 0usize;
+    let mut count = 0usize;
+    let mut listed = 0usize;
+    let mut in_none = 0usize;
+    for (k, island) in islands.iter().enumerate() {
+        let name = match given.get(&k) {
+            Some(Some(name)) => {
+                listed = listed.saturating_add(1);
+                name.to_string()
+            }
+            Some(None) => {
+                in_none = in_none.saturating_add(1);
+                continue;
+            }
+            None => {
+                let terminal = island.iter().any(|&i| {
+                    copper
+                        .get(i)
+                        .is_some_and(|c| !matches!(c, CopperItem::Region { .. }))
+                });
+                if !terminal {
+                    continue;
+                }
+                count = count.saturating_add(1);
+                // At most as many names are taken as there are islands, so this ends.
+                loop {
+                    number = number.saturating_add(1);
+                    let name = format!("Net-{number}");
+                    if !taken.contains(name.as_str()) || number == usize::MAX {
+                        break name;
+                    }
+                }
+            }
+        };
         for i in island {
-            if let Some(
-                CopperItem::Track { net, .. }
-                | CopperItem::TrackArc { net, .. }
-                | CopperItem::Via { net, .. }
-                | CopperItem::Pad { net, .. }
-                | CopperItem::PolygonPad { net, .. }
-                | CopperItem::Region { net, .. },
-            ) = board.copper.get_mut(i)
-            {
+            if let Some(net) = copper.get_mut(*i).map(netlist::net_of) {
                 *net = Some(name.clone());
             }
         }
     }
-    if count > 0 {
+    if let Some(from) = from {
+        notes.add(
+            Severity::Info,
+            format!(
+                "the net names are those of the test netlist {from} (IPC-D-356): {} name(s) on \
+                 {listed} connected copper area(s); {in_none} more area(s) are in no net, as it \
+                 says",
+                taken.len()
+            ),
+        );
+        if count > 0 {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{count} net(s) with no test point in {from} got made-up names, Net-1 and on"
+                ),
+            );
+        }
+    } else if count > 0 {
         notes.add(
             Severity::Info,
             format!(

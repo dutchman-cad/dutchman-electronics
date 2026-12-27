@@ -174,22 +174,48 @@ fn small(items: &str) -> String {
 }
 
 #[test]
-fn a_locked_zone_does_not_stand_for_a_lost_pad_lock() {
+fn the_locks_inside_a_footprint_are_read() {
     let read = design(&small(
         "(zone (net \"A\") (layer \"F.Cu\") (locked yes) (fill yes) \
            (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))) \
            (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 5 0) (xy 5 5)))) \
          (footprint \"a:b\" (layer \"F.Cu\") (at 10 10) \
-           (property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") (hide yes)) \
-           (pad \"1\" smd rect (locked yes) (at 0 0) (size 1 1) (layers \"F.Cu\")))",
+           (property \"Reference\" \"U1\" (locked yes) (at 0 0 0) (layer \"F.SilkS\") (hide yes)) \
+           (pad \"1\" smd rect (locked yes) (at 0 0) (size 1 1) (layers \"F.Cu\")) \
+           (pad \"2\" smd rect (at 2 0) (size 1 1) (layers \"F.Cu\")) \
+           (pad \"3\" smd rect locked (at 4 0) (size 1 1) (layers \"F.Cu\")))",
     ));
-    assert!(
-        kept(&read)
-            .iter()
-            .any(|n| n.starts_with("1 locked flag(s) of pads")),
-        "{:?}",
-        kept(&read)
+    let pads: Vec<&str> = (read.board.marks.locked.iter())
+        .filter_map(|item| match item {
+            MarkedItem::Copper(i) => match &read.board.copper[*i] {
+                board_model::CopperItem::Pad { number, .. } => number.as_deref(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pads, ["1", "3"]);
+    // Only the hidden reference, which is nothing in the result, loses its lock.
+    let lost: Vec<&str> = (kept(&read).into_iter())
+        .filter(|n| n.contains("locked flag(s)"))
+        .collect();
+    assert_eq!(
+        lost,
+        ["1 locked flag(s) of hidden fields, or of other items that are not in the result, omitted"]
     );
+}
+
+#[test]
+fn every_lock_of_a_saved_footprint_is_kept() {
+    let read = design(include_str!("boards/k10-keeps.kicad_pcb"));
+    let marks = &read.board.marks;
+    assert!(!marks.locked.contains(&MarkedItem::Part(part(&read, "R1"))));
+    let count = |kind: fn(&MarkedItem) -> bool| marks.locked.iter().filter(|m| kind(m)).count();
+    // Its reference and the text "HERE", and its copper triangle.
+    assert!(count(|m| matches!(m, MarkedItem::Text(_))) >= 2);
+    assert_eq!(count(|m| matches!(m, MarkedItem::Copper(_))), 1);
+    // A line, an arc, a circle, and a rectangle.
+    assert!(count(|m| matches!(m, MarkedItem::Graphic(_))) >= 4);
 }
 
 /// 10,000 groups, each in the one before it, and the deepest listing the first one 990,000 times:

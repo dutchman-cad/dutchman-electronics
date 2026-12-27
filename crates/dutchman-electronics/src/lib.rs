@@ -33,6 +33,7 @@ mod odb_job;
 pub mod overlay;
 pub mod package;
 mod part_text;
+mod percent;
 #[cfg(feature = "kicad")]
 pub mod schematic;
 #[cfg(feature = "tscircuit")]

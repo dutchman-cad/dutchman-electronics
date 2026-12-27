@@ -31,6 +31,7 @@ pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Bare, Recognizer, Standard};
 
+mod block_height;
 mod motion;
 mod over_block;
 
@@ -3004,11 +3005,11 @@ pub(crate) fn standard_body(
     })
 }
 
-/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
-/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+/// A recognized package sized to the part's stated height (`.CHgt` in a Gerber set), or to
+/// its own plain block's top, with a note saying so or why the standard height stays.
 fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     let Some(height) = p.height else {
-        return (found, None);
+        return block_height::sized(p, found);
     };
     match found.with_height(height) {
         Ok(resized) => {

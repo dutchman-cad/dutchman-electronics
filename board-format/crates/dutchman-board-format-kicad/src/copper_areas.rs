@@ -40,7 +40,7 @@ const KICAD_ZONE: &str = "kicad.zone";
 const UNKNOWN: &str =
     "The original board does not give this value, so KiCad may use its own. Check it there";
 
-/// Writes every copper region, zone, and keepout of the board, in ID order.
+/// Writes every copper region, zone, and keepout of the board, in the order of [`super::in_order`].
 pub(super) fn write(
     board: &Board,
     copper: &[(String, String)],
@@ -61,7 +61,7 @@ pub(super) fn write(
         placed: Vec::new(),
         shapes: Vec::new(),
     };
-    for (id, region) in &board.copper_regions {
+    for (id, region) in super::in_order(&board.copper_regions) {
         writer.check()?;
         // A shape of a part is in its footprint.
         if part_of(board, region.owner.as_ref()).is_some() {
@@ -72,7 +72,7 @@ pub(super) fn write(
         let locked = region.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::CopperRegion, id, locked);
     }
-    for (id, zone) in &board.zones {
+    for (id, zone) in super::in_order(&board.zones) {
         writer.check()?;
         let from = writer.output.len();
         writer.zone(&format!("{path}/zones/{id}"), zone)?;
@@ -82,7 +82,7 @@ pub(super) fn write(
         marks.stamp(writer.output, from, ObjectKind::Zone, id, locked);
     }
     writer.unordered_zones()?;
-    for (id, keepout) in &board.keepouts {
+    for (id, keepout) in super::in_order(&board.keepouts) {
         writer.check()?;
         let from = writer.output.len();
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
@@ -116,7 +116,7 @@ pub(super) fn footprint_shapes(
         placed: Vec::new(),
         shapes: Vec::new(),
     };
-    for (id, region) in &board.copper_regions {
+    for (id, region) in super::in_order(&board.copper_regions) {
         let Some(part) = part_of(board, region.owner.as_ref()) else {
             continue;
         };
@@ -144,10 +144,10 @@ pub(super) fn footprint_shapes(
         };
         let from = writer.output.len();
         writer.copper_region(&path, &local, false)?;
-        spans.push((part, from..writer.output.len()));
         if region.locked == Some(true) {
-            writer.left_out(&format!("{path}/locked"));
+            super::marks::lock(writer.output, from);
         }
+        spans.push((part, from..writer.output.len()));
     }
     let mut held: BTreeMap<Id, String> = BTreeMap::new();
     for (part, span) in spans {

@@ -75,6 +75,21 @@ fn closes(text: &str) -> Vec<(usize, Option<&str>)> {
     found
 }
 
+/// Locks each form written since `from`, which is inside a footprint. A group never names one.
+pub(super) fn lock(output: &mut String, from: usize) {
+    if !output.is_char_boundary(from) {
+        return;
+    }
+    let tail = output.split_off(from);
+    let mut copied = 0usize;
+    for (at, _) in closes(&tail) {
+        output.push_str(tail.get(copied..at).unwrap_or_default());
+        output.push_str(" (locked yes)");
+        copied = at;
+    }
+    output.push_str(tail.get(copied..).unwrap_or_default());
+}
+
 /// The last number that we have to skip so that no new ID repeats one that a zone keeps: a board
 /// we wrote, read and written again keeps our own numbers. The copies of a zone in pieces differ
 /// in the last two digits, so the whole block of 256 is skipped.
@@ -180,6 +195,33 @@ impl Marks {
         }
     }
 
+    /// Gives the one form written since `from`, which stands for all these objects, an ID when a
+    /// group names one of them. It has its lock already.
+    pub(super) fn stamp_all<'o>(
+        &mut self,
+        output: &mut String,
+        from: usize,
+        objects: impl Iterator<Item = (ObjectKind, &'o str)>,
+    ) {
+        let grouped: Vec<ObjectRef> = objects
+            .map(|(kind, id)| ObjectRef {
+                kind,
+                id: id.to_string(),
+            })
+            .filter(|object| self.members.contains_key(object))
+            .collect();
+        let Some(first) = grouped.first() else {
+            return;
+        };
+        self.stamp(output, from, first.kind, &first.id, false);
+        let ids = self.members.get(first).cloned().unwrap_or_default();
+        for other in grouped.iter().skip(1) {
+            if let Some(found) = self.members.get_mut(other) {
+                found.clone_from(&ids);
+            }
+        }
+    }
+
     /// Writes the groups. KiCad keeps one group for each item.
     pub(super) fn groups(
         &self,
@@ -221,6 +263,8 @@ impl Marks {
                 continue;
             };
             let mut members = Vec::new();
+            // One form, such as a table, may stand for several members.
+            let mut added: BTreeSet<&str> = BTreeSet::new();
             for member in &group.members {
                 let found: Vec<&str> = if member.kind == ObjectKind::Group {
                     self.groups
@@ -236,10 +280,12 @@ impl Marks {
                 let before = members.len();
                 for found in &found {
                     if taken.insert(found) {
+                        added.insert(found);
                         members.push(quoted(found));
                     }
                 }
-                if members.len() == before {
+                let there = found.iter().any(|found| added.contains(found));
+                if members.len() == before && !there {
                     super::dropped(notes, &format!("{field}/members"));
                     growth.report(notes)?;
                 }

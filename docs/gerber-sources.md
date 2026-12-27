@@ -75,8 +75,21 @@ README.txt says how it was made). Each was checked against the board the file ca
 
 | What | Layer Format | How the reader uses it |
 |---|---|---|
-| File functions `Paste,(Top\|Bot)`, `AssemblyDrawing,(Top\|Bot)`, and `FabricationDrawing` | 5.6.3 | Paste openings, and drawings on layers of that purpose. No file function is a courtyard. |
+| The file functions besides copper, mask, legend, profile, component, and drill: `Paste`, `Glue`, `Carbonmask`, `Goldmask`, `Heatsinkmask`, `Peelablemask`, `Silvermask`, `Tinmask`, `Depthrout`, `Vcut`, `Viafill`, `Drillmap`, `FabricationDrawing`, `Vcutmap`, `AssemblyDrawing`, `ArrayDrawing`, `Other`, and `OtherDrawing` | 5.6.3 | Paste openings, and drawings on layers of that side and purpose ([the whole list](support/gerber.md#file-functions)). `Pads` repeats the copper files and is omitted. No file function is a courtyard. |
+| Component layers: `ComponentOutline` with `Body`, `Lead2Lead`, `Footprint`, or `Courtyard`, drawn as connected draws and arcs that close, with the `.C` of the part | 5.6.10, 5.6.15 | One outline for each run of draws of one type and part that start where the last one ended. One that stays open is kept, with a Warning. |
+| `ComponentPin` flashes with `.P`: the part, the number, and a function that may be missing | 5.6.10, 5.6.14 | The mark of the pin, with its number and function. It names no copper as a pad. |
 | Component attributes `.CMfr`, `.CMPN`, `.CMnt`, `.CPgN`, `.CPgD`, `.CLbN`, `.CLbD`, and `.CSup` (pairs of a supplier and a part name) | 5.6.16 | Data fields of the part. |
+
+From our own export k10-fab-set of KiCad 10.0.9 (`crates/gerber/tests/fab-set/full`): KiCad writes
+`Glue,Top` and `Glue,Bot` for its adhesive layers, `AssemblyDrawing,Top` and `AssemblyDrawing,Bot`
+for its fabrication layers, `Drillmap` for a drill map in Gerber form, `Other,User` for the courtyard
+layers, the margin, and the user layer, `Other,Comment` for User.Comments, and `OtherDrawing,Comment`
+for User.Drawings. In the component layers it draws each part's courtyard (`ComponentOutline,Courtyard`)
+and its pins, with a number and no function. The same board exported without attributes
+(`tests/fab-set/plain`) has the same files under the same names, so `convert` knows these names too:
+`-F_Adhesive` and `.gta`, `-B_Adhesive` and `.gba`, `-F_Fab`, `-B_Fab`, `-F_Courtyard`,
+`-B_Courtyard`, `-Margin`, `-User_1` (or another number), `-User_Comments`, and `-User_Drawings`. A
+name makes nothing a courtyard: these two files are drawings here as well.
 
 ## Component layers (Gerber X3)
 
@@ -88,7 +101,7 @@ Format Specification, revision 2026.05, by section:
 | The attribute dictionary: `TA` and `TO` add or change an attribute, `TD` deletes one or all; an aperture takes the aperture attributes in force when `AD` or `AB` makes it, an object the object attributes in force when it is made | 5.1, 5.3, 5.4, 5.5 | Followed as written, for every layer file. At most 64 aperture and 64 object attributes at once, names of at most 128 bytes, and values of at most 1024 bytes and 64 fields; others are skipped with a note (a skipped value deletes the attribute, so no older value stays in force). Attributes written as `G04 #@!` comments (5.1) are not read. |
 | Fields and their escapes (`\u` and 4 hex digits, `\U` and 8) | 3.4.3, 3.4.4 | Values are split at commas and unescaped; a field with a malformed escape is read as written, with a note. |
 | `.FileFunction` `Component,L<p>,(Top\|Bot)` | 5.6.3 | The file is a component layer for the parts on the top or bottom of copper layer `p`; one file per layer and side. Only the outer ones are placed (`L1,Top` and the last layer's `Bot`); an embedded-component layer is left out with a Dropped note, also beside an outer one on the same side. The last layer is the job file's `LayerNumber`; without it, the highest copper or component layer of the set, so a missing bottom copper file does not make the bottom component layer embedded (an embedded `Bot` layer in a set without its outer `Bot` layer and without a job file is then taken as the outer one). |
-| `.AperFunction` `ComponentMain` | 5.6.10 | Each flash of such an aperture is one part, placed at the flash (its reference point). The layer's other objects (`ComponentOutline` draws, `ComponentPin`, and fiducial flashes) are not placements and are not drawn. A `ComponentMain` flash in a block or step and repeat is left out with a note; at most 10000 per file. |
+| `.AperFunction` `ComponentMain` | 5.6.10 | Each flash of such an aperture is one part, placed at the flash (its reference point). The layer's other objects (`ComponentOutline` draws, `ComponentPin`, and fiducial flashes) are not placements; `convert` draws the outlines and the pins. A `ComponentMain` flash in a block or step and repeat is left out with a note; at most 10000 per file. |
 | `.C` | 5.6.15 | The part's designator. A `ComponentMain` flash without one is left out with a Warning (the reader does not make one up); the same designator on several parts is a Warning, and all are placed. |
 | `.CRot` | 5.6.16 | The rotation, counterclockwise seen from the top. A bottom-side part's zero is the top side's flipped along X (x negated), and the board model's bottom-side frame is flipped about X (y negated), so the model's rotation is `.CRot` + 180 on the bottom. Missing or not a decimal: 0 degrees, with a Warning. |
 | `.CFtp`, `.CVal` | 5.6.16 | The footprint and the comment (value). |
@@ -100,6 +113,43 @@ From our own exports (`kicad-all-features` and `kicad-oval-drills`, KiCad 10.0.8
 `kicad-cli pcb export pos --format gerber`): KiCad writes `.CRot` -90 and -30 for its
 bottom-side parts at 90 and 150 degrees, which is the reading above; it writes `.CLbN` and
 `.CMnt` on every part and no `.CHgt`; and its job file does not name the component layers.
+
+## Test netlists (IPC-D-356)
+
+The standard is a paid document, and we did not use it. What the reader knows comes from files
+KiCad 10.0.9 wrote for our own boards; [its own page](gerber/ipc-d-356.md) says which columns hold
+what, and which pair of files shows it.
+
+## Placement files
+
+The file a pick-and-place machine gets (`.pos` or `.csv`) follows no published document that we
+use. Everything the reader knows comes from files KiCad 10.0.9 wrote for our CC0 board k10-fab-set
+with `kicad-cli pcb export pos` (`crates/gerber/tests/fab-set`; its README.txt gives the numbers of
+the parts). A file of another program is read only where it is laid out the same way.
+
+| What | Where we saw it | What the reader takes it to mean |
+|---|---|---|
+| A header line with `Ref`, `Val`, `Package`, `PosX`, `PosY`, `Rot`, and `Side` | Every file; after `#` in the text form | What each column holds. The file is known by a header with at least `Ref`, `PosX`, and `PosY`, not by its name. Without `Rot` or `Side` it is omitted. A column with another name is omitted, with a note. |
+| `## Unit = mm, Angle = deg.` and `## Unit = inches, Angle = deg.` | `plain/k10-fab-set.pos` and `placements/k10-fab-set-in.pos` | The unit. KiCad's CSV form has no such line (`placements/k10-fab-set-mm.csv` and `-in.csv` differ only in their numbers), so it is omitted with a note that says what to do. We accept the same line at the start of a CSV. |
+| Columns set apart by spaces, and only spaces for an empty value | `plain/k10-fab-set.pos`, `D1` | The four last columns count from the end; the texts before them stand where their names start in the header. |
+| `100n,_X7R` for our value `100n, X7R` | The text form | `_` may be a space. Another file of the set that has the space wins. The CSV form keeps the space, in quotes. |
+| `Rot` 30 for our part R2, turned by 30 degrees on the bottom, and -45 for D1 | Every file | The board model's turn on both sides, unlike `.CRot` of a component layer (-150 for R2). |
+| `PosX` and `PosY` | Compared with the board | The part's place, Y up, from the same corner as the Gerber files. With `--use-drill-file-origin` it is from the drill and place origin (`-origin.pos`), as the test netlist always is. |
+| X with the other sign on bottom parts only, and the same `Rot` | `--bottom-negate-x`, `-neg.pos` | Nothing in the file says so. |
+
+We read other separators (`;` and tab) and a decimal comma, where the comma does not split the line,
+as programs that edit tables write them. That is our own choice, and no export of ours shows it.
+
+A file's places are used only if they fit: on each side at most one part in four may lie more than
+1 mm outside the board, and at most one in four away from its own pads. The reader tries the places
+as stated, then with the X of the bottom parts turned back, then both again moved by the shift found
+for the test netlist. A note says which one fit. If none does, the file is omitted. KiCad lists
+a part marked "do not populate" like any other, so every part is read as fitted. A test netlist cuts
+designators to 6 characters; the placement file gives the whole name when only one of its parts can
+be meant. Where several parts share a designator, a line is the part that lies where it says, else
+the nearest one left. After 10,000,000 comparisons, remaining repeated names are paired without
+comparing their places, with a warning. Pin labels on component drawings are limited to 64 characters, with a
+counted note when shortened.
 
 ## ZIP archives: PKWARE's APPNOTE.TXT
 

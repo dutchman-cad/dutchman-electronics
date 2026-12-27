@@ -18,6 +18,7 @@ mod copper_mapping;
 pub use copper_mapping::map_copper_roles;
 
 mod english_list;
+pub mod kept;
 pub use english_list::{english_list, Conjunction};
 
 mod layer_list;
@@ -27,6 +28,7 @@ mod mask_opening;
 mod pad_mapping;
 mod part_fields;
 pub mod source_shorts;
+pub use kept::Kept;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use marks::{ItemGroup, MarkedItem, Marks, PartMarks};
@@ -1740,6 +1742,10 @@ pub struct Board {
     /// Assembly marks, net ties, locks, and groups. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub marks: Marks,
+    /// The title block, more of the variants, pictures, tables, and barcodes. It is not written to
+    /// JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub kept: Kept,
     /// The vias whose ring is not of the via's own size on every copper layer, by index into
     /// `copper`: each such layer (an index into `layers`) with its ring's diameter. A diameter no
     /// larger than the drill means the via has no ring on that layer.
