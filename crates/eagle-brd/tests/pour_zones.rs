@@ -473,3 +473,38 @@ fn three_pours_in_one_place_all_keep_apart() {
     assert_eq!(warned(&out, GAP_LEFT), 3, "{:?}", out.notes);
     assert!(out.board.pours.is_empty(), "{:?}", out.board.pours);
 }
+
+#[test]
+fn older_versions_keep_pen_width_zones_and_fixed_hatch_fallbacks() {
+    for version in ["6.4", "7.2.0", "8.0", "9.7.0"] {
+        for style in ["solid", "hatch"] {
+            let polygon = square(
+                0.0,
+                &format!(r#"width="0.4" isolate="0.3" thermals="no" pour="{style}""#,),
+            );
+            // Copper without a contact is an island, which these versions leave out.
+            let anchor = via(5.0, 5.0);
+            let xml = format!(
+                r#"<eagle version="{version}"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules><param name="msWidth" value="0.1mm"/></designrules><signals><signal name="GND">{polygon}{anchor}</signal></signals></board></drawing></eagle>"#,
+            );
+            let out = Eagle.read(xml.as_bytes()).unwrap();
+            assert!(!out.board.copper.is_empty(), "{version}: {style}");
+            if style == "hatch" {
+                assert!(out.board.pours.is_empty(), "{version}");
+                assert!(said(&out, "hatch grid is not established"));
+            } else {
+                let [pour] = out.board.pours.as_slice() else {
+                    panic!("{version}: {:?}", out.notes);
+                };
+                assert_eq!(pour.min_width, Some(0.4));
+                let notes = &out.board.zone_settings.notes[&0];
+                assert!(notes.iter().any(|n| n.message.contains(
+                    "KiCad leaves out copper narrower than that when it fills them again"
+                )));
+                assert!(!notes
+                    .iter()
+                    .any(|n| n.message.contains("less than the polygon's edge width")));
+            }
+        }
+    }
+}

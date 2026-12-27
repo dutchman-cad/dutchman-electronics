@@ -278,7 +278,7 @@ impl Shape {
             reach,
             opened: &opened,
         };
-        for edge in self.edges.locate_with_selection_function(near) {
+        for edge in self.edges().locate_with_selection_function(near) {
             budget.work(opened.take().saturating_add(1))?;
             if curve.distance(&Curve::Line(edge.0)) <= reach {
                 return Ok(true);
@@ -294,12 +294,12 @@ impl Shape {
         reach: f64,
         budget: &mut Budget,
     ) -> Result<bool, &'static str> {
-        let (few, many) = if self.edges.size() <= other.edges.size() {
+        let (few, many) = if self.edges().size() <= other.edges().size() {
             (self, other)
         } else {
             (other, self)
         };
-        for edge in few.edges.iter() {
+        for edge in few.edges().iter() {
             if many.near(&Curve::Line(edge.0), reach, budget)? {
                 return Ok(true);
             }
@@ -309,7 +309,7 @@ impl Shape {
     /// How deep a point lies in this area; outside, how far away it is, below zero.
     fn depth(&self, p: Coord<f64>, budget: &mut Budget) -> Result<f64, &'static str> {
         let mut near = f64::INFINITY;
-        for edge in self.edges.iter() {
+        for edge in self.edges().iter() {
             budget.work(1)?;
             near = near.min(between(p, foot(p, &edge.0)));
         }
@@ -519,18 +519,33 @@ impl Body {
         let polygon = budget.polygon(contour, holes)?;
         match copper(&polygon, budget) {
             Ok(None) => Ok(vec![Self::area(Shape::new(polygon), 0.0)]),
-            Ok(Some(merged)) => Ok(merged
-                .parts
-                .into_iter()
-                .map(|part| {
-                    let area = Self::area(Shape::new(part), 0.0);
-                    Self {
-                        moved: merged.moved,
-                        bounds: grown(area.bounds, merged.moved),
-                        ..area
+            Ok(Some(merged)) => {
+                if budget.point_work {
+                    // The input polygon is still alive here. Charge the merged output too,
+                    // before making any contact indexes or expanding the result into pieces.
+                    for part in &merged.parts {
+                        for ring in std::iter::once(part.exterior()).chain(part.interiors()) {
+                            budget.work(ring.0.len())?;
+                            budget.vertices = budget.vertices.saturating_add(ring.0.len());
+                            if budget.vertices > budget.max_vertices {
+                                return Err("more than 1,000,000 curve points");
+                            }
+                        }
                     }
-                })
-                .collect()),
+                }
+                Ok(merged
+                    .parts
+                    .into_iter()
+                    .map(|part| {
+                        let area = Self::area(Shape::new(part), 0.0);
+                        Self {
+                            moved: merged.moved,
+                            bounds: grown(area.bounds, merged.moved),
+                            ..area
+                        }
+                    })
+                    .collect())
+            }
             Err(Unmerged::Stopped(reason)) => Err(reason),
             Err(Unmerged::Failed) => Err("the overlapping holes of an area could not be merged"),
         }
@@ -607,7 +622,7 @@ impl Body {
                 if slack < 0.0 {
                     return Ok(false);
                 }
-                let pairs = inner.edges.size().checked_mul(area.edges.size());
+                let pairs = inner.edges().size().checked_mul(area.edges().size());
                 budget.work(pairs.ok_or("contact work count overflow")?)?;
                 Ok(area.polygon.contains(&inner.polygon))
             }
