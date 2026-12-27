@@ -124,6 +124,30 @@ structural, retained opaque, degraded, or dropped. Unknown semantics are never
 reported as verified lossless conversion. Strict mode refuses Degraded or Dropped
 notes and unresolved semantic coverage, including opaque retained features.
 
+## Extensions of our own
+
+An extension has a name, a `version`, whether a reader must understand it (`required`), and a value.
+A document that does not need one does not have it, so an older document stays valid and an older
+program reads a newer document. None of these is required. All have the version `1`.
+
+| Extension | What its value holds |
+|---|---|
+| `board_neutral.dimensions` | `dimensions`: each source dimension, with the graphics and the text that draw it |
+| `board_neutral.title_block` | `date`, `revision`, `company`, and `comments` by their number, 1 to 9. The title is the board's `name` |
+| `board_neutral.variants` | `variants`: for a `variant` of the board its `description`, and `parts` with `exclude_from_bom`, `exclude_from_position_files`, and `fields` |
+| `board_neutral.pictures` | `pictures`: the `resource` with the picture file, `layer`, `part`, `position`, `scale`, and `locked` |
+| `board_neutral.tables` | `tables`: columns, rows, cells, and lines of a table, with the graphics (`lines`) and `texts` that draw it |
+| `board_neutral.barcodes` | `barcodes`: the kind (`symbology`), text, place, size, and settings of a barcode that is not drawn |
+
+- A picture file is one embedded resource, `image/png` or `image/jpeg`, however many pictures show
+  it. Its bytes are those of the source. Nobody has decoded it.
+- `part` is the ID of a component, or `null` for a thing of the board. The `position` of a thing of a
+  part is its distance from the part as the source stores it, before the part's turn, with Y up.
+- A drawn table and a drawn dimension are in `graphics` and `texts` too. A writer that uses the
+  record leaves those out, and first checks that they are still as the record says.
+- `notes` lists the messages of the source's notes that are not true of an output with all that the
+  record holds.
+
 ## Source fidelity
 
 A source-fidelity record contains source format/release, input digest, bounded

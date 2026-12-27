@@ -1,0 +1,59 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written by fixtures/kicad/build_k10_keeps.py, then loaded and saved by KiCad 10.0.9
+(`kicad-cli pcb upgrade --force`). Coordinates are millimeters from the board's top left corner at
+page (100, 100), with Y down as KiCad shows it. The board is 60 x 50 mm with 2 copper layers,
+1.6 mm thick, and has no nets.
+
+Title block: title "Keeps", date 2026-12-24, revision B2, company "Dutchman Test", and nine
+comments, "Comment 1" to "Comment 9".
+
+Variants: LITE, with the description "The cheap one", and FULL.
+
+- R1 at (8, 8), turned by 90 degrees, value 10k, field MPN "AB-1", two surface pads. Locked in it:
+  its reference, a line, a rectangle, a circle, an arc, a copper triangle, and the text "HERE"; one
+  line is not locked. In LITE it is not fitted, is out of the bill of materials and the position
+  files, and has the value 1k and the MPN "CD-2". In FULL its MPN is "EF-3". A picture on F.SilkS
+  at (0, 6) from it.
+- U1 at (24, 8): two plated pads, one unplated pad, and three pads without copper: paste at
+  x = 3, mask at x = 5, and both at x = 7. It is out of the bill of materials and the position
+  files, but not in FULL.
+
+Pictures, all the same 64 x 32 dot PNG file of 131 bytes, a red and blue checkerboard:
+one on F.SilkS at (48, 8) with the scale 0.5, one on Dwgs.User at (48, 20), locked, and the one in R1.
+
+A locked table of 3 columns (8, 6, and 4 mm) and 3 rows (3, 4, and 5 mm) on Dwgs.User with its
+corner at (4, 20): a dashed border of 0.2 mm, lines of 0.1 mm between the rows only, a cell over
+two columns, and a cell over two rows. There is no header line. The cells in row order are:
+
+- "Wide", empty, "Tall".
+- "a", "b\nc" (two lines), empty.
+- "d", "${REVISION}", "f".
+
+"Wide" spans two columns and one row; "Tall" spans one column and two rows. The empty cells
+have span 0 by 0; the other cells span 1 by 1. All cell margins are 0.4, 0.3, 0.4, and 0.3 mm
+(left, top, right, bottom), with left and top alignment, a 1 by 1 mm font, and a 0.15 mm pen.
+There are seven nonempty cell texts. Their variable stays in the editable table record.
+
+The file states no stack-up. For the substrate-only STEP size check we subtract two assumed
+0.035 mm copper sheets and two 0.01 mm mask sheets from 1.6 mm: 1.51 mm. The board's overall
+thickness remains 1.6 mm.
+
+Barcodes on F.SilkS, 6 x 6 mm, at y = 42: a QR code "KEEP0" at x = 6, a micro QR code "KEEP1" at
+x = 17, a Data Matrix code "KEEP2" at x = 28, Code 39 "KEEP3" at x = 39, and Code 128 "KEEP4" at
+x = 50. One more Code 128, "TURNED", at (48, 32) is turned by 90 degrees, locked, hidden, and
+knocked out, with margins of 1 and 0.5 mm.
+
+What KiCad 10.0.9 changed when it saved the board that the script wrote:
+
+- It dropped the lock of pad 1 of R1. It drops the lock of a pad in any spelling, also in a locked
+  footprint.
+- It gave the pads without copper, which had the numbers 3, 4, and 5, and the unplated pad, which
+  had the number 6, an empty number.
+- It wrote `*.Cu` for the two pads whose layers were `F&B.Cu`. It does so on a board with four
+  copper layers too.
+- It added the fields Datasheet and Description, which are empty and hidden.
+
+It refuses a comment number above 9, a setting of a variant's part other than `dnp`,
+`exclude_from_bom`, `exclude_from_pos_files`, and `field`, and a picture whose base64 it cannot
+read. A picture may also be a JPEG, BMP, or GIF file: it keeps the bytes of each.

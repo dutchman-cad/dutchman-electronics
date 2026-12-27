@@ -545,6 +545,13 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/kicad-pcb/src/reader.rs:1087` | table(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:1091` | table(s) without cells |
 | `crates/kicad-pcb/src/reader.rs:1135` | table stroke(s) with a non-solid style were drawn solid |
+| `crates/kicad-pcb/src/reader.rs` | table(s) with a setting that we do not know, or on a layer without drawings, are now single lines and texts: their columns, rows, and merged cells are omitted |
+| `crates/kicad-pcb/src/reader.rs` | board variant description(s) (omitted) |
+| `crates/kicad-pcb/src/reader.rs` | footprint variant entr(ies) that set the same thing twice for {} (the first is kept, the others omitted) |
+| `crates/kicad-pcb/src/kept.rs` | picture(s) without a readable place, layer, or scale, or with a setting that we do not know, omitted |
+| `crates/kicad-pcb/src/kept.rs` | picture(s) larger than 8 MiB, or past the 24 MiB or the 10,000 pictures of a board, omitted |
+| `crates/kicad-pcb/src/kept.rs` | picture(s) whose base64 data is broken omitted |
+| `crates/kicad-pcb/src/kept.rs` | picture(s) that are no PNG and no JPEG file omitted |
 | `crates/kicad-pcb/src/reader.rs:1200` | table cell(s) without readable text |
 | `crates/kicad-pcb/src/reader.rs:1263` | text(s) set in the font \"{face}\" in a style the board does not embed were drawn in the {face_name} face |
 | `crates/kicad-pcb/src/reader.rs:1269` | text(s) set in the font \"{face}\" use a synthetic oblique of the embedded upright face |
@@ -964,10 +971,26 @@ findings. These notes describe the contact check, without dropping source copper
 - Info: a matched `light` only matters for board data when the output does not write that file.
 - Error: an invalid `light` word stops table reading and names its line.
 
+## KiCad design preservation
+
+| Source | Reported assumption or omission |
+|---|---|
+| `crates/kicad-pcb/src/marks.rs` | Info: locked flag(s) of hidden fields, or of other items that are not in the result, omitted. Shown footprint items keep their locks in a design conversion. |
+| `crates/board-neutral/src/marks.rs` | `target.feature_dropped`: locked objects have no object of their own in the new file, so their locks are gone. |
+| `crates/board-neutral/src/kept.rs` | `target.feature_dropped`: a picture is missing because its bytes exceed the resource or file budget, or its part or layer is missing. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: unreadable title block words, variant descriptions, marks, or fields are omitted. A missing variant part also receives this note. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a changed or unreadable table stays as drawn lines and texts. A malformed or oversized record list receives the corresponding omission note. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: an unreadable picture or barcode, or one whose resource, layer, or part is missing, is omitted. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a picture or barcode on a layer with no KiCad equivalent is missing from the new file. |
+| `board-format/crates/dutchman-board-format-kicad/src/annotations.rs` | `target.feature_dropped`: a table cell's font is named but not embedded; its letters require that installed font. |
+| `board-format/crates/dutchman-board-format-kicad/src/pad_shapes.rs` | `target.feature_dropped`: KiCad reads a pad's lock but drops it when saving the file. |
+
+The source's title block, variant, picture, table, and barcode notes remain for outputs without
+these features. The KiCad writer answers a source note only when it preserves everything counted
+by that note. Unknown extension versions retain the existing extension-loss note.
 ## Gerber whole sets: retained information
 
 | Source | Message or dynamic fragment |
-|---|---|
 | `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
 | `crates/gerber/src/assemble.rs` | the net names are those of the test netlist {name} (IPC-D-356): {} name(s) on {} connected copper area(s) |
 | `crates/gerber/src/netlist.rs` | {name} measures from another origin than the Gerber files: its points were moved by ({}, {}) mm |
@@ -992,7 +1015,6 @@ findings. These notes describe the contact check, without dropping source copper
 ## Gerber whole sets: omissions and limits
 
 | Source | Message or dynamic fragment |
-|---|---|
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most of the drilled points of this test netlist are not holes of the set, also when its origin is moved |
 | `crates/gerber/src/assemble.rs` | {name} was omitted: most points of this test netlist lie on no copper of the set, and it has no drilled point that could show another origin |
 | `crates/gerber/src/assemble.rs` | omitted as copies of a test netlist that was read: {} |
@@ -1027,7 +1049,6 @@ findings. These notes describe the contact check, without dropping source copper
 A netlist or placement file that cannot be parsed uses the existing `{name} was omitted: {reason}` note. Reasons include missing, conflicting, or unsupported units and missing required columns.
 
 | Source | Message or dynamic fragment |
-|---|---|
 | `crates/gerber/src/design.rs` | {shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; the rest of their number and function was omitted |
 ## Displays, motors, and haptics in board data
 

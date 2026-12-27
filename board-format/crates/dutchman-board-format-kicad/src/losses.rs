@@ -69,12 +69,6 @@ fn rest(
     Ok(())
 }
 
-/// The title block that holds the name of the board, or nothing.
-pub(super) fn title_block(board: &Board) -> Option<String> {
-    let name = board.name.as_deref().filter(|n| !n.is_empty())?;
-    Some(format!("(title_block (title {}))\n", quoted(name)))
-}
-
 /// What the project and the extensions of the document say. The project's ID is an identity, as
 /// the ID of every other object is.
 pub(super) fn document(
@@ -100,8 +94,11 @@ pub(super) fn document(
         growth.report(notes)?;
     }
     // Dimensions are written as dimensions, or else as the lines and texts that show them.
-    let keys = document.extensions.keys();
-    for key in keys.filter(|key| key.as_str() != super::dimensions::EXTENSION) {
+    // What we keep for a board of KiCad's own has notes for each record that is not written.
+    let others = document.extensions.iter().filter(|(key, extension)| {
+        key.as_str() != super::dimensions::EXTENSION && !super::kept::ours(key, extension)
+    });
+    for (key, _) in others {
         lost(
             notes,
             format!("/extensions/{}", escaped(key)),
@@ -550,7 +547,9 @@ fn footprints(
             }
             rest(
                 pad_value(said),
-                &["number", "position", "rotation", "padstack", "drills"],
+                &[
+                    "number", "position", "rotation", "padstack", "drills", "locked",
+                ],
                 &field,
                 "pad",
                 notes,

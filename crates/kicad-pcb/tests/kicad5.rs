@@ -161,20 +161,17 @@ fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
     assert_eq!(sorted(&old.graphics), sorted(&new.graphics));
     assert_eq!(texts(&old), texts(&new));
     assert_eq!(sorted(&old.mask_openings), sorted(&new.mask_openings));
-    // KiCad 10 saves every part with a `Datasheet` and a `Description` field, both empty, and R1's
-    // hidden `user` text as the field `Field4`. The old file states none of these as a field.
+    // KiCad 10 saves every part with a `Datasheet` and a `Description` field, both empty, which
+    // the old file does not have. R1's hidden `user` text is the field `Field4` in both.
     let mut saved_parts = new.components.clone();
     for part in &mut saved_parts {
-        let mut added = vec![("Datasheet", ""), ("Description", "")];
-        if part.designator == "R1" {
-            added.push(("Field4", "hidden"));
+        for name in ["Datasheet", "Description"] {
+            assert_eq!(part.properties.remove(name).as_deref(), Some(""));
         }
-        let fields: Vec<_> = std::mem::take(&mut part.properties).into_iter().collect();
-        let fields: Vec<_> = fields
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        assert_eq!(fields, added, "{}", part.designator);
+        let hidden = part.properties.get("Field4").map(String::as_str);
+        let wanted = (part.designator == "R1").then_some("hidden");
+        assert_eq!(hidden, wanted, "{}", part.designator);
+        assert_eq!(part.properties.len(), usize::from(wanted.is_some()));
     }
     assert_eq!(sorted(&old.components), sorted(&saved_parts));
     assert_eq!(sorted(&old.keepouts), sorted(&new.keepouts));
@@ -223,6 +220,36 @@ fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
     assert!(settings(&old)
         .iter()
         .all(|s| s.contains("00000000-0000-0000-0000-00005f00000")));
+}
+
+#[test]
+fn hidden_texts_of_a_footprint_are_the_fields_kicad_10_makes_of_them() {
+    let (old, new) = (read("k5-hidden-texts"), read("k5-hidden-texts-upgraded"));
+    let fields = |board: &Board, name: &str| {
+        let part = board.components.iter().find(|c| c.designator == name);
+        let mut fields = part.unwrap().properties.clone();
+        fields.retain(|name, _| name.starts_with("Field"));
+        fields.into_iter().collect::<Vec<_>>()
+    };
+    let wanted = |all: &[(&str, &str)]| {
+        let own = |(name, value): &(&str, &str)| (name.to_string(), value.to_string());
+        all.iter().map(own).collect::<Vec<_>>()
+    };
+    let first = wanted(&[
+        ("Field4", "first"),
+        ("Field5", "second"),
+        ("Field6", "${REFERENCE}"),
+        ("Field7", ""),
+        ("Field8", "first"),
+    ]);
+    let second = wanted(&[("Field4", "early"), ("Field5", "late")]);
+    for board in [&old.board, &new.board] {
+        assert_eq!(fields(board, "U1"), first);
+        assert_eq!(fields(board, "U2"), second);
+    }
+    assert_eq!(texts(&old.board), texts(&new.board));
+    // Nothing of them is lost, so no note says that a hidden text is.
+    assert!(!old.notes.iter().any(|n| n.message.contains("hidden text")));
 }
 
 #[test]

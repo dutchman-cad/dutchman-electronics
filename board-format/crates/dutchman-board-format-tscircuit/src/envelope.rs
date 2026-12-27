@@ -40,6 +40,21 @@ fn named(name: &Option<String>) -> Option<&str> {
     name.as_deref().filter(|n| !n.is_empty())
 }
 
+/// The extension that names the document's pictures.
+const PICTURES: &str = "board_neutral.pictures";
+
+/// The resources that are picture files. Circuit JSON has no place for a picture, and the
+/// reader's note says that the pictures are left out.
+pub(super) fn picture_files(doc: &Document) -> BTreeSet<&str> {
+    let records = doc.extensions.get(PICTURES);
+    let records = records.and_then(|e| e.value.get("pictures")?.as_array());
+    records
+        .into_iter()
+        .flatten()
+        .filter_map(|record| record.get("resource")?.as_str())
+        .collect()
+}
+
 /// Notes the project's name and attributes, and each extension. The IDs of a document are its own
 /// handles, so the project's ID is not a loss.
 pub(super) fn document(
@@ -56,9 +71,18 @@ pub(super) fn document(
         let message = format!("Circuit JSON has no place for the project attribute {key:?}");
         lost(notes, growth, [path], message)?;
     }
-    // The dimensions' lines and texts are in the file, and the reader's note says the rest.
+    // The lines and texts of the dimensions and of the tables are in the file, and the reader's
+    // notes say the rest, also of the other four.
+    let known = [
+        "board_neutral.dimensions",
+        "board_neutral.title_block",
+        "board_neutral.variants",
+        PICTURES,
+        "board_neutral.tables",
+        "board_neutral.barcodes",
+    ];
     let keys = doc.extensions.keys();
-    for key in keys.filter(|k| k.as_str() != "board_neutral.dimensions") {
+    for key in keys.filter(|k| !known.contains(&k.as_str())) {
         let path = format!("/extensions/{}", step(key));
         let message = format!(
             "The extension {key:?} is not in the file: we do not know what it holds, and we have \
