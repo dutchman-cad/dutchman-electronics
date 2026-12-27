@@ -116,7 +116,9 @@ bottom-side parts at 90 and 150 degrees, which is the reading above; it writes `
 
 ## Test netlists (IPC-D-356)
 
-The standard is a paid document, and we did not use it. What the reader knows comes from files
+The standard is a paid document, and we did not use it. The records of the work on this reader show
+no copy of it and no page about the format among what was opened: only our own exports and the
+Gerber Layer Format Specification listed above. What the reader knows comes from files
 KiCad 10.0.9 wrote for our own boards; [its own page](gerber/ipc-d-356.md) says which columns hold
 what, and which pair of files shows it.
 

@@ -17,9 +17,11 @@
 //! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
 //! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
 //! more than one candidate (several job files, or several boards' layer files).
-//! `layers <file> [--board NAME] [--layer NAME=ROLE]... [--json]` lists every layer an Altium or KiCad board defines:
-//! its name as `--layer` takes it, what `read` draws it as (with the mapping, if one is given), its
-//! side, kind, and pair, and how many lines, arcs, areas, texts and pads lie on it.
+//! `layers <file> [--board NAME] [--layer NAME=ROLE]... [--json]` lists every layer that a board
+//! defines: its name as `--layer` takes it, what `read` draws it as (with the mapping, if one is
+//! given), its side, kind, and pair, and how many lines, arcs, areas, texts, and pads lie on it.
+//! `schematic <file.kicad_sch> [--json]` lists the parts and nets of a KiCad schematic, with the
+//! sheets below it (`src/schematic.rs`).
 //! `convert <file> --to kicad|tscircuit|neutral --out FILE` writes the board as another
 //! program's design file; `convert --help` explains its options (`src/convert.rs`).
 //! For people: `formats`, `streams <file>` and

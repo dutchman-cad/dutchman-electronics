@@ -66,7 +66,6 @@ fn the_report_has_every_note_of_the_document_and_of_the_writer() {
             model_map: None,
             module_map: None,
             heatsink_map: None,
-            layer_map: Default::default(),
         };
         let mut seen = None;
         let outcome = convert::run_seen(&request, &mut |made| {
@@ -125,6 +124,7 @@ fn display_and_motion_board_data_notes_reach_the_conversion_report() {
             board: None,
             project: None,
             entry: None,
+            layer_map: Default::default(),
             look: Default::default(),
             model_map: None,
             module_map: None,
