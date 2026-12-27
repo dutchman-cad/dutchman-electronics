@@ -1,0 +1,29 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board
+../../../kicad-pcb/tests/boards/k10-via-protection.kicad_pcb.
+
+The source is a 50 x 30 mm four-layer board of 23 vias: blind, buried, and micro ones, and through ones
+with one protection each on the front, on the back, on both sides, and on neither.
+
+What the export says, beside the numbers of the board's README.txt (Y is written negated):
+  - Each protection is a DOCUMENT layer of its own whose pads lie on the vias that have it:
+    COVERING_FRONT, COVERING_BACK, PLUGGING_FRONT, PLUGGING_BACK, TENTING_FRONT, TENTING_BACK,
+    FILLING_F.CU-B.CU, and CAPPING_F.CU-B.CU. Each has two pads. The last two also have a START_NAME and
+    an END_NAME.
+  - The pads of covering and tenting have the size of the via (0.8), the others that of the drill (0.4).
+  - The vias that are tented because the board says so are not on a tenting layer. They have no opening
+    on F.MASK and B.MASK, as in KiCad's Gerber plots.
+  - A setting of "no" is not in the file: such a via looks like one without the setting.
+  - Blind, buried, and micro vias are hits on the drill layers DRILL_PLATED_F.CU-IN1.CU,
+    DRILL_PLATED_IN1.CU-IN2.CU, and DRILL_PLATED_B.CU-IN2.CU. Nothing calls a via a micro one.
+
+Source:   ../../../kicad-pcb/tests/boards/k10-via-protection.kicad_pcb
+Source SHA-256: ff0069a4fd51fde89fe2b9817c2e3f4918bb2f7d59bf1c7678fa7cac4885cff4
+Output:   k10-via-protection/ (82 files, 19323 bytes, not counting fonts/standard)
+Output tree SHA-256: ba106eda269339a1df28748a8fc9e9ee998748c6822232146def4097673cd30b
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-via-protection k10-via-protection.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.

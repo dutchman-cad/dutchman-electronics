@@ -1,0 +1,27 @@
+H optimize n staggered n
+$1 A
+#
+#Netlist points
+#
+1 0.40 135.0 -105.0 B e c staggered 0 0 0 v
+1 0.40 135.0 -117.0 B e c staggered 0 0 0 v
+1 0.10 123.0 -105.0 T e c staggered 0 0 0 v
+1 0.40 117.0 -111.0 B e c staggered 0 0 0 v
+1 0.40 123.0 -117.0 B e c staggered 0 0 0 v
+1 0.40 129.0 -123.0 B e c staggered 0 0 0 v
+1 0.40 129.0 -117.0 B e c staggered 0 0 0 v
+1 0.40 135.0 -111.0 B e c staggered 0 0 0 v
+1 0.40 129.0 -111.0 B e c staggered 0 0 0 v
+1 0.40 111.0 -111.0 B e s staggered 0 0 0 v
+1 0.40 111.0 -117.0 B e c staggered 0 0 0 v
+1 0.40 123.0 -111.0 B e e staggered 0 0 0 v
+1 0.40 105.0 -111.0 B e p staggered 0 0 0 v
+1 0.40 123.0 -123.0 B e c staggered 0 0 0 v
+1 0.40 105.0 -123.0 B e c staggered 0 0 0 v
+1 0.40 111.0 -123.0 B e c staggered 0 0 0 v
+1 0.40 117.0 -123.0 B e c staggered 0 0 0 v
+1 0.40 117.0 -117.0 B e c staggered 0 0 0 v
+1 0.40 105.0 -105.0 T e c staggered 0 0 0 v
+1 0.40 105.0 -117.0 B e c staggered 0 0 0 v
+1 0.10 129.0 -105.0 D e c staggered 0 0 0 v
+1 0.40 111.0 -105.0 D e c staggered 0 0 0 v

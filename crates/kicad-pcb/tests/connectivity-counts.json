@@ -1375,5 +1375,69 @@
     "isolated": {},
     "notes": [],
     "shorts": []
+  },
+  "k10-copper-polygons.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k10-custom-rules.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-cut-corners.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-diff-pair.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-footprint-dimensions.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-keepouts.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-pad-kinds.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-pad-settings.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-via-protection.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-zero-strokes.kicad_pcb": {
+    "complete": false,
+    "isolated": {},
+    "notes": [
+      "Copper connectivity was not checked: a track has an invalid width, coordinate, or arc"
+    ],
+    "shorts": []
   }
 }

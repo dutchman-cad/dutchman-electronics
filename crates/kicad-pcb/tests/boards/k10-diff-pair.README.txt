@@ -1,0 +1,28 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-diff-pair: two differential pairs, and the width and gap of a pair in the net classes of the project file k10-diff-pair.kicad_pro. Made and saved with KiCad 10.0.9's Python (file version 20260206) by fixtures/kicad/build_k10_diff_pair.py, which also lets KiCad save the project file. All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 40 x 30, two copper layers, 1.6 thick, with KiCad's default stackup.
+
+| Net | Layer | Width | Points |
+|---|---|---|---|
+| USB_P | F.Cu | 0.2 | (5, 10), (20, 10), (25, 15), (33, 15) |
+| USB_N | F.Cu | 0.2 | (5, 10.35), (19.855025, 10.35), (24.855025, 15.35), (33, 15.35) |
+| CLK+ | B.Cu | 0.12 | (36, 5), (36, 25) |
+| CLK- | B.Cu | 0.12 | (36.3, 5), (36.3, 25) |
+
+The center lines of USB_P and USB_N are 0.35 apart on all three pieces, so the gap is 0.15. Those of CLK+ and CLK- are 0.3 apart, so the gap is 0.18.
+
+Net classes of the project file:
+
+| Class | Priority | Clearance | Track | Pair width | Pair gap | Pattern |
+|---|---|---|---|---|---|---|
+| Default | (last) | 0.12 | 0.2 | 0.25 | 0.22 | |
+| Usb | 0 | 0.13 | 0.21 | 0.2 | 0.15 | USB_? |
+| Clock | 1 | 0.14 | 0.22 | 0.12 | 0.18 | CLK* |
+
+The board's least track width is 0.1.
+
+What KiCad 10.0.9 gives each net (the script prints it): USB_P and USB_N have the class Usb with pair width 0.2 and gap 0.15; CLK+ and CLK- have Clock with 0.12 and 0.18. Its design rule check reports only that the six track ends dangle.
+
+KiCad takes two nets for a pair by their names alone: "nets USB+ and USB- form a differential pair, as do the nets USB_P and USB_N" (its published PCB editor manual, https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html, under CC BY 3.0 or later). Neither file lists the pairs.
