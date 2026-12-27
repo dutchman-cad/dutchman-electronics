@@ -220,6 +220,21 @@ impl Knobs {
     }
 }
 
+/// Displays, motors, and haptics, written together only when a part is found.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Devices {
+    pub displays: Vec<Value>,
+    pub motors: Vec<Value>,
+    pub haptics: Vec<Value>,
+    pub seen: bool,
+}
+
+impl Devices {
+    pub(super) fn is_empty(&self) -> bool {
+        !self.seen
+    }
+}
+
 /// The whole file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardData {
@@ -234,6 +249,7 @@ pub struct BoardData {
     pub connectors: Option<Vec<super::Connector>>,
     pub controls: Controls,
     pub knobs: Knobs,
+    pub devices: Devices,
     /// `None` without a module map, and in a format in which we do not look for sockets.
     pub modules: Option<super::Modules>,
     /// Where heat sinks sit; `None` when no table asks for them.
@@ -246,7 +262,7 @@ pub(super) fn number(value: f64) -> Value {
     json!(if rounded == 0.0 { 0.0 } else { rounded })
 }
 
-fn channel(c: &Channel) -> Value {
+pub(super) fn channel(c: &Channel) -> Value {
     json!({
         "color": c.color.map_or("unknown", LedColor::name),
         "net": c.net,
@@ -328,6 +344,11 @@ impl BoardData {
             for (name, list) in self.knobs.lists() {
                 fields.insert(name.into(), json!(list));
             }
+        }
+        if let Some(fields) = data.as_object_mut().filter(|_| !self.devices.is_empty()) {
+            fields.insert("displays".into(), json!(self.devices.displays));
+            fields.insert("motors".into(), json!(self.devices.motors));
+            fields.insert("haptics".into(), json!(self.devices.haptics));
         }
         if let (Some(fields), Some(modules)) = (data.as_object_mut(), &self.modules) {
             modules.write(fields);

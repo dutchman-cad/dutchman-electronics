@@ -32,6 +32,9 @@
     "switches": {"type": "array", "items": {"$ref": "#/$defs/switch"}, "maxItems": 10000},
     "relays": {"type": "array", "items": {"$ref": "#/$defs/relay"}, "maxItems": 10000},
     "buzzers": {"type": "array", "items": {"$ref": "#/$defs/buzzer"}, "maxItems": 10000},
+    "displays": {"type": "array", "items": {"$ref": "#/$defs/display"}, "maxItems": 10000},
+    "motors": {"type": "array", "items": {"$ref": "#/$defs/motor"}, "maxItems": 10000},
+    "haptics": {"type": "array", "items": {"$ref": "#/$defs/haptic"}, "maxItems": 10000},
     "thickness": {"type": ["number", "null"], "exclusiveMinimum": 0},
     "sockets": {"type": "array", "items": {"$ref": "#/$defs/socket"}, "maxItems": 1000},
     "plugs": {"type": "array", "items": {"$ref": "#/$defs/plug"}, "maxItems": 1000},
@@ -536,6 +539,701 @@
         }
       },
       "required": ["color", "net", "rail", "lit_when", "series_ohm", "through", "from"],
+      "additionalProperties": false
+    },
+    "display_bus": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "spi",
+            "i2c",
+            "parallel",
+            "unknown"
+          ]
+        },
+        "nets": {
+          "type": "object",
+          "properties": {
+            "clock": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "data": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "select": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "reset": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "dc": {
+              "$ref": "#/$defs/text_or_null"
+            }
+          },
+          "required": [
+            "clock",
+            "data",
+            "select",
+            "reset",
+            "dc"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "type",
+        "nets"
+      ],
+      "additionalProperties": false
+    },
+    "display_touch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "capacitive",
+            "resistive",
+            "unknown"
+          ]
+        },
+        "controller": {
+          "$ref": "#/$defs/text_or_null"
+        },
+        "nets": {
+          "type": "object",
+          "properties": {
+            "clock": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "data": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "select": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "reset": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "interrupt": {
+              "$ref": "#/$defs/text_or_null"
+            }
+          },
+          "required": [
+            "clock",
+            "data",
+            "select",
+            "reset",
+            "interrupt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "kind",
+        "controller",
+        "nets"
+      ],
+      "additionalProperties": false
+    },
+    "display": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "body": {
+          "$ref": "#/$defs/text_or_null"
+        },
+        "at": {
+          "$ref": "#/$defs/point_or_null"
+        },
+        "side": {
+          "enum": [
+            "top",
+            "bottom"
+          ]
+        },
+        "rotation_deg": {
+          "type": "number"
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/control_pin"
+          },
+          "maxItems": 512
+        },
+        "kind": {
+          "enum": [
+            "graphic",
+            "character",
+            "segment",
+            "unknown"
+          ]
+        },
+        "tech": {
+          "enum": [
+            "lcd",
+            "oled",
+            "tft",
+            "epaper",
+            "unknown"
+          ]
+        },
+        "pixels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "character": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "cols": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "rows": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "required": [
+                "cols",
+                "rows"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "digits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "controller": {
+          "$ref": "#/$defs/text_or_null"
+        },
+        "bus": {
+          "$ref": "#/$defs/display_bus"
+        },
+        "backlight": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/channel"
+              },
+              "maxItems": 512,
+              "minItems": 1
+            }
+          ]
+        },
+        "touch": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/display_touch"
+            }
+          ]
+        },
+        "window": {
+          "type": "null"
+        },
+        "active": {
+          "type": "null"
+        },
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/from"
+            },
+            "at": {
+              "$ref": "#/$defs/from"
+            },
+            "pins": {
+              "$ref": "#/$defs/from"
+            },
+            "kind": {
+              "$ref": "#/$defs/from"
+            },
+            "tech": {
+              "$ref": "#/$defs/from"
+            },
+            "pixels": {
+              "$ref": "#/$defs/from"
+            },
+            "character": {
+              "$ref": "#/$defs/from"
+            },
+            "digits": {
+              "$ref": "#/$defs/from"
+            },
+            "controller": {
+              "$ref": "#/$defs/from"
+            },
+            "backlight": {
+              "$ref": "#/$defs/from"
+            },
+            "window": {
+              "$ref": "#/$defs/from"
+            },
+            "active": {
+              "$ref": "#/$defs/from"
+            },
+            "bus": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "$ref": "#/$defs/from"
+                },
+                "nets": {
+                  "type": "object",
+                  "properties": {
+                    "clock": {
+                      "$ref": "#/$defs/from"
+                    },
+                    "data": {
+                      "$ref": "#/$defs/from"
+                    },
+                    "select": {
+                      "$ref": "#/$defs/from"
+                    },
+                    "reset": {
+                      "$ref": "#/$defs/from"
+                    },
+                    "dc": {
+                      "$ref": "#/$defs/from"
+                    }
+                  },
+                  "required": [
+                    "clock",
+                    "data",
+                    "select",
+                    "reset",
+                    "dc"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "type",
+                "nets"
+              ],
+              "additionalProperties": false
+            },
+            "touch": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/$defs/from"
+                    },
+                    "controller": {
+                      "$ref": "#/$defs/from"
+                    },
+                    "nets": {
+                      "type": "object",
+                      "properties": {
+                        "clock": {
+                          "$ref": "#/$defs/from"
+                        },
+                        "data": {
+                          "$ref": "#/$defs/from"
+                        },
+                        "select": {
+                          "$ref": "#/$defs/from"
+                        },
+                        "reset": {
+                          "$ref": "#/$defs/from"
+                        },
+                        "interrupt": {
+                          "$ref": "#/$defs/from"
+                        }
+                      },
+                      "required": [
+                        "clock",
+                        "data",
+                        "select",
+                        "reset",
+                        "interrupt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "controller",
+                    "nets"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "part",
+            "at",
+            "pins",
+            "kind",
+            "tech",
+            "pixels",
+            "character",
+            "digits",
+            "controller",
+            "backlight",
+            "window",
+            "active",
+            "bus",
+            "touch"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ref",
+        "body",
+        "at",
+        "side",
+        "rotation_deg",
+        "pins",
+        "kind",
+        "tech",
+        "pixels",
+        "character",
+        "digits",
+        "controller",
+        "bus",
+        "backlight",
+        "touch",
+        "window",
+        "active",
+        "from"
+      ],
+      "additionalProperties": false
+    },
+    "motor": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "body": {
+          "$ref": "#/$defs/text_or_null"
+        },
+        "at": {
+          "$ref": "#/$defs/point_or_null"
+        },
+        "side": {
+          "enum": [
+            "top",
+            "bottom"
+          ]
+        },
+        "rotation_deg": {
+          "type": "number"
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/control_pin"
+          },
+          "maxItems": 512
+        },
+        "kind": {
+          "enum": [
+            "stepper",
+            "dc",
+            "servo",
+            "unknown"
+          ]
+        },
+        "nets": {
+          "type": "object",
+          "properties": {
+            "plus": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "minus": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "a_plus": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "a_minus": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "b_plus": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "b_minus": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "signal": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "power": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "ground": {
+              "$ref": "#/$defs/text_or_null"
+            }
+          },
+          "required": [
+            "plus",
+            "minus",
+            "a_plus",
+            "a_minus",
+            "b_plus",
+            "b_minus",
+            "signal",
+            "power",
+            "ground"
+          ],
+          "additionalProperties": false
+        },
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/from"
+            },
+            "at": {
+              "$ref": "#/$defs/from"
+            },
+            "pins": {
+              "$ref": "#/$defs/from"
+            },
+            "kind": {
+              "$ref": "#/$defs/from"
+            },
+            "nets": {
+              "type": "object",
+              "properties": {
+                "plus": {
+                  "$ref": "#/$defs/from"
+                },
+                "minus": {
+                  "$ref": "#/$defs/from"
+                },
+                "a_plus": {
+                  "$ref": "#/$defs/from"
+                },
+                "a_minus": {
+                  "$ref": "#/$defs/from"
+                },
+                "b_plus": {
+                  "$ref": "#/$defs/from"
+                },
+                "b_minus": {
+                  "$ref": "#/$defs/from"
+                },
+                "signal": {
+                  "$ref": "#/$defs/from"
+                },
+                "power": {
+                  "$ref": "#/$defs/from"
+                },
+                "ground": {
+                  "$ref": "#/$defs/from"
+                }
+              },
+              "required": [
+                "plus",
+                "minus",
+                "a_plus",
+                "a_minus",
+                "b_plus",
+                "b_minus",
+                "signal",
+                "power",
+                "ground"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "part",
+            "at",
+            "pins",
+            "kind",
+            "nets"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ref",
+        "body",
+        "at",
+        "side",
+        "rotation_deg",
+        "pins",
+        "kind",
+        "nets",
+        "from"
+      ],
+      "additionalProperties": false
+    },
+    "haptic": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "body": {
+          "$ref": "#/$defs/text_or_null"
+        },
+        "at": {
+          "$ref": "#/$defs/point_or_null"
+        },
+        "side": {
+          "enum": [
+            "top",
+            "bottom"
+          ]
+        },
+        "rotation_deg": {
+          "type": "number"
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/control_pin"
+          },
+          "maxItems": 512
+        },
+        "kind": {
+          "enum": [
+            "erm",
+            "lra",
+            "unknown"
+          ]
+        },
+        "nets": {
+          "type": "object",
+          "properties": {
+            "plus": {
+              "$ref": "#/$defs/text_or_null"
+            },
+            "minus": {
+              "$ref": "#/$defs/text_or_null"
+            }
+          },
+          "required": [
+            "plus",
+            "minus"
+          ],
+          "additionalProperties": false
+        },
+        "on_when": {
+          "enum": [
+            "low",
+            "high",
+            "always",
+            "unknown"
+          ]
+        },
+        "net": {
+          "$ref": "#/$defs/text_or_null"
+        },
+        "from": {
+          "type": "object",
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/from"
+            },
+            "at": {
+              "$ref": "#/$defs/from"
+            },
+            "pins": {
+              "$ref": "#/$defs/from"
+            },
+            "kind": {
+              "$ref": "#/$defs/from"
+            },
+            "nets": {
+              "type": "object",
+              "properties": {
+                "plus": {
+                  "$ref": "#/$defs/from"
+                },
+                "minus": {
+                  "$ref": "#/$defs/from"
+                }
+              },
+              "required": [
+                "plus",
+                "minus"
+              ],
+              "additionalProperties": false
+            },
+            "on_when": {
+              "$ref": "#/$defs/from"
+            },
+            "net": {
+              "$ref": "#/$defs/from"
+            }
+          },
+          "required": [
+            "part",
+            "at",
+            "pins",
+            "kind",
+            "nets",
+            "on_when",
+            "net"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ref",
+        "body",
+        "at",
+        "side",
+        "rotation_deg",
+        "pins",
+        "kind",
+        "nets",
+        "on_when",
+        "net",
+        "from"
+      ],
       "additionalProperties": false
     }
   }
