@@ -335,7 +335,8 @@ fn shown_names(board: &Board) -> BTreeSet<&str> {
 
 fn keeps_layer(new: &New, name: &str) -> Result<(), String> {
     let names = shown_names(&new.back.board);
-    if names.contains(name) {
+    // An empty name is no name, so there is nothing to keep.
+    if name.is_empty() || names.contains(name) {
         Ok(())
     } else {
         Err(format!("the layers are {names:?}"))

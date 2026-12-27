@@ -288,6 +288,7 @@ fn layers(
     let (mut renamed_copper, mut copper_paths) = (Vec::new(), Vec::new());
     let (mut renamed, mut renamed_paths) = (Vec::new(), Vec::new());
     let (mut absent, mut absent_paths) = (Vec::new(), Vec::new());
+    let (mut trimmed, mut trimmed_paths) = (Vec::new(), Vec::new());
     for (id, layer) in listed.chain(others) {
         let field = format!("{path}/layers/{id}");
         let name = names.get(id.as_str());
@@ -317,11 +318,14 @@ fn layers(
             own.is_empty()
                 || own == kicad
                 || SHOWN_NAMES.iter().any(|(k, n)| *k == kicad && *n == own)
-                || name.is_some()
-                    && output.contains(&format!("\"{kicad}\" user {}", quoted(own.trim())))
+                || name.is_some() && output.contains(&format!("\"{kicad}\" user {}", quoted(own)))
         };
         if let Some(own) = layer.name.as_deref().filter(|own| !shown(own)) {
-            if layer.kind == LayerKind::Copper {
+            let without_spaces = format!("\"{kicad}\" user {}", quoted(own.trim()));
+            if name.is_some() && output.contains(&without_spaces) {
+                trimmed.push(format!("{kicad} is {own:?}"));
+                trimmed_paths.push(format!("{field}/name"));
+            } else if layer.kind == LayerKind::Copper {
                 renamed_copper.push(format!("{kicad} is {own:?}"));
                 copper_paths.push(format!("{field}/name"));
             } else {
@@ -420,6 +424,14 @@ fn layers(
         format!(
             "KiCad's own names stand for these layers, so their names are not written: {}",
             renamed.join("; ")
+        ),
+    );
+    lost_together(
+        notes,
+        trimmed_paths,
+        format!(
+            "These layer names are written without the spaces around them: {}",
+            trimmed.join("; ")
         ),
     );
     lost_together(

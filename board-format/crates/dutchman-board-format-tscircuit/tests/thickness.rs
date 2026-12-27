@@ -1,5 +1,6 @@
 //! A board without a stated thickness: the faces of its outer copper give one, with a note, and a
-//! board without those is refused. The part is the one of the `tscircuit-envelope` example.
+//! board without those is written without a thickness, with a note. The part is the one of the
+//! `tscircuit-envelope` example.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -64,11 +65,15 @@ fn a_stated_thickness_needs_no_note() {
 }
 
 #[test]
-fn a_thickness_nobody_can_tell_is_refused() {
+fn a_thickness_nobody_can_tell_is_left_out() {
     for stackup in [
         json!({"strata": []}),
         json!({"strata": strata(json!({"id": "back", "layer": "bottom"}))}),
     ] {
-        assert_eq!(written(stackup).unwrap_err().code, "encode.thickness");
+        let encoded = written(stackup).unwrap();
+        let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+        let board = elements.iter().find(|e| e["type"] == "pcb_board").unwrap();
+        assert!(board.get("thickness").is_none(), "{board}");
+        assert_eq!(filled_in(&encoded), 1);
     }
 }

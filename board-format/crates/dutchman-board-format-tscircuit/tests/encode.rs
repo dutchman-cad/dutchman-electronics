@@ -70,10 +70,7 @@ fn valid_examples_and_envelope_numbers() {
                 }
             }
             Err(e) => assert!(
-                matches!(
-                    e.code.as_str(),
-                    "encode.multiple_boards" | "encode.thickness"
-                ),
+                e.code == "encode.multiple_boards",
                 "{}: {e}",
                 path.display()
             ),

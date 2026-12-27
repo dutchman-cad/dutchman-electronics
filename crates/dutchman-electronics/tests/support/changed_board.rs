@@ -24,6 +24,17 @@ pub enum Change {
 /// Millimeters. Both have a finite binary form, so moving a board rounds as little as it can.
 const BY: Point = Point { x: 12.5, y: -7.25 };
 
+/// Where a point of the board is after a change.
+pub fn changed_point(change: Change, mut point: Point) -> Point {
+    let to = Turn {
+        change,
+        mates: Vec::new(),
+        through: BTreeSet::new(),
+    };
+    to.point(&mut point);
+    point
+}
+
 /// The same board after a change.
 pub fn changed(board: &Board, change: Change) -> Board {
     let mut board = board.clone();
@@ -46,6 +57,7 @@ pub fn changed(board: &Board, change: Change) -> Board {
     };
     to.shapes(&mut board);
     to.objects(&mut board);
+    to.kept(&mut board);
     if over {
         swap_sides(&mut board);
     }
@@ -328,6 +340,40 @@ impl Turn {
             self.contours(shapes);
         }
         inner.sort_by_key(|(layer, _)| *layer);
+    }
+
+    /// The further outlines, pictures, tables, and barcodes.
+    fn kept(&self, board: &mut Board) {
+        let over = self.change == Change::Mirrored;
+        for outline in &mut board.more_outlines {
+            self.contour(&mut outline.outer);
+            self.contours(&mut outline.cutouts);
+        }
+        for picture in &mut board.kept.pictures {
+            self.layer(&mut picture.layer);
+            self.point(&mut picture.at);
+        }
+        for code in &mut board.kept.barcodes {
+            self.layer(&mut code.layer);
+            self.point(&mut code.at);
+            self.angle(&mut code.angle);
+            // A code on the bottom is drawn mirrored, so it turns as a mirrored text does.
+            if over {
+                code.angle += 180.0;
+            }
+        }
+        for table in &mut board.kept.tables {
+            self.layer(&mut table.layer);
+            for cell in &mut table.cells {
+                self.point(&mut cell.from);
+                self.point(&mut cell.to);
+                self.angle(&mut cell.angle);
+                if over {
+                    cell.angle += 180.0;
+                    cell.mirrored = !cell.mirrored;
+                }
+            }
+        }
     }
 
     /// Parts, texts, and dimensions. The 3D shapes of a part are in the part's own frame, so
