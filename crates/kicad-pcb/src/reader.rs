@@ -1803,9 +1803,7 @@ impl Reader {
             Ok(b) => b,
             Err(message) => {
                 self.tally.add(Severity::Dropped, message);
-                if message != crate::barcode::OVER_BUDGET {
-                    self.kept.barcode(node, Some(layer), None, message);
-                }
+                self.kept.barcode(node, Some(layer), None, message);
                 return;
             }
         };
