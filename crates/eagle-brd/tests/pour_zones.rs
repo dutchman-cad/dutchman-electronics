@@ -142,7 +142,7 @@ fn a_neck_that_a_refill_would_lose_keeps_the_copper_fixed() {
     let narrow = with_neck(0.3);
     assert!(narrow.board.pours.is_empty(), "{:?}", narrow.board.pours);
     assert!(
-        said(&narrow, "could lose a connection"),
+        said(&narrow, "a retained neck is narrower than the fill pen"),
         "{:?}",
         narrow.notes
     );
@@ -266,8 +266,8 @@ fn a_polygon_closer_to_another_than_its_clearance_stays_fixed_copper() {
     assert!(!said(&apart, "fixed copper"));
 }
 
-/// Two 5 mm squares of copper joined by a neck 0.3 mm wide, as one polygon with a pen of 0.4 mm
-/// between tracks of another net, on a board whose design rules state `least` as the smallest
+/// One polygon with a pen of 0.4 mm between tracks of another net, which leave a neck 0.3 mm wide
+/// in its middle, with nothing of its net on either side of it, on a board whose design rules state `least` as the smallest
 /// width.
 fn necked(least: &str) -> ReadOutcome {
     neck_under(&format!(r#"<param name="msWidth" value="{least}"/>"#))
@@ -284,32 +284,21 @@ fn neck_under(rules: &str) -> ReadOutcome {
 }
 
 #[test]
-fn a_zone_takes_a_smaller_minimum_width_to_keep_wide_copper_together() {
-    let out = necked("0.1mm");
-    let [pour] = out.board.pours.as_slice() else {
-        panic!("{:?} {:?}", out.board.pours, out.notes);
-    };
-    // 0.01 mm under the neck of 0.3 mm.
-    let least = pour.min_width.unwrap();
-    assert!((0.28..=0.29).contains(&least), "{least}");
-    // The pen's rounded corners, not sharp ones.
-    assert!(pour.outline.segments.len() > 4, "{:?}", pour.outline);
-    let notes: Vec<_> = out.board.zone_settings.notes.values().flatten().collect();
-    assert!(
-        notes[0]
-            .message
-            .contains("less than the polygon's edge width of 0.400 mm"),
-        "{notes:?}"
-    );
-    assert!(
-        notes[0].message.contains("msWidth, which we assume"),
-        "{notes:?}"
-    );
-    // A board whose smallest width is the pen's keeps it.
-    for out in [necked("0.4mm"), necked("0.5mm")] {
-        for pour in &out.board.pours {
-            assert!(near(pour.min_width.unwrap(), 0.4));
-        }
+fn a_zone_keeps_the_pens_width_whatever_the_smallest_width_of_the_rules_is() {
+    for least in ["0.1mm", "0.4mm", "0.5mm"] {
+        let out = necked(least);
+        let [pour] = out.board.pours.as_slice() else {
+            panic!("{least}: {:?} {:?}", out.board.pours, out.notes);
+        };
+        assert!(near(pour.min_width.unwrap(), 0.4), "{least}");
+        // The pen does not fit into the neck, and no connection needs it: two pieces of copper.
+        assert_eq!(pour.copper.len(), 2, "{least}");
+        assert!(said(&out, "0.400000 mm fill pen does not fit"), "{least}");
+        let notes: Vec<_> = out.board.zone_settings.notes.values().flatten().collect();
+        assert!(
+            notes[0].message.contains("fill pen width, 0.400 mm"),
+            "{notes:?}"
+        );
     }
 }
 
