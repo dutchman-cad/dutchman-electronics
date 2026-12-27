@@ -607,8 +607,8 @@ fn altium_chip_surface() {
     assert_eq!(count(&data, "surfaces"), 1);
     let lid = only(&data, "surfaces", "U2");
     assert_eq!(lid["kind"], "chip");
-    // The standard body that we draw is 1.55 high; the file's plain block, which it replaces, 1.75.
-    near(&lid["at"], &[13.5, 7.0, 3.15], 0.001);
+    // The standard body takes the height of the plain block that it replaces, 1.75 instead of 1.55.
+    near(&lid["at"], &[13.5, 7.0, 3.35], 0.001);
     near(&lid["size"], &[3.9, 4.9], 0.001);
     near(&lid["normal"], &[0.0, 0.0, 1.0], 0.0);
 }
