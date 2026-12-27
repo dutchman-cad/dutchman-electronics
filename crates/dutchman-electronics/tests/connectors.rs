@@ -164,6 +164,7 @@ fn convert_writes_connector_data_without_leds() {
         board: None,
         project: None,
         entry: None,
+        layer_map: Default::default(),
         look: Default::default(),
         model_map: None,
         module_map: None,

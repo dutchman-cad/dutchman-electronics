@@ -63,6 +63,7 @@ fn convert(board: &str, folder: &Path) -> (Document, PathBuf) {
         board: None,
         project: None,
         entry: None,
+        layer_map: Default::default(),
         look: Default::default(),
         model_map: None,
         module_map: None,

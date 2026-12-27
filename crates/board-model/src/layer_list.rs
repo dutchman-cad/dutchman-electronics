@@ -18,6 +18,8 @@ pub enum DrawnAs {
     Silkscreen(Option<Side>),
     /// Solder mask openings on a side.
     Mask(Side),
+    /// Solder paste openings on a side, which only a layer mapping asks for.
+    Paste(Side),
     /// The board outline.
     Outline,
     /// Plated drill holes.
@@ -30,8 +32,8 @@ pub enum DrawnAs {
 
 impl DrawnAs {
     /// The word `layers` prints, in the roles' own words where there is one: `copper-1`,
-    /// `copper`, `copper-all`, `silkscreen-top`, `silkscreen`, `mask-bottom`, `outline` or
-    /// `left-out`.
+    /// `copper`, `copper-all`, `silkscreen-top`, `silkscreen`, `mask-bottom`, `paste-top`,
+    /// `outline` or `left-out`.
     pub fn name(&self) -> String {
         let side = |s: &Side| match s {
             Side::Top => "top",
@@ -44,6 +46,7 @@ impl DrawnAs {
             Self::Silkscreen(Some(s)) => format!("silkscreen-{}", side(s)),
             Self::Silkscreen(None) => "silkscreen".into(),
             Self::Mask(s) => format!("mask-{}", side(s)),
+            Self::Paste(s) => format!("paste-{}", side(s)),
             Self::Outline => "outline".into(),
             Self::PlatedHoles => "plated-holes".into(),
             Self::UnplatedHoles => "unplated-holes".into(),

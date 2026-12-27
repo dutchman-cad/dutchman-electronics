@@ -153,6 +153,7 @@ fn run(
         board: None,
         project: project.map(Path::to_path_buf),
         entry: None,
+        layer_map: Default::default(),
         look: Default::default(),
         model_map: None,
         module_map: None,

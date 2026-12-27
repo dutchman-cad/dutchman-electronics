@@ -8,6 +8,9 @@ const LIMIT: usize = 100_000;
 pub(super) struct Pin {
     pub part: String,
     pub number: Option<String>,
+    /// Where the pin is on the board: the pad's own place, which its hole has too, also where the
+    /// middle of its copper is elsewhere (`tests/cases/k10-oval-drills`: the pads written `4`).
+    pub at: Point,
 }
 
 /// Each owned copper feature's pin, by layer folder, then feature number.
@@ -39,12 +42,17 @@ fn component(
     side: Side,
     mirror: &str,
     units: Units,
+    no_pop: Option<usize>,
 ) -> Result<Placement, &'static str> {
     const UNREAD: &str = "component records that cannot be read";
-    let _package = index(w, 1).ok_or(UNREAD)?;
+    let _ = index(w, 1).ok_or(UNREAD)?;
     if *w.get(5).ok_or(UNREAD)? != mirror {
         return Err("component records with an unsupported mirror flag");
     }
+    // A flag without a value, on a part that is not to be placed (`k10-part-marks`).
+    let absent = no_pop
+        .and_then(|at| copper::attribute(w.get(8..)?, at))
+        .is_some_and(|value| value != Some(0));
     Ok(Placement {
         designator: w.get(6).ok_or(UNREAD)?.to_string(),
         footprint: w.get(7).ok_or(UNREAD)?.to_string(),
@@ -56,20 +64,21 @@ fn component(
         hidden_models: Vec::new(),
         source_kind: String::new(),
         comment: String::new(),
-        fitted: true,
+        fitted: !absent,
         height: None,
         properties: Default::default(),
     })
 }
-/// One `TOP` record of a component: the pin's index and its name.
-fn pin_record(w: &[&str], mirror: &str, units: Units) -> Option<(usize, Option<String>)> {
+/// One `TOP` record of a component: the pin's index, its name, and its place.
+fn pin_record(w: &[&str], mirror: &str, units: Units) -> Option<(usize, Option<String>, Point)> {
     let pin = index(w, 1)?;
-    let _ = (point(w, 2, units)?, angle(w, 4)?);
+    let at = point(w, 2, units)?;
+    let _ = angle(w, 4)?;
     if *w.get(5)? != mirror {
         return None;
     }
     let _ = (index(w, 6)?, index(w, 7)?);
-    Some((pin, pin_name(w.get(8)?)))
+    Some((pin, pin_name(w.get(8)?), at))
 }
 /// Counts one record that is left out.
 fn lose(lost: &mut BTreeMap<&'static str, usize>, kind: &'static str) {
@@ -77,11 +86,15 @@ fn lose(lost: &mut BTreeMap<&'static str, usize>, kind: &'static str) {
     *n = n.saturating_add(1);
 }
 
+/// Reads the parts into `board`, and which copper is whose pin. `packages` is given when the
+/// outlines of the packages are read too: it takes the number of each part's package in
+/// `eda/data`, and the pins without a pad are then counted.
 pub(super) fn read(
     job: &Job,
     tree: &dyn Tree,
     step: &str,
     board: &mut Board,
+    mut packages: Option<&mut Vec<usize>>,
 ) -> Result<(Owners, Vec<Note>), ReadError> {
     let mut pins = BTreeMap::new();
     let mut references = BTreeSet::new();
@@ -131,6 +144,8 @@ pub(super) fn read(
         let mut count = 0usize;
         let all = text_lines(bytes, MAX_FEATURE_BYTES, "components")?;
         let units = Units::of_file(&all, job.info.units, "the components file")?;
+        // The number of the attribute of a part that is not to be placed.
+        let mut no_pop = None;
         for line in all {
             let w: Vec<_> = line.split_whitespace().collect();
             match w.first().copied() {
@@ -143,7 +158,7 @@ pub(super) fn read(
                     // that is left out keeps its place.
                     let place = count;
                     count = count.saturating_add(1);
-                    match component(&w, side, mirror, units) {
+                    match component(&w, side, mirror, units, no_pop) {
                         Ok(mut part) => {
                             // KiCad keeps references apart within a side only (two sides of a
                             // board may both write `REF**`), and ownership goes by the reference.
@@ -170,6 +185,10 @@ pub(super) fn read(
                             }
                             current = Some((Some(board.components.len()), place));
                             board.components.push(part);
+                            if let Some(packages) = packages.as_deref_mut() {
+                                // `component` read the number, so it is there.
+                                packages.push(index(&w, 1).unwrap_or(LIMIT));
+                            }
                         }
                         Err(why) => {
                             current = Some((None, place));
@@ -227,7 +246,7 @@ pub(super) fn read(
                         continue;
                     };
                     let Some(i) = i else { continue };
-                    let Some((pin, number)) = pin_record(&w, mirror, units) else {
+                    let Some((pin, number, at)) = pin_record(&w, mirror, units) else {
                         lose(&mut lost, "pin records that cannot be read");
                         continue;
                     };
@@ -242,13 +261,18 @@ pub(super) fn read(
                             .designator,
                     )?;
                     if pins
-                        .insert((code.to_string(), place, pin), Pin { part, number })
+                        .insert((code.to_string(), place, pin), Pin { part, number, at })
                         .is_some()
                     {
                         return Err(bad("duplicate component pin"));
                     }
                 }
-                Some(s) if s.starts_with('#') || s.starts_with('@') => (),
+                Some(s) if s.starts_with('@') => {
+                    if w.get(1) == Some(&".no_pop") {
+                        no_pop = s.strip_prefix('@').and_then(|n| n.parse::<usize>().ok());
+                    }
+                }
+                Some(s) if s.starts_with('#') => (),
                 _ => dropped = dropped.saturating_add(1),
             }
         }
@@ -256,14 +280,25 @@ pub(super) fn read(
     let mut owners = Owners::new();
     let mut owned = 0usize;
     let mut geometry = 0usize;
+    // The pins with a pad on copper; only looked for when `packages` is given.
+    let mut padded = BTreeSet::new();
+    // Whether the contour records are a pin's, not a package's.
+    let mut in_pin = false;
     if let Some(bytes) = tree.file(&format!("steps/{step}/eda/data"), MAX_FEATURE_BYTES)? {
-        let mut layers = Vec::new();
+        let mut layers: Vec<String> = Vec::new();
         let mut owner = None;
+        let mut owner_key = None;
+        let copper: BTreeSet<String> = job
+            .signals()
+            .iter()
+            .filter_map(|l| folder_name(&l.name))
+            .collect();
         for line in text_lines(&bytes, MAX_FEATURE_BYTES, "eda/data")? {
             let w: Vec<_> = line.split_whitespace().collect();
             match w.first().copied() {
                 Some("LYR") => layers = w.iter().skip(1).map(|s| s.to_string()).collect(),
                 Some("SNT") => {
+                    owner_key = None;
                     owner = if w.get(1) == Some(&"TOP") {
                         let key = w
                             .get(2)
@@ -278,13 +313,17 @@ pub(super) fn read(
                             if pin.is_none() && !files.iter().any(|f| f.1 == key.0) {
                                 lose(&mut lost, "pin links to a side without a components file");
                             }
+                            owner_key = pin.map(|_| key);
                             pin
                         })
                     } else {
                         None
                     };
                 }
-                Some("NET") => owner = None,
+                Some("NET") => {
+                    owner = None;
+                    owner_key = None;
+                }
                 Some("FID") if w.get(1) == Some(&"C") => {
                     // The feature is a position in the layer's features file, which may hold
                     // more records than LIMIT; it is only a key, and the count of keys is
@@ -296,6 +335,11 @@ pub(super) fn read(
                         lose(&mut lost, "pad links that cannot be read");
                         continue;
                     };
+                    if let Some(key) = owner_key.as_ref().filter(|_| copper.contains(layer)) {
+                        if packages.is_some() && !padded.contains(key) {
+                            padded.insert(key.clone());
+                        }
+                    }
                     if let Some(pin) = owner {
                         if owned >= LIMIT {
                             return Err(bad("ownership count limit"));
@@ -310,7 +354,15 @@ pub(super) fn read(
                     }
                 }
                 Some("PKG" | "PIN" | "CT" | "OB" | "OS" | "OE" | "CE") => {
-                    geometry = geometry.saturating_add(1)
+                    match w.first().copied() {
+                        Some("PKG") => in_pin = false,
+                        Some("PIN") => in_pin = true,
+                        _ => {}
+                    }
+                    // The outline reader reads the packages' own records.
+                    if packages.is_none() || in_pin {
+                        geometry = geometry.saturating_add(1);
+                    }
                 }
                 Some(s)
                     if s.starts_with('#')
@@ -322,6 +374,22 @@ pub(super) fn read(
         }
     }
     let mut notes = field_tally.notes();
+    if packages.is_some() {
+        // A pin without a name is one of the exporter's own, for a hole without copper.
+        let bare = pins
+            .iter()
+            .filter(|(key, pin)| pin.number.is_some() && !padded.contains(*key))
+            .count();
+        if bare > 0 {
+            notes.push(Note {
+                severity: Severity::Dropped,
+                message: format!(
+                    "ODB++: {bare} pin(s) of parts have no copper pad; their names and places \
+                     are omitted"
+                ),
+            });
+        }
+    }
     if renamed > 0 {
         notes.push(Note {
             severity: Severity::Dropped,
@@ -404,7 +472,13 @@ mod tests {
         )
         .to_vec();
         let run = |components: Vec<u8>, eda: Vec<u8>| {
-            read(&job, &Files(components, eda), "pcb", &mut Board::default())
+            read(
+                &job,
+                &Files(components, eda),
+                "pcb",
+                &mut Board::default(),
+                None,
+            )
         };
         for bytes in [vec![255], vec![b'x'; MAX_LINE_BYTES + 1]] {
             assert!(run(bytes.clone(), Vec::new()).is_err());
@@ -470,7 +544,7 @@ LAYER {\nROW=2\nCONTEXT=BOARD\nTYPE=COMPONENT\nNAME=COMP_+_BOT\nPOLARITY=POSITIV
             MATRIX.as_bytes(),
         )?;
         let mut board = Board::default();
-        let (_, notes) = read(&job, &Sides(top, bottom, eda), "pcb", &mut board)?;
+        let (_, notes) = read(&job, &Sides(top, bottom, eda), "pcb", &mut board, None)?;
         Ok((board, notes))
     }
 
@@ -526,6 +600,7 @@ LAYER {\nROW=2\nCONTEXT=BOARD\nTYPE=COMPONENT\nNAME=COMP_+_BOT\nPOLARITY=POSITIV
             &Files(edited.into_bytes(), Vec::new()),
             "pcb",
             &mut board,
+            None,
         )?;
         let fields: Vec<(&str, &str)> = board
             .components

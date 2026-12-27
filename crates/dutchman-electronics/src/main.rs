@@ -61,6 +61,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
@@ -1121,6 +1122,8 @@ mod layers_command_tests {
                 json: true,
             })
         );
+        let mapped = layers_args(&["job", "--layer", "F.CU=copper-2", "--layer", "B.CU=none"]);
+        assert_eq!(mapped.map(|a| a.layer_map.0.len()), Ok(2));
         for words in [
             &[][..],
             &["a", "b"],
@@ -1129,6 +1132,7 @@ mod layers_command_tests {
             &["a", "--layer"],
             &["a", "--layer", "A=nothing"],
             &["a", "--layer-map"],
+            &["a", "--layer", "F.CU=paint"],
         ] {
             assert!(layers_args(words).is_err(), "{words:?}");
         }

@@ -306,6 +306,7 @@ fn only_the_note_with_a_size_stays_for_a_moved_text() {
         board: None,
         project: None,
         entry: None,
+        layer_map: Default::default(),
         look: Default::default(),
         model_map: None,
         module_map: None,
