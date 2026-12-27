@@ -7,6 +7,32 @@ permissions:
   contents: read
 
 jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - side: base
+            commit: 53502b627af80be7a2602a84e98dbbb16d334bac
+          - side: heights
+            commit: cd3945e3f976878bd00aae0003347a5aef5d6741
+          - side: outlines
+            commit: 0680014792323c8018acb413ee4f7db475eeeb0e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.commit }}
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: |
+          set -e
+          mkdir -p "/tmp/out/${{ matrix.side }}"
+          ALTIUM_DUMP_DIR="/tmp/out/${{ matrix.side }}" cargo +1.100.1 test --locked -p dutchman-electronics --test altium_identity print_altium_fixture_package_hashes -- --ignored --nocapture > "/tmp/out/${{ matrix.side }}-hashes.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dump-${{ matrix.side }}
+          path: /tmp/out
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 45
