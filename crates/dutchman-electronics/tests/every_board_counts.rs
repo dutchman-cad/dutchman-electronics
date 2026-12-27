@@ -171,6 +171,13 @@ fn polygon(outer: &Contour, holes: &[Contour]) -> Polygon {
     Polygon::new(run(points(outer), false), holes)
 }
 
+/// Whether nothing of a pad's shape reaches out of its hole.
+fn within(shape: &Contour, hole: &Polygon) -> bool {
+    let sides = hole.exterior().lines();
+    let around: f64 = sides.map(|side| side.dx().hypot(side.dy())).sum();
+    polygon(shape, &[]).difference(hole).unsigned_area() <= around * TOLERANCE
+}
+
 fn circle(at: Point, diameter: f64) -> Polygon {
     polygon(
         &pad_outline(PadShape::Round, diameter, diameter, at, 0.0),
@@ -535,7 +542,10 @@ impl Inventory {
                 _ => &pad.top,
             };
             if pad.hole.is_some() {
-                if shapes.is_empty() {
+                // A shape no larger than the hole is no ring either: how a file writes a
+                // drilled hole without copper.
+                let drilled = pad.hole.as_ref().map(|hole| polygon(hole, &[]));
+                if drilled.is_some_and(|hole| shapes.iter().all(|shape| within(shape, &hole))) {
                     self.bare.insert(on_face);
                     continue;
                 }
@@ -872,6 +882,16 @@ fn pieces(source: &Board, nets: &BTreeMap<String, String>, named: &Named) -> Vec
             faces = rows.iter().map(|&row| face(source, row)).collect();
         } else if split.outer_faces {
             faces = vec!["the top".into(), "the bottom".into()];
+        }
+        // A pad of the file on some layers is one item for each: it becomes a pad on each.
+        let further = (i + 1..).take_while(|j| source.further_layers.contains(j));
+        for item in further.filter_map(|j| source.copper.get(j)) {
+            if let CopperItem::Pad { layer, .. } | CopperItem::PolygonPad { layer, .. } = item {
+                let face = face(source, *layer);
+                if !faces.contains(&face) {
+                    faces.push(face);
+                }
+            }
         }
         let kinds = faces.iter().map(|face| format!("pads of {net} on {face}"));
         all.push(Pieces {
