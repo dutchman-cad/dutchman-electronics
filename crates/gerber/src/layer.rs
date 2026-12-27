@@ -126,6 +126,9 @@ pub(crate) struct LayerFile {
     /// The flashes of apertures whose `.AperFunction` is `ComponentMain` (5.6.10), outside
     /// blocks and step and repeat: one per part of a component layer (6.9).
     pub components: Vec<ComponentFlash>,
+    /// The draws of apertures whose `.AperFunction` is `ComponentOutline` (5.6.10), drawn dark
+    /// outside blocks and step and repeat, in the file's order.
+    pub outlines: Vec<OutlineDraw>,
     /// The flashes carrying a `.P` object attribute (5.6.14), drawn dark outside blocks and step
     /// and repeat: a component's pads on a copper layer.
     pub pads: Vec<PadFlash>,
@@ -158,6 +161,16 @@ pub(crate) struct ComponentFlash {
     pub at: Point,
     pub attributes: Vec<(Arc<str>, Fields)>,
     pub unit: f64,
+}
+
+/// A `ComponentOutline` draw: its line or arc, how wide it is (mm), the fields of its aperture's
+/// `.AperFunction` (the second is the outline's type), and the `.C` in force (5.6.15).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OutlineDraw {
+    pub segment: Segment,
+    pub width: f64,
+    pub function: Fields,
+    pub part: Option<Fields>,
 }
 
 /// A flash with a `.P` object attribute: the object it made (an index into
@@ -277,6 +290,11 @@ struct Counts {
     bad_escapes: usize,
     /// `ComponentMain` flashes past [`MAX_COMPONENTS`], or inside a block or step and repeat.
     components_left_out: usize,
+    /// `ComponentOutline` draws that are clear, inside a block or step and repeat, or not drawn
+    /// with a circle.
+    outlines_left_out: usize,
+    /// `ComponentPin` flashes without a `.P`, clear, or inside a block or step and repeat.
+    pins_left_out: usize,
     /// Attribute commands (and aperture functions) read into no part of the board, by what they
     /// are called, for one information note; at most [`MAX_UNUSED_NAMES`] names, the rest in
     /// `unused_more`.
@@ -1318,6 +1336,25 @@ impl Reader {
 
     fn draw(&mut self, from: Point, to: Point, segment: Option<Segment>) -> Result<(), String> {
         let ap = self.current()?.clone();
+        let function = self.aperture.and_then(|n| self.functions.get(&n)).cloned();
+        if let (Some(function), Some(segment)) = (function, &segment) {
+            if function.first().is_some_and(|f| f == "ComponentOutline") {
+                match ap {
+                    Aperture::Circle { diameter, .. } if self.dark && self.frames.is_empty() => {
+                        self.out.outlines.push(OutlineDraw {
+                            segment: segment.clone(),
+                            width: diameter * self.scale,
+                            function,
+                            part: self.attributes.object.get(".C").cloned(),
+                        });
+                    }
+                    _ => {
+                        self.counts.outlines_left_out =
+                            self.counts.outlines_left_out.saturating_add(1);
+                    }
+                }
+            }
+        }
         let path = Some(Path::Stroke(
             segment.clone().unwrap_or(Segment::Line { from, to }),
         ));
@@ -1405,6 +1442,14 @@ impl Reader {
             }
         }
         let owner = self.pad_owner();
+        let pin = function
+            .as_ref()
+            .and_then(|f| f.first())
+            .is_some_and(|f| f == "ComponentPin");
+        let whole = self.dark && self.frames.is_empty() && !matches!(ap, Aperture::Block(_));
+        if pin && (owner.is_none() || !whole) {
+            self.counts.pins_left_out = self.counts.pins_left_out.saturating_add(1);
+        }
         if let Aperture::Block(index) = ap {
             if let Some(owner) = owner {
                 self.other_pad(owner);
@@ -1621,6 +1666,20 @@ impl Reader {
             self.note(format!(
                 "{n} ComponentMain flash(es) were omitted: inside a block or step and repeat, \
                  or past the {MAX_COMPONENTS} a file may give"
+            ));
+        }
+        if self.counts.outlines_left_out > 0 {
+            let n = self.counts.outlines_left_out;
+            self.note(format!(
+                "{n} ComponentOutline draw(s) were omitted: clear, inside a block or step and \
+                 repeat, or not drawn with a circle"
+            ));
+        }
+        if self.counts.pins_left_out > 0 {
+            let n = self.counts.pins_left_out;
+            self.note(format!(
+                "{n} ComponentPin flash(es) were omitted: without a .P, clear, or inside a block \
+                 or step and repeat"
             ));
         }
         if !self.counts.unused.is_empty() {

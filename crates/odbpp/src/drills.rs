@@ -16,7 +16,7 @@ const MAX_PAD_TESTS: usize = 20_000_000;
 /// Points bucketed by cell, to find the ones within [`TOLERANCE`] of another without comparing
 /// every pair.
 #[derive(Default)]
-struct Grid {
+pub(super) struct Grid {
     cells: BTreeMap<(i64, i64), Vec<usize>>,
 }
 
@@ -29,13 +29,13 @@ impl Grid {
         )
     }
 
-    fn add(&mut self, p: Point, id: usize) {
+    pub(super) fn add(&mut self, p: Point, id: usize) {
         self.cells.entry(Self::cell(p)).or_default().push(id);
     }
 
     /// The ids stored near `p`, in the order of their addition within each cell. Each id
     /// spends one of `tests`.
-    fn near(&self, p: Point, tests: &mut Budget) -> Result<Vec<usize>, ReadError> {
+    pub(super) fn near(&self, p: Point, tests: &mut Budget) -> Result<Vec<usize>, ReadError> {
         let (cx, cy) = Self::cell(p);
         let mut out = Vec::new();
         for dx in [-1i64, 0, 1] {
@@ -54,7 +54,7 @@ impl Grid {
     }
 }
 
-fn close(a: Point, b: Point) -> bool {
+pub(super) fn close(a: Point, b: Point) -> bool {
     (a.x - b.x).hypot(a.y - b.y) < TOLERANCE
 }
 
@@ -265,6 +265,56 @@ fn hole_of(size: (f64, f64), turn: f64, pad_turn: f64) -> Hole {
     Hole::slot(size.1, size.0, turn - pad_turn).0
 }
 
+/// The pad `item` with a hole at `pin`, which is not the middle of its copper: the same copper as
+/// an outline, since a plain pad's hole is always in its middle. `None` when the item is no plain
+/// pad or has a hole already.
+fn drilled_at(
+    item: &CopperItem,
+    pin: Point,
+    size: (f64, f64),
+    turn: f64,
+    plated: bool,
+) -> Option<CopperItem> {
+    let CopperItem::Pad {
+        number,
+        net,
+        layer,
+        at,
+        shape,
+        size_x,
+        size_y,
+        rotation_deg,
+        hole: None,
+        owner,
+        tented,
+        mask_expansion,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    Some(CopperItem::PolygonPad {
+        number: number.clone(),
+        net: net.clone(),
+        inner: Vec::new(),
+        layer: *layer,
+        at: pin,
+        shapes: vec![mask::pad_outline(
+            *shape,
+            *size_x,
+            *size_y,
+            *at,
+            *rotation_deg,
+        )],
+        bottom: None,
+        hole: Some(hole_of(size, turn, 0.0)),
+        plated,
+        owner: owner.clone(),
+        tented: *tented,
+        mask_expansion: *mask_expansion,
+    })
+}
+
 /// The sizes of an `oval<width>x<height>` symbol in mm.
 fn oval(name: &str, units: Units) -> Option<(f64, f64)> {
     let (w, h) = name.strip_prefix("oval")?.split_once('x')?;
@@ -414,8 +464,7 @@ pub(super) fn read(
                         "2" => Some("VIA"),
                         _ => None,
                     });
-                // `8`: the angle is clockwise.
-                let [_, x, y, symbol, "P", "0", "8", angle] = fields.as_slice() else {
+                let [_, x, y, symbol, "P", "0", orient, angle] = fields.as_slice() else {
                     dropped = dropped.saturating_add(1);
                     continue;
                 };
@@ -423,11 +472,12 @@ pub(super) fn read(
                     dropped = dropped.saturating_add(1);
                     continue;
                 };
-                let Some(angle) = outline::number(angle) else {
+                // As for a pad: the slots of a flipped part have a 9 (`k10-oval-drills`).
+                let turn = outline::number(angle).and_then(|angle| copper::turned(orient, angle));
+                let Some(turn) = turn else {
                     dropped = dropped.saturating_add(1);
                     continue;
                 };
-                let turn = (360.0 - angle.rem_euclid(360.0)).rem_euclid(360.0);
                 let name = symbols.get(symbol).copied().unwrap_or_default();
                 // A slot has no tool: its sizes are the symbol's, its plating the attribute's.
                 let (size, kind) = if let Some(size) = oval(name, units) {
@@ -600,27 +650,54 @@ pub(super) fn read(
     // Holes: they go into the copper pads at their centers, on every layer that has one.
     let mut grid = Grid::default();
     for (id, item) in board.copper.iter().enumerate() {
-        if let CopperItem::Pad { at, hole: None, .. } = item {
+        if let CopperItem::Pad { at, hole: None, .. }
+        | CopperItem::PolygonPad { at, hole: None, .. } = item
+        {
             grid.add(*at, id);
         }
+    }
+    // The pads whose hole is not in the middle of their copper, by the place of their pin.
+    let mut offset = Grid::default();
+    for (place, (_, pin)) in vias.offset.iter().enumerate() {
+        offset.add(*pin, place);
     }
     let mut bare_plated = 0usize;
     for hit in hole_hits {
         let mut found = false;
         for id in grid.near(hit.at, &mut tests)? {
-            if let Some(CopperItem::Pad {
-                at,
-                hole,
-                plated,
-                rotation_deg,
-                ..
-            }) = board.copper.get_mut(id)
-            {
-                if hole.is_none() && close(*at, hit.at) {
+            match board.copper.get_mut(id) {
+                Some(CopperItem::Pad {
+                    at,
+                    hole,
+                    plated,
+                    rotation_deg,
+                    ..
+                }) if hole.is_none() && close(*at, hit.at) => {
                     *hole = Some(hole_of(hit.size, hit.turn, *rotation_deg));
                     *plated = hit.plated;
                     found = true;
                 }
+                // This pad has no turn of its own: its hole has the one on the board.
+                Some(CopperItem::PolygonPad {
+                    at, hole, plated, ..
+                }) if hole.is_none() && close(*at, hit.at) => {
+                    *hole = Some(hole_of(hit.size, hit.turn, 0.0));
+                    *plated = hit.plated;
+                    found = true;
+                }
+                _ => {}
+            }
+        }
+        for place in offset.near(hit.at, &mut tests)? {
+            let Some((id, pin)) = vias.offset.get(place) else {
+                continue;
+            };
+            let Some(item) = board.copper.get_mut(*id).filter(|_| close(*pin, hit.at)) else {
+                continue;
+            };
+            if let Some(pad) = drilled_at(item, *pin, hit.size, hit.turn, hit.plated) {
+                *item = pad;
+                found = true;
             }
         }
         if found {

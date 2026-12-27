@@ -11,7 +11,13 @@ fn shown(name: &str) -> String {
     name.chars().take(SHOWN_CHARS).collect()
 }
 
-pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Result<Vec<Note>, ReadError> {
+/// `drawn` holds the matrix rows of the documentation layers that are read, the outline among them.
+pub(super) fn read(
+    job: &Job,
+    tree: &dyn Tree,
+    step: &str,
+    drawn: &BTreeSet<u32>,
+) -> Result<Vec<Note>, ReadError> {
     let mut notes = Vec::new();
     for layer in &job.matrix.layers {
         for file in ["features", "components"] {
@@ -59,9 +65,15 @@ pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Result<Vec<Note>, 
                             layer.kind.as_str(),
                             "SIGNAL" | "SOLDER_MASK" | "SOLDER_PASTE" | "SILK_SCREEN"
                         ) || protection::recognized(layer));
-                    let consumed = parsed
+                    let drawing = documents::is_drawing(layer) && drawn.contains(&layer.row);
+                    let consumed = (parsed || drawing)
                         && ((matches!(name, ".pad_usage" | ".smd") && record.starts_with("P "))
-                            || (name == ".string" && layer.kind == "SILK_SCREEN"));
+                            || (name == ".string" && (drawing || layer.kind == "SILK_SCREEN")));
+                    let consumed = consumed
+                        || (name == ".drill" && layer.kind == "DRILL" && record.starts_with("P "))
+                        || (name == ".no_pop"
+                            && file == "components"
+                            && record.starts_with("CMP "));
                     if !consumed {
                         let count = counts.entry(name).or_default();
                         *count = count.saturating_add(1);

@@ -27,6 +27,26 @@ impl Tree for Folder {
     }
 }
 
+/// `k10-part-marks`: the parts whose footprint says "do not populate", on both sides, and no other
+/// mark of the source.
+#[test]
+fn parts_marked_not_to_be_placed_are_not_fitted() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/k10-part-marks");
+    let job = read_job(
+        &std::fs::read(root.join(INFO_PATH)).unwrap(),
+        &std::fs::read(root.join(MATRIX_PATH)).unwrap(),
+    )
+    .unwrap();
+    let out = job.read(&Folder(root)).unwrap();
+    assert_eq!(out.board.components.len(), 12);
+    let absent: Vec<&str> = (out.board.components.iter())
+        .filter(|c| !c.fitted)
+        .map(|c| c.designator.as_str())
+        .collect();
+    assert_eq!(absent, ["R4", "R5", "R6", "R10", "R12"]);
+    assert!(!out.notes.iter().any(|n| n.message.contains(".no_pop")));
+}
+
 #[test]
 fn pads_keep_their_pin_names_on_every_layer() {
     for (name, expected) in [

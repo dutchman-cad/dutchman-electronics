@@ -107,7 +107,9 @@ fn keeps(board: &b::Board, index: usize, message: &str) -> bool {
         "Margin" => Some("margin"),
         _ => None,
     };
-    let own = layer.kind == b::LayerKind::Other && kicad == Some(purpose.words());
+    // A user layer of KiCad is a layer of documents, which is all that an IPC-2581 file says of one.
+    let own = layer.kind == b::LayerKind::Other
+        && (kicad == Some(purpose.words()) || purpose.words() == "document");
     let holds = board.texts.iter().any(|text| text.layer == index)
         || board.graphics.iter().any(|graphic| {
             let (b::Graphic::Path { layer, .. }

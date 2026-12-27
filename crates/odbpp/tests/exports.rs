@@ -30,6 +30,17 @@ fn read(board: &str) -> Result<ReadOutcome, Box<dyn std::error::Error>> {
     Ok(job(board)?.read(&Folder(root))?)
 }
 
+/// The name of a sheet of the stack, its copper layer, and its kind, material, permittivity, and
+/// loss tangent.
+type Sheet<'a> = (
+    &'a str,
+    Option<usize>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<f64>,
+    Option<f64>,
+);
+
 fn close(a: f64, b: f64) {
     assert!((a - b).abs() < 0.001, "{a} != {b}");
 }
@@ -300,8 +311,44 @@ fn four_layer_stackup_has_the_measured_thicknesses() -> Result<(), Box<dyn std::
         .iter()
         .any(|l| l.kind == LayerKind::Outline && l.name == "EDGE.CUTS"));
     assert!(b.layers.iter().all(|l| !l.name.starts_with("DIELECTRIC")));
-    // Nothing from the stack attributes is lost silently.
-    assert!(out
+    // Every sheet, with what the source board's file says of it (the job writes its FR4 as fr4).
+    let sheets: Vec<Sheet> = (b.strata.iter())
+        .map(|s| {
+            (
+                s.name.as_str(),
+                s.layer,
+                s.dielectric_type.as_deref(),
+                s.material.as_deref(),
+                s.dielectric_constant,
+                s.loss_tangent,
+            )
+        })
+        .collect();
+    let copper = |name, layer| -> Sheet<'static> { (name, Some(layer), None, None, None, None) };
+    let mask = |name| -> Sheet<'static> { (name, None, None, None, Some(3.3), None) };
+    let fr4 = |name, sort| -> Sheet<'static> {
+        (name, None, Some(sort), Some("fr4"), Some(4.5), Some(0.02))
+    };
+    assert_eq!(
+        sheets,
+        [
+            mask("F.MASK"),
+            copper("F.CU", 0),
+            fr4("DIELECTRIC_1", "prepreg"),
+            copper("IN1.CU", 1),
+            fr4("DIELECTRIC_2", "core"),
+            copper("IN2.CU", 2),
+            fr4("DIELECTRIC_3", "prepreg"),
+            copper("B.CU", 3),
+            mask("B.MASK"),
+        ]
+    );
+    let thick = [0.01, 0.035, 0.2, 0.0175, 1.075, 0.0175, 0.2, 0.035, 0.01];
+    for (sheet, wanted) in b.strata.iter().zip(thick) {
+        close(sheet.thickness, wanted);
+    }
+    // Nothing of the stack is left out.
+    assert!(!out
         .notes
         .iter()
         .any(|n| n.message.contains("stack attribute(s)")));
@@ -1054,17 +1101,11 @@ fn geometry_labels_are_counted_without_losing_the_via() {
 }
 
 #[test]
-fn drill_classification_attributes_are_counted() {
+fn drill_classification_attributes_are_read() {
     let out = read("k10-one-thru-hole-pads").unwrap();
     // In the export, the two plated pad drills carry .drill=0 and the bare
-    // unplated hole carries .drill=1. Geometry still comes from the drill records.
-    for (layer, count) in [
-        ("DRILL_PLATED_F.CU-B.CU", 2),
-        ("DRILL_NON-PLATED_F.CU-B.CU", 1),
-    ] {
-        assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped
-            && n.message == format!("ODB++: {count} occurrence(s) of feature attribute .drill on {layer} (features) are not read")));
-    }
+    // unplated hole carries .drill=1, which the drill reader takes.
+    assert!(!out.notes.iter().any(|n| n.message.contains(".drill ")));
 }
 
 #[test]

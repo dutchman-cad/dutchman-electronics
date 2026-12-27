@@ -1,10 +1,12 @@
 //! Bounded reader derived from our CC0 exports; see docs/ipc2581/format-notes.md.
 mod copper;
 mod layers;
+mod mapping;
+mod outlines;
 mod parts;
 use board_model::*;
 use quick_xml::{events::Event, Reader, XmlVersion};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Most exact outline edges (Edge.Cuts lines and arcs) we chain; chaining is quadratic.
 const MAX_EXACT_EDGES: usize = 20_000;
@@ -13,6 +15,9 @@ const MAX_OUTLINE_WORK: usize = 50_000_000;
 /// The longest name we accept. Many elements repeat or stand for the name of another, so a long
 /// one would be copied and compared for each of them.
 const MAX_NAME_BYTES: usize = 4096;
+/// The drawings that a package has beside its outline.
+const ASSEMBLY_DRAWINGS: &str =
+    "package assembly drawings (only those on the file's own layers are read)";
 /// The attributes that hold such names.
 const NAMES: [&str; 20] = [
     "OEMDesignNumber",
@@ -230,11 +235,88 @@ impl InputFormat for Ipc2581 {
         true
     }
     fn layers(&self, bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
-        let mut out = read(bytes)?;
+        let mut out = self.read(bytes)?;
         layers::inventory(bytes, &mut out)
     }
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
-        read(bytes)
+        self.read_mapped(bytes, &LayerMap::default())
+    }
+    fn read_mapped(&self, bytes: &[u8], mapping: &LayerMap) -> Result<ReadOutcome, ReadError> {
+        read(
+            bytes,
+            Want {
+                map: mapping,
+                design: false,
+            },
+        )
+    }
+}
+impl Ipc2581 {
+    /// Reads a board as [`InputFormat::read_mapped`] does, and also the drawings on its courtyard,
+    /// assembly, and documentation layers and the outline of each part's package. Each stays on a
+    /// layer of kind [`LayerKind::Other`]. A design file keeps them; the solid of a board does not
+    /// show them.
+    pub fn read_for_design(
+        &self,
+        bytes: &[u8],
+        mapping: &LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        read(
+            bytes,
+            Want {
+                map: mapping,
+                design: true,
+            },
+        )
+    }
+}
+/// What to read beside the copper, mask, paste, and silkscreen.
+#[derive(Clone, Copy)]
+struct Want<'a> {
+    map: &'a LayerMap,
+    /// The drawings of every other layer too, for a conversion to another program's design.
+    design: bool,
+}
+impl Want<'_> {
+    /// Whether the artwork of a layer that a plain read leaves out is wanted.
+    fn artwork(&self, layer: &Layer, function: &str) -> bool {
+        layer.kind == LayerKind::Other
+            && !holds_no_drawings(function)
+            && (self.design || self.map.names(layer))
+    }
+}
+/// The functions of our exports whose layers hold drills, sheets, or marks of vias, not drawings.
+/// What they say is read as holes, thicknesses, and protection of vias.
+fn holds_no_drawings(function: &str) -> bool {
+    matches!(
+        function,
+        "DRILL" | "ROUT" | "HOLEFILL" | "COATINGCOND" | "COATINGNONCOND" | "DIELPREG" | "DIELCORE"
+    )
+}
+/// The layer of the model for a declared one, without its place in the stack.
+fn layer_of(name: String, function: &str, side: Option<Side>) -> Layer {
+    let (kind, purpose) = match function {
+        "CONDUCTOR" => (LayerKind::Copper, None),
+        "SOLDERMASK" => (LayerKind::SolderMask, None),
+        "SOLDERPASTE" => (LayerKind::Paste, None),
+        "SILKSCREEN" => (LayerKind::Silkscreen, None),
+        "BOARD_OUTLINE" => (LayerKind::Outline, None),
+        "GLUE" => (LayerKind::Other, Some(LayerPurpose::GluePoints)),
+        "COURTYARD" => (LayerKind::Other, Some(LayerPurpose::Courtyard)),
+        "ASSEMBLY" => (LayerKind::Other, Some(LayerPurpose::Assembly)),
+        other => (
+            LayerKind::Other,
+            Some(LayerPurpose::Other(other.to_lowercase())),
+        ),
+    };
+    Layer {
+        name,
+        kind,
+        side,
+        position: None,
+        purpose,
+        pair: None,
+        counts: None,
     }
 }
 fn near(a: Point, b: Point) -> bool {
@@ -372,7 +454,7 @@ impl Vertices {
         Ok(found)
     }
 }
-fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES.min(128 * 1024 * 1024) {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -394,6 +476,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     let mut dropped = BTreeMap::<String, usize>::new();
     let mut edge_layer = false;
     let mut feature_kind = String::new();
+    // The open LayerFeature is artwork that only this read wants.
+    let mut artwork = false;
     let mut edges = Vec::<(Point, Point, Segment)>::new();
     let mut circle_defs = BTreeMap::<String, f64>::new();
     let mut definition = String::new();
@@ -506,10 +590,12 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         used = true;
                     }
                     "LayerFeature" => {
-                        feature_kind = layers
-                            .get(get(&a, "layerRef")?)
-                            .map(|(r, _)| r.clone())
-                            .unwrap_or_default();
+                        let id = get(&a, "layerRef")?;
+                        let declared = layers.get(id);
+                        feature_kind = declared.map(|(r, _)| r.clone()).unwrap_or_default();
+                        artwork = declared.is_some_and(|(function, side)| {
+                            want.artwork(&layer_of(id.into(), function, *side), function)
+                        });
                         edge_layer = a.get("layerRef").is_some_and(|s| s == "Edge.Cuts");
                     }
                     "EntryUser" => {
@@ -606,7 +692,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 {
                     used = true;
                 }
-                if matches!(feature_kind.as_str(), "SILKSCREEN" | "SOLDERMASK")
+                if (artwork || matches!(feature_kind.as_str(), "SILKSCREEN" | "SOLDERMASK"))
                     && path.iter().any(|p| p == "LayerFeature")
                     && matches!(
                         name.as_str(),
@@ -621,6 +707,9 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                             | "NonstandardAttribute"
                     )
                 {
+                    used = true;
+                }
+                if artwork && name == "Cutout" {
                     used = true;
                 }
                 if feature_kind == "SOLDERPASTE"
@@ -733,6 +822,20 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     )
                 {
                     used = true;
+                }
+                // `outlines` draws the packages of a design. Their assembly drawings are counted whole.
+                if want.design && path.iter().any(|p| p == "Package") {
+                    if name == "AssemblyDrawing" {
+                        let n = dropped.entry(ASSEMBLY_DRAWINGS.into()).or_default();
+                        *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
+                    }
+                    used =
+                        used || matches!(
+                            name.as_str(),
+                            "AssemblyDrawing" | "OtherSideView" | "Outline"
+                        ) || path
+                            .iter()
+                            .any(|p| p == "AssemblyDrawing" || p == "Outline");
                 }
                 if !used {
                     let category = if path.iter().any(|p| p == "Spec") || name == "Spec" {
@@ -1014,48 +1117,46 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     let declared = layer_order
         .into_iter()
         .filter_map(|n| layers.remove(&n).map(|r| (n, r)));
+    // The layers whose artwork only this read wants, by index.
+    let mut drawn_layers = BTreeSet::new();
     for (name, (role, side)) in declared {
-        let (kind, purpose) = match role.as_str() {
-            "DIELPREG" | "DIELCORE" => continue,
-            "CONDUCTOR" => (LayerKind::Copper, None),
-            "SOLDERMASK" => (LayerKind::SolderMask, None),
-            "SOLDERPASTE" => (LayerKind::Paste, None),
-            "SILKSCREEN" => (LayerKind::Silkscreen, None),
-            "BOARD_OUTLINE" => (LayerKind::Outline, None),
-            "GLUE" => (LayerKind::Other, Some(LayerPurpose::GluePoints)),
-            "COURTYARD" => (LayerKind::Other, Some(LayerPurpose::Courtyard)),
-            "ASSEMBLY" => (LayerKind::Other, Some(LayerPurpose::Assembly)),
-            _ => (
-                LayerKind::Other,
-                Some(LayerPurpose::Other(role.to_lowercase())),
-            ),
-        };
-        let position = if kind == LayerKind::Copper {
+        if want.map.names_by_name(&name) {
+            if role == "BOARD_OUTLINE" {
+                return Err(bad(format!(
+                    "layer mapping: {name} is the board edge and keeps its role"
+                )));
+            }
+            if holds_no_drawings(&role) {
+                return Err(bad(format!(
+                    "layer mapping: {name} holds no drawings ({role}) and keeps its role"
+                )));
+            }
+        }
+        if matches!(role.as_str(), "DIELPREG" | "DIELCORE") {
+            continue;
+        }
+        let mut layer = layer_of(name, &role, side);
+        if want.artwork(&layer, &role) {
+            drawn_layers.insert(out.board.layers.len());
+        }
+        if layer.kind == LayerKind::Copper {
             let (z, t) = match side {
                 Some(Side::Top) => (body, copper[0]),
                 Some(Side::Bottom) => (-copper[1], copper[1]),
                 _ => positions
-                    .get(&name)
+                    .get(&layer.name)
                     .copied()
                     .ok_or_else(|| bad("copper absent from stack"))?,
             };
-            Some(StackPosition {
+            layer.position = Some(StackPosition {
                 depth: body - z - t,
                 thickness: t,
-            })
-        } else {
-            None
-        };
-        out.board.layers.push(Layer {
-            name,
-            kind,
-            side,
-            position,
-            purpose,
-            pair: None,
-            counts: None,
-        });
+            });
+        }
+        out.board.layers.push(layer);
     }
+    // A mapping that cannot be used is refused here, before the long part of the read.
+    want.map.resolve(&out.board.layers, &mut Vec::new())?;
     winding(&mut out.board.outline.outer, true);
     for c in &mut out.board.outline.cutouts {
         winding(c, false);
@@ -1072,7 +1173,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         });
     }
     let left_out = parts::read(bytes, &mut out)?;
-    copper::read(bytes, &mut out, &left_out)?;
+    let openings = copper::read(bytes, &mut out, &left_out, &drawn_layers, want.design)?;
     if out
         .board
         .copper
@@ -1085,6 +1186,10 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         });
     }
     layers::inventory(bytes, &mut out)?;
+    mapping::apply(&mut out, &openings, want)?;
+    if want.design {
+        outlines::read(bytes, &mut out)?;
+    }
     Ok(out)
 }
 

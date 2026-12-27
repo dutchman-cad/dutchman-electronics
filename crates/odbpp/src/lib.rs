@@ -4,15 +4,20 @@
 //! tree in a folder or a ZIP, hands us the bytes of the two files that identify a job
 //! ([`INFO_PATH`] and [`MATRIX_PATH`]), and we never open files ourselves. This step reads the
 //! job's units and version, its steps and its layer matrix, and, through a [`Tree`] the caller
-//! provides, the board outline and the physical stack and the copper; everything else is a counted note.
+//! provides, the outline, stack, copper, drills, parts, and surface layers. A conversion also reads
+//! documentation drawings and package outlines. Unread content gets counted notes.
 
 mod attributes;
 mod copper;
+mod documents;
 mod drills;
 mod info;
+mod mapping;
 mod mask;
 mod matrix;
+mod netlist;
 mod outline;
+mod packages;
 mod parts;
 mod paste;
 mod protection;
@@ -20,7 +25,7 @@ mod silk;
 mod stack;
 
 use board_model::{
-    Board, Detection, DrawnAs, InputFormat, LayerCounts, LayerListing, Note, ReadError,
+    Board, Detection, DrawnAs, InputFormat, LayerCounts, LayerListing, LayerMap, Note, ReadError,
     ReadOutcome, Severity, Side,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -247,6 +252,12 @@ impl Job {
                     }
                     "COMPONENT" => "its parts are read from the component records",
                     "DIELECTRIC" => "its thickness is read into the stack",
+                    _ if documents::is_drawing(l) => {
+                        "its drawings are read by a conversion, or when a layer mapping names it"
+                    }
+                    _ if protection::recognized(l) => {
+                        "its pads say which vias are filled, capped, plugged, or tented"
+                    }
                     _ => "counted and omitted",
                 };
                 let (drawn_as, side, why) = match copper {
@@ -292,6 +303,11 @@ impl Job {
                     }
                     None => (DrawnAs::LeftOut, None, other),
                 };
+                let meaning = documents::purpose(&l.name).filter(|_| documents::is_drawing(l));
+                let (purpose, side) = match meaning {
+                    Some((purpose, side)) => (Some(purpose), Some(side)),
+                    None => (None, side),
+                };
                 LayerListing {
                     name: l.name.clone(),
                     drawn_as,
@@ -299,7 +315,7 @@ impl Job {
                     kind: Some(l.kind.clone()),
                     pair: None,
                     user_name: None,
-                    purpose: None,
+                    purpose,
                     role_source: Some(format!(
                         "matrix row {}, context {}, polarity {}; {why}",
                         l.row, l.context, l.polarity
@@ -346,9 +362,35 @@ impl Job {
         listing
     }
 
-    /// Reads the board: the outline, with cutouts and exact arcs, and the physical stack. What
-    /// else the job holds (parts, mask) is counted in the notes.
+    /// Reads the board: the outline, with cutouts and exact arcs, the physical stack, copper,
+    /// drills, parts, mask, silkscreen, and paste. What else the job holds is counted in the notes.
     pub fn read(&self, tree: &dyn Tree) -> Result<ReadOutcome, ReadError> {
+        self.read_mapped(tree, &LayerMap::default())
+    }
+
+    /// Like [`Job::read`], with the roles that `map` gives the layers it names.
+    pub fn read_mapped(&self, tree: &dyn Tree, map: &LayerMap) -> Result<ReadOutcome, ReadError> {
+        self.read_as(tree, map, false)
+    }
+
+    /// Like [`Job::read_mapped`], for a design file: also the drawings on the documentation layers
+    /// and the outlines of the packages, on layers of the kind [`board_model::LayerKind::Other`].
+    /// Each copper layer keeps its place in the stack, and what the mapping moves goes to the
+    /// layer with that role.
+    pub fn read_for_design(
+        &self,
+        tree: &dyn Tree,
+        map: &LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        self.read_as(tree, map, true)
+    }
+
+    fn read_as(
+        &self,
+        tree: &dyn Tree,
+        map: &LayerMap,
+        design: bool,
+    ) -> Result<ReadOutcome, ReadError> {
         let note = |severity, message: String| Note { severity, message };
         let first = self
             .matrix
@@ -422,20 +464,31 @@ impl Job {
         board.thickness = Some(built.thickness);
         board.thickness_assumed = built.stack.assumed;
         board.stack = Some(built.stack);
+        board.strata = built.strata;
         board.layers = self.board_layers(built.copper, outline_layer);
         notes.extend(built.notes);
-        let (owners, part_notes) = parts::read(self, tree, &step, &mut board)?;
+        let mut packages = Vec::new();
+        let wanted = design.then_some(&mut packages);
+        let (owners, part_notes) = parts::read(self, tree, &step, &mut board, wanted)?;
         notes.extend(part_notes);
         let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board, &owners)?;
         notes.extend(copper_notes);
         drills::read(self, tree, &step, &mut board, &via_pads, &mut notes)?;
+        notes.extend(netlist::read(tree, &step, self.info.units, &mut board)?);
         protection::read(self, tree, &step, &mut board, &mut notes)?;
         mask::read(self, tree, &step, &mut board, &mut notes)?;
         notes.extend(silk::read(self, tree, &step, &mut board)?);
+        let drawings = documents::read(self, tree, &step, &mut board, design, map)?;
+        notes.extend(drawings.notes);
+        if design {
+            notes.extend(packages::read(self, tree, &step, &mut board, &packages)?);
+        }
         // Last, so its layers come after all others.
         notes.extend(paste::read(self, tree, &step, &mut board)?);
-        notes.extend(self.not_read(tree, &step, outline_layer.filter(|_| had_edges))?);
-        notes.extend(attributes::read(self, tree, &step)?);
+        let mut rows = drawings.rows;
+        rows.extend(outline_layer.filter(|_| had_edges).map(|l| l.row));
+        notes.extend(self.not_read(tree, &step, &rows)?);
+        notes.extend(attributes::read(self, tree, &step, &rows)?);
         if self.matrix.steps.len() > 1 {
             notes.push(note(
                 Severity::Warning,
@@ -468,6 +521,12 @@ impl Job {
                 format!("ODB++: {unknown} key(s) or block(s) of the job information and matrix are not understood"),
             ));
         }
+        if !map.0.is_empty() {
+            let mapped = self.map_layers(&mut board, map, &mut notes)?;
+            if design {
+                board_model::settle_layers(&mut board, &mapped);
+            }
+        }
         Ok(ReadOutcome {
             board,
             notes,
@@ -497,12 +556,13 @@ impl Job {
     }
 
     /// Notes counting what the job holds that is not read yet, by the kind of layer, from each
-    /// layer's declared feature count, and the component and net files.
+    /// layer's declared feature count. `read` holds the matrix rows of the documentation layers
+    /// that are read.
     fn not_read(
         &self,
         tree: &dyn Tree,
         step: &str,
-        outline_read: Option<&MatrixLayer>,
+        read: &BTreeSet<u32>,
     ) -> Result<Vec<Note>, ReadError> {
         let mut counts: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
         let mut unknown = 0usize;
@@ -515,7 +575,7 @@ impl Job {
                 || l.kind == "COMPONENT"
                 || (l.kind == "SILK_SCREEN" && l.context == "BOARD")
                 || (l.kind == "SOLDER_PASTE" && l.context == "BOARD")
-                || outline_read.is_some_and(|o| o.row == l.row)
+                || read.contains(&l.row)
             {
                 continue;
             }
@@ -558,28 +618,6 @@ impl Job {
                     "ODB++: {unknown} layer(s) declare no feature count, so what they hold is not counted"
                 ),
             });
-        }
-        if let Some(bytes) = tree.file(
-            &format!("steps/{step}/netlists/cadnet/netlist"),
-            MAX_FEATURE_BYTES,
-        )? {
-            match text_lines(&bytes, MAX_FEATURE_BYTES, "cadnet netlist") {
-                Ok(lines) => {
-                    let count = lines.iter().filter(|line| !line.starts_with('#')).count();
-                    if count > 0 {
-                        notes.push(Note {
-                            severity: Severity::Dropped,
-                            message: format!(
-                                "ODB++: {count} cadnet records describing nets are omitted (not supported yet)"
-                            ),
-                        });
-                    }
-                }
-                Err(_) => notes.push(Note {
-                    severity: Severity::Dropped,
-                    message: "ODB++: the cadnet netlist cannot be counted and is omitted".into(),
-                }),
-            }
         }
         Ok(notes)
     }

@@ -255,7 +255,10 @@ fn info_advertises_the_layers_command() -> Result<()> {
     assert_eq!(v["interface"], 1);
     let layers = &v["commands"]["layers"];
     assert_eq!(layers["schema"], "dutchman.module-layers/1");
-    assert_eq!(layers["usage"], "layers <file> [--board NAME] --json");
+    assert_eq!(
+        layers["usage"],
+        "layers <file> [--board NAME] [--layer NAME=ROLE]... [--layer-map FILE] --json"
+    );
     assert_eq!(
         layers["formats"],
         serde_json::json!([

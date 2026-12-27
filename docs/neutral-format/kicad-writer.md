@@ -126,8 +126,9 @@ what is left out.
 | What the document says | Board file | Note |
 |---|---|---|
 | The board's name | `(title_block (title "..."))`, before the layer table, as on `k10-all-features` | None |
+| The rest of the title block, and pictures, tables, and barcodes of a KiCad source | See [What a KiCad source keeps](#what-a-kicad-source-keeps) | A record that we cannot use: `/extensions/NAME/value/LIST/INDEX` |
 | The project's name or an attribute | Not there; a project file holds attributes | `/project/name`, `/project/attributes/NAME` |
-| An extension | Not there | `/extensions/NAME` |
+| Any other extension | Not there | `/extensions/NAME` |
 | An origin other than (0, 0), or a source transform other than the identity | Not there | `frame/origin`, `frame/source_transform` |
 | A design rule | Not there; a project file holds some, and the [custom rules file](#rules-for-one-net-or-net-class) others | `rules/ID` |
 | A layer name that differs from KiCad's | KiCad's name | `layers/ID/name`, one note for the copper layers and one for the others, each listing the names |
@@ -395,6 +396,11 @@ the outline and cut-outs are joined in the same way: the lines around the board 
 written, corners closer than 0.001 mm become one (KiCad 10.0.9 calls an outline with a shorter
 segment malformed), contours that meet no other one keep their arcs, and the notes are
 `target.intent_flattened` and, with arcs, `geometry.approximated`.
+
+The objects of a kind are written in the order of the numbers that end their IDs, so `graphic-2`
+comes before `graphic-10`. Our KiCad reader numbers objects in the order of the file, and it keeps the
+cut-outs in the order in which the file starts each one, whether a cut-out is a circle, a
+rectangle, or lines. So a board that is written, read, and written again gives the same file.
 
 A straight outline segment shorter than 0.001 mm with a longer straight segment beside it is left
 out, and that neighbor is moved onto its other end, with a `target.intent_flattened` note. KiCad
@@ -1081,6 +1087,59 @@ The tests write `variants-project`, an Altium project, and `k10-dnp`, read them 
 reader, and compare designators, places within 0.001 mm, fitted states, values, and variants
 with their README.txt.
 
+What else a KiCad source says of a variant is in the extension `board_neutral.variants`: see the
+next section.
+
+## What a KiCad source keeps
+
+Some things of a KiCad board are no shape of a board, and the document's typed objects have no place
+for all of their settings. The document holds them in five extensions, whose records
+[document.md](document.md#extensions-of-our-own) lists, and this writer turns each record into
+KiCad's own form. An older document has none of them and is written as before.
+
+| Kept | Written form |
+|---|---|
+| Date, revision, company, and comments | `(date "...")`, `(rev "...")`, `(company "...")`, and `(comment N "...")` after the title in `title_block`; an empty word is left out |
+| A variant's description | `(description "...")` after its name in the board's list |
+| What a variant sets for a part | `(exclude_from_bom yes)`, `(exclude_from_pos_files no)`, and `(field (name "MPN") (value "..."))` after `dnp` in the footprint's `variant`; the fields stand by name |
+| A picture | `(image (at X Y) (layer "...") (scale S) (locked yes) (data "..."))`, on the board or in its footprint; a scale of 1 is left out; the data stands in lines of 76 characters |
+| A table | `table` with `column_count`, `border`, `separators`, `column_widths`, `row_heights`, and a `table_cell` for each cell; a cell under a merged one has `(span 0 0)` |
+| A barcode that our reader does not draw | `barcode` with its place, size, text, type, and settings; `ecc_level` for the two QR kinds only |
+
+Our evidence is the CC0 board `k10-keeps`, which KiCad 10.0.9 saved, and that KiCad, run as a program
+on changed copies of it:
+
+- The published [format](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) says of a comment
+  that "N is a number from 1 to 9", and KiCad 10.0.9 refused a board with the comment 10.
+- The same page says that "The data token attribute defines the image data in the portable network
+  graphics format (PNG) encoded with MIME type base64" and "The optional scale token attribute
+  defines the SCALE_FACTOR of the image". KiCad 10.0.9 also kept the bytes of a JPEG, a BMP, and a
+  GIF file. It refused a whole board because the base64 of one picture was broken. So we look at the
+  first bytes of a file and write PNG and JPEG only, and we never decode a picture.
+- KiCad 10.0.9 kept a picture on `Edge.Cuts`, so a picture stays on that layer.
+- For the font of a cell it names the words it knows: "face, size, line_spacing, thickness, bold, or
+  italic". It kept a cell's `angle`, and the `color` of a table's stroke.
+- It opened a board with all of these forms as this writer gives them, without IDs, and saved each
+  of them.
+
+A table is also drawn in the document, by lines and texts, for outputs without tables. We write the
+table in their place when each of them is still what the record says: the same place, width, words,
+and lock. When one was changed or removed, we write the lines and texts, and a note says so.
+
+The reader notes the loss of each of these for outputs without a place for them. Such a note stays
+out of the report of a KiCad board when all that it counts is written.
+
+We bound pictures to 8 MiB each and 24 MiB together, with at most 10,000 placements. The reader
+keeps at most 1,000 tables and 20,000 cells together, with at most 16,384 bytes per cell and
+8 MiB of cell text together. Variant fields share an 8 MiB budget, with 4,096 bytes per name or
+value. Barcodes are limited to 10,000. Malformed records and limits retain omission notes.
+The writer bounds record lists before reading their entries. The core schema already allows
+optional, versioned extensions, so these records do not change that schema.
+
+A square QR code is drawn as areas and a text, and stays so: it is no barcode in the new board. The
+embedded font of a cell is named and not embedded, with a note, as for any text. A group that held a
+picture or a barcode loses that member, with the reader's note.
+
 ## Marks, net ties, locks, and groups
 
 Each form is on our CC0 board `k10-marks`, which KiCad 10.0.9 saved. The published
@@ -1094,15 +1153,16 @@ list the other two `attr` words.
 | `allow_missing_courtyard`, `allow_solder_mask_bridges` | `allow_missing_courtyard`, `allow_soldermask_bridges` among the `attr` words |
 | A footprint's `net_tie_pad_groups` | `(net_tie_pad_groups "1,2")`, one string for each entry |
 | A copper region that a part owns | Filled `fp_poly` or `fp_circle` inside its footprint: see [Copper that a part owns](#copper-that-a-part-owns) |
-| `locked` on a part, track, via, drawing, text, copper shape, zone, or keepout | `(locked yes)` in its form |
+| `locked` on a part, track, via, drawing, text, copper shape, zone, or keepout, also on a pad, drawing, text, or copper shape inside a footprint | `(locked yes)` in its form |
 | A group | `(group "NAME" (uuid ...) (locked yes) (members ...))` |
 
 A copper shape of a net tie has to be in the footprint: as a drawing of the board, KiCad 10.0.9
 reports it shorting the two nets (`k10-marks`). Only the objects that a group names get a `uuid`, and
 the group lists it; the IDs are numbers of ours, so the same document gives the same file. A KiCad
 zone keeps its own ID (`kicad.uuid`): it gets no second one, and its group lists that ID. KiCad keeps one group for each
-item. A locked pad, or a locked drawing or text inside a footprint, is not locked in the new
-file, and a note says so.
+item. The locks inside a footprint are on our board `k10-keeps`. KiCad 10.0.9 opens a file with a
+locked pad, but drops that lock when it saves the file; a note says so. A dimension is locked when
+all its lines are.
 
 ## Copper that a part owns
 
@@ -1124,7 +1184,7 @@ What KiCad 10.0.9 does with such a shape, measured on small boards of our own:
 
 So a shape of a footprint in a KiCad source is checked in the new file as it was in the source.
 The shapes of `k10-part-copper` come back in their footprints, on a turned part on the front and
-one on the back. A lock of such a shape is not written, and a note says so.
+one on the back. A locked shape is locked in its footprint.
 
 ## Component classes
 
@@ -1161,8 +1221,9 @@ A mechanical layer with the name of one of KiCad's own layers of notes (`Dwgs.Us
 `Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, or `User.1` to `User.45`) is that layer, with
 the name in its `shown_name` attribute. Their numbers are 17, 19, 21, 23, 27, and 39, 41, and so
 on, as the layer tables of our KiCad 10 boards give them. A fabrication or courtyard layer also
-keeps its `shown_name`. Any other mechanical layer becomes a free user layer, in the order of the
-layer IDs that hold a drawing. KiCad 10.0.9 opened and saved a board of ours with all 45. The
+keeps its `shown_name`. The first mechanical layer with the role `adhesive` on a side
+is `F.Adhes` (9) or `B.Adhes` (11), as our boards list them. Any other mechanical layer becomes a
+free user layer, in the order of the layer IDs that hold a drawing. KiCad 10.0.9 opened and saved a board of ours with all 45. The
 layer table gives such a user layer the name of its mechanical layer, unless the name is empty,
 is taken, or is one that KiCad uses itself. Our reader brings these layers back as the same kind
 when it reads for a design file. An unclassified layer
@@ -1249,8 +1310,7 @@ These stay outside the envelope, each with a note:
   rounded to the nanometer, which is the size KiCad states.
 - A TrueType font is named, not embedded, so its letters look right only where it is installed.
   Its note says so. An empty name is not written.
-- Names, attributes, source references, locks other than on board text, and owners other than a
-  component we write.
+- Names, attributes, source references, and owners other than a component we write.
 
 The tests read strings, positions, sizes, and stroke widths back within 0.001 mm, on both
 sides and at 0, 90, and 30 degrees. Our reader draws no fabrication, courtyard, paste, or user

@@ -26,6 +26,10 @@
 //! resistor's 0.45 mm. In its three packages, `D1` and `D1 leads` get model files of their own, and
 //! `D1` a note with the height; 12 other parts point to renumbered files with the same content,
 //! compared by checksum with `tools/altium-diff/renumbered_models.py`.
+//! A chip takes the height of the file's own plain block. In `dense-board` and `all-features` that
+//! changes one model file each of Q1 (1.000 to 1.100 mm), U1 (1.100 to 1.200 mm), U2 (1.550 to
+//! 1.750 mm), and U3 (1.000 to 1.100 mm), with a note at the part. 11 more boards, whose block is
+//! lopsided, not upright, or one of several, gain only a note that the standard height stays.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh

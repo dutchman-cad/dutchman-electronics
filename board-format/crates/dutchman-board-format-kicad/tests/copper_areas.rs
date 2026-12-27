@@ -813,8 +813,8 @@ fn a_bridge_splits_the_arc_it_meets() {
     let parts = arcs(&ring);
     assert_eq!(parts.len(), 2);
     assert!(apart(parts[0].0, (34.0, 28.0)) < 1e-9);
-    assert_eq!(parts[0].2, to);
-    assert_eq!(parts[1].0, to);
+    assert!(apart(parts[0].2, to) < 1e-9);
+    assert_eq!(parts[1].0, parts[0].2);
     assert!(apart(parts[1].2, (34.0, 20.0)) < 1e-9);
     for (a, mid, b) in parts {
         for p in [a, mid.unwrap(), b] {

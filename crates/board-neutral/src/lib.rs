@@ -16,6 +16,7 @@ pub use drawings::{leave_out_kept_purposes, PLACED_BY_BASELINE};
 mod drawn;
 mod fit;
 mod keepouts;
+mod kept;
 mod letters;
 mod loose;
 mod marks;
@@ -166,6 +167,9 @@ fn dot(center: b::Point, width: f64) -> b::Contour {
 fn draw_nothing(contours: &[b::Contour]) -> bool {
     contours.iter().all(|c| c.segments.iter().all(no_length))
 }
+/// The most degrees of an arc that stays one arc. Rounding the points of a half circle in a file
+/// can leave it a little over 180 degrees.
+const HALF_TURN: f64 = 180.01;
 fn path(c: &b::Contour, ccw: Option<bool>) -> n::Path {
     let mut out = Vec::new();
     for s in c.segments.iter().filter(|s| !no_length(s)) {
@@ -181,7 +185,7 @@ fn path(c: &b::Contour, ccw: Option<bool>) -> n::Path {
                 ..
             } => {
                 let sweep = s.sweep_deg().unwrap_or(0.0);
-                let parts = if sweep.abs() > 180.0 { 2 } else { 1 };
+                let parts = if sweep.abs() > HALF_TURN { 2 } else { 1 };
                 for i in 0..parts {
                     out.push(n::CurveUse::new(n::Curve::Arc {
                         center: point(center),
@@ -208,7 +212,7 @@ fn path_widths(c: &b::Contour, widths: &[f64], ccw: bool) -> Vec<f64> {
     let mut out = Vec::new();
     for (s, width) in c.segments.iter().zip(widths).filter(|(s, _)| !no_length(s)) {
         let parts = match s {
-            b::Segment::Arc { .. } if s.sweep_deg().unwrap_or(0.0).abs() > 180.0 => 2,
+            b::Segment::Arc { .. } if s.sweep_deg().unwrap_or(0.0).abs() > HALF_TURN => 2,
             _ => 1,
         };
         out.extend(std::iter::repeat_n(*width, parts));
@@ -747,6 +751,7 @@ fn pad(
 }
 
 pub use dimensions::DIMENSIONS;
+pub use kept::{BARCODES, PICTURES, TABLES, TITLE_BLOCK, VARIANTS};
 
 /// The document extension that holds every design rule as its source record.
 pub const SOURCE_RULES: &str = "board_neutral.source_rules";
@@ -1824,6 +1829,7 @@ fn build(
     classes::differential_pairs(board, &mut out, &doc, &mut limits)?;
     classes::part_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
+    kept::extensions(board, &out, budget, &mut doc);
     let lost_look = stackup::colors(board, &mut out);
     if !lost_look.is_empty() {
         dropped(

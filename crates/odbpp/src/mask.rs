@@ -49,6 +49,7 @@ fn drawing(shape: &Shape) -> Option<(Contour, Vec<Contour>)> {
             width,
         } => arc_outline(*from, *to, *center, *width).map(|outline| (outline, Vec::new())),
         Shape::Ring { at, outer, inner } => Some((circle(*at, *outer), vec![circle(*at, *inner)])),
+        Shape::Outline { points, .. } => Some((contour(points), Vec::new())),
         Shape::Region { outer, holes } => {
             Some((contour(outer), holes.iter().map(|h| contour(h)).collect()))
         }
@@ -342,12 +343,13 @@ pub(super) fn read(
     board.mask_openings.append(&mut drawn);
 
     // A via is tented on a side where the mask has no opening at its center.
-    let mut unknown = 0usize;
+    let (mut unknown, mut opened) = (0usize, 0usize);
     for item in &mut board.copper {
         if let CopperItem::Via { at, tented, .. } = item {
             for (k, state) in tented.iter_mut().enumerate() {
                 let (Some(true), Some(grid)) = (present.get(k).copied(), grids.get(k)) else {
-                    unknown = unknown.saturating_add(1);
+                    // Without a mask, what the job says of the via itself is all there is.
+                    unknown = unknown.saturating_add(usize::from(state.is_none()));
                     continue;
                 };
                 let open = grid
@@ -355,6 +357,7 @@ pub(super) fn read(
                     .into_iter()
                     .filter_map(|i| openings.get(i))
                     .any(|o| near(o.at, *at));
+                opened = opened.saturating_add(usize::from(open && *state == Some(true)));
                 *state = Some(!open);
             }
         }
@@ -363,6 +366,16 @@ pub(super) fn read(
         notes.push(note(
             Severity::Dropped,
             format!("{NOTE} {unknown} via tenting sides unavailable without a solder-mask layer"),
+        ));
+    }
+
+    if opened > 0 {
+        notes.push(note(
+            Severity::Dropped,
+            format!(
+                "{NOTE} {opened} via tenting mark(s) omitted: the solder mask has an opening at \
+                 the via"
+            ),
         ));
     }
 
@@ -648,11 +661,11 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
 
     #[test]
     fn what_is_not_understood_is_counted_never_guessed() {
-        // A negative line, pad, and surface; a symbol of an unknown name; the orientation 3;
-        // and a mirrored pad turned by 45 degrees.
+        // A negative line, pad, and surface; a symbol of an unknown name; and the
+        // orientation 3.
         let (board, notes, result) = run(
             MATRIX,
-            Some("$3 thermal3100x2900\nL 0 0 1 1 0 N 0\nP 5 5 0 N 0 8 0.0\nP 6 5 3 P 0 8 0.0\nP 7 5 0 P 0 3 0.0\nP 5 5 1 P 0 9 45.0\n"),
+            Some("$3 thermal3100x2900\nL 0 0 1 1 0 N 0\nP 5 5 0 N 0 8 0.0\nP 6 5 3 P 0 8 0.0\nP 7 5 0 P 0 3 0.0\n"),
             Some("S N 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n"),
         );
         assert!(result.is_ok());
@@ -662,7 +675,6 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
             "3 solder mask record(s) are omitted: negative polarity",
             "1 solder mask record(s) are omitted: a symbol that is not understood",
             "1 solder mask record(s) are omitted: a pad orientation other than 8 and 9",
-            "1 solder mask record(s) are omitted: a mirrored pad turned by an angle",
         ] {
             assert!(
                 text.iter().any(|t| t.contains(wanted)),

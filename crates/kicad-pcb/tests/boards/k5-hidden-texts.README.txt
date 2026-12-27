@@ -1,0 +1,9 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written by hand in the form KiCad 5 saves (version 20171130). Positions are in mm, Y down. The board
+is 30 x 25 from (100,100) to (130,125), 1.6 thick, with no pads and no nets.
+
+- U1 at (110,110) on the top, value V. Its `user` texts in the file's order: "first" (hidden),
+  "shown", "%R", "second" (hidden), "%R" (hidden), an empty one (hidden), and "first" (hidden).
+- U2 at (120,110) turned 90, on the bottom, value V, hidden. Its `user` texts: "early" (hidden, before the
+  reference in the file), "shown", and "late" (hidden).

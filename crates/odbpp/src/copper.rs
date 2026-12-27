@@ -43,6 +43,9 @@ enum Symbol {
     Rounded(f64, f64, f64),
     /// `oval<width>x<height>`.
     Oval(f64, f64),
+    /// `rect<width>x<height>xc<cut>x<corners>`: a rectangle with corners cut at 45 degrees. The
+    /// flags say which: top right, top left, bottom left, and bottom right, before any turn.
+    Cut(f64, f64, f64, [bool; 4]),
     /// `donut_r<outer>x<inner>`: a ring, read only on silkscreen layers.
     Donut(f64, f64),
 }
@@ -55,6 +58,13 @@ fn symbol(name: &str, units: Units) -> Option<Symbol> {
         Some((size(w)?, size(h)?))
     };
     if let Some(rest) = name.strip_prefix("rect") {
+        if let Some((sides, cuts)) = rest.split_once("xc") {
+            let (cut, corners) = cuts.split_once('x')?;
+            let ((w, h), cut) = (pair(sides)?, size(cut)?);
+            // Half the shorter side is the most: the cuts of two corners then meet.
+            let cut = (cut <= w.min(h) * (0.5 + 1e-6)).then_some(cut.min(w.min(h) / 2.0))?;
+            return cut_corners(corners).map(|corners| Symbol::Cut(w, h, cut, corners));
+        }
         let Some((sides, radius)) = rest.split_once("xr") else {
             return pair(rest).map(|(w, h)| Symbol::Rect(w, h));
         };
@@ -66,6 +76,52 @@ fn symbol(name: &str, units: Units) -> Option<Symbol> {
     } else {
         size(name.strip_prefix('r')?).map(Symbol::Round)
     }
+}
+
+/// The corners a `rect...xc` symbol names, each by its digit: 1 is the top right one, 2 the top
+/// left, 3 the bottom left, and 4 the bottom right (`tests/cases/k10-pad-corners`, against KiCad's
+/// own Gerber files of the board).
+fn cut_corners(text: &str) -> Option<[bool; 4]> {
+    let mut cut = [false; 4];
+    for digit in text.bytes() {
+        let corner = cut.get_mut(usize::from(digit.checked_sub(b'1')?))?;
+        if std::mem::replace(corner, true) {
+            return None;
+        }
+    }
+    cut.contains(&true).then_some(cut)
+}
+
+/// The closed outline, counter-clockwise, of a rectangle at `at` with the corners `corners` cut
+/// by `cut`, turned counter-clockwise by `turn` degrees.
+fn cut_outline(
+    (w, h, cut, corners): (f64, f64, f64, [bool; 4]),
+    at: Point,
+    turn: f64,
+) -> Option<Vec<Point>> {
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let (hx, hy) = (w / 2.0, h / 2.0);
+    let [top_right, top_left, bottom_left, bottom_right] =
+        corners.map(|c| if c { cut } else { 0.0 });
+    let mut points: Vec<Point> = [
+        (hx - bottom_right, -hy),
+        (hx, bottom_right - hy),
+        (hx, hy - top_right),
+        (hx - top_right, hy),
+        (top_left - hx, hy),
+        (-hx, hy - top_left),
+        (-hx, bottom_left - hy),
+        (bottom_left - hx, -hy),
+    ]
+    .iter()
+    .map(|(x, y)| Point {
+        x: at.x + x * cos - y * sin,
+        y: at.y + x * sin + y * cos,
+    })
+    .collect();
+    points.extend(points.first().copied());
+    // A corner that is not cut gave its point twice.
+    ring(&points)
 }
 
 /// One size in a symbol's name, in mm.
@@ -105,6 +161,11 @@ pub(super) enum Shape {
         size_x: f64,
         size_y: f64,
         rotation_deg: f64,
+    },
+    /// A pad that is none of the model's plain shapes: its center and its closed outline.
+    Outline {
+        at: Point,
+        points: Vec<Point>,
     },
     Region {
         outer: Vec<Point>,
@@ -146,6 +207,9 @@ pub(super) struct Vias {
     pub total: usize,
     /// The round ones: layer index, center, diameter, and net.
     pub round: Vec<(usize, Point, f64, Option<String>)>,
+    /// The pads of parts whose pin lies elsewhere than the middle of their copper: the place in
+    /// the board's copper, and the pin's place, where the pad's hole is.
+    pub offset: Vec<(usize, Point)>,
 }
 
 impl Layer {
@@ -158,7 +222,6 @@ impl Layer {
 pub(super) const NEGATIVE: &str = "negative polarity, whose meaning is not established";
 pub(super) const SYMBOL: &str = "a symbol that is not understood";
 const DIRECTION: &str = "an arc whose direction is not `Y` or whose ends are not on its circle";
-const ROTATION: &str = "a mirrored pad turned by an angle that is not a multiple of 90 degrees";
 const ORIENT: &str = "a pad orientation other than 8 and 9";
 const NUMBERS: &str = "numbers that could not be read";
 const KIND: &str = "a record that is not understood";
@@ -172,7 +235,7 @@ fn near(a: Point, b: Point) -> bool {
 
 /// The value of attribute `index` in a record's trailing `;0=1,1=0` list: `Some(None)` for a
 /// flag without a value (`;0=0,1`: attribute 1), `None` when the list does not name it.
-fn attribute(words: &[&str], index: usize) -> Option<Option<i64>> {
+pub(super) fn attribute(words: &[&str], index: usize) -> Option<Option<i64>> {
     let at = words.iter().position(|w| w.starts_with(';'))?;
     let list = words
         .get(at..)?
@@ -232,19 +295,16 @@ struct Surface {
 
 /// The turn of a pad in our model, counter-clockwise in degrees, from the record's orientation
 /// word and angle. With the orientation 8 the angle is clockwise (a top part turned 90 degrees
-/// reads 270, one turned 30 reads 330), with 9 it is the board's; `None` for a 9 that is not a
-/// multiple of 90 degrees, which none of our exports holds.
-fn turned(orient: &str, angle: f64) -> Option<f64> {
-    let quarter = angle / 90.0;
-    if orient == "9" && (quarter - quarter.round()).abs() > 1e-6 {
-        return None;
-    }
+/// reads 270, one turned 30 reads 330), with 9 it is counter-clockwise as seen from the top, and the
+/// shape is not mirrored (`tests/cases/k10-pad-corners`: bottom pads turned 30 degrees, with one
+/// corner cut). `None` for any other word.
+pub(super) fn turned(orient: &str, angle: f64) -> Option<f64> {
     let a = angle.rem_euclid(360.0);
-    Some(if orient == "9" {
-        a
-    } else {
-        (360.0 - a).rem_euclid(360.0)
-    })
+    match orient {
+        "8" => Some((360.0 - a).rem_euclid(360.0)),
+        "9" => Some(a),
+        _ => None,
+    }
 }
 
 /// Reads one copper layer's features file, in a job whose unit is `job`.
@@ -466,35 +526,36 @@ pub(super) fn parse_as(
                     out.found.push((index, Shape::Ring { at, outer, inner }));
                 } else if let (Some(at), Some(meaning), Some(angle)) = (at, named(2), num(6)) {
                     let orient = rest.get(5).copied().unwrap_or("");
-                    let pad = match meaning {
-                        _ if orient != "8" && orient != "9" => Err(ORIENT),
-                        Some(Symbol::Round(d)) => Ok((PadShape::Round, d, d, 0.0)),
-                        Some(Symbol::Rect(w, h)) => turned(orient, angle)
-                            .map(|r| (PadShape::Rectangle, w, h, r))
-                            .ok_or(ROTATION),
-                        Some(Symbol::Rounded(w, h, radius_ratio)) => turned(orient, angle)
-                            .map(|r| (PadShape::RoundedRectangle { radius_ratio }, w, h, r))
-                            .ok_or(ROTATION),
-                        Some(Symbol::Oval(w, h)) => turned(orient, angle)
-                            .map(|r| (PadShape::Oval, w, h, r))
-                            .ok_or(ROTATION),
-                        Some(Symbol::Donut(..)) | None => Err(SYMBOL),
+                    let plain = |shape, size_x, size_y, rotation_deg| {
+                        Ok(Shape::Pad {
+                            at,
+                            shape,
+                            size_x,
+                            size_y,
+                            rotation_deg,
+                        })
+                    };
+                    let pad = match (turned(orient, angle), meaning) {
+                        (None, _) => Err(ORIENT),
+                        (_, Some(Symbol::Round(d))) => plain(PadShape::Round, d, d, 0.0),
+                        (Some(r), Some(Symbol::Rect(w, h))) => plain(PadShape::Rectangle, w, h, r),
+                        (Some(r), Some(Symbol::Rounded(w, h, radius_ratio))) => {
+                            plain(PadShape::RoundedRectangle { radius_ratio }, w, h, r)
+                        }
+                        (Some(r), Some(Symbol::Oval(w, h))) => plain(PadShape::Oval, w, h, r),
+                        (Some(r), Some(Symbol::Cut(w, h, cut, corners))) => {
+                            cut_outline((w, h, cut, corners), at, r)
+                                .map(|points| Shape::Outline { at, points })
+                                .ok_or(NUMBERS)
+                        }
+                        (_, Some(Symbol::Donut(..)) | None) => Err(SYMBOL),
                     };
                     match pad {
-                        Ok((shape, size_x, size_y, rotation_deg)) => {
+                        Ok(pad) => {
                             if !marked_smd {
                                 out.unmarked = out.unmarked.saturating_add(1);
                             }
-                            out.found.push((
-                                index,
-                                Shape::Pad {
-                                    at,
-                                    shape,
-                                    size_x,
-                                    size_y,
-                                    rotation_deg,
-                                },
-                            ));
+                            out.found.push((index, pad));
                         }
                         Err(why) => out.lose(why),
                     }
@@ -741,6 +802,8 @@ pub(super) fn read(
         MAX_NET_NAME_BYTES,
         "the copper repeats too many bytes of net names",
     );
+    // The pads of parts that stay areas because they have a hole in their copper.
+    let mut pierced_pads = BTreeSet::new();
     // Whether `eda/data` says of every piece of copper which net it is on.
     let mut nets_stated = true;
     for signal in job.signals() {
@@ -767,9 +830,45 @@ pub(super) fn read(
         let folder = folder_name(&signal.name).unwrap_or_default();
         let listed = nets.layer(&folder);
         let pins = owners.get(&folder);
+        // A pad's outline has no holes in the model, so a surface with one stays an area.
+        let pierced: BTreeSet<usize> = layer
+            .found
+            .iter()
+            .filter(|(_, shape)| matches!(shape, Shape::Region { holes, .. } if !holes.is_empty()))
+            .map(|(feature, _)| *feature)
+            .collect();
+        // The feature whose pad was the last copper added, for a surface of several islands.
+        let mut drawn_pad = None;
         for (feature, shape) in layer.found {
             let pin = pins.and_then(|p| p.get(&feature));
             nets_stated &= nets.states(listed, feature);
+            if let (Some(pin), Shape::Pad { at, .. }) = (pin, &shape) {
+                if !near(*at, pin.at) {
+                    via_pads.offset.push((board.copper.len(), pin.at));
+                }
+            }
+            // A pad of a part drawn as an area: a custom or trapezoid pad.
+            let shape = match (pin, shape) {
+                (Some(pin), Shape::Region { outer, holes }) => {
+                    if pierced.contains(&feature) {
+                        pierced_pads.insert((index, feature));
+                        Shape::Region { outer, holes }
+                    } else if drawn_pad == Some(feature) {
+                        if let Some(CopperItem::PolygonPad { shapes, .. }) = board.copper.last_mut()
+                        {
+                            shapes.push(contour(&outer));
+                        }
+                        continue;
+                    } else {
+                        drawn_pad = Some(feature);
+                        Shape::Outline {
+                            at: pin.at,
+                            points: outer,
+                        }
+                    }
+                }
+                (_, shape) => shape,
+            };
             board.copper.push(match shape {
                 // Rings are only read on silkscreen layers.
                 Shape::Ring { .. } => continue,
@@ -815,6 +914,21 @@ pub(super) fn read(
                     size_y,
                     bottom: None,
                     rotation_deg,
+                    hole: None,
+                    plated: false,
+                    owner: pin.map(|p| p.part.clone()),
+                    tented: [None; 2],
+                    mask_expansion: [None; 2],
+                },
+                Shape::Outline { at, points } => CopperItem::PolygonPad {
+                    number: pin.and_then(|p| p.number.clone()),
+                    net: nets.of(listed, feature, &mut names)?,
+                    inner: Vec::new(),
+                    layer: index,
+                    // The hole, when there is one, is where the pin is.
+                    at: pin.map_or(at, |p| p.at),
+                    shapes: vec![contour(&points)],
+                    bottom: None,
                     hole: None,
                     plated: false,
                     owner: pin.map(|p| p.part.clone()),
@@ -881,6 +995,16 @@ pub(super) fn read(
             format!("ODB++: {n} copper record(s) are omitted: {why}{shown}"),
         ));
     }
+    if !pierced_pads.is_empty() {
+        notes.push(note(
+            Severity::Dropped,
+            format!(
+                "ODB++: {} pad(s) of parts with a hole inside their copper are copper areas; \
+                 their pad number and part are omitted",
+                pierced_pads.len()
+            ),
+        ));
+    }
     if unmarked > 0 {
         notes.push(note(
             Severity::Info,
@@ -893,7 +1017,12 @@ pub(super) fn read(
     let unowned = board
         .copper
         .iter()
-        .filter(|item| matches!(item, CopperItem::Pad { owner: None, .. }))
+        .filter(|item| {
+            matches!(
+                item,
+                CopperItem::Pad { owner: None, .. } | CopperItem::PolygonPad { owner: None, .. }
+            )
+        })
         .count();
     if unowned > 0 {
         notes.push(note(

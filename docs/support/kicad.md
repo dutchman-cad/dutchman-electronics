@@ -31,7 +31,7 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Keepouts | Read exactly | A conversion reads each rule area: its outline, copper layers, and settings. A package leaves it out with a note. |
 | Fabrication/courtyard graphics | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
 | Paste drawings, and pads without copper | Approximated | A pad with no copper and no hole becomes openings in the paste and mask layers it names, of its own size. A number it has is not kept, and a note names the pad: KiCad 10 leaves the number out too when it saves the board. Paste drawings and texts are kept. A surface pad that names the paste of a side without its copper gets an area there with its margins; with its own outline and a margin, or with a pad stack, it is noted. A read for a package or a picture reads no paste unless a layer mapping names the layer. |
-| Footprint marks, net ties, locks, and groups | Read exactly in a conversion | A conversion to KiCad or to a neutral document keeps `exclude_from_bom`, `exclude_from_pos_files`, `board_only`, `allow_missing_courtyard`, `allow_soldermask_bridges`, net-tie groups, locks, and groups, and keeps the copper and solder mask shapes that a footprint draws with their part (not with a layer mapping, and not text that becomes letter outlines; a note names those). Locks of pads and of items inside footprints, and groups inside footprints, are counted in notes. A read for a package counts all of them in notes. See the [mark tests](../../crates/kicad-pcb/tests/marks.rs). |
+| Footprint marks, net ties, locks, and groups | Read exactly in a conversion | A conversion to KiCad or to a neutral document keeps `exclude_from_bom`, `exclude_from_pos_files`, `board_only`, `allow_missing_courtyard`, `allow_soldermask_bridges`, net-tie groups, locks, and groups, and keeps the copper and solder mask shapes that a footprint draws with their part (not with a layer mapping, and not text that becomes letter outlines; a note names those). Locks of pads, drawings, and texts inside footprints are kept too; the lock of a hidden field is counted in a note, and so are groups inside footprints. A read for a package counts all of them in notes. See the [mark tests](../../crates/kicad-pcb/tests/marks.rs). |
 
 ## Boards of KiCad 4 and 5
 
@@ -46,6 +46,7 @@ We read the header versions `4`, `20160815`, `20170123`, `20170920`, `20171114`,
 | Zone `arc_segments` and `(mode segment)` with `fill_segments` | Dropped, as KiCad 10 drops them. The zone stays a zone. |
 | Rule areas without `pads` and `footprints` | Both are allowed. |
 | `~` overbars, `%R`, and `%V` in texts; `~` in net names | Written in today's markup. |
+| A hidden `user` text of a footprint | The hidden field `Field4`, `Field5`, and so on, in the file's order. |
 | `unlocked` in a text's `at`; pad `thermal_width`; `attr virtual` | Read as their newer forms. |
 | 3D model `at` | An offset in inches. |
 | `dimension` | Drawn from its saved lines and text, with a note: KiCad 6 and newer compute it again. |
@@ -63,6 +64,7 @@ What we do, from the reader and its [placement tests][placement]:
 - **Placement.** We move each package model by the footprint's placement matrix: offset, rotation about X, Y, and Z, and a flip to the bottom side. Stock models resolve through `${KICAD10_3DMODEL_DIR}` or the installed library. Links with `${KICAD9_3DMODEL_DIR}`, `${KIPRJMOD}/models/box.step`, `models/box.step`, and a bare `box.step` all resolve to the same body.
 - **Non-uniform model scale.** We apply it, in the model's own frame before the model rotation and offset, by rewriting the STEP geometry: points and directions scale per axis, tilted planes get a recomputed normal, aligned circles become ellipses, and aligned cylinders become linear extrusions of ellipses. We keep the original body and a Degraded note when the model has cones, spheres, tori, offset surfaces, parameter-space curves, assembly transforms, circles, or cylinders whose axes are tilted, or any entity we do not know.
 - **WRL links.** We use the same-name STEP file beside a link to `R_0603_1608Metric.wrl`.
+- **Percent-encoded names.** A link such as `my%20part.step` is looked for as it is written, as KiCad 10.0.9 does, and then as `my part.step`, which KiCad does not find. Each part of the path is decoded once; a broken `%`, a folder separator, a drive, a variable, or `..` stays as it is written, so no link leads out of its folder.
 - **Do-not-populate parts.** We omit them unless a variant fits them.
 - **Embedded models.** We read `kicad-embed://` links from the board's and the footprint's `embedded_files` lists, checked on a [board that KiCad 10.0.9 saved](../../crates/kicad-pcb/tests/boards/k10-embedded-models.README.txt); there the data is in the board's list. Data in a footprint's list, which KiCad moves to the board's list on saving, is checked against hand-made boards only. The checksum is not checked, so we can read a damaged model that KiCad refuses. We have no board that KiCad 9 saved with an embedded model.
 
@@ -154,12 +156,12 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `generator_version` | Skipped | `read`: writer metadata. |
 | `general` | Read in part | `read_stack`: `thickness`. We do not use `legacy_teardrops`. |
 | `paper` | Skipped | `read`: page size. |
-| `title_block` | Read in part | `read` (title) and `title_block_variables` (text variables). Revision, date, company, and comments are kept only where a text names them, and a note counts them. |
+| `title_block` | Read | `read` (title), `title_block_variables` (text variables), and `kept.rs`: a conversion to KiCad keeps the date, revision, company, and the comments 1 to 9, each up to 4,096 bytes. Another output has them only where a text names them, and a note counts them. |
 | `layers` | Read | `read_layers`, `shown_layer_names`, and `layer_list.rs`. |
 | `setup` | Read in part | `read_stack`, `stackup.rs`, `appearance.rs`, `read` (`pad_to_mask_clearance`), and `tenting_sides`. Stack-up fields we do not use are noted. We skip plot settings, `zone_defaults`, via protection settings, and `allow_soldermask_bridges_in_footprints` without a note. |
 | `net` | Read | `read` and `Reader::net_name`: names by number. |
 | `property` | Read | `read`: text variables, except when reading for STEP. |
-| `variants` | Read | `board_variants`: variant names. |
+| `variants` | Read | `board_variants`: variant names. A conversion to KiCad keeps the descriptions too; another output notes them. |
 | `embedded_fonts` | Skipped | `read`: a yes/no setting; the fonts themselves are under `embedded_files`. |
 | `embedded_files` | Read | `fonts.rs` and `embedded_models.rs`: fonts and 3D models. Other file types are noted. |
 | `footprint`, `module` | Read | `Reader::footprint`; see [Inside a footprint](#inside-a-footprint). `module` is the name in KiCad 4 and 5. |
@@ -171,10 +173,10 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `gr_curve` | Read | `Reader::graphic_item`: the same layers, with the curve approximated by chords. |
 | `gr_text` | Read | `Reader::text`: silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Texts on other layers are noted. |
 | `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. |
-| `table` | Read | `Reader::table`: cell texts and border lines. Patterned lines are drawn solid with a note. |
-| `barcode` | Read in part | `Reader::barcode` and `barcode.rs`: square QR codes. Other kinds are noted. |
+| `table` | Read | `Reader::table`: cell texts and border lines. Patterned lines are drawn solid with a note. A conversion to KiCad writes a table again (`kept.rs`), up to 1,000 tables and 20,000 cells of a board. A table with a word that we do not know, or on a copper or mask layer, stays lines and texts, with a note. |
+| `barcode` | Read in part | `Reader::barcode` and `barcode.rs`: square QR codes, drawn as areas and a text. Other kinds are noted, and a conversion to KiCad keeps them as barcodes (`kept.rs`). |
 | `dimension` | Read in part | `Reader::dimension`: its lines and text; a read for a package leaves it out, as KiCad 10 STEP export does. |
-| `image` | Noted | `read`: left out, as KiCad 10 STEP export leaves it out. |
+| `image` | Read in part | `kept.rs`: a conversion to KiCad keeps PNG and JPEG pictures, on the board and in footprints, with place, layer, scale, lock, and the file's bytes as they are. We check the size (8 MiB for one file, 24 MiB for all different ones, 10,000 pictures) and the file's first bytes, and never decode a picture. A BMP or GIF file, or broken base64, is left out with a note. Another output leaves every picture out with a note, as KiCad 10 STEP export does. |
 | `group` | Read in part | `marks.rs`: name, lock, and members, kept by a conversion; another read counts it. The members are ordinary items and are read. |
 | `segment` | Read | `Reader::segment`. |
 | `arc` | Read | `Reader::track_arc`. |
@@ -191,7 +193,8 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `tstamp` | Skipped | `Reader::footprint`: identifier in older files. |
 | `attr` | Read | `Reader::footprint`: `dnp`. `marks.rs`: the other marks, kept by a conversion. A word we do not know is named in a note. |
 | `property` | Read | `Reader::footprint`: reference, value, text variables, and shown texts; `Reader::data_fields`: the part's other fields. |
-| `variant` | Read in part | `Reader::footprint_variants`: `dnp` and the `Value` field. Other settings and fields are noted. |
+| `variant` | Read | `Reader::footprint_variants`: `dnp` and the `Value` field. A conversion to KiCad keeps `exclude_from_bom`, `exclude_from_pos_files`, and the other fields too; another output notes them. |
+| `image` | Read in part | As at the top level. A barcode in a footprint, which none of our boards has, is never drawn: it is noted, and a conversion to KiCad keeps it. |
 | `pad` | Read in part | `Reader::pad`, `padshape.rs`, and `audit_metadata`: copper, holes, mask openings, and which paste layers the pad names, with its paste margin ([paste tests](../../crates/kicad-pcb/tests/paste.rs)). Paste margin ratios are noted; clearance and zone connection settings are read. A pad with no copper layer and no hole is read as paste and mask openings, with a note (`Reader::bare_openings`). A plated pad has copper on every layer, whichever it names, as KiCad 10.0.9 plots and saves it. A pad on `F&B.Cu` keeps that name in a new KiCad board; one without a hole becomes a pad on each face, with a note ([pad layer tests](../../crates/kicad-pcb/tests/pad_layers.rs)). |
 | `model` | Read | `Reader::model`: up to 64 shown models. Hidden models are noted. |
 | `zone` | Read in part | `Reader::zone`, as at the top level; a kept zone becomes a zone of the board, with a note. When reading for STEP, footprint fills are noted and left out to match KiCad. |
@@ -200,7 +203,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `fp_text` | Read | `Reader::text`, as for `gr_text`. |
 | `fp_text_box` | Read | `Reader::read_text_box`, as for `gr_text_box`. |
 | `descr`, `tags`, `path` | Skipped | `Reader::footprint`: library words and the link to the schematic. |
-| `locked` | Read in part | `marks.rs`: kept by a conversion on footprints and board items; elsewhere counted (`audit_metadata`). |
+| `locked` | Read in part | `marks.rs`: kept by a conversion on footprints, their items, and board items; elsewhere counted (`audit_metadata`). |
 | `solder_mask_margin`, `solder_paste_margin`, `solder_paste_margin_ratio` | Read | `Reader::footprint`: the defaults of its pads. |
 | `fp_arc` | Read | `Reader::graphic_item`, as for `gr_arc`. |
 | `fp_curve` | Read | `Reader::graphic_item`, as for `gr_curve`. |

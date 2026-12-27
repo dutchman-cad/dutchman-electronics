@@ -2497,6 +2497,320 @@ class RenamingTests(unittest.TestCase):
         self.assertEqual(self.names(board), ['', 'GND', 'GND'])
 
 
+class KeptTests(unittest.TestCase):
+    """The title block, variants, tables, pictures, and barcodes that the document keeps."""
+
+    @staticmethod
+    def document(name, value, **more):
+        return {'extensions': {f'board_neutral.{name}': {'value': value}}, **more}
+
+    def test_a_table_stands_for_its_lines_and_texts(self):
+        data = {**board(), 'texts': {'t': {'text': 'A'}, 'u': {'text': 'other'}},
+                'graphics': {'a': {}, 'b': {}, 'c': {}}}
+        pen = {'width': 0.2, 'style': 'solid', 'color': None}
+        record = {'layer': 'silk', 'locked': False, 'lines': [{'graphic': 'a'}, {'graphic': 'b'}],
+                  'texts': [{'id': 't'}], 'columns': 1, 'column_widths': [10], 'row_heights': [6],
+                  'outer_border': True, 'header_line': False, 'row_lines': False,
+                  'column_lines': False, 'border': pen, 'separators': pen,
+                  'cells': [{'text': 'A', 'from': [5, -5], 'span': [1, 1]}]}
+        text = ('(table (column_count 1) (layer "F.SilkS") (border (external yes) (header no) '
+                '(stroke (width 0.2) (type solid))) (separators (rows no) (cols no) (stroke '
+                '(width 0.2) (type solid))) (column_widths 10) (row_heights 6) (cells '
+                '(table_cell "A" (start 5 5) (end 15 11) (span 1 1))))')
+
+        def found(written):
+            rest, cell = check.compare_tables(
+                self.document('tables', {'tables': [record]}), data, parsed(written), {})
+            return sorted(rest['graphics']), sorted(rest['texts']), cell.wrong
+        self.assertEqual(found(text), (['c'], ['u'], []))
+        self.assertEqual(found(''), (['a', 'b', 'c'], ['t', 'u'], []))
+        for change, words in ((('"A"', '"B"'), 'cells'), (('(row_heights 6)', '(row_heights 7)'),
+                                                         'row_heights'),
+                              (('(external yes)', '(external no)'), 'border'),
+                              (('(cells ', '(locked yes) (cells '), 'locked')):
+            with self.subTest(change=change):
+                wrong = found(text.replace(*change))[2]
+                self.assertEqual(len(wrong), 1, wrong)
+                self.assertIn(words, wrong[0])
+        self.assertEqual(found(text + text)[2], ['table at (5, -5) is extra'])
+
+    def test_pictures_and_barcodes(self):
+        picture = {'resource': 'p', 'layer': 'silk', 'part': None, 'position': [3, -4],
+                   'scale': 0.5, 'locked': True}
+        resources = {'p': {'data': {'base64': 'AAAABBBB'}}}
+        document = self.document('pictures', {'pictures': [picture]}, resources=resources)
+        text = '(image (at 3 4) (layer "F.SilkS") (scale 0.5) (locked yes) (data "AAAA" "BBBB"))'
+
+        def result(document, written, said=None):
+            cell = check.Cell()
+            check.compare_placed_things(cell, document, board(), parsed(written), {},
+                                        said or losses())
+            return cell.result()['text']
+        self.assertEqual(result(document, text), 'right')
+        self.assertIn('another data', result(document, text.replace('BBBB', 'BBBC')))
+        self.assertIn('another scale', result(document, text.replace('(scale 0.5)', '')))
+        self.assertIn('is missing', result(document, ''))
+        path = '/extensions/board_neutral.pictures/value/pictures/0'
+        self.assertIn('noted', result(document, '', losses(path)))
+        self.assertIn('extra', result(document, text + text))
+        code = {'symbology': 'microqr', 'layer': 'silk', 'part': None, 'position': [3, -4],
+                'size': [6, 6], 'text': 'T', 'show_text': False, 'error_correction': 'M',
+                'knockout': True, 'margins': [1, 0.5], 'locked': False}
+        document = self.document('barcodes', {'barcodes': [code]})
+        text = ('(barcode (at 3 4 90) (layer "F.SilkS") (size 6 6) (text "T") (type microqr) '
+                '(ecc_level M) (hide yes) (knockout yes) (margins 1 0.5))')
+        self.assertEqual(result(document, text), 'right')
+        self.assertIn('settings', result(document, text.replace('(hide yes)', '(hide no)')))
+
+    def test_the_title_block_and_the_variants(self):
+        words = {'date': 'today', 'revision': 'B', 'company': '', 'comments': {'2': 'two'}}
+        document = self.document('title_block', words)
+
+        def titled(text):
+            cell = check.Cell()
+            check.compare_title_block(cell, document, parsed(text), losses())
+            return cell.result()['result']
+        text = '(title_block (title "T") (date "today") (rev "B") (comment 2 "two"))'
+        self.assertEqual(titled(text), 'right')
+        self.assertEqual(titled(text.replace('"two"', '"2"')), 'wrong')
+        self.assertEqual(titled(''), 'wrong')
+
+        part = {'part': 'c', 'exclude_from_bom': True, 'exclude_from_position_files': None,
+                'fields': {'MPN': 'X'}}
+        record = {'variant': 'v', 'description': 'cheap', 'parts': [part]}
+        document = self.document('variants', {'variants': [record]})
+        data = {'variants': {'v': {'name': 'LITE'}}, 'components': {'c': {'designator': 'R1'}}}
+        text = ('(variants (variant (name "LITE") (description "cheap"))) (footprint "" '
+                '(property "Reference" "R1") (variant (name "LITE") (exclude_from_bom yes) '
+                '(field (name "MPN") (value "X"))))')
+
+        def varied(text):
+            cell = check.Cell()
+            check.compare_variants(cell, document, data, parsed(text), losses())
+            return cell.result()['result']
+        self.assertEqual(varied(text), 'right')
+        for change in (('cheap', 'dear'), ('"X"', '"Y"'), ('exclude_from_bom yes', 'dnp yes')):
+            with self.subTest(change=change):
+                self.assertEqual(varied(text.replace(*change)), 'wrong')
+
+
+class SettingTests(unittest.TestCase):
+    """What the `settings` column compares: each is right, noted, or wrong."""
+
+    def judge(self, compare, wrong, path):
+        """`compare` with its losses: right as it is, wrong with a change, noted with a note."""
+        self.assertEqual(compare(None, losses())['result'], 'right', compare(None, losses()))
+        self.assertGreater(compare(None, losses())['compared'], 0)
+        self.assertEqual(compare(wrong, losses())['result'], 'wrong')
+        self.assertEqual(compare(wrong, losses(path))['result'], 'noted')
+
+    def test_locks(self):
+        def tracks(change, said):
+            data = {**board(), 'routes': {'r': {
+                'layer': 'top', 'net': {'state': 'net', 'id': 'n1'}, 'locked': True,
+                'width': {'type': 'fixed', 'width': 0.2}, 'path': [line((1, 1), (5, 1))]}}}
+            text = ('(segment (start 5 -1) (end 1 -1) (width 0.2) (locked yes) (layer "F.Cu")'
+                    ' (net "sig"))')
+            read = check.file_tracks(parsed(change(text) if change else text))
+            cell = check.Cell()
+            found = check.compare_tracks(check.neutral_tracks('b', data), read, said,
+                                         settings=cell)
+            # The tracks themselves are the same.
+            self.assertEqual(found.result()['text'], 'right')
+            return cell.result()
+
+        def unlocked(text):
+            return text.replace('(locked yes)', '')
+        self.judge(tracks, unlocked, '/boards/b/routes/r/locked')
+        # A note on the whole track says that it is missing, not that its lock is.
+        self.assertEqual(tracks(unlocked, losses('/boards/b/routes/r'))['result'], 'wrong')
+
+        def pads(change, said):
+            data = board()
+            data['footprints']['f']['pads']['p']['locked'] = True
+            text = PART.replace('(layers "*.Cu"', '(locked yes) (layers "*.Cu"')
+            read = check.file_pads(parsed(change(text) if change else text))
+            return check.compare_pads(check.neutral_pads('b', data), read, said).result()
+        # KiCad drops the lock of a pad when it saves, and the writer says so.
+        self.judge(pads, unlocked, '/boards/b/components/c/pads/p/locked')
+
+        def parts(change, said):
+            data = {'footprints': {'f': {}}, 'components': {'c': {
+                'designator': 'R1', 'footprint': 'f', 'locked': True,
+                'placement': {'position': {'x': 3.0, 'y': 4.0}, 'side': 'top'}}}}
+            text = ('(footprint "" (locked yes) (layer "F.Cu") (at 3 -4)'
+                    ' (property "Reference" "R1"))')
+            return check.compare_parts('b', data, parsed(change(text) if change else text),
+                                       said).result()
+        self.judge(parts, unlocked, '/boards/b/components/c/locked')
+        # What the document does not lock must not be locked.
+        cell = check.Cell()
+        check.compare_lock(cell, {'path': '/boards/b/vias/v'}, {'locked': True}, 'via v', losses())
+        self.assertEqual(cell.wrong, ['via v: locked'])
+
+    def test_line_styles(self):
+        def drawings(change, said):
+            data = {**board(), 'graphics': {'g': {
+                'layer': 'silk', 'stroke': {'width': 0.2, 'style': 'dash_dot'},
+                'geometry': {'type': 'path', 'path': [line((1, 1), (5, 1))]}}}}
+            text = ('(gr_line (start 1 -1) (end 5 -1) (stroke (width 0.2) (type dash_dot))'
+                    ' (layer "F.SilkS"))')
+            read = check.file_drawings(parsed(change(text) if change else text))
+            return check.compare_drawings(check.neutral_drawings('b', data), read,
+                                          said).result()
+        self.judge(drawings, lambda text: text.replace('dash_dot', 'dot'),
+                   '/boards/b/graphics/g/stroke/style')
+        self.assertIn('a dotted line, expected a dash_dot one', drawings(
+            lambda text: text.replace('dash_dot', 'dot'), losses())['text'])
+
+    def test_how_zones_join_a_pad(self):
+        def pads(change, said):
+            data = board()
+            stack = data['footprints']['f']['pads']['p']['padstack']
+            way = {'mode': 'relief', 'spoke_width': 0.4, 'spoke_angle': 45.0, 'gap': 0.3}
+            stack.update(clearance=0.25, thermal={'top': way, 'bottom': way})
+            words = ('(clearance 0.25) (zone_connect 1) (thermal_bridge_width 0.4)'
+                     ' (thermal_bridge_angle 45) (thermal_gap 0.3)')
+            text = PART.replace('(net "GND")', f'(net "GND") {words}')
+            return check.compare_pads(check.neutral_pads('b', data),
+                                      check.file_pads(parsed(change(text) if change else text)),
+                                      said).result()
+        stack = '/boards/b/components/c/pads/p/padstack'
+        for old, new, field in [
+                ('(zone_connect 1)', '(zone_connect 2)', 'thermal'),
+                ('(zone_connect 1)', '', 'thermal'),
+                ('(thermal_bridge_width 0.4)', '(thermal_bridge_width 0.5)', 'thermal'),
+                # KiCad leaves out 90 degrees for a pad that is not round.
+                ('(thermal_bridge_angle 45)', '', 'thermal'),
+                ('(thermal_gap 0.3)', '(thermal_gap 0.2)', 'thermal'),
+                ('(clearance 0.25)', '(clearance 0)', 'clearance')]:
+            with self.subTest(old=old, new=new):
+                self.judge(pads, lambda text, old=old, new=new: text.replace(old, new),
+                           f'{stack}/{field}')
+
+    def test_the_fill_of_a_zone(self):
+        zone = {'fill_style': 'hatched', 'hatch': {'pitch': 1.1, 'width': 0.5, 'angle': 45.0},
+                'island_removal': {'enabled': True, 'min_area': 2.0}, 'locked': True,
+                'attributes': {'kicad.smoothing': 'fillet', 'kicad.radius': '1'}}
+        text = ('(zone (locked yes) (fill yes (mode hatch) (smoothing fillet) (radius 1)'
+                ' (island_removal_mode 2) (island_area_min 2) (hatch_thickness 0.5)'
+                ' (hatch_gap 0.6) (hatch_orientation 45)))')
+        path = '/boards/b/zones/z'
+
+        def fill(change, said):
+            [written] = check.children(parsed(change(text) if change else text), 'zone')
+            cell = check.Cell()
+            check.compare_zone_fill(cell, path, 'zone z', zone, written, said)
+            return cell.result()
+        for old, new, field in [
+                ('(locked yes)', '', 'locked'), ('(mode hatch)', '', 'fill_style'),
+                ('(hatch_gap 0.6)', '(hatch_gap 0.5)', 'hatch'),
+                ('(hatch_orientation 45)', '', 'hatch'),
+                ('(island_removal_mode 2)', '(island_removal_mode 1)', 'island_removal'),
+                ('(island_area_min 2)', '(island_area_min 3)', 'island_removal'),
+                ('(smoothing fillet)', '(smoothing chamfer)', 'attributes'),
+                ('(radius 1)', '(radius 2)', 'attributes')]:
+            with self.subTest(old=old):
+                self.judge(fill, lambda text, old=old, new=new: text.replace(old, new),
+                           f'{path}/{field}')
+
+    def project(self, **changes):
+        fast = {'name': 'Fast', 'clearance': 0.3, 'track_width': 0.4, 'priority': 1, **changes}
+        return {'net_settings': {'classes': [{'name': 'Default', 'clearance': 0.2}, fast],
+                                 'netclass_assignments': {'sig': ['Fast']}},
+                'board': {'design_settings': {
+                    'rules': {'min_clearance': 0.1, 'min_hole_to_hole': 0.25},
+                    'rule_severities': {'clearance': 'error'},
+                    'zones_allow_external_fillets': True}}}
+
+    def test_net_classes(self):
+        def classes(change, said):
+            data = board()
+            data['netclasses'] = {'c1': {'name': 'Fast', 'clearance': 0.3, 'track_width': 0.4,
+                                         'attributes': {'kicad_priority': '1'}}}
+            data['nets']['n1']['classes'] = ['c1']
+            project = self.project()
+            if change:
+                change(project['net_settings'])
+            cell = check.Cell()
+            check.compare_classes(cell, 'b', data, project, said)
+            return cell.result()
+        one = '/boards/b/netclasses/c1'
+        self.judge(classes, lambda s: s['classes'][1].update(clearance=0.2), f'{one}/clearance')
+        self.judge(classes, lambda s: s['classes'][1].update(priority=2), f'{one}/priority')
+        self.judge(classes, lambda s: (s['classes'].pop(), s['netclass_assignments'].clear()),
+                   one)
+        self.judge(classes, lambda s: s['netclass_assignments'].clear(),
+                   '/boards/b/nets/n1/classes')
+        extra = classes(lambda s: s['classes'].append({'name': 'Slow'}), losses())
+        self.assertEqual(extra['wrong'], ['net class Slow is extra'])
+
+    CUSTOM = """(version 1)
+(rule "one net"
+ (condition "A.NetName == 'sig'")
+ (constraint track_width (min 0.2mm) (opt 0.3mm)))
+"""
+
+    def rules(self, change=None, said=None, custom=CUSTOM):
+        data = board()
+        whole = [{'type': 'all'}]
+        data['rules'] = {
+            'w': {'scope': whole, 'constraint': {'type': 'clearance', 'min': 0.1}},
+            'h': {'scope': whole, 'constraint': {
+                'type': 'opaque', 'language': 'board-minimum',
+                'expression': 'hole_to_hole 0.25'}},
+            'n': {'scope': [{'type': 'net', 'id': 'n1'}], 'constraint': {
+                'type': 'track_width', 'min': 0.2, 'preferred': 0.3}}}
+        project = self.project()
+        if change:
+            change(project['board']['design_settings']['rules'])
+        cell = check.Cell()
+        check.compare_rules(cell, 'b', data, project, check.custom_rules(custom),
+                            said or losses())
+        return cell.result()
+
+    def test_design_rules(self):
+        self.assertEqual(self.rules()['text'], 'right')
+        self.assertEqual(self.rules()['compared'], 3)
+        path = '/boards/b/rules'
+        self.judge(self.rules, lambda r: r.update(min_clearance=0.05), f'{path}/w/constraint/min')
+        self.judge(self.rules, lambda r: r.pop('min_hole_to_hole'),
+                   f'{path}/h/constraint/expression')
+        # The note that says the rule goes into the file does not excuse that it is not there.
+        self.assertEqual(self.rules(custom='(version 1)', said=losses(f'{path}/n'))['result'],
+                         'wrong')
+        left_out = check.Losses([{'code': 'target.feature_dropped', 'paths': [f'{path}/n']}])
+        self.assertEqual(self.rules(custom='(version 1)', said=left_out)['result'], 'noted')
+        other = self.CUSTOM.replace('0.2mm', '0.25mm')
+        self.assertEqual(self.rules(custom=other)['result'], 'wrong')
+
+    def test_the_settings_of_a_kicad_project(self):
+        key = 'kicad.design_rules'
+        own = {'minimums': {'min_clearance': 0.1}, 'severities': {'clearance': 'error'},
+               'zones_allow_external_fillets': True}
+
+        def settings(change, said):
+            project = self.project()
+            if change:
+                change(project['board']['design_settings'])
+            cell = check.Cell()
+            check.compare_project_rules(cell, {'extensions': {key: {'value': own}}}, project, said)
+            return cell.result()
+        self.judge(settings, lambda s: s['rules'].clear(),
+                   f'/extensions/{key}/minimums/min_clearance')
+        self.judge(settings, lambda s: s['rule_severities'].update(clearance='ignore'),
+                   f'/extensions/{key}/severities/clearance')
+        self.judge(settings, lambda s: s.pop('zones_allow_external_fillets'),
+                   f'/extensions/{key}/zones_allow_external_fillets')
+
+    def test_a_plated_pad_on_the_outer_layers_has_copper_on_all(self):
+        found = {pad['number']: set(pad['copper']) for pad in check.file_pads(read('k10-pad-layers'))
+                 if pad['kind'] == 'thru_hole'}
+        every = {'F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'}
+        self.assertEqual(found['1'], every)
+        self.assertEqual(found['3'], every)
+
+
 class CommandTests(unittest.TestCase):
     NETLIST = '''P  UNITS CUST 0
 317SIG              VIA        MD0157PA00X+003937Y+007874X0315Y0000R000 S3
@@ -2555,7 +2869,7 @@ M30
         self.assertEqual(code, 0)
         self.assertEqual(report['kicad'], '10.0.9')
         self.assertEqual(report['boards'][0]['violations'], {'via_dangling': 1})
-        self.assertIn('| good |' + ' right |' * 17 + ' 0 reading, 0 writing |',
+        self.assertIn('| good |' + ' right |' * 18 + ' 0 reading, 0 writing |',
                       table)
 
     def test_a_board_kicad_refuses_fails_and_does_not_hide_the_others(self):

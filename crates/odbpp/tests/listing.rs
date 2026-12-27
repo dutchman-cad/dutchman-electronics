@@ -73,7 +73,7 @@ fn one_resistor_lists_every_kind_with_counts() -> Result<(), Failure> {
         "B.MASK|SOLDER_MASK|mask-bottom|bottom|0",
         "B.PASTE|SOLDER_PASTE|left-out|-|0",
         "B.SILKSCREEN|SILK_SCREEN|silkscreen-bottom|bottom|0",
-        "F.FAB|DOCUMENT|left-out|-|28",
+        "F.FAB|DOCUMENT|left-out|top|28",
         "EDGE.CUTS|DOCUMENT|outline|-|4",
         "USER.1|DOCUMENT|left-out|-|0",
     ];

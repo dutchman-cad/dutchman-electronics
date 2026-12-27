@@ -36,25 +36,29 @@ fn parts_stand_as_on_the_source_board() {
         ("R4", board_model::Side::Bottom, 30.0),
         ("R5", board_model::Side::Bottom, 90.0),
     ];
-    let xml = include_str!("twins/k10-drawings.C.mm.xml");
-    let board = ipc2581::Ipc2581.read(xml.as_bytes()).unwrap().board;
-    for (name, side, turn) in turns {
-        let find = |b: &board_model::Board| {
-            b.components
-                .iter()
-                .find(|c| c.designator == name)
-                .unwrap()
-                .clone()
-        };
-        let (ours, theirs) = (find(&board), find(&source));
-        assert_eq!((ours.side, theirs.side), (side, side), "{name}");
-        for (a, b) in [
-            (ours.at.x, theirs.at.x),
-            (ours.at.y, theirs.at.y),
-            (ours.rotation_deg, turn),
-            (ours.rotation_deg, theirs.rotation_deg),
-        ] {
-            assert!((a - b).abs() <= 0.001, "{name}: {a} != {b}");
+    for xml in [
+        include_str!("twins/k10-drawings.C.mm.xml"),
+        include_str!("twins/k10-drawings.C.in.xml"),
+    ] {
+        let board = ipc2581::Ipc2581.read(xml.as_bytes()).unwrap().board;
+        for (name, side, turn) in turns {
+            let find = |b: &board_model::Board| {
+                b.components
+                    .iter()
+                    .find(|c| c.designator == name)
+                    .unwrap()
+                    .clone()
+            };
+            let (ours, theirs) = (find(&board), find(&source));
+            assert_eq!((ours.side, theirs.side), (side, side), "{name}");
+            for (a, b) in [
+                (ours.at.x, theirs.at.x),
+                (ours.at.y, theirs.at.y),
+                (ours.rotation_deg, turn),
+                (ours.rotation_deg, theirs.rotation_deg),
+            ] {
+                assert!((a - b).abs() <= 0.001, "{name}: {a} != {b}");
+            }
         }
     }
 }

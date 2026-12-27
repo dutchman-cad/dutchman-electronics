@@ -13,6 +13,7 @@ so this page says nothing about jobs that other programs write.
 | Content | What our reader gives |
 |---|---|
 | Outline and cutouts | Lines and arcs |
+| Stack | Each sheet with its thickness, material, kind, and dielectric values |
 | Thickness | The sum of the stack's layers. `k10-via-fill` rounds each layer to 0.01 mm, so its 1.6 mm board reads as 1.58 mm |
 | Tracks, arcs, and filled copper | One object each, with its net |
 | Vias | Place, ring, drill, net, span, and tenting. Filling, capping, and plugging where the job has such layers |
@@ -30,6 +31,7 @@ so this page says nothing about jobs that other programs write.
 |---|---|---|
 | Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
 | Thickness | Kept | Kept |
+| Sheets of the stack | Kept, with material, kind, and dielectric values | FR-4 is kept as the material of the board. A note for each sheet names the rest |
 | Tracks | Kept with layer, width, and net | The same |
 | Track arcs | Kept as arcs | Chords, with a `geometry.approximated` note |
 | Filled copper | One filled shape on each layer, with its net | Kept with its net |
