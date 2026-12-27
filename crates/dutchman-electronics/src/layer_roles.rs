@@ -29,6 +29,7 @@ fn as_layer(row: &LayerListing) -> Layer {
         DrawnAs::Copper(_) | DrawnAs::AllCopper => (LayerKind::Copper, row.side),
         DrawnAs::Silkscreen(side) => (LayerKind::Silkscreen, side),
         DrawnAs::Mask(side) => (LayerKind::SolderMask, Some(side)),
+        DrawnAs::Paste(side) => (LayerKind::Paste, Some(side)),
         DrawnAs::Outline => (LayerKind::Outline, row.side),
         DrawnAs::PlatedHoles | DrawnAs::UnplatedHoles | DrawnAs::LeftOut => {
             (LayerKind::Other, row.side)
@@ -100,6 +101,7 @@ pub(crate) fn mapped(
             ),
             (LayerKind::Silkscreen, side) => DrawnAs::Silkscreen(side),
             (LayerKind::SolderMask, Some(side)) => DrawnAs::Mask(side),
+            (LayerKind::Paste, Some(side)) => DrawnAs::Paste(side),
             _ => DrawnAs::LeftOut,
         };
     }
@@ -149,15 +151,14 @@ mod tests {
 
     #[test]
     fn a_listing_shows_the_roles_of_a_mapping() {
-        let map = LayerMap::parse(
-            "F.Cu=copper-2\nB.Cu=none\nNotes=silkscreen-bottom\nholes.drl=plated-holes",
-        )
-        .unwrap();
+        let map =
+            LayerMap::parse("F.Cu=copper-2\nB.Cu=none\nNotes=paste-bottom\nholes.drl=plated-holes")
+                .unwrap();
         let out = mapped(listed(), &map).unwrap();
         let roles: Vec<String> = out.iter().map(|row| row.drawn_as.name()).collect();
         assert_eq!(
             roles,
-            ["copper-2", "left-out", "silkscreen-bottom", "plated-holes"]
+            ["copper-2", "left-out", "paste-bottom", "plated-holes"]
         );
         assert_eq!(out[0].side, Some(Side::Bottom));
         assert_eq!(out[1].side, None);
