@@ -26,6 +26,7 @@ use board_model::ReadOutcome;
 use dutchman_board_core::Budget;
 use dutchman_electronics::convert::Target;
 use every_board::{command, every_format, Scratch, Source};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -34,7 +35,7 @@ mod every_board;
 
 /// The board data names the file that it was made from, and the second reading has another one.
 fn without_input_name(bytes: &[u8]) -> Vec<u8> {
-    let mut data: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let mut data: Value = serde_json::from_slice(bytes).unwrap();
     if let Some(data) = data.as_object_mut() {
         data.remove("board");
         data.remove("source");
@@ -55,6 +56,66 @@ fn contents(folder: &Path, written: &[PathBuf]) -> BTreeMap<PathBuf, Vec<u8>> {
             (name, bytes)
         })
         .collect()
+}
+
+/// A value as a line that does not depend on the IDs, on the last digits of a number, or on the
+/// corner at which a ring starts. `name` is the field that holds it.
+fn without_ids(value: &Value, name: &str) -> String {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields
+                .iter()
+                .filter(|(name, _)| !name.ends_with("_id") && !name.ends_with("_ids"))
+                .map(|(name, value)| format!("{name}:{}", without_ids(value, name)))
+                .collect();
+            fields.sort();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => {
+            let mut items: Vec<_> = items.iter().map(|item| without_ids(item, "")).collect();
+            // These fields hold closed rings. A route or a path is not turned.
+            if matches!(name, "points" | "vertices" | "outline") {
+                let turned = (0..items.len())
+                    .map(|by| [&items[by..], &items[..by]].concat())
+                    .min();
+                items = turned.unwrap_or_default();
+            }
+            format!("[{}]", items.join(","))
+        }
+        Value::Number(number) => {
+            // To a millionth, by way of a thousandth of that, so that a value halfway between
+            // two millionths does not go either way with its last digit.
+            let billionths = (number.as_f64().unwrap() * 1e9).round();
+            format!("{}", (billionths / 1e3).round() + 0.0)
+        }
+        other => other.to_string(),
+    }
+}
+
+/// Circuit JSON lists its elements by their IDs as text, `graphic-10` before `graphic-2`, and
+/// our reader numbers them in the order of the file. So the order of the elements, and of the
+/// lists of the board data that follow it, says nothing. Everything else must stay.
+fn without_order(files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for (name, bytes) in files {
+        let name = name.to_string_lossy();
+        let lines = if name.ends_with(".circuit.json") {
+            let elements: Vec<Value> = serde_json::from_slice(bytes).unwrap();
+            let mut lines: Vec<_> = elements.iter().map(|e| without_ids(e, "")).collect();
+            lines.sort();
+            lines
+        } else if name.ends_with(".board-data.json") {
+            let mut data: Value = serde_json::from_slice(bytes).unwrap();
+            for list in data.as_object_mut().unwrap().values_mut() {
+                if let Some(list) = list.as_array_mut() {
+                    list.sort_by_cached_key(Value::to_string);
+                }
+            }
+            vec![serde_json::to_string_pretty(&data).unwrap()]
+        } else {
+            continue;
+        };
+        *bytes = lines.join("\n").into_bytes();
+    }
 }
 
 /// Where two sets of files differ, in words.
@@ -124,8 +185,12 @@ fn check(source: &Source, target: Target) -> Vec<String> {
             first.retain(|name, _| name.as_os_str() == every_board::file_name(target));
             neutral_again(board).map(|again| (first, again))
         }
-        _ => run(board, "again").and_then(|(again, shown)| {
-            let (third, _) = run(shown.board(), "third")?;
+        _ => run(board, "again").and_then(|(mut again, shown)| {
+            let (mut third, _) = run(shown.board(), "third")?;
+            if target == Target::Tscircuit {
+                without_order(&mut again);
+                without_order(&mut third);
+            }
             Ok((again, third))
         }),
     };
