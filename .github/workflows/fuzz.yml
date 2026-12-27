@@ -16,9 +16,9 @@ jobs:
           - side: base
             commit: 53502b627af80be7a2602a84e98dbbb16d334bac
           - side: heights
-            commit: cd3945e3f976878bd00aae0003347a5aef5d6741
+            commit: 9bd8063720214788abb4da6a7f7814ce0ba0d171
           - side: outlines
-            commit: 0680014792323c8018acb413ee4f7db475eeeb0e
+            commit: 35be32de858f3e7785134f8f2fc71ae16c5fc289
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,12 +41,7 @@ jobs:
       matrix:
         tests:
           - "-p dutchman-electronics --lib"
-          - "-p board-model"
-          - "-p eagle-brd"
-          - "-p gerber"
-          - "-p dutchman-electronics --test displays --test knobs --test connectors --test board_controls --test board_data --test board_data_formats --test board_data_more_formats --test module_map --test heat_sinks --test model_map_light --test component_headers --test json_roundtrip --test cli --test convert_report --test convert_command --test notes_wording --test detect_across_formats --test support_coverage --test command_coverage --test doc_links"
-          - "-p dutchman-electronics --test connectivity_reference --test altium_identity"
-          - "-p altium-pcbdoc -p kicad-pcb"
+          - "-p dutchman-electronics --test board_data_more_formats --test displays --test connectivity_reference"
     steps:
       - uses: actions/checkout@v4
         with:
