@@ -24,6 +24,7 @@ pub mod model_map;
 mod model_map_color;
 mod model_names;
 pub mod module;
+pub mod module_map;
 #[cfg(feature = "odbpp")]
 mod odb_job;
 pub mod overlay;

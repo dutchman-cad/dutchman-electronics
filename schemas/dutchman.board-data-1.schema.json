@@ -28,6 +28,9 @@
     "test_points": {"type": "array", "items": {"$ref": "#/$defs/test_point"}, "maxItems": 10000},
     "buttons": {"type": "array", "items": {"$ref": "#/$defs/button"}, "maxItems": 10000},
     "jumpers": {"type": "array", "items": {"$ref": "#/$defs/jumper"}, "maxItems": 10000},
+    "thickness": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "sockets": {"type": "array", "items": {"$ref": "#/$defs/socket"}, "maxItems": 1000},
+    "plugs": {"type": "array", "items": {"$ref": "#/$defs/plug"}, "maxItems": 1000},
     "leds": {
       "type": "array",
       "items": { "$ref": "#/$defs/led" },
@@ -169,6 +172,77 @@
         }
       },
       "required": ["ref", "body", "pins", "kind", "positions", "state", "from"],
+      "additionalProperties": false
+    },
+    "module_from": {"enum": ["map", "layout", "schematic", null]},
+    "module_pin": {
+      "type": "object",
+      "properties": {
+        "position": {"type": "string", "minLength": 1},
+        "name": {"$ref": "#/$defs/text_or_null"},
+        "net": {"$ref": "#/$defs/text_or_null"},
+        "at": {"$ref": "#/$defs/point_or_null"},
+        "pad": {
+          "type": "object",
+          "properties": {"ref": {"type": "string"}, "number": {"type": "string", "minLength": 1}},
+          "required": ["ref", "number"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["position", "name", "net", "at", "pad"],
+      "additionalProperties": false
+    },
+    "socket": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "label": {"$ref": "#/$defs/text_or_null"},
+        "interface": {"type": "string", "minLength": 1},
+        "side": {"enum": ["top", "bottom"]},
+        "seat_z": {"type": ["number", "null"]},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/module_pin"}, "minItems": 1, "maxItems": 1000},
+        "from": {
+          "type": "object",
+          "properties": {
+            "interface": {"$ref": "#/$defs/module_from"},
+            "side": {"$ref": "#/$defs/module_from"},
+            "position": {"$ref": "#/$defs/module_from"},
+            "name": {"$ref": "#/$defs/module_from"},
+            "net": {"$ref": "#/$defs/module_from"},
+            "at": {"$ref": "#/$defs/module_from"},
+            "label": {"$ref": "#/$defs/module_from"},
+            "seat_z": {"$ref": "#/$defs/module_from"}
+          },
+          "required": ["interface", "side", "position", "name", "net", "at", "label", "seat_z"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ref", "label", "interface", "side", "seat_z", "pins", "from"],
+      "additionalProperties": false
+    },
+    "plug": {
+      "type": "object",
+      "properties": {
+        "interface": {"type": "string", "minLength": 1},
+        "side": {"enum": ["top", "bottom"]},
+        "shoulder": {"type": ["number", "null"]},
+        "pins": {"type": "array", "items": {"$ref": "#/$defs/module_pin"}, "minItems": 1, "maxItems": 1000},
+        "from": {
+          "type": "object",
+          "properties": {
+            "interface": {"$ref": "#/$defs/module_from"},
+            "side": {"$ref": "#/$defs/module_from"},
+            "position": {"$ref": "#/$defs/module_from"},
+            "name": {"$ref": "#/$defs/module_from"},
+            "net": {"$ref": "#/$defs/module_from"},
+            "at": {"$ref": "#/$defs/module_from"},
+            "shoulder": {"$ref": "#/$defs/module_from"}
+          },
+          "required": ["interface", "side", "position", "name", "net", "at", "shoulder"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["interface", "side", "shoulder", "pins", "from"],
       "additionalProperties": false
     },
     "led_type": {

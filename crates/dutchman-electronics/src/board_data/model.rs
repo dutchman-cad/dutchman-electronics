@@ -205,6 +205,8 @@ pub struct BoardData {
     /// `None` when we do not look for connectors in the board's format.
     pub connectors: Option<Vec<super::Connector>>,
     pub controls: Controls,
+    /// `None` without a module map, and in a format in which we do not look for sockets.
+    pub modules: Option<super::Modules>,
 }
 
 /// A coordinate, rounded to a millionth of a millimeter, without a negative zero.
@@ -290,6 +292,9 @@ impl BoardData {
             fields.insert("test_points".into(), json!(self.controls.test_points));
             fields.insert("buttons".into(), json!(self.controls.buttons));
             fields.insert("jumpers".into(), json!(self.controls.jumpers));
+        }
+        if let (Some(fields), Some(modules)) = (data.as_object_mut(), &self.modules) {
+            modules.write(fields);
         }
         data
     }

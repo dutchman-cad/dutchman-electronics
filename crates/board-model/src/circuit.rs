@@ -44,6 +44,8 @@ pub struct CircuitFacts {
     pub parts: BTreeMap<String, PartFacts>,
     /// Nets that the file marks as supplies.
     pub supplies: BTreeSet<String>,
+    /// Whether the file states how thick the board is. A reader may assume a thickness else.
+    pub thickness_stated: bool,
     /// What was left out.
     pub notes: Vec<crate::Note>,
 }
