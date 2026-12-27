@@ -23,7 +23,8 @@ fn small_budget() -> Budget {
         max_resource_bytes: 64 * 1024,
         max_total_resource_bytes: 256 * 1024,
         max_output_bytes: 16 * 1024 * 1024,
-        max_work_units: 100_000,
+        // An outline with arcs and a cut-out takes the most: its curves are compared point by point.
+        max_work_units: 200_000,
     }
 }
 
