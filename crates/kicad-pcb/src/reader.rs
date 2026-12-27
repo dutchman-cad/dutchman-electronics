@@ -20,7 +20,10 @@ use board_model::{
     TextFont, Variant, VariantValue, VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
 };
 
+use board_model::kept::{KeptNotes, VariantPart};
+
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
+use crate::kept::{Keeper, Kind};
 use crate::marks::{Collector, Lengths};
 use crate::outline;
 use crate::padshape;
@@ -93,6 +96,18 @@ impl Tally {
         } else if !names.contains(&name) {
             names.insert("still more".into());
         }
+    }
+
+    /// The messages of the notes that the kept things in `kept` answer whole: as many as the note
+    /// counts.
+    fn answered(&self, kept: Option<&BTreeMap<String, usize>>) -> BTreeSet<String> {
+        self.counts
+            .iter()
+            .filter(|((_, what), count)| {
+                kept.and_then(|k| k.get(what)) == Some(*count) && !self.details.contains_key(what)
+            })
+            .map(|((_, what), count)| format!("{count} {what}"))
+            .collect()
     }
 
     fn into_notes(self) -> Vec<Note> {
@@ -449,6 +464,8 @@ struct Reader {
     barcode_budget: crate::barcode::Budget,
     /// The dimensions that can be written again.
     dimensions: Vec<Dimension>,
+    /// What else a read that keeps a design keeps (see [`Board::kept`]).
+    kept: Keeper,
     /// What is left of [`MAX_CURVE_PIECES`].
     curve_budget: usize,
     /// What is left of [`MAX_PAD_CURVE_PIECES`].
@@ -470,7 +487,7 @@ struct Reader {
     /// Each outline piece with the line width of its drawing, in mm; 0 when it states none.
     edge_open: Vec<(Segment, f64)>,
     edge_pads: Vec<Point>,
-    edge_closed: Vec<(Contour, f64)>,
+    edge_closed: Vec<outline::Closed>,
     /// How many outline drawings have each stroke width, in nanometers.
     edge_widths: BTreeMap<i64, usize>,
     /// Which sides' vias the board covers with solder mask unless a via says otherwise
@@ -496,6 +513,9 @@ struct Reader {
     mask_openings: Vec<MaskOpening>,
     /// What the shapes of the footprint being read put on copper and the solder mask.
     part_shapes: Vec<MarkedItem>,
+    /// What the locked items of the footprint being read became, and how many lock flags of the
+    /// file they answer.
+    part_locks: (Vec<MarkedItem>, usize),
     /// The openings that are filled circles without a stroke: the index in `mask_openings`, the
     /// side, the middle, and the radius. One of them over a via may be that via's opening.
     mask_discs: Vec<(usize, Side, Point, f64)>,
@@ -583,6 +603,10 @@ fn resolve_ratio(faces: &mut [(bool, Option<PadPaste>); 2], width: f64) -> bool 
 /// What one footprint's `(variant ...)` entry changes in one board variant (`k10-dnp`): KiCad
 /// writes only what differs from the footprint's own flags and fields.
 struct FootprintVariant {
+    /// The place of the footprint in `components`.
+    component: usize,
+    /// What else the entry says.
+    details: VariantPart,
     /// The variant's name, as the board's `(variants ...)` list gives it.
     variant: String,
     designator: String,
@@ -733,6 +757,11 @@ impl Reader {
             keepouts: self.keepouts.len(),
             pours: self.pours.len(),
         }
+    }
+
+    /// The layer that an item names in the form `(layer "NAME")`.
+    fn named_layer(&self, item: &Node) -> Option<usize> {
+        self.layer_index(item.child("layer")?.str_at(0)?)
     }
 
     fn layer_index(&self, name: &str) -> Option<usize> {
@@ -944,6 +973,28 @@ impl Reader {
         }
     }
 
+    /// Takes a closed drawing on the board's edge layer, at its place among the open ones.
+    fn closed_edge(&mut self, contour: Contour, width: f64) {
+        self.edge_closed.push(outline::Closed {
+            contour,
+            width,
+            after: self.edge_open.len(),
+        });
+    }
+
+    /// Remembers the lock of one item of a footprint, after the lists were `before` long.
+    fn keep_part_lock(&mut self, item: &Node, before: Lengths) {
+        if !crate::marks::locked(item) {
+            return;
+        }
+        let added = crate::marks::added(item, before, self.lengths());
+        if !added.is_empty() {
+            let (items, flags) = &mut self.part_locks;
+            items.extend(added);
+            *flags = flags.saturating_add(crate::marks::flags(item));
+        }
+    }
+
     /// One `gr_*` / `fp_*` shape item.
     fn graphic_item(
         &mut self,
@@ -993,8 +1044,8 @@ impl Reader {
                     .edge_open
                     .push((Segment::Line { from: a, to: b }, own_width)),
                 Shape::Arc(a) => self.edge_open.push((a.segment(), own_width)),
-                Shape::Circle(c, r) => self.edge_closed.push((circle_contour(c, r), own_width)),
-                Shape::Poly(c) => self.edge_closed.push((c, own_width)),
+                Shape::Circle(c, r) => self.closed_edge(circle_contour(c, r), own_width),
+                Shape::Poly(c) => self.closed_edge(c, own_width),
                 Shape::Open(c) => self
                     .edge_open
                     .extend(c.segments.into_iter().map(|s| (s, own_width))),
@@ -1739,8 +1790,9 @@ impl Reader {
             Some((LayerKind::Silkscreen | LayerKind::Copper, _))
                 | Some((LayerKind::SolderMask, Some(_)))
         ) {
-            self.tally
-                .add(Severity::Dropped, "barcode(s) on an unsupported layer");
+            let words = "barcode(s) on an unsupported layer";
+            self.tally.add(Severity::Dropped, words);
+            self.kept.barcode(node, Some(layer), None, words);
             return;
         }
         let mirrored = self
@@ -1751,6 +1803,7 @@ impl Reader {
             Ok(b) => b,
             Err(message) => {
                 self.tally.add(Severity::Dropped, message);
+                self.kept.barcode(node, Some(layer), None, message);
                 return;
             }
         };
@@ -1987,6 +2040,8 @@ impl Reader {
             .child("row_heights")
             .and_then(|n| n.num(0))
             .map(|h| ymin + h);
+        const PATTERNED: &str = "table stroke(s) with a non-solid style were drawn solid";
+        let mut patterned = 0usize;
         for style in [border, separators].into_iter().flatten() {
             if style
                 .child("stroke")
@@ -1994,12 +2049,12 @@ impl Reader {
                 .and_then(|n| n.str_at(0))
                 .is_some_and(|t| !matches!(t, "default" | "solid"))
             {
-                self.tally.add(
-                    Severity::Warning,
-                    "table stroke(s) with a non-solid style were drawn solid",
-                );
+                patterned = patterned.saturating_add(1);
+                self.tally.add(Severity::Warning, PATTERNED);
             }
         }
+        let start = self.lengths();
+        let (mut whole, mut texts) = (true, 0usize);
         let mut edges = std::collections::BTreeSet::new();
         for (cell, (a, b)) in cells.iter().zip(bounds) {
             let left = a.0.min(b.0);
@@ -2088,11 +2143,37 @@ impl Reader {
                 .read_text_box(&cell_node, &Frame::IDENTITY, None, None)
                 .is_none()
             {
+                whole = false;
                 self.tally.add(
                     Severity::Dropped,
                     "table cell(s) with invalid corners or margins (their text is omitted)",
                 );
+            } else if cell.str_at(0).is_some_and(|text| !text.trim().is_empty()) {
+                // A text without letters is not drawn.
+                texts = texts.saturating_add(1);
             }
+        }
+        if !self.kept.on() {
+            return;
+        }
+        // It is a table again only when all that draws it is among the drawings and texts.
+        let end = self.lengths();
+        let drawn = end.graphics.checked_sub(start.graphics) == Some(edges.len())
+            && end.texts.checked_sub(start.texts) == Some(texts)
+            && (end.copper, end.mask_openings) == (start.copper, start.mask_openings);
+        let parts = (
+            (start.graphics..end.graphics).collect(),
+            (start.texts..end.texts).collect(),
+        );
+        let index = self.named_layer(node).filter(|_| whole && drawn);
+        let kept =
+            index.is_some_and(|index| self.kept.table(node, index, parts, (patterned, PATTERNED)));
+        if !kept {
+            self.tally.add(
+                Severity::Info,
+                "table(s) with a setting that we do not know, or on a layer without drawings, are \
+                 now single lines and texts: their columns, rows, and merged cells are omitted",
+            );
         }
     }
 
@@ -3052,6 +3133,7 @@ impl Reader {
 
     fn footprint(&mut self, fp: &Node) {
         self.part_shapes.clear();
+        self.part_locks = Default::default();
         let at = fp.child("at");
         let (Some(x), Some(y)) = (at.and_then(|a| a.num(0)), at.and_then(|a| a.num(1))) else {
             self.tally.add(
@@ -3124,7 +3206,9 @@ impl Reader {
             // The footprint is there only to hold its pads, so they have no part.
             self.fields.pop();
             for pad in fp.children("pad") {
+                let before = self.lengths();
                 self.pad(pad, &frame, None, (footprint_margin, footprint_paste));
+                self.keep_part_lock(pad, before);
             }
             return;
         }
@@ -3133,6 +3217,7 @@ impl Reader {
 
         for item in fp.args() {
             let Some(head) = item.head() else { continue };
+            let (start, placed) = (self.lengths(), self.kept.placed());
             match head {
                 "pad" => self.pad(item, &frame, owner, (footprint_margin, footprint_paste)),
                 "property" => {
@@ -3255,14 +3340,29 @@ impl Reader {
                     "dimension(s) drawn inside footprints (\"dimension\") omitted: their lines and \
                      text are not in the result",
                 ),
-                "image" => self.tally.add(
-                    Severity::Dropped,
-                    "picture(s) placed in footprints (\"image\") omitted",
-                ),
+                "image" => {
+                    let layer = self.named_layer(item);
+                    let part = Some(self.components.len());
+                    let words = "picture(s) placed in footprints (\"image\") omitted";
+                    let words = self.kept.picture(item, layer, part, words);
+                    self.tally.add(Severity::Dropped, words);
+                }
+                "barcode" => {
+                    let layer = self.named_layer(item);
+                    let part = Some(self.components.len());
+                    let words = "footprint item(s) of kind \"barcode\" (omitted)";
+                    self.kept.barcode(item, layer, part, words);
+                    self.tally.add(Severity::Dropped, words);
+                }
                 other => self.tally.add(
                     Severity::Dropped,
                     format!("footprint item(s) of kind \"{other}\" (omitted)"),
                 ),
+            }
+            self.keep_part_lock(item, start);
+            if self.kept.placed() > placed && crate::marks::locked(item) {
+                let flags = &mut self.part_locks.1;
+                *flags = flags.saturating_add(crate::marks::flags(item));
             }
         }
 
@@ -3518,6 +3618,8 @@ impl Reader {
                 continue;
             };
             let mut found = FootprintVariant {
+                component: self.components.len(),
+                details: VariantPart::default(),
                 variant: variant.to_string(),
                 designator: designator.to_string(),
                 board_dnp,
@@ -3541,19 +3643,24 @@ impl Reader {
                         let value = item.child("value").and_then(|n| n.str_at(0));
                         match (name, value) {
                             (Some("Value"), Some(value)) => found.value = Some(value.to_string()),
-                            (name, _) => self.tally.add(
-                                Severity::Info,
-                                format!(
+                            (name, value) => {
+                                let words = format!(
                                     "footprint variant field(s) {} (omitted; only the Value is retained)",
                                     name.unwrap_or("without a name")
-                                ),
-                            ),
+                                );
+                                if let (Some(name), Some(value)) = (name, value) {
+                                    let details = &mut found.details;
+                                    self.kept.variant_field(name, value, details, &words);
+                                }
+                                self.tally.add(Severity::Info, words);
+                            }
                         }
                     }
-                    Some(other) => self.tally.add(
-                        Severity::Info,
-                        format!("footprint variant setting(s) {other} (omitted)"),
-                    ),
+                    Some(other) => {
+                        let words = format!("footprint variant setting(s) {other} (omitted)");
+                        self.kept.variant_setting(item, &mut found.details, &words);
+                        self.tally.add(Severity::Info, words);
+                    }
                     None => {}
                 }
             }
@@ -5029,7 +5136,12 @@ fn read_stack(
 /// each footprint's entries change in them: `(dnp yes)` leaves the part out, `(dnp no)` fits a
 /// part the board marks do-not-populate (R2 in LITE), a `Value` field changes its comment. A
 /// part is never in both lists: when two entries of one variant disagree, the first is kept.
-fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) -> Vec<Variant> {
+fn board_variants(
+    root: &Node,
+    entries: &[FootprintVariant],
+    kept: &mut Keeper,
+    tally: &mut Tally,
+) -> Vec<Variant> {
     let mut variants: Vec<Variant> = Vec::new();
     // The place of each name, and the parts each variant fits and leaves out so far.
     let mut places: HashMap<&str, usize> = HashMap::new();
@@ -5042,6 +5154,12 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
     {
         match v.child("name").and_then(|n| n.str_at(0)) {
             Some(name) if !places.contains_key(name) => {
+                let description = v.child("description").and_then(|d| d.str_at(0));
+                if let Some(text) = description.filter(|text| !text.is_empty()) {
+                    let words = "board variant description(s) (omitted)";
+                    tally.add(Severity::Info, words);
+                    kept.describe_variant(variants.len(), text, words);
+                }
                 places.insert(name, variants.len());
                 variants.push(Variant {
                     name: name.to_string(),
@@ -5090,6 +5208,16 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
             Some(false) if e.board_dnp && fitted.insert(part) => variant.fitted.push(d.clone()),
             _ => {}
         }
+        if kept.variant_part(place, e.component, &e.details) {
+            tally.add(
+                Severity::Warning,
+                format!(
+                    "footprint variant entr(ies) that set the same thing twice for {} (the first \
+                     is kept, the others omitted)",
+                    e.variant
+                ),
+            );
+        }
         if let Some(comment) = &e.value {
             variant.values.push(VariantValue {
                 designator: e.designator.clone(),
@@ -5126,6 +5254,7 @@ pub(crate) fn read(
         .and_then(|t| t.str_at(0))
         .unwrap_or("")
         .to_string();
+    let mut kept = Keeper::new(design && !step);
     if let Some(block) = root.child("title_block") {
         for (name, what) in [
             ("rev", "revision"),
@@ -5135,12 +5264,16 @@ pub(crate) fn read(
         ] {
             // A comment has its number first.
             let at = usize::from(name == "comment");
+            let words = format!("title block {what} field(s) (omitted)");
             for field in block.children(name) {
-                if field.str_at(at).is_some_and(|v| !v.is_empty()) {
-                    tally.add(
-                        Severity::Dropped,
-                        format!("title block {what} field(s) (omitted)"),
-                    );
+                let Some(value) = field.str_at(at).filter(|v| !v.is_empty()) else {
+                    continue;
+                };
+                tally.add(Severity::Dropped, words.as_str());
+                if at == 0 {
+                    kept.title_word(name, value, &words);
+                } else {
+                    kept.comment(field.num(0), value, &words);
                 }
             }
         }
@@ -5222,6 +5355,7 @@ pub(crate) fn read(
     }
     let mut r = Reader {
         dimensions: Vec::new(),
+        kept,
         pours: Vec::new(),
         pour_settings: BTreeMap::new(),
         footprint_zone: PadZone::default(),
@@ -5273,6 +5407,7 @@ pub(crate) fn read(
         sources: Vec::new(),
         mask_openings: Vec::new(),
         part_shapes: Vec::new(),
+        part_locks: Default::default(),
         mask_discs: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
@@ -5320,7 +5455,7 @@ pub(crate) fn read(
     let mut generated = Vec::new();
     for item in root.args() {
         let Some(head) = item.head() else { continue };
-        let before = r.lengths();
+        let (before, placed) = (r.lengths(), r.kept.placed());
         match head {
             "version" | "generator" | "generator_version" | "general" | "paper" | "title_block"
             | "layers" | "setup" | "net" | "embedded_fonts" | "embedded_files" | "uuid"
@@ -5328,10 +5463,12 @@ pub(crate) fn read(
             "footprint" | "module" => r.footprint(item),
             "target" if !step => r.target(item),
             "dimension" if !step => r.dimension(item),
-            "image" if !step => r.tally.add(
-                Severity::Dropped,
-                "picture(s) placed on the board (\"image\") omitted",
-            ),
+            "image" if !step => {
+                let layer = r.named_layer(item);
+                let words = "picture(s) placed on the board (\"image\") omitted";
+                let words = r.kept.picture(item, layer, None, words);
+                r.tally.add(Severity::Dropped, words);
+            }
             "generated" => generated.push(item),
             "dimension" | "image" | "target" => r.tally.add(
                 Severity::Info,
@@ -5361,8 +5498,14 @@ pub(crate) fn read(
         if let Some(marks) = marks.as_mut() {
             let after = r.lengths();
             marks.item(item, before, after);
+            if !matches!(head, "footprint" | "module") && r.kept.placed() > placed {
+                marks.kept_lock(item);
+            }
             if matches!(head, "footprint" | "module") && after.components > before.components {
                 marks.footprint(item, before.components, &r.part_shapes);
+            }
+            if matches!(head, "footprint" | "module") {
+                marks.part_locks(&r.part_locks.0, r.part_locks.1);
             }
         }
     }
@@ -5381,7 +5524,7 @@ pub(crate) fn read(
         marks.openings_removed(&openings_taken);
     }
 
-    let joined = outline::join(
+    let joined = outline::join_ordered(
         std::mem::take(&mut r.edge_open),
         std::mem::take(&mut r.edge_closed),
         &r.edge_pads,
@@ -5736,7 +5879,7 @@ pub(crate) fn read(
     } else {
         Vec::new()
     };
-    let variants = board_variants(root, &r.variant_entries, &mut r.tally);
+    let variants = board_variants(root, &r.variant_entries, &mut r.kept, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let mut appearance = crate::appearance::read(root, &mut appearance_notes);
     appearance.line_styles = std::mem::take(&mut r.line_styles);
@@ -5751,6 +5894,15 @@ pub(crate) fn read(
         ))
         .copied()
         .unwrap_or(0);
+    let (mut kept, answers) = r.kept.finish();
+    let answered = |kind| r.tally.answered(answers.get(&kind));
+    kept.read_notes = KeptNotes {
+        title_block: answered(Kind::TitleBlock),
+        variants: answered(Kind::Variant),
+        pictures: answered(Kind::Picture),
+        tables: answered(Kind::Table),
+        barcodes: answered(Kind::Barcode),
+    };
     let mut notes = r.tally.into_notes();
     notes.extend(r.part_fields.notes());
     notes.extend(unfilled_notes);
@@ -5816,6 +5968,7 @@ pub(crate) fn read(
             outline_width,
             outline_segment_widths,
             marks,
+            kept,
             via_rings: r.via_rings,
         },
         notes,

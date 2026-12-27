@@ -328,6 +328,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-keeps.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-marks.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -639,6 +645,18 @@
     "shorts": []
   },
   "k5-names-upgraded.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k5-hidden-texts.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k5-hidden-texts-upgraded.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],

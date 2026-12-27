@@ -175,7 +175,7 @@ impl Targets {
     /// Looks at the text between two quotes: all of it as one name, and outside of quotes, where a
     /// name has no spaces, each word too.
     fn find_in_piece(&self, piece: &[u8], quoted: bool) -> Option<usize> {
-        if !piece.contains(&b'.') {
+        if !piece.contains(&b'.') && !piece.contains(&b'%') {
             return None;
         }
         self.named(piece).or_else(|| {
@@ -190,6 +190,15 @@ impl Targets {
 
     /// The number of the file that `name` may lead to.
     fn named(&self, name: &[u8]) -> Option<usize> {
+        self.named_as_written(name).or_else(|| {
+            // The link may name the file with percent escapes, which the converter decodes too.
+            let decoded = crate::percent::decoded(std::str::from_utf8(name).ok()?)?;
+            self.named_as_written(decoded.as_bytes())
+        })
+    }
+
+    /// The same for a name without percent escapes, or with escapes that are its own letters.
+    fn named_as_written(&self, name: &[u8]) -> Option<usize> {
         // Most texts of a board are numbers or end in no file name: those cost no more than this.
         let last = name.rsplit(|b| matches!(b, b'/' | b'\\' | b':')).next()?;
         let dot = last.iter().rposition(|b| *b == b'.')?;
@@ -291,6 +300,8 @@ mod tests {
             "shapes:part.step",
             r"shapes\/part.step",
             r"shapes/\u0070art.step",
+            "shapes/p%61rt.step",
+            "${KIPRJMOD}/sh%61pes/part%2Estep",
         ] {
             let kicad = format!("(footprint \"a\"\n\t(model \"{name}\"\n\t\t(offset (xyz 0 0 0))");
             assert!(names(&kicad, file), "{name}");
@@ -335,6 +346,8 @@ mod tests {
             "/usr/lib/other/part.step",
             r"C:\\part.step",
             "lib:part.step",
+            "shapes%2Fpart.step",
+            "shapes/part%.step",
         ] {
             assert!(!names(&format!("(model \"{name}\""), file), "{name}");
         }

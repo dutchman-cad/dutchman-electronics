@@ -419,7 +419,23 @@ impl Search {
         self.cached_model(name, &folder_case(parent), budget, false)
     }
 
+    /// Looks for a link as it is written, and then with its percent escapes decoded.
     fn lookup(&self, file: &str, budget: &mut usize) -> (Named, String) {
+        let written = self.lookup_written(file, budget);
+        if matches!(written.0, Named::File(..) | Named::OverBudget) {
+            return written;
+        }
+        let Some(decoded) = crate::percent::decoded(file) else {
+            return written;
+        };
+        let found = self.lookup_written(&decoded, budget);
+        match found.0 {
+            Named::Nothing | Named::NotPlain => written,
+            _ => found,
+        }
+    }
+
+    fn lookup_written(&self, file: &str, budget: &mut usize) -> (Named, String) {
         let local_url;
         let file = if file.starts_with("https://") || file.starts_with("http://") {
             local_url = file
@@ -820,8 +836,12 @@ pub fn embed_beside(outcome: &mut ReadOutcome, board: &Path) -> Vec<Note> {
             continue;
         };
         let id = found.entry(file.clone()).or_insert_with(|| {
-            let path = local_path(file, folder, &project)?;
-            let (name, step) = step_at(&path, &mut budget)?;
+            let decoded = crate::percent::decoded(file);
+            let (name, step) = [Some(file.as_str()), decoded.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter_map(|link| local_path(link, folder, &project))
+                .find_map(|path| step_at(&path, &mut budget))?;
             copied = copied.saturating_add(1);
             let id = format!("{ID_PREFIX}file:{copied}:{name}");
             files.push(EmbeddedModel {
@@ -1286,8 +1306,18 @@ fn listed_model(
 
 /// The first file a KiCad-style link names, by name alone. A `.wrl` link takes a `.step` or
 /// `.stp` file of the same name first, since a mesh cannot be used.
+/// A name with percent escapes is looked for as it is written first, and then decoded.
 fn by_name(file: &str, folders: &[PathBuf], budget: &mut usize) -> Named {
-    by_name_with(file, folders, budget, &mut Vec::new())
+    let written = by_name_with(file, folders, budget, &mut Vec::new());
+    if matches!(written, Named::File(..) | Named::OverBudget) {
+        return written;
+    }
+    let decoded = crate::percent::decoded(file);
+    let found = decoded.map(|name| by_name_with(&name, folders, budget, &mut Vec::new()));
+    match found {
+        None | Some(Named::Nothing | Named::NotPlain) => written,
+        Some(found) => found,
+    }
 }
 fn by_name_with(
     file: &str,
@@ -2371,14 +2401,24 @@ mod tests {
         std::fs::create_dir_all(folder.join("shapes"))?;
         std::fs::write(folder.join("shapes").join("a.step"), b"ISO-10303-21;")?;
         std::fs::write(folder.join("shapes").join("text.step"), b"not a model")?;
+        std::fs::write(folder.join("shapes").join("a b.step"), b"ISO-10303-21;b")?;
+        std::fs::write(folder.join("shapes").join("c%20d.step"), b"ISO-10303-21;c")?;
+        std::fs::write(
+            folder.join("shapes").join("c d.step"),
+            b"ISO-10303-21;wrong",
+        )?;
         let link = |file: &str| format!("(model \"{file}\")");
         let text = format!(
             "(kicad_pcb (version 20240108) (footprint \"t:a\" (layer \"F.Cu\") (at 1 1) \
-             (property \"Reference\" \"U1\") {} {} {} {}))",
+             (property \"Reference\" \"U1\") {} {} {} {} {} {} {}))",
             link("${KIPRJMOD}/shapes/a.step"),
             link("shapes/a.wrl"),
             link("shapes/text.step"),
             link("shapes/gone.step"),
+            // A name with escapes, a file whose own name has them, and one that tries to climb.
+            link("${KIPRJMOD}/shapes/a%20b.wrl"),
+            link("shapes/c%20d.step"),
+            link("shapes/%2e%2e/shapes/a.step"),
         );
         let mut outcome = kicad_pcb::KiCad.read(text.as_bytes())?;
         let notes = embed_beside(&mut outcome, &folder.join("a.kicad_pcb"));
@@ -2390,8 +2430,10 @@ mod tests {
             .flat_map(|p| &p.models)
             .map(|m| matches!(m.source, ModelSource::Embedded { .. }))
             .collect();
-        assert_eq!(held, [true, true, false, false]);
-        assert_eq!(outcome.models.len(), 2);
+        assert_eq!(held, [true, true, false, false, true, true, false]);
+        assert_eq!(outcome.models.len(), 4);
+        assert_eq!(outcome.models[2].name, "a b.step");
+        assert_eq!(outcome.models[3].step, b"ISO-10303-21;c");
         assert_eq!(notes.len(), 1);
         Ok(())
     }
