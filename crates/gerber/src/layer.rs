@@ -78,6 +78,11 @@ pub(crate) struct Object {
     /// The one net an object's `.N` (5.6.13) names; `None` for an object
     /// whose `.N` is missing, empty, `N/C` or lists several names.
     pub net: Option<Arc<str>>,
+    /// The width of the round pen that drew it, in mm: the diameter of a draw's circle aperture.
+    /// `None` for a flash, a region, and a draw with another aperture.
+    pub pen: Option<f64>,
+    /// The part its `.C` (5.6.15) names, when it names one.
+    pub part: Option<Arc<str>>,
 }
 
 impl Object {
@@ -100,6 +105,8 @@ impl Object {
                 Path::Region(c) => Path::Region(t.contour(c)),
             }),
             net: self.net.clone(),
+            pen: self.pen.map(|width| width * t.scale),
+            part: self.part.clone(),
         }
     }
 }
@@ -347,6 +354,8 @@ struct Reader {
     /// The `.P` value last read into a pad's component name, and that name, shared by every
     /// object the same value marks.
     pad_name: Option<(Fields, Arc<str>)>,
+    /// The same for the `.C` value last read into a part's name.
+    part_name: Option<(Fields, Arc<str>)>,
     blocks: Vec<Vec<Object>>,
     frames: Vec<Frame>,
     objects: Vec<Object>,
@@ -438,6 +447,7 @@ fn read_within(
         functions: HashMap::new(),
         attributes: Dictionary::default(),
         pad_name: None,
+        part_name: None,
         blocks: Vec::new(),
         frames: Vec::new(),
         objects: Vec::new(),
@@ -1358,6 +1368,10 @@ impl Reader {
         let path = Some(Path::Stroke(
             segment.clone().unwrap_or(Segment::Line { from, to }),
         ));
+        let pen = match ap {
+            Aperture::Circle { diameter, .. } => Some(diameter * self.scale),
+            _ => None,
+        };
         let areas = match ap {
             Aperture::Circle { diameter, .. } => {
                 let r = diameter * self.scale / 2.0;
@@ -1408,11 +1422,14 @@ impl Reader {
         if let Some(owner) = self.pad_owner() {
             self.other_pad(owner);
         }
+        let part = self.part();
         self.push(Object {
             dark: self.dark,
             areas,
             path,
             net: self.region_net(),
+            pen,
+            part,
         })
     }
 
@@ -1455,8 +1472,13 @@ impl Reader {
                 self.other_pad(owner);
             }
             let block = self.blocks.get(index).cloned().unwrap_or_default();
+            // The block belongs to the part its flash names, but for the objects in it that name
+            // a part themselves.
+            let part = self.part();
             for o in &block {
-                self.push(o.transformed(&t, !self.dark))?;
+                let mut copy = o.transformed(&t, !self.dark);
+                copy.part = copy.part.or_else(|| part.clone());
+                self.push(copy)?;
             }
             return Ok(());
         }
@@ -1485,11 +1507,14 @@ impl Reader {
             .iter()
             .map(|a| a.transformed(&t))
             .collect();
+        let part = self.part();
         self.push(Object {
             dark: self.dark,
             areas,
             path: None,
             net: self.region_net(),
+            pen: None,
+            part,
         })?;
         if let Some(pad) = pad {
             self.out.pads.push(pad);
@@ -1526,6 +1551,20 @@ impl Reader {
         }
         let name: Arc<str> = Arc::from(fields.first().filter(|n| !n.is_empty())?.as_str());
         self.pad_name = Some((fields.clone(), name.clone()));
+        Some(name)
+    }
+
+    /// The part the `.C` in force names (its first field), shared with the objects before it that
+    /// the same value marks; `None` without a `.C` or with an empty name.
+    fn part(&mut self) -> Option<Arc<str>> {
+        let fields = self.attributes.object.get(".C")?;
+        if let Some((last, name)) = &self.part_name {
+            if Arc::ptr_eq(last, fields) {
+                return Some(name.clone());
+            }
+        }
+        let name: Arc<str> = Arc::from(fields.first().filter(|n| !n.is_empty())?.as_str());
+        self.part_name = Some((fields.clone(), name.clone()));
         Some(name)
     }
 
@@ -1587,12 +1626,15 @@ impl Reader {
                 continue;
             }
             let net = self.region_net();
+            let part = self.part();
             self.push(Object {
                 dark: self.dark,
                 areas: shape::resolve_region(&c)
                     .map_err(|_| "a region could not be resolved into filled areas".to_string())?,
                 path: Some(Path::Region(c)),
                 net,
+                pen: None,
+                part,
             })?;
             if let Some(owner) = self.pad_owner() {
                 self.other_pad(owner);
@@ -2182,6 +2224,10 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "pen_tests.rs"]
+mod pen_tests;
 
 #[cfg(test)]
 #[path = "net_tests.rs"]
