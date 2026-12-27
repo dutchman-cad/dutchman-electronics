@@ -283,7 +283,7 @@ fn many_groups_of_one_track_write_it_once() {
 fn a_courtyard_of_very_many_pieces_stays_as_it_is() {
     let courtyard = |pieces: i32| {
         let path: Vec<Value> = (0..pieces)
-            .map(|i| line([f64::from(i), 0.0], [f64::from(i) + 0.5, 0.0]))
+            .map(|i| line([f64::from(i), 0.0], [f64::from(i + 1), 0.0]))
             .collect();
         let mut value = board();
         value["layers"]["yard"] = json!({"kind":"courtyard","side":"top"});
@@ -503,7 +503,8 @@ fn table_cells_check_output_as_they_are_written() {
 fn variant_names_count_while_the_board_list_is_built() {
     let mut value = board();
     for i in 0..100 {
-        value["variants"][format!("v{i:03}")] = json!({"name":format!("{i}{}", "V".repeat(1000))});
+        value["variants"][format!("v{i:03}")] =
+            json!({"name":format!("{i}{}", "V".repeat(1000)),"overrides":{}});
     }
     let doc = named("b", value);
     assert_eq!(write(&doc).matches("(variant ").count(), 100);
@@ -516,7 +517,7 @@ fn variant_fields_count_before_an_entry_is_finished() {
     let mut doc = part(json!({"pads":{}}), 0.0);
     doc.boards.get_mut("b").unwrap().variants.insert(
         "v".into(),
-        serde_json::from_value(json!({"name":"assembly"})).unwrap(),
+        serde_json::from_value(json!({"name":"assembly","overrides":{}})).unwrap(),
     );
     let fields: serde_json::Map<String, Value> = (0..100)
         .map(|i| (format!("field{i:03}"), json!("value")))
