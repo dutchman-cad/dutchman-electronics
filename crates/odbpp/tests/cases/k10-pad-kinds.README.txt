@@ -1,0 +1,27 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board
+../../../kicad-pcb/tests/boards/k10-pad-kinds.kicad_pcb.
+
+The source is a 50 x 50 mm two-layer board with every pad shape on every kind of hole, pads on the
+back only, and a part on the back.
+
+What the export says, beside the numbers of the board's README.txt (Y is written negated):
+  - The rounded rectangle with two cut corners is the symbol rect3000.0x2000.0xc400.0x24: 3 x 2, cut by
+    0.4, and 24 for the top left and bottom right corners. The rounding of the other two (0.2) is not
+    in the file.
+  - Trapezoids and custom pads are surfaces, already turned and placed.
+  - The turned pads of U2 on the back have the orientation 8 and the angle 330 for 30 degrees.
+  - The pads of U3, a part on the bottom turned 20 degrees, have the orientation 9 and the angle 20.0.
+    KiCad's Gerber plot shows them turned 20 degrees counterclockwise, seen from the top.
+  - U3's pad 2 has the same symbol, with 24, as the pads that are not mirrored.
+
+Source:   ../../../kicad-pcb/tests/boards/k10-pad-kinds.kicad_pcb
+Source SHA-256: d043a0a8f650765d982638410e285cd619206dac9dea08ae133622a916cdf8d3
+Output:   k10-pad-kinds/ (56 files, 50272 bytes, not counting fonts/standard)
+Output tree SHA-256: de0649de28f76efb9cc3dcb631124014cb5d0485d942bd1df2d98d51d92ac227
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-pad-kinds k10-pad-kinds.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.

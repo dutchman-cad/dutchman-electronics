@@ -1,0 +1,53 @@
+H optimize n staggered n
+$0 $NONE$
+#
+#Netlist points
+#
+0 0.80 113.0 -140.0 B e p staggered 0 0 0
+0 0 107.0 -135.0 D 2.40 2.40 e p
+0 0 113.0 -135.0 D 3.0 2.0 e p
+0 0 119.0 -135.0 D 3.0 2.0 e p
+0 0 125.0 -135.0 D 3.0 2.0 e p
+0 0 131.0 -135.0 D 3.0 2.0 e p
+0 0 137.0 -135.0 D 3.0 2.0 e p
+0 0 143.0 -135.0 D 2.0 2.0 e p
+0 0.80 107.0 -140.0 B e s staggered 0 0 0
+0 0.80 107.0 -123.0 B e e staggered 0 0 0
+0 0.60 107.0 -129.0 B e e staggered 0 0 0
+0 0.80 113.0 -123.0 B e e staggered 0 0 0
+0 0.60 113.0 -129.0 B e e staggered 0 0 0
+0 0.80 119.0 -123.0 B e e staggered 0 0 0
+0 0.60 119.0 -129.0 B e e staggered 0 0 0
+0 0.80 125.0 -123.0 B e e staggered 0 0 0
+0 0.60 125.0 -129.0 B e e staggered 0 0 0
+0 0.80 131.0 -123.0 B e e staggered 0 0 0
+0 0.60 131.0 -129.0 B e e staggered 0 0 0
+0 0.80 137.0 -123.0 B e e staggered 0 0 0
+0 0.60 137.0 -129.0 B e e staggered 0 0 0
+0 0.80 143.0 -123.0 B e e staggered 0 0 0
+0 0.60 143.0 -129.0 B e e staggered 0 0 0
+0 0 107.0 -105.0 T 2.40 2.40 e s
+0 0 113.0 -105.0 T 3.0 2.0 e s
+0 0 119.0 -105.0 T 3.0 2.0 e s
+0 0 125.0 -105.0 T 3.0 2.0 e s
+0 0 131.0 -105.0 T 3.0 2.0 e s
+0 0 137.0 -105.0 T 3.0 2.0 e s
+0 0 143.0 -105.0 T 2.0 2.0 e s
+0 0.80 107.0 -111.0 B e e staggered 0 0 0
+0 0.80 113.0 -111.0 B e e staggered 0 0 0
+0 0.80 119.0 -111.0 B e e staggered 0 0 0
+0 0.80 125.0 -111.0 B e e staggered 0 0 0
+0 0.80 131.0 -111.0 B e e staggered 0 0 0
+0 0.80 137.0 -111.0 B e e staggered 0 0 0
+0 0.80 143.0 -111.0 B e e staggered 0 0 0
+0 0.60 107.0 -117.0 B e e staggered 0 0 0
+0 0.60 113.0 -117.0 B e e staggered 0 0 0
+0 0.60 119.0 -117.0 B e e staggered 0 0 0
+0 0.60 125.0 -117.0 B e e staggered 0 0 0
+0 0.60 131.0 -117.0 B e e staggered 0 0 0
+0 0.60 137.0 -117.0 B e e staggered 0 0 0
+0 0.60 143.0 -117.0 B e e staggered 0 0 0
+0 0 124.603074 -145.420201 D 3.0 2.0 e p
+0 0 129.301537 -143.710101 D 3.0 2.0 e p
+0 0 134.0 -142.0 D 3.0 2.0 e p
+0 0 138.698463 -140.289899 D 2.0 2.0 e p

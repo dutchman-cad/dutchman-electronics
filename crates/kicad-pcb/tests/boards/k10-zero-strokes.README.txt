@@ -1,0 +1,32 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-zero-strokes: drawn lines, arcs, circles, rectangles, and tracks without a width, without a length, and without both, on each kind of layer. The board was written as text by fixtures/kicad/build_k10_own_cases.py, then loaded and saved by KiCad 10.0.9 (kicad-cli pcb upgrade --force; file version 20260206). All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 50 x 44, two copper layers, 1.6 thick, with KiCad's default stackup.
+
+Drawn shapes, one row for each layer: F.Cu at Y = 4, F.SilkS at 8, F.Mask at 12, F.Paste at 16, Cmts.User at 20, Edge.Cuts at 24. "Written" is the width in the text that KiCad loaded:
+
+| Shape | Written | Saved |
+|---|---|---|
+| line (4, Y) to (8, Y) | 0 | 0.1 |
+| line from (12, Y) to itself | 0.4 | 0.4 |
+| line from (16, Y) to itself | 0 | 0.1 |
+| quarter circle about (22, Y + 1), radius 2, from (22, Y - 1) to (24, Y + 1) | 0 | 0.1 |
+| arc whose three points are all (28, Y), not on Edge.Cuts | 0.4 | 0.4 |
+| circle about (34, Y), radius 1.5, not filled | 0 | 0.1 |
+| rectangle (40, Y - 1) to (44, Y + 1), not filled | 0 | 0.1 |
+
+So KiCad 10.0.9 gives a shape without a width and without a fill a stroke of 0.1.
+
+Tracks on net A, one row for each layer: F.Cu at Y = 32, B.Cu at Y = 38. KiCad saves the width 0 of a track as 0:
+
+| Track | Width |
+|---|---|
+| (4, Y) to (8, Y) | 0 |
+| (12, Y) to itself | 0.4 |
+| (16, Y) to itself | 0 |
+| quarter circle about (22, Y + 1), radius 2, from (22, Y - 1) to (24, Y + 1) | 0 |
+| arc whose three points are all (28, Y) | 0.4 |
+
+On Edge.Cuts the circle and the rectangle are cutouts of the board; the line and the quarter circle enclose nothing.
+KiCad's Gerber plots draw a line without a length as a dot of its width, and a track without a width with an aperture of 0.

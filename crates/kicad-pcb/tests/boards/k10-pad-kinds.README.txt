@@ -1,0 +1,34 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-pad-kinds: every pad shape with every kind of hole, and pads of the front only, of the back only, and of a part on the back. The board was written as text by fixtures/kicad/build_k10_own_cases.py, then loaded and saved by KiCad 10.0.9 (kicad-cli pcb upgrade --force; file version 20260206). All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 50 x 50, two copper layers, 1.6 thick, with KiCad's default stackup.
+
+Shapes, by column (A to G):
+  A  circle 2.4
+  B  oval 3 x 2
+  C  rectangle 3 x 2
+  D  rounded rectangle 3 x 2, ratio 0.25 (radius 0.5)
+  E  rounded rectangle 3 x 2, ratio 0.1 (radius 0.2), with the top left and bottom right corners cut by 0.4 (chamfer ratio 0.2)
+  F  trapezoid 3 x 2, delta (0.6, 0): the left side is 2.6 high, the right side 1.4
+  G  custom: a 2 x 2 rectangle joined with the polygon (-1, -1), (1.8, -1), (1.8, 0.5), (1, 1), (-1, 1)
+
+U1, on the top at (7, 5), not turned. The columns are at X = 7, 13, 19, 25, 31, 37, 43:
+
+| Y | Pads | Kind | Hole |
+|---|---|---|---|
+| 5 | 1A to 1G | surface, on F.Cu, F.Mask, and F.Paste | none |
+| 11 | 2A to 2G | plated | round 0.8 |
+| 17 | 3A to 3G | plated | slot 1.2 x 0.6 |
+| 23 | no numbers | not plated | round 0.8 |
+| 29 | no numbers | not plated | slot 1.2 x 0.6 |
+
+U2, on the top at (7, 35), not turned:
+  BA to BG at Y = 35 in the same seven columns: surface pads on B.Cu, B.Mask, and B.Paste only, turned 30 degrees.
+  F at (7, 40) and B at (13, 40): shape D, plated, round 0.8. They were written with copper on F.Cu alone and on B.Cu alone. KiCad 10.0.9 saves both with copper on both sides (*.Cu), F open in the front mask only and B in the back mask only.
+
+U3, on the bottom at (34, 42), turned 20 degrees: surface pads 1 to 4 with the shapes D, E, F, and G, at (24.603074, 45.420201), (29.301537, 43.710101), (34, 42), and (38.698463, 40.289899).
+
+KiCad's Gerber plot of B.Cu gives these corners on the board:
+  U3 pad 3  (33.035087, 43.734631), (35.648953, 42.144755), (35.170125, 40.829185), (32.145835, 41.291430)
+  U3 pad 4  (40.560920, 40.144109), (39.980175, 40.887571), (38.100791, 41.571611), (37.416751, 39.692227), (40.047890, 38.734570)

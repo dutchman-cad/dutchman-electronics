@@ -1,0 +1,20 @@
+UNITS=MM
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 2 134.0 -142.0 340.0 M U3 test_U3 ;0=1
+PRP Datasheet ''
+PRP Description ''
+PRP Value 'test'
+TOP 0 124.603074 -145.420201 340.0 M 0 44 1
+TOP 1 129.301537 -143.710101 340.0 M 0 45 2
+TOP 2 134.0 -142.0 340.0 M 0 46 3
+TOP 3 138.698463 -140.289899 340.0 M 0 47 4
+#

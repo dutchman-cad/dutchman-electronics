@@ -1,0 +1,38 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+IPC-2581 exports, revisions B and C, of our own CC0 test board
+../../../kicad-pcb/tests/boards/k10-via-protection.kicad_pcb.
+
+The source is a 50 x 30 mm four-layer board of 23 vias: blind, buried, and micro ones, and through ones
+with one protection each on the front, on the back, on both sides, and on neither.
+
+What the exports say, beside the numbers of the board's README.txt (Y is written negated):
+  - Each protection is a layer of its own whose pads lie on the vias that have it. The names count up:
+      layer         function         side     span            vias
+      F.Cu_2        COATINGNONCOND   TOP      none            covered in front
+      B.Cu_2        COATINGNONCOND   BOTTOM   none            covered behind
+      F.Cu_3        HOLEFILL         TOP      none            plugged in front
+      B.Cu_3        HOLEFILL         BOTTOM   none            plugged behind
+      F.Cu_4        COATINGNONCOND   TOP      none            tented in front, by a setting of the via
+      B.Cu_4        COATINGNONCOND   BOTTOM   none            tented behind, by a setting of the via
+      F.Cu_B.Cu_1   HOLEFILL         ALL      F.Cu to B.Cu    filled
+      F.Cu_B.Cu_2   COATINGCOND      ALL      F.Cu to B.Cu    capped
+    Each has two pads.
+  - Covering and tenting have the same function and side, so only the names tell them apart.
+  - The vias that are tented because the board says so are not on a tenting layer. They have no opening
+    on F.Mask and B.Mask, as in KiCad's Gerber plots.
+  - A setting of "no" is not in the file: such a via looks like one without the setting.
+  - Blind, buried, and micro vias are holes on the drill layers F.Cu_In1.Cu, In1.Cu_In2.Cu, and
+    In2.Cu_B.Cu. Nothing calls a via a micro one.
+  - The two revisions say the same of the vias.
+
+Source:   ../../../kicad-pcb/tests/boards/k10-via-protection.kicad_pcb
+Source SHA-256: ff0069a4fd51fde89fe2b9817c2e3f4918bb2f7d59bf1c7678fa7cac4885cff4
+Output:   k10-via-protection-b.xml (42136 bytes)
+Output SHA-256: 64c92ac5e7f9320f0fc7a10cd6d2e8f02a16443f4491ebcb2ab837452f437c8d
+Output:   k10-via-protection-c.xml (42208 bytes)
+Output SHA-256: 853d410786d8446873cfbcb5a4bb3ee1b57c71218f7843858f432c35144a19ca
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export ipc2581 --version B --units mm --precision 6 -o k10-via-protection-b.xml k10-via-protection.kicad_pcb
+Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-via-protection-c.xml k10-via-protection.kicad_pcb
