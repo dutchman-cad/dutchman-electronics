@@ -2591,9 +2591,16 @@ impl Reader {
             .child("tenting")
             .map(|flags| {
                 // KiCad 10 STEP honors nested side overrides only. Legacy bare
-                // words (including `none`) leave both sides covered.
-                ["front", "back"]
-                    .map(|side| flags.child(side).is_none_or(|n| n.str_at(0) != Some("no")))
+                // words (including `none`) leave both sides covered. A side that says `none`
+                // follows the board (`vias_without_a_word_follow_the_board`).
+                let [front, back] = self.default_tenting.unwrap_or([true, true]);
+                [("front", front), ("back", back)].map(|(side, of_board)| {
+                    match flags.child(side).and_then(|n| n.str_at(0)) {
+                        Some("no") => false,
+                        Some("none") => of_board,
+                        _ => true,
+                    }
+                })
             })
             .or(self.default_tenting)
             .map_or([None, None], |[front, back]| [Some(front), Some(back)]);
@@ -5405,11 +5412,14 @@ pub(crate) fn read(
         edge_closed: Vec::new(),
         edge_widths: BTreeMap::new(),
         // A KiCad 4 or 5 board that does not say `viasonmask` has covered vias: KiCad 10.0.9 saves
-        // `k5-names` with `(tenting (front yes) (back yes))`.
+        // `k5-names` with `(tenting (front yes) (back yes))`. A KiCad 10 board without the setting
+        // has covered vias too (`vias_without_a_word_follow_the_board`).
         default_tenting: root
             .child("setup")
             .and_then(setup_tenting)
-            .or(old.is_some().then_some([true, true])),
+            .or((old.is_some()
+                || root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION))
+            .then_some([true, true])),
         fonts_unused: Vec::new(),
         board_models: Vec::new(),
         model_budget: crate::embedded_models::MAX_TOTAL,

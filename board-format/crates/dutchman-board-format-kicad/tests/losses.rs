@@ -475,6 +475,31 @@ fn a_nul_in_a_name_does_not_cut_it_off() {
 }
 
 #[test]
+fn nets_that_only_a_nul_tells_apart_stay_apart() {
+    let (text, notes) = changed(|board| {
+        board["nets"]["n"]["net_name"] = json!("G\u{0}D");
+        board["nets"]["m"] = json!({"net_name":"G\u{fffd}D"});
+        board["vias"]["v"]["net"] = json!({"state":"net","id":"m"});
+    });
+    // The second of the two in the order of their IDs, "n" after "m", takes the new name.
+    assert!(text.contains("(net \"G\u{fffd}D_2\")"), "{text}");
+    assert!(text.contains("(net \"G\u{fffd}D\")"), "{text}");
+    assert!(
+        paths(&notes).contains(&"/boards/b/nets/n/net_name"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_shown_name_that_loses_its_outer_spaces_is_named() {
+    let (_, notes) = changed(|board| board["layers"]["silk"]["name"] = json!(" Words "));
+    assert!(
+        paths(&notes).contains(&"/boards/b/layers/silk/name"),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn what_the_file_has_no_place_for_is_named_once_and_nothing_else_is() {
     let mut value = plain();
     value["source_fidelity"] =

@@ -2279,7 +2279,8 @@ fn mask_side(
         return Mask::Closed;
     }
     let Some(margin) = margin else {
-        return Mask::Margin(margin_path, None, None);
+        // A path to the margins: the entry of this side is not there.
+        return Mask::Margin(format!("{path}/padstack/margins"), None, None);
     };
     if margin.ratio.is_some() {
         dropped(notes, &format!("{margin_path}/ratio"));

@@ -189,7 +189,8 @@ fn only_a_current_fill_is_written_and_its_rules_are_noted() {
         board["zones"]["filled"]["layers"] = json!(["x", "bottom", "top"]);
     });
     assert!(pour(&elements, "zones/filled/fill/regions/x/0").is_some());
-    assert!(lost(&notes, "zones/filled/fill/regions/top"));
+    // The path names the fill: it has no entry for that layer.
+    assert!(lost(&notes, "zones/filled/fill"));
 }
 
 #[test]
@@ -326,6 +327,25 @@ fn drill_details_a_hole_cannot_hold_are_noted() {
         board["drills"][0]["size_meaning"] = "tool".into();
     });
     assert!(lost(&notes, "drills/0/size_meaning"));
+}
+
+/// A quarter turn that was read back from a file is off by its last digits. It stays one edge.
+#[test]
+fn a_quarter_arc_with_rounded_ends_stays_one_edge() {
+    let more = 1e-10;
+    let outer = json!([
+        line((0.0, 0.0), (4.0, 0.0)),
+        arc((4.0, 1.0), 1.0, -90.0, 90.0 + more),
+        line((5.0, 1.0), (0.0, 0.0)),
+    ]);
+    let (elements, _) = written(|board| {
+        board["copper_regions"]["disk"]["regions"] = json!([{"outer": outer}]);
+    });
+    let pour = pour(&elements, "copper_regions/disk/0").unwrap();
+    let ring = pour["brep_shape"]["outer_ring"]["vertices"]
+        .as_array()
+        .unwrap();
+    assert_eq!(ring.len(), 3);
 }
 
 #[test]

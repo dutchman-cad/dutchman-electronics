@@ -53,9 +53,12 @@ pub(crate) fn note(
             name.unwrap_or(lone.net)
         );
         let mut note = Note::new("target.intent_flattened", Stage::Encode, message);
-        note.count = lone.count as u64;
         let pours: BTreeSet<&String> = lone.shapes.iter().filter_map(|i| shapes.get(*i)).collect();
         note.field_paths = pours.into_iter().cloned().collect();
+        // The pours can be fewer than the pieces that lie in them, or more: one piece can lie in
+        // two of them.
+        note.count = lone.count as u64;
+        note.omitted_examples = note.count.saturating_sub(note.field_paths.len() as u64);
         notes.push(note);
     }
 }

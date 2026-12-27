@@ -449,8 +449,20 @@ fn convert(
         #[cfg(not(feature = "altium"))]
         let altium = false;
         let kicad = request.target == Target::Kicad;
+        #[cfg(feature = "tscircuit")]
+        let circuit_json =
+            format == board_model::InputFormat::name(&tscircuit_json::CircuitJson) && !kicad;
+        #[cfg(not(feature = "tscircuit"))]
+        let circuit_json = false;
         let system = crate::overlay::SystemFonts::native();
-        crate::overlay::fit_texts(&outcome, altium, kicad, &system, &mut document);
+        crate::overlay::fit_texts(
+            &outcome,
+            altium,
+            kicad,
+            circuit_json,
+            &system,
+            &mut document,
+        );
     }
     // A KiCad board brings rules of its own, and the note about them says to copy those over.
     #[cfg(feature = "kicad")]

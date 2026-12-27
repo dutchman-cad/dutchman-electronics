@@ -1094,6 +1094,35 @@ fn text_defaults_and_file_thickness_survive_reading() {
     }
 }
 
+/// Original hand-written CC0 boards. KiCad 10.0.9's Gerber export of the mask opens on them:
+/// without a board setting only the front of the second via, and with one that opens both sides,
+/// all four.
+#[test]
+fn vias_without_a_word_follow_the_board() {
+    let read_with = |setup: &str| {
+        let text = format!(
+            r#"(kicad_pcb (version 20260206) (generator "hand")
+(general (thickness 1.6))
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user))
+{setup}
+(via (at 10 10) (size 1) (drill 0.4) (layers "F.Cu" "B.Cu") (net "N"))
+(via (at 14 10) (size 1) (drill 0.4) (layers "F.Cu" "B.Cu") (tenting (front no) (back none)) (net "N"))
+(gr_rect (start 0 0) (end 30 20) (stroke (width 0.1) (type default)) (fill no) (layer "Edge.Cuts"))
+)"#
+        );
+        let read = KiCad.read(text.as_bytes()).unwrap();
+        let vias = read.board.copper.iter().filter_map(|item| match item {
+            board_model::CopperItem::Via { tented, .. } => Some(*tented),
+            _ => None,
+        });
+        vias.collect::<Vec<_>>()
+    };
+    let (covered, open) = (Some(true), Some(false));
+    assert_eq!(read_with(""), [[covered, covered], [open, covered]]);
+    let setup = "(setup (pad_to_mask_clearance 0) (tenting (front no) (back no)))";
+    assert_eq!(read_with(setup), [[open, open], [open, open]]);
+}
+
 #[test]
 fn legacy_via_overrides_remain_covered_in_step() {
     for flags in ["none", "front", "back", "front back", ""] {
