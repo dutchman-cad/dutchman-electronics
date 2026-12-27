@@ -95,10 +95,17 @@ fn display(
                 .filter(|(n, _)| light_names.iter().any(|l| l.number == **n))
                 .map(|(n, p)| ((*n).to_string(), p.net.map(str::to_string)))
                 .collect();
-            super::lights(&pins, &Words::default(), Source::Layout, reference, notes)
-                .iter()
-                .map(|l| model::channel(&super::channel(l, &own, graph)))
-                .collect::<Vec<_>>()
+            super::lights(
+                &pins,
+                &Words::default(),
+                Source::Layout,
+                reference,
+                notes,
+                false,
+            )
+            .iter()
+            .map(|l| model::channel(&super::channel(l, &own, graph)))
+            .collect::<Vec<_>>()
         });
     if backlight.as_ref().is_some_and(|channels| {
         channels
