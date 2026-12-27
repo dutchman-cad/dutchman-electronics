@@ -33,6 +33,9 @@ pub enum Format {
     Ipc2581,
     Odbpp,
     Easyeda,
+    Librepcb,
+    Gencad,
+    Fritzing,
 }
 
 impl Format {
@@ -51,11 +54,14 @@ impl Format {
             Format::Ipc2581 => "ipc2581",
             Format::Odbpp => "odbpp",
             Format::Easyeda => "easyeda_std",
+            Format::Librepcb => "librepcb",
+            Format::Gencad => "gencad",
+            Format::Fritzing => "fritzing",
         }
     }
 }
 
-/// One board file, or the folder of an ODB++ job.
+/// One board file, the project file of a LibrePCB board, or the folder of an ODB++ job.
 #[derive(Clone, Debug)]
 pub struct Source {
     pub format: Format,
@@ -100,6 +106,10 @@ macro_rules! every_format {
             odbpp_3: Odbpp 2 of 4;
             odbpp_4: Odbpp 3 of 4;
             easyeda: Easyeda 0 of 1;
+            librepcb: Librepcb 0 of 1;
+            gencad_1: Gencad 0 of 2;
+            gencad_2: Gencad 1 of 2;
+            fritzing: Fritzing 0 of 1;
         }
     };
     ($check:path; $($name:ident: $format:ident $part:literal of $parts:literal;)*) => {
@@ -214,6 +224,12 @@ pub fn sources(format: Format) -> Vec<Source> {
                 }
             }
             Format::Gerber => found.extend(gerber_entries(files)),
+            // The file that a person opens names the folder of the whole project.
+            Format::Librepcb => found.extend(
+                files
+                    .into_iter()
+                    .filter(|path| path.extension().is_some_and(|e| e == "lpp")),
+            ),
             _ => found.extend(files.into_iter().filter(|path| is_of(path, format))),
         }
     }
@@ -414,6 +430,11 @@ pub fn command(input: &Path, target: Target, folder: &Path) -> Result<Shown, Str
         board: None,
         project: None,
         entry: None,
+        layer_map: Default::default(),
+        look: Default::default(),
+        model_map: None,
+        module_map: None,
+        heatsink_map: None,
     };
     let mut shown = None;
     let outcome = convert::run_seen(&request, &mut |seen| {
