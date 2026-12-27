@@ -343,6 +343,7 @@ const SAYS_WHAT: &[&str] = &[
     "lost",
     "lower than",
     "missing",
+    "neither is written",
     "no longer",
     "no place for",
     "not ",
@@ -409,6 +410,10 @@ fn counts_what_it_names(note: &Note) -> bool {
     note.count == counts(note.field_paths.len())
         || (!note.objects.is_empty() && note.count == counts(note.objects.len()))
         || fields_of_one
+        // It says how many there are, and they lie in more objects than that.
+        || (note.omitted_examples == 0
+            && note.message.starts_with(&format!("{} ", note.count))
+            && note.count < counts(note.field_paths.len()))
 }
 
 /// The path of the object that a path leads into: up to the first ID or place in a list after the
