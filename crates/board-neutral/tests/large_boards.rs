@@ -294,3 +294,35 @@ fn thousands_of_bad_tracks_are_each_left_out_with_a_note() {
     let paths = doc.notes.iter().flat_map(|n| &n.field_paths);
     assert_eq!(paths.filter(|p| named(p)).count(), 1000);
 }
+
+#[test]
+fn the_outline_widths_count_on_every_outline_layer() {
+    // An outline of 200 lines, each with a width of 15 characters.
+    let step = |i: u32| (f64::from(i) * 1.8).to_radians().sin_cos();
+    let corner = |i: u32| p(150.0 + 100.0 * step(i).1, 150.0 + 100.0 * step(i).0);
+    let outer = Contour {
+        segments: (0..200)
+            .map(|i| Segment::Line {
+                from: corner(i),
+                to: corner((i + 1) % 200),
+            })
+            .collect(),
+    };
+    let with_layers = |count: usize| {
+        let mut board = board();
+        board.outline.outer = outer.clone();
+        board.outline_segment_widths = vec![vec![0.1234567890123; 200]];
+        for i in 0..count {
+            let mut edge = layer(&format!("Edge {i}"), None, None);
+            edge.kind = LayerKind::Outline;
+            board.layers.push(edge);
+        }
+        board
+    };
+    let doc = convert_within(&with_layers(1), &[], &work(1_500_000)).unwrap();
+    let widths = &doc.boards["board"].layers["layer-3"].attributes["outline_widths"];
+    assert_eq!(widths.len(), 200 * 16 - 1);
+    // 1,000 layers would hold 3,199,000 bytes.
+    let refusal = convert_within(&with_layers(1000), &[], &work(1_500_000)).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_work_units");
+}

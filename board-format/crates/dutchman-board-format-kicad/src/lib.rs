@@ -1,7 +1,8 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{
-    check, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing, Point,
+    check, check_paths, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing,
+    Point,
 };
 use serde_json::Value;
 use std::cell::OnceCell;
@@ -14,6 +15,7 @@ mod dimensions;
 mod distances;
 mod fit;
 mod kept;
+mod limits;
 mod losses;
 mod marks;
 mod mask_settings;
@@ -58,12 +60,16 @@ struct Growth<'a> {
 
 impl Growth<'_> {
     fn check(&mut self, output: &str, notes: &[Note]) -> Result<(), Refusal> {
-        self.budget.check(
-            "max_output_bytes",
-            self.budget.max_output_bytes,
-            output.len() as u64,
-        )?;
+        self.room(output.len())?;
         self.report(notes)
+    }
+
+    /// Checks that this many bytes of output are allowed.
+    fn room(&self, bytes: usize) -> Result<(), Refusal> {
+        let allowed = self.budget.max_output_bytes;
+        self.budget
+            .check("max_output_bytes", allowed, bytes as u64)?;
+        Ok(())
     }
 
     /// Checks the loss report alone. A path repeats the ID of the board for every object that is
@@ -122,50 +128,54 @@ fn ends(used: &CurveUse) -> Option<(Point, Point)> {
 /// between two curves stays. Returns the contour and how many segments were left out.
 fn join_short_lines(contour: &[CurveUse], widths: &mut Vec<f64>) -> (Vec<CurveUse>, usize) {
     let mut out = contour.to_vec();
+    let total = out.len();
     let mut joined: usize = 0;
-    let mut i: usize = 0;
-    while out.len() > 3 && i < out.len() {
+    // The segments that stay move to the front as we go, so each one is moved once at most.
+    let mut kept: usize = 0;
+    for at in 0..total {
         let short = out
-            .get(i)
+            .get(at)
+            .filter(|_| total.saturating_sub(joined) > 3)
             .and_then(ends)
             .filter(|(a, b)| a.distance(*b) < WELD);
-        let Some((a, b)) = short else {
-            i = i.saturating_add(1);
-            continue;
-        };
-        let before = i.checked_sub(1).unwrap_or(out.len().saturating_sub(1));
-        let after = Some(i.saturating_add(1)).filter(|j| *j < out.len());
-        let beside = [before, after.unwrap_or(0)];
-        let moved = beside.into_iter().any(|j| {
-            let Some(used) = out.get_mut(j) else {
-                return false;
-            };
-            if ends(used).is_none_or(|(start, end)| start.distance(end) < WELD) {
-                return false;
-            }
-            let Curve::Line { start, end } = &mut used.curve else {
-                return false;
-            };
-            for (from, to) in [(a, b), (b, a)] {
-                for point in [&mut *start, &mut *end] {
-                    if point.distance(from) < WELD * 0.001 {
-                        *point = to;
-                        return true;
+        let moved = short.is_some_and(|(a, b)| {
+            // Those around it that still stand: the last one that stays, and the next one.
+            let before = kept.checked_sub(1).unwrap_or(total.saturating_sub(1));
+            let after = Some(at.saturating_add(1)).filter(|j| *j < total);
+            let beside = [before, after.unwrap_or(0)];
+            beside.into_iter().any(|j| {
+                let Some(used) = out.get_mut(j) else {
+                    return false;
+                };
+                if ends(used).is_none_or(|(start, end)| start.distance(end) < WELD) {
+                    return false;
+                }
+                let Curve::Line { start, end } = &mut used.curve else {
+                    return false;
+                };
+                for (from, to) in [(a, b), (b, a)] {
+                    for point in [&mut *start, &mut *end] {
+                        if point.distance(from) < WELD * 0.001 {
+                            *point = to;
+                            return true;
+                        }
                     }
                 }
-            }
-            false
+                false
+            })
         });
         if moved {
-            out.remove(i);
-            if i < widths.len() {
-                widths.remove(i);
-            }
             joined = joined.saturating_add(1);
-        } else {
-            i = i.saturating_add(1);
+            continue;
         }
+        out.swap(kept, at);
+        if at < widths.len() {
+            widths.swap(kept, at);
+        }
+        kept = kept.saturating_add(1);
     }
+    out.truncate(kept);
+    widths.truncate(kept);
     (out, joined)
 }
 
@@ -661,6 +671,7 @@ fn routes(
     // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
     // refuses a file with a `net` line of its own.
     let mut met = std::collections::BTreeMap::<(String, String), track_ends::TrackEnds>::new();
+    let mut waiting: usize = 0;
     for (id, route) in in_order(&board.routes) {
         growth.report(notes)?;
         let field = format!("{path}/routes/{id}");
@@ -748,11 +759,15 @@ fn routes(
             let from = text.len();
             for shape in geometry {
                 let shape = shape.replacen("(gr_", "(fp_", 1);
+                let before = text.len();
                 text.push_str(&format!(
                     "{shape} (stroke (width {width}) (type default)) (layer {}){net})\n",
                     quoted(&name)
                 ));
-                growth.check(text, notes)?;
+                // The text of all parts waits for them, so it counts together.
+                waiting = waiting.saturating_add(text.len().saturating_sub(before));
+                growth.room(output.len().saturating_add(waiting))?;
+                growth.report(notes)?;
             }
             if route.locked == Some(true) {
                 marks::lock(text, from);
@@ -1186,6 +1201,8 @@ fn write_board(
     if document.boards.len() != 1 {
         return Err(refuse("Select exactly one board"));
     }
+    check_paths(document, budget)?;
+    limits::kept(document, budget)?;
     // KiCad knows a net by its name only, so every net that is written needs one of its own.
     let (named, renamed) = name_nets(document);
     let document: &Document = &named;
@@ -1269,7 +1286,7 @@ fn write_board(
         &format!("/boards/{id}"),
     )?;
     let layers = pad_shapes::Layers::new(board, &copper);
-    let mut marks = marks::Marks::new(board);
+    let mut marks = marks::Marks::new(board, budget)?;
     let mut lines = std::collections::BTreeMap::new();
     routes(
         board,
@@ -1511,7 +1528,7 @@ fn write_board(
     output.push_str(")\n");
     growth.check(&output, &notes)?;
     let encoded = Encoded {
-        bytes: numbers::settle(&output).into_bytes(),
+        bytes: numbers::settle(&output, budget)?.into_bytes(),
         notes: dutchman_board_core::gather(notes),
     };
     Ok((encoded, growth.sizes, files))

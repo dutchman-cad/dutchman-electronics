@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 //! Compare loss notes with the full serialization used before the small views.
 use super::super::extras;
 use super::*;
@@ -11,7 +11,7 @@ fn noted(value: &Value, written: &[&str]) -> Vec<Note> {
 }
 
 #[test]
-fn small_views_keep_every_unwritten_field() {
+fn small_views_keep_every_unwritten_field() -> Result<(), Box<dyn std::error::Error>> {
     let curve = json!({"curve":{"type":"line","start":{"x":0,"y":0},"end":{"x":1,"y":0}}});
     let region = json!({"outer":[curve]});
     let metadata = json!({"name":"shape","attributes":{"extra":"value"},
@@ -22,15 +22,14 @@ fn small_views_keep_every_unwritten_field() {
     graphic["stroke"] = json!({"width":0.2,"style":"dash_dot_dot"});
     graphic["filled"] = json!(false);
     graphic["owner"] = json!({"kind":"component","id":"c"});
-    let graphic: Graphic = serde_json::from_value(graphic).unwrap();
+    let graphic: Graphic = serde_json::from_value(graphic)?;
     let mut copper = metadata.clone();
     copper["layer"] = json!("top");
     copper["regions"] = json!([region]);
     copper["owner"] = json!({"kind":"component","id":"c"});
-    let copper: CopperRegion = serde_json::from_value(copper).unwrap();
+    let copper: CopperRegion = serde_json::from_value(copper)?;
     let fill: FilledResult = serde_json::from_value(json!({"validity":"current", "engine":"fill",
-        "engine_version":"1","input_digest":"digest","regions":{"top":[region]}}))
-    .unwrap();
+        "engine_version":"1","input_digest":"digest","regions":{"top":[region]}}))?;
     let mut zone = metadata;
     zone["layers"] = json!(["top"]);
     zone["boundary"] = json!([region]);
@@ -43,7 +42,7 @@ fn small_views_keep_every_unwritten_field() {
     zone["island_removal"] = json!({"enabled":true,"min_area":0.3});
     zone["hatch"] = json!({"pitch":1,"angle":45,"width":0.2});
     zone["fill_style"] = json!("hatched");
-    let zone: Zone = serde_json::from_value(zone).unwrap();
+    let zone: Zone = serde_json::from_value(zone)?;
     for (full, small, written) in [
         (
             serialized(&graphic),
@@ -60,10 +59,12 @@ fn small_views_keep_every_unwritten_field() {
     ] {
         assert_eq!(noted(&full, &written), noted(&small, &written));
     }
+    Ok(())
 }
 
 #[test]
-fn collection_notes_match_full_serialization_including_empty_objects() {
+fn collection_notes_match_full_serialization_including_empty_objects(
+) -> Result<(), Box<dyn std::error::Error>> {
     let member = json!([{"kind":"component","id":"c"}]);
     let class = json!({"name":"Power","attributes":{"kind":"component_class"},"members":member});
     for groups in [
@@ -74,12 +75,13 @@ fn collection_notes_match_full_serialization_including_empty_objects() {
     ] {
         let board: Board = serde_json::from_value(json!({"groups":groups,
             "netclasses":{"empty":{}},"frames":{"f":{"layer":"silk",
-                "min":{"x":0,"y":0},"max":{"x":1,"y":1}}}}))
-        .unwrap();
+                "min":{"x":0,"y":0},"max":{"x":1,"y":1}}}}))?;
         let mut full = serialized(&board);
         for (id, group) in &board.groups {
             if group.component_class().is_some() {
-                full["groups"].as_object_mut().unwrap().remove(id);
+                if let Some(groups) = full["groups"].as_object_mut() {
+                    groups.remove(id);
+                }
             }
         }
         let mut old = Vec::new();
@@ -113,4 +115,5 @@ fn collection_notes_match_full_serialization_including_empty_objects() {
         unheld_board(&board, "/boards/b", &mut new);
         assert_eq!(old, new);
     }
+    Ok(())
 }

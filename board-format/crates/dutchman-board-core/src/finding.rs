@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Finding {
     /// Stable code from [`FINDING_CODES`].
     pub code: String,
-    /// JSON pointer to the offending value.
+    /// JSON pointer to the offending value. An ID longer than 256 characters is shortened in it.
     pub path: String,
     pub message: String,
 }

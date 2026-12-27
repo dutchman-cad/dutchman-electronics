@@ -1105,3 +1105,16 @@ A netlist or placement file that cannot be parsed uses the existing `{name} was 
 The source's title block, variant, picture, table, and barcode notes remain for outputs without
 these features. The KiCad writer answers a source note only when it preserves everything counted
 by that note. Unknown extension versions retain the existing extension-loss note.
+
+The KiCad writer refuses the operation with `budget.max_work_units`,
+`budget.max_output_bytes`, or `budget.max_depth` before preserved records can
+expand beyond the caller's budget. Picture data counts for every placement;
+table cells, variant fields, group memberships, and final number formatting
+also count as they grow. A budget refusal returns no partial board. The default
+work budget allows a hundred million record values or over six gigabytes of
+text scanning; the depth cap allows 64 nested record containers. These are
+work safeguards, not limits on ordinary board sizes.
+
+| Source | Reported assumption or omission |
+|---|---|
+| `crates/board-neutral/src/repair.rs` | `target.feature_dropped`: a drawing with a non-finite coordinate is omitted on its own, with its path and the validation reason; the remaining board is kept. |
