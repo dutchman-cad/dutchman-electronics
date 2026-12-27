@@ -42,6 +42,7 @@ use geo::winding_order::{Winding, WindingOrder};
 mod arcs;
 mod area_budget;
 mod path_budget;
+mod shrink;
 mod spatial;
 mod validity;
 use spatial::LocalOps;
@@ -1874,9 +1875,37 @@ fn overlays_with_system_fonts_and_budget(
                         };
                         *open = match side_tented {
                             Some(true) => None,
-                            _ => {
+                            _ => 'open: {
                                 if by < 0.0 {
-                                    // A polygon cannot be shrunk here: it is opened as itself.
+                                    let left = match outlines.as_slice() {
+                                        [one] => (if kicad || altium {
+                                            geometry
+                                        } else {
+                                            Geometry {
+                                                chord: CHORD,
+                                                ..geometry
+                                            }
+                                        })
+                                        .contour(one)
+                                        .and_then(|p| shrink::shrunk(&p, -by)),
+                                        _ => None,
+                                    };
+                                    if let Some(left) = left {
+                                        // As for a plain pad, the opening is never smaller
+                                        // than the drill, and a pad without one that is shrunk
+                                        // away has no opening.
+                                        let drill = hole
+                                            .or_else(|| {
+                                                mapped_drills
+                                                    .get(&(at.x.to_bits(), at.y.to_bits()))
+                                                    .copied()
+                                            })
+                                            .and_then(|h| geometry.hole_polygon(*at, 0.0, h));
+                                        let shapes: Vec<_> =
+                                            left.into_iter().chain(drill).collect();
+                                        break 'open (!shapes.is_empty()).then_some(shapes);
+                                    }
+                                    // We cannot shrink this outline: it is opened as itself.
                                     unshrunk = unshrunk.saturating_add(1);
                                 }
                                 let octagons: Option<Vec<Contour>> = (altium && by > 0.0)
