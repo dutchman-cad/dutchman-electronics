@@ -761,9 +761,10 @@ fn a_user_drawing_never_supplies_a_missing_board_outline() {
             );
             assert!(!has(&out, Severity::Warning, "as the board outline"));
             if design {
-                assert!(drawings(&out.board)
-                    .iter()
-                    .any(|(name, _, _, count)| { name.ends_with("-User_1.gbr") && *count == 4 }));
+                // The four sides of the rectangle are one path.
+                let found = drawings(&out.board);
+                let user = found.iter().find(|d| d.0.ends_with("-User_1.gbr")).unwrap();
+                assert_eq!((user.3, strokes(&out.board, user.0).len()), (1, 4), "{set}");
             }
         }
     }

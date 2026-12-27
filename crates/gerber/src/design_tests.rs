@@ -4,6 +4,8 @@
 
 use std::path::{Path as FilePath, PathBuf};
 
+use board_model::Point;
+
 use super::*;
 
 /// How far, in mm, the two may lie apart along an edge: the tolerance of this repository.
@@ -15,12 +17,12 @@ fn gerbers(folder: &FilePath, found: &mut Vec<PathBuf>) {
         let path = entry.unwrap().path();
         if path.is_dir() {
             gerbers(&path, found);
-        } else if std::fs::read(&path)
-            .unwrap()
-            .windows(4)
-            .any(|w| w == b"%FSL")
-        {
-            found.push(path);
+        } else {
+            // Our Gerber files start with a `%` command; no other file of the tests does.
+            let bytes = std::fs::read(&path).unwrap();
+            if bytes.starts_with(b"%") && bytes.windows(4).any(|w| w == b"%FSL") {
+                found.push(path);
+            }
         }
     }
 }
@@ -44,12 +46,22 @@ fn ink(objects: &[Object]) -> (Vec<Area>, usize) {
         let Graphic::Path { contour, width, .. } = graphic else {
             panic!("{graphic:?}");
         };
-        for chord in shape::flatten(&contour).windows(2) {
-            let pen = shape::stadium(chord[0], chord[1], width / 2.0);
-            areas.push(Area::solid(pen));
+        for segment in contour.segments {
+            for chord in course(vec![segment]).windows(2) {
+                let pen = shape::stadium(chord[0], chord[1], width / 2.0);
+                areas.push(Area::solid(pen));
+            }
         }
     }
     (areas, lines)
+}
+
+/// The points along segments that go on from each other, with the end of the last one.
+fn course(segments: Vec<Segment>) -> Vec<Point> {
+    let end = segments.last().map(|s| shape::ends(s).1);
+    let mut points = shape::flatten(&Contour { segments });
+    points.extend(end);
+    points
 }
 
 fn union(areas: &[Area]) -> Vec<Area> {
@@ -61,7 +73,7 @@ fn union(areas: &[Area]) -> Vec<Area> {
 fn beyond(one: &[Area], two: &[Area]) -> Vec<Area> {
     let two: Vec<&Area> = two.iter().collect();
     let edge = |c: &Contour| -> f64 {
-        let points = shape::flatten(c);
+        let points = course(c.segments.clone());
         points.windows(2).map(|w| shape::dist(w[0], w[1])).sum()
     };
     shape::subtract(one, &two)
