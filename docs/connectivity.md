@@ -51,25 +51,58 @@ layer. A hole covering its entire land leaves no ring. Plated holes still connec
 through their barrels, including a via whose hole is as large as its diameter;
 unplated holes with no remaining ring contribute no copper. A drill partly
 crossing a land boundary
-withholds the check because the ring would not be a valid polygon. Empty shape
+withholds the check because the ring would not be a valid polygon. A drill that
+only touches the boundary, or passes it by at most 0.0002 mm, does not cross it:
+a slot as large as its oval pad takes the whole land. Empty shape
 lists describe known empty copper; an invalid or empty contour does not.
 
-Circular boundaries use chords with at most 0.0001 mm radial error. Contacts
-within that distance can be sensitive to the approximation. Coordinates must be
-finite and within 10 million millimeters of the origin. Contours are expected to
-be valid areas supplied by the reader; this check does not repair polygons.
+Round shapes are exact. We keep each as a core and a radius around it: a point for a
+via, a round pad, or a round drill; a line for a straight track, an oblong pad, or a slot;
+an arc for an arc track; and a smaller rectangle for a pad with rounded corners. Two shapes
+touch when their cores are no farther apart than the sum of the radii, and touching counts
+as contact. Distances up to 0.000000001 mm more than that count too, so that rounding
+does not part copper that just touches. A land with a hole touches what its outer shape
+touches, except copper that lies in the hole and clear of the hole's edge.
 
-An R-tree on each layer selects overlapping bounding boxes before polygon contact
+Other areas (region copper, and pads with drawn outlines) are polygons with holes. Their
+arcs use chords with at most 0.0001 mm radial error, and contacts within that distance can be
+sensitive to the approximation. An outline or a region that is one whole circle without holes
+is a disc. Each point of a polygon is stored once. Coordinates must be
+finite and within 10 million millimeters of the origin. Contours are expected to
+be valid areas supplied by the reader; this check does not repair polygons, except for the holes of an area.
+
+A point of an area is copper when it lies inside the outline and in none of the holes. Holes may
+overlap, cover each other, or reach past the outline, as the clearances of close vias on a plane do.
+We merge the holes that touch or cross each other, leave out those that another hole covers or that
+lie outside, and cut the ones that reach the outline from it. This can cut an area into parts. Each
+part is a piece of copper of its own, so two vias on different parts are open unless other copper
+joins them. Parts that meet only in a point are apart. We drop parts smaller than 0.000001 mm².
+Merging rounds to a grid, so contacts of such an area count up to a 33-millionth of its size, and
+never more than 0.0001 mm. An area whose holes keep apart stays as it is, point for point.
+
+In `isolated`, a part that touches nothing doesn't count when another part of its area touches
+something. When no part touches anything, the area counts once.
+
+An R-tree on each layer selects overlapping bounding boxes before contact
 tests. Union/find collects islands, including connections through plated holes.
-There is no scan comparing every item with every other item. Limits are 200,000
-source items and expanded pieces, 256 layers, 1,000,000 sampled vertices, and
-20,000,000 work units. Each shape's edges have their own R-tree, so a contact
-test compares only edges whose bounding boxes overlap. Each compared pair costs a
-unit. When no edges meet, one point of each shape decides whether it lies inside
-the other, found by counting the edges a ray from that point crosses, one unit each.
-Drill tests are charged to the same budget. Original contour counts multiplied by layer
-count are conservatively bounded before copying geometry. An arc may use at most
-100,000 chords. Dense overlaps therefore stop at a bounded budget.
+There is no scan comparing every item with every other item. The limits are:
+
+- 200,000 source items, and 200,000 pieces of copper once each item is on its layers.
+- 256 layers.
+- 1,000,000 polygon points. Round shapes have none and a pad with rounded corners has five. A
+  shape that several layers share is worked out and counted once, so the number of layers
+  does not multiply the count.
+- 100,000 chords in one arc of a polygon.
+- 20,000,000 work units.
+
+Each polygon's edges have their own R-tree, so a contact test compares only nearby edges.
+Every distance or pair of edges compared costs a unit, and so does every group of edges (at
+most six boxes) opened on the way there. When no edges are near, one point of each shape
+decides whether it lies inside the other, found by counting the edges a ray from that point
+crosses on its way to the nearer side, one unit each. Drill tests are charged to the same
+budget, and so is merging holes, before it starts: a few units for each edge, and more for each
+place where edges cross. The segments of the original contours are counted before any point is worked out.
+Dense overlaps therefore stop at a bounded budget.
 
 If geometry is unusable or any limit is exceeded, the entire check is withheld.
 A Dropped note gives the specific reason, for example
@@ -94,6 +127,7 @@ those past that.
 
 - Compared: tracks, vias, pads, plated holes, copper drawings, and the fills that the file stores
   (Altium pours, KiCad zones). Copper closer than 0.0001 mm touches.
+- Overlapping holes of an area count as described under Geometry.
 - Left out: fills that we work out ourselves (Eagle polygons, Altium internal planes), and text on
   copper.
 - On an inner layer, the ring of a via or drilled pad counts only where a track of its net joins
@@ -131,5 +165,9 @@ that its GND pads do not short the VCC plane, and that the one GND pad its rules
 unconnected is reported as a second island.
 Synthetic tests cover implied and stated plane lands, barrel contact, same-net
 relief spokes, empty pad layers, ringless holes, and specific refusal reasons.
+The tests also keep an older form of the check, which samples every round shape into points.
+Both get the same findings on boards generated from a fixed seed: random copper, and pairs of
+shapes at many angles that overlap by 0.001 mm or are 0.001 mm apart. The older form takes holes
+as they are, so areas with overlapping holes are compared with plain sample points instead.
 
 We also audit all CC0 Fusion boards and the configured public Eagle fixture set for shorts and incomplete checks, printing isolated-area counts for review.
