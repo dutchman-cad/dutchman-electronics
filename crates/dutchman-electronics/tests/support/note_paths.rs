@@ -7,7 +7,7 @@
 
 use board_model::{Board, CopperItem, Graphic};
 use dutchman_board_core::{Note, Severity};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The parts of a JSON pointer (RFC 6901), with `~1` and `~0` as `/` and `~` again.
 pub fn parts(path: &str) -> Vec<String> {
@@ -55,6 +55,43 @@ pub struct Named {
     pub whole_parts: BTreeSet<usize>,
     /// The layers that are left out with all that is on them.
     pub layers: BTreeSet<usize>,
+    /// The pads that a note says are written as several pads, by their places in the copper.
+    pub split: BTreeMap<usize, Split>,
+    /// The pads whose gaps a note says are filled.
+    pub filled: BTreeSet<usize>,
+    /// By layer, how many texts a counted note leaves out beside those whose paths it lists.
+    pub unlisted_texts: BTreeMap<usize, u64>,
+}
+
+/// How a note says one pad is written.
+#[derive(Debug, Clone, Copy)]
+pub struct Split {
+    /// How many pads it becomes.
+    pub pads: usize,
+    /// One on each outer face, whatever layer the source item is on.
+    pub outer_faces: bool,
+}
+
+/// The place in the copper that a path names, as `/copper/3` or with a part such as `pad-3`.
+fn copper_place(parts: &[String]) -> Option<usize> {
+    if let [list, place, ..] = parts {
+        if list == "copper" {
+            return place.parse().ok();
+        }
+    }
+    let mut pads = parts.iter().filter_map(|part| part.strip_prefix("pad-"));
+    pads.find_map(|place| place.parse().ok())
+}
+
+/// The place of a text, when the path names a text whole.
+fn whole_text(parts: &[String]) -> Option<usize> {
+    match parts {
+        [list, place] if list == "texts" => place.parse().ok(),
+        [boards, _, list, id] if boards == "boards" && list == "texts" => {
+            id.strip_prefix("text-")?.parse().ok()
+        }
+        _ => None,
+    }
 }
 
 impl Named {
@@ -69,9 +106,49 @@ impl Named {
             for path in &note.field_paths {
                 named.add(&parts(path), board);
             }
+            named.said(note, board);
         }
         named.follow(board);
         named
+    }
+
+    /// What only the words or the count of a note say.
+    fn said(&mut self, note: &Note, board: &Board) {
+        let paths: Vec<Vec<String>> = note.field_paths.iter().map(|p| parts(p)).collect();
+        let shared = note
+            .message
+            .split_once("it becomes ")
+            .and_then(|(_, rest)| {
+                let (pads, rest) = rest.split_once(' ')?;
+                rest.starts_with("pads that share a port")
+                    .then(|| pads.parse::<usize>().ok())
+                    .flatten()
+            });
+        let outer = note
+            .message
+            .contains("lie on both outer copper layers. The new file holds each as two pads");
+        let split = shared.or(outer.then_some(2)).map(|pads| Split {
+            pads,
+            outer_faces: outer,
+        });
+        let filled = note.message.contains("with its gaps filled");
+        for place in paths.iter().filter_map(|path| copper_place(path)) {
+            if let Some(split) = split {
+                self.split.insert(place, split);
+            }
+            if filled {
+                self.filled.insert(place);
+            }
+        }
+        // A counted note lists only its first paths.
+        let texts: Vec<usize> = paths.iter().filter_map(|path| whole_text(path)).collect();
+        if texts.len() == paths.len() {
+            let first = texts.first().and_then(|&text| board.texts.get(text));
+            if let Some(text) = first {
+                let more = self.unlisted_texts.entry(text.layer).or_default();
+                *more = more.saturating_add(note.omitted_examples);
+            }
+        }
     }
 
     fn add(&mut self, parts: &[String], board: &Board) {

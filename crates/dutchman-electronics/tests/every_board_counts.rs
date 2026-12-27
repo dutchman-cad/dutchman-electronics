@@ -26,7 +26,8 @@ use board_model::{
 use dutchman_board_model::{name_nets, sample_path, CurveUse, Document};
 use dutchman_electronics::convert::Target;
 use every_board::{command, every_format, Scratch, Shown, Source};
-use geo::{Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon};
+use geo::{Area, BooleanOps, ConvexHull, Coord, LineString, MultiPolygon, Polygon};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "support/board_pieces.rs"]
@@ -66,6 +67,55 @@ struct Inventory {
     holes: BTreeMap<String, Vec<(usize, Polygon)>>,
     /// How many there are of each kind of object, and how many of them no note names.
     counts: BTreeMap<String, (usize, usize)>,
+    /// Where the texts of each kind among them are.
+    text_places: BTreeMap<String, String>,
+    /// Where a drilled pad or via has no ring: the face and the place of its hole.
+    bare: BTreeSet<Ringless>,
+    /// The holes whose ring here was not counted because the new file states that it has none.
+    removed: BTreeSet<Hole>,
+}
+
+/// The place of a hole, in micrometers.
+type Hole = (i64, i64);
+
+/// A face without a ring, and the hole it goes around.
+type Ringless = (String, Hole);
+
+fn hole_at(at: Point) -> Hole {
+    let micrometers = |v: f64| (v * 1000.0).round() as i64;
+    (micrometers(at.x), micrometers(at.y))
+}
+
+/// The copper layers of the plated pads with a hole, by the place of the hole.
+fn pad_layers(board: &Board) -> BTreeMap<Hole, BTreeSet<usize>> {
+    let mut all: BTreeMap<Hole, BTreeSet<usize>> = BTreeMap::new();
+    for item in &board.copper {
+        let (CopperItem::Pad {
+            layer,
+            at,
+            hole: Some(_),
+            plated: true,
+            ..
+        }
+        | CopperItem::PolygonPad {
+            layer,
+            at,
+            hole: Some(_),
+            plated: true,
+            ..
+        }) = item
+        else {
+            continue;
+        };
+        all.entry(hole_at(*at)).or_default().insert(*layer);
+    }
+    all
+}
+
+/// Whether the pads at one hole are on every copper layer: a plated pad that a file gives face by
+/// face is the same pad as one on all copper.
+fn on_every_face(rows: &[usize], layers: Option<&BTreeSet<usize>>) -> bool {
+    rows.len() > 1 && layers.is_some_and(|layers| rows.iter().all(|row| layers.contains(row)))
 }
 
 /// The points of a contour, its curves cut into straight pieces.
@@ -244,10 +294,17 @@ fn drawn_on(board: &Board, layer: usize) -> String {
 }
 
 impl Inventory {
-    /// `nets` gives the new name of each net that has one; `named` is what the notes name.
-    fn of(board: &Board, nets: &BTreeMap<String, String>, named: &Named) -> Inventory {
+    /// `nets` gives the new name of each net that has one; `named` is what the notes name, and
+    /// `absent` the rings that the board does not have and its file states it has none of.
+    fn of(
+        board: &Board,
+        nets: &BTreeMap<String, String>,
+        named: &Named,
+        absent: &BTreeSet<Ringless>,
+    ) -> Inventory {
         let mut all = Inventory::default();
         let rows = copper_rows(board);
+        let drilled = pad_layers(board);
         for (i, item) in board.copper.iter().enumerate() {
             let net = item.net().map(|net| {
                 let new = nets.get(net).map_or(net, String::as_str);
@@ -255,10 +312,22 @@ impl Inventory {
             });
             let net = net.unwrap_or(NO_NET.into());
             let known = named.copper.contains(&i);
-            all.copper(board, &rows, (i, item), &net, known);
+            all.copper(
+                board,
+                (rows.as_slice(), &drilled, absent),
+                (i, item),
+                &net,
+                known,
+            );
             if named.netless.contains(&i) && item.net().is_some() {
                 let mut other = Inventory::default();
-                other.copper(board, &rows, (i, item), NO_NET, true);
+                other.copper(
+                    board,
+                    (rows.as_slice(), &drilled, absent),
+                    (i, item),
+                    NO_NET,
+                    true,
+                );
                 all.add_possible(other);
             }
         }
@@ -275,12 +344,8 @@ impl Inventory {
             }
         }
         for (i, text) in board.texts.iter().enumerate() {
-            let what = format!(
-                "texts {:?} on {}",
-                text.content,
-                drawn_on(board, text.layer)
-            );
-            all.count(what, named.texts.contains(&i));
+            let place = drawn_on(board, text.layer);
+            all.text(&text.content, place, named.texts.contains(&i));
         }
         all
     }
@@ -289,6 +354,12 @@ impl Inventory {
         let (all, unnamed) = self.counts.entry(what).or_default();
         *all += 1;
         *unnamed += usize::from(!named);
+    }
+
+    fn text(&mut self, content: &str, place: String, named: bool) {
+        let what = format!("texts {content:?} on {place}");
+        self.text_places.insert(what.clone(), place);
+        self.count(what, named);
     }
 
     /// Adds what may be in the new file in the place of something that is already in this list. The
@@ -317,7 +388,7 @@ impl Inventory {
     fn copper(
         &mut self,
         board: &Board,
-        rows: &[usize],
+        (rows, drilled, absent): Stack<'_>,
         (i, item): (usize, &CopperItem),
         net: &str,
         named: bool,
@@ -375,7 +446,12 @@ impl Inventory {
                     let ring = own.map_or(*diameter, |(_, ring)| *ring);
                     // The board model: a ring no larger than the drill is no ring, and a via has
                     // none on an internal plane.
-                    if ring > *drill && !has_no_ring(board, layer, true) {
+                    let on_face = (face(board, layer), hole_at(*at));
+                    if ring <= *drill || has_no_ring(board, layer, true) {
+                        self.bare.insert(on_face);
+                    } else if absent.contains(&on_face) {
+                        self.removed.insert(on_face.1);
+                    } else {
                         self.put(place(layer), Some(i), false, circle(*at, ring));
                     }
                     let hole = (i, circle(*at, *drill));
@@ -399,6 +475,7 @@ impl Inventory {
             } => {
                 let drawn = |(shape, x, y)| vec![pad_outline(shape, x, y, *at, *rotation_deg)];
                 let pad = Pad {
+                    at: *at,
                     layer: *layer,
                     top: drawn((*shape, *size_x, *size_y)),
                     bottom: bottom.map(drawn),
@@ -406,7 +483,7 @@ impl Inventory {
                     hole: hole.map(|hole| hole.outline(*at, *rotation_deg)),
                     plated: *plated,
                 };
-                self.pad(board, rows, (i, pad), net, named);
+                self.pad(board, (rows, drilled, absent), (i, pad), net, named);
             }
             CopperItem::PolygonPad {
                 inner,
@@ -419,6 +496,7 @@ impl Inventory {
                 ..
             } => {
                 let pad = Pad {
+                    at: *at,
                     layer: *layer,
                     top: shapes.clone(),
                     bottom: bottom.clone(),
@@ -426,7 +504,7 @@ impl Inventory {
                     hole: hole.map(|hole| hole.outline(*at, 0.0)),
                     plated: *plated,
                 };
-                self.pad(board, rows, (i, pad), net, named);
+                self.pad(board, (rows, drilled, absent), (i, pad), net, named);
             }
         }
     }
@@ -434,7 +512,7 @@ impl Inventory {
     fn pad(
         &mut self,
         board: &Board,
-        rows: &[usize],
+        (rows, drilled, absent): Stack<'_>,
         (i, pad): (usize, Pad<'_>),
         net: &str,
         named: bool,
@@ -444,7 +522,9 @@ impl Inventory {
         let on: &[usize] = if through { rows } else { &own };
         for &layer in on {
             let said = pad.inner.iter().find(|(row, _)| *row == layer);
+            let on_face = (face(board, layer), hole_at(pad.at));
             if through && said.is_none() && has_no_ring(board, layer, pad.hole.is_some()) {
+                self.bare.insert(on_face);
                 continue;
             }
             let row = board.layers.get(layer);
@@ -454,6 +534,16 @@ impl Inventory {
                 (None, Some(shapes)) if bottom => shapes,
                 _ => &pad.top,
             };
+            if pad.hole.is_some() {
+                if shapes.is_empty() {
+                    self.bare.insert(on_face);
+                    continue;
+                }
+                if absent.contains(&on_face) {
+                    self.removed.insert(on_face.1);
+                    continue;
+                }
+            }
             for shape in shapes {
                 let place = (face(board, layer), net.to_string());
                 self.put(place, Some(i), false, polygon(shape, &[]));
@@ -474,7 +564,8 @@ impl Inventory {
             self.count(format!("{how} holes of pads"), named);
         }
         if !pad.is_only_a_hole() {
-            let on = if through {
+            let every = through || on_every_face(rows, drilled.get(&hole_at(pad.at)));
+            let on = if every {
                 "all copper".into()
             } else {
                 face(board, pad.layer)
@@ -610,7 +701,15 @@ impl Inventory {
     }
 }
 
+/// The copper rows of a board, the layers of its plated pads by hole, and the rings to leave out.
+type Stack<'a> = (
+    &'a [usize],
+    &'a BTreeMap<Hole, BTreeSet<usize>>,
+    &'a BTreeSet<Ringless>,
+);
+
 struct Pad<'a> {
+    at: Point,
     layer: usize,
     top: Vec<Contour>,
     bottom: Option<Vec<Contour>>,
@@ -645,25 +744,236 @@ fn new_names(document: &Document) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn compare(shown: &Shown, back: &ReadOutcome) -> Vec<String> {
+/// The texts of a Circuit JSON file, and the file without them. Our reader of the format draws
+/// silkscreen text as strokes, so the texts are counted in the file itself.
+fn take_texts(bytes: &[u8]) -> (Vec<(String, String)>, Vec<Value>) {
+    let elements: Vec<Value> = serde_json::from_slice(bytes).unwrap();
+    let mut texts = Vec::new();
+    let mut rest = Vec::new();
+    for element in elements {
+        let layer = &element["layer"];
+        let layer = layer.as_str().or_else(|| layer["name"].as_str());
+        let layer = layer.unwrap_or_default();
+        let place = match element["type"].as_str().unwrap_or_default() {
+            "pcb_silkscreen_text" => match layer {
+                "bottom" => "the Silkscreen of the Bottom".to_string(),
+                _ => "the Silkscreen of the Top".to_string(),
+            },
+            "pcb_copper_text" => match layer.strip_prefix("inner") {
+                Some(inner) => format!("copper {}", inner.parse::<usize>().unwrap() + 1),
+                None => format!("the {layer}"),
+            },
+            "pcb_fabrication_note_text" | "pcb_note_text" => "another layer".to_string(),
+            _ => {
+                rest.push(element);
+                continue;
+            }
+        };
+        texts.push((element["text"].as_str().unwrap().to_string(), place));
+    }
+    (texts, rest)
+}
+
+/// The inner faces that the elements of a Circuit JSON file leave out of the layers of a via or
+/// plated pad.
+fn unlisted(elements: &[Value], bare: &BTreeSet<Ringless>) -> BTreeSet<Ringless> {
+    let mut listed: BTreeMap<Hole, BTreeSet<String>> = BTreeMap::new();
+    for element in elements {
+        let kind = element["type"].as_str();
+        if !matches!(kind, Some("pcb_via" | "pcb_plated_hole")) {
+            continue;
+        }
+        let (Some(x), Some(y), Some(layers)) = (
+            element["x"].as_f64(),
+            element["y"].as_f64(),
+            element["layers"].as_array(),
+        ) else {
+            continue;
+        };
+        let faces = layers.iter().filter_map(|layer| {
+            let inner = layer.as_str()?.strip_prefix("inner")?;
+            Some(format!("copper {}", inner.parse::<usize>().ok()? + 1))
+        });
+        listed
+            .entry(hole_at(Point { x, y }))
+            .or_default()
+            .extend(faces);
+    }
+    let left_out = bare.iter().filter(|(face, hole)| {
+        let listed = listed.get(hole);
+        face.starts_with("copper ") && listed.is_some_and(|faces| !faces.contains(face))
+    });
+    left_out.cloned().collect()
+}
+
+/// How many drilled items a KiCad board says it removes unused rings of, as its reader counts
+/// them.
+fn removals(back: &ReadOutcome) -> usize {
+    let counted = back.notes.iter().filter_map(|note| {
+        let (count, what) = note.message.split_once(' ')?;
+        what.starts_with("via(s) and pad(s) that remove unused copper rings")
+            .then(|| count.parse::<usize>().ok())
+            .flatten()
+    });
+    counted.sum()
+}
+
+/// A text without its line breaks and spaces: what stays the same when a text frame's lines are
+/// broken in the text itself.
+fn squashed(content: &str) -> String {
+    content
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\n'))
+        .collect()
+}
+
+/// Adds the hull of each pad whose gaps a note says are filled: it may have that much copper.
+fn fill_gaps(inventory: &mut Inventory, filled: &BTreeSet<usize>) {
+    for shapes in inventory.shapes.values_mut() {
+        for &i in filled {
+            let own = shapes.iter().filter(|shape| shape.copper == Some(i));
+            let own: Vec<Polygon> = own.map(|shape| shape.polygon.clone()).collect();
+            if !own.is_empty() {
+                shapes.push(Shape {
+                    copper: Some(i),
+                    drawn: false,
+                    polygon: MultiPolygon::new(own).convex_hull(),
+                });
+            }
+        }
+    }
+}
+
+/// How many more pads of some kinds there may be, because one pad is written as several.
+struct Pieces {
+    kinds: Vec<String>,
+    more: usize,
+}
+
+fn pieces(source: &Board, nets: &BTreeMap<String, String>, named: &Named) -> Vec<Pieces> {
+    let rows = copper_rows(source);
+    let drilled = pad_layers(source);
+    let mut all = Vec::new();
+    for (&i, split) in &named.split {
+        let (Some(CopperItem::Pad { layer, at, .. })
+        | Some(CopperItem::PolygonPad { layer, at, .. })) = source.copper.get(i)
+        else {
+            continue;
+        };
+        let net = source.copper.get(i).and_then(|item| item.net()).map(|net| {
+            let new = nets.get(net).map_or(net, String::as_str);
+            format!("net {new:?}")
+        });
+        let net = net.unwrap_or(NO_NET.into());
+        let every =
+            source.is_all_copper(*layer) || on_every_face(&rows, drilled.get(&hole_at(*at)));
+        let mut faces = vec![face(source, *layer)];
+        if every {
+            faces = rows.iter().map(|&row| face(source, row)).collect();
+        } else if split.outer_faces {
+            faces = vec!["the top".into(), "the bottom".into()];
+        }
+        let kinds = faces.iter().map(|face| format!("pads of {net} on {face}"));
+        all.push(Pieces {
+            kinds: kinds.collect(),
+            // A pad on all copper leaves its own kind when it becomes pads on single faces.
+            more: if every {
+                split.pads
+            } else {
+                split.pads.saturating_sub(1)
+            },
+        });
+    }
+    all
+}
+
+fn compare(
+    shown: &Shown,
+    back: &ReadOutcome,
+    texts: &[(String, String)],
+    file: &[Value],
+) -> Vec<String> {
     let source = &shown.source.board;
     let named = Named::by(&shown.notes, source);
-    let mut before = Inventory::of(source, &new_names(&shown.document), &named);
+    let nets = new_names(&shown.document);
+    let mut before = Inventory::of(source, &nets, &named, &BTreeSet::new());
     before.add_made(source, &shown.document);
-    let after = Inventory::of(&back.board, &BTreeMap::new(), &Named::default());
+    fill_gaps(&mut before, &named.filled);
+
+    // The lines of a text frame may be broken in the text of the new file.
+    let framed = source.texts.iter().filter(|text| text.wrap_width.is_some());
+    let framed: BTreeMap<(String, String), &str> = framed
+        .map(|text| {
+            let place = drawn_on(source, text.layer);
+            ((squashed(&text.content), place), text.content.as_str())
+        })
+        .collect();
+    let unbroken = |content: &str, place: &str| {
+        let frame = framed.get(&(squashed(content), place.to_string()));
+        frame.map_or_else(|| content.to_string(), |frame| frame.to_string())
+    };
+    let mut new = back.board.clone();
+    for i in 0..new.texts.len() {
+        let place = drawn_on(&new, new.texts[i].layer);
+        new.texts[i].content = unbroken(&new.texts[i].content, &place);
+    }
+
+    // A ring that the board does not have is not there if the file says so.
+    let stated = if file.is_empty() {
+        before.bare.clone()
+    } else {
+        unlisted(file, &before.bare)
+    };
+    let mut after = Inventory::of(&new, &BTreeMap::new(), &Named::default(), &stated);
+    for (content, place) in texts {
+        after.text(&unbroken(content, place), place.clone(), false);
+    }
 
     let mut wrong = Vec::new();
+    if file.is_empty() && after.removed.len() > removals(back) {
+        wrong.push(format!(
+            "{} hole(s) have a ring on a layer where the board has none, and the file removes \
+             unused rings of {}",
+            after.removed.len(),
+            removals(back)
+        ));
+    }
+    let mut pieces = pieces(source, &nets, &named);
+    // By place: the texts that are missing there.
+    let mut missing: BTreeMap<&str, (u64, Vec<String>)> = BTreeMap::new();
     let mut kinds: Vec<&String> = before.counts.keys().chain(after.counts.keys()).collect();
     kinds.sort();
     kinds.dedup();
     for kind in kinds {
         let (most, least) = before.counts.get(kind).copied().unwrap_or_default();
         let (now, _) = after.counts.get(kind).copied().unwrap_or_default();
-        if now < least || now > most {
-            wrong.push(format!(
-                "{kind}: {most} before, {} of them named by a note, and {now} after",
-                most - least
-            ));
+        let mut extra = now.saturating_sub(most);
+        for pool in pieces.iter_mut().filter(|pool| pool.kinds.contains(kind)) {
+            let taken = extra.min(pool.more);
+            pool.more -= taken;
+            extra -= taken;
+        }
+        if now >= least && extra == 0 {
+            continue;
+        }
+        let said = format!(
+            "{kind}: {most} before, {} of them named by a note, and {now} after",
+            most - least
+        );
+        match before.text_places.get(kind).filter(|_| now < least) {
+            Some(place) => {
+                let (short, said_of) = missing.entry(place).or_default();
+                *short += (least - now) as u64;
+                said_of.push(said);
+            }
+            None => wrong.push(said),
+        }
+    }
+    for (place, (short, said)) in missing {
+        let counted = named.unlisted_texts.iter();
+        let counted = counted.filter(|entry| drawn_on(source, *entry.0) == place);
+        if short > counted.map(|(_, &count)| count).sum::<u64>() {
+            wrong.extend(said);
         }
     }
     let mut places: Vec<&Place> = before.shapes.keys().chain(after.shapes.keys()).collect();
@@ -722,9 +1032,18 @@ fn check(source: &Source, target: Target) -> Vec<String> {
         Ok(shown) => shown,
         Err(why) => return vec![format!("{target:?}: the board is refused: {why}")],
     };
-    let back = every_board::read(shown.board());
+    let mut board = shown.board().to_path_buf();
+    let mut texts = Vec::new();
+    let mut file = Vec::new();
+    if target == Target::Tscircuit {
+        let (taken, rest) = take_texts(&std::fs::read(&board).unwrap());
+        board = scratch.0.join("without-texts.circuit.json");
+        std::fs::write(&board, serde_json::to_vec(&rest).unwrap()).unwrap();
+        (texts, file) = (taken, rest);
+    }
+    let back = every_board::read(&board);
     let wrong = match back {
-        Ok(back) => compare(&shown, &back),
+        Ok(back) => compare(&shown, &back, &texts, &file),
         Err(why) => vec![format!("the new file cannot be read: {why}")],
     };
     wrong
