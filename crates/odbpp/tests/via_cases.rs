@@ -157,12 +157,20 @@ fn check(out: &ReadOutcome) {
         assert!(near(*drill, want.drill), "({x}, {y}): {drill}");
         let span = (copper[want.span.0], copper[want.span.1]);
         assert_eq!(*layers, Some(span), "({x}, {y})");
-        assert_eq!(*tented, want.tented.map(Some), "({x}, {y})");
+        assert_eq!(*tented, want.tented.map(Some), "tented ({x}, {y})");
         let yes = |set: bool| set.then_some(true);
-        assert_eq!(protection.plugged, want.plugged.map(yes), "({x}, {y})");
-        assert_eq!(protection.filled, yes(want.filled), "({x}, {y})");
-        assert_eq!(protection.capped, yes(want.capped), "({x}, {y})");
-        assert_eq!(protection.covered, want.covered.map(yes), "({x}, {y})");
+        assert_eq!(
+            protection.plugged,
+            want.plugged.map(yes),
+            "plugged ({x}, {y})"
+        );
+        assert_eq!(protection.filled, yes(want.filled), "filled ({x}, {y})");
+        assert_eq!(protection.capped, yes(want.capped), "capped ({x}, {y})");
+        assert_eq!(
+            protection.covered,
+            want.covered.map(yes),
+            "covered ({x}, {y})"
+        );
     }
 }
 

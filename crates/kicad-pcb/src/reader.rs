@@ -162,7 +162,11 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
     // Per-via protection is read; the board's own defaults are not.
     if node.head() == Some("setup") {
         for item in node.args() {
-            let on = item.str_at(0) == Some("yes") || item.child("front").is_some();
+            let yes = |n: &Node| n.str_at(0) == Some("yes");
+            let on = yes(item)
+                || ["front", "back"]
+                    .iter()
+                    .any(|s| item.child(s).is_some_and(yes));
             if let (Some(h @ ("filling" | "capping" | "covering" | "plugging")), true) =
                 (item.head(), on)
             {
