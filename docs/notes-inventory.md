@@ -783,3 +783,16 @@ We report assumptions and omitted details on the generated part.
 | `crates/eagle-brd/src/made_silk.rs` | Added to the side's Info note: We assume drawings of mirrored packages stay on the side the custom layer's name states; no pairing rule is established. |
 | `crates/eagle-brd/src/silk.rs` | Dropped: {count} {tag} on layer {number} ({name}) omitted: we do not draw this layer. An unselected extra layer is diagnosed by selection before geometry; actual geometry failures on selected layers keep their specific reasons. |
 | `crates/dutchman-electronics/src/part_text.rs` | Info: We ignored --silk-from for {format}: this choice by layer name applies only to Eagle / Fusion Electronics boards. |
+
+## Partial copper contact checks
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity was not checked completely on layer {name} (index {layer}): {reason} |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity findings withheld for {count} affected net(s): {names, up to ten, and the number of other nets} |
+
+We keep findings for unaffected nets. An omitted group also withholds nearby nets in its
+source-box group and any nets reached through plated holes or shorts. The total work limit
+also withholds groups that have not been checked. Invalid geometry or an excessive source
+item or layer count still gives `Copper connectivity was not checked: {reason}` and no
+findings. These notes describe the contact check, without dropping source copper.
