@@ -485,8 +485,8 @@ fn say_inner_shapes(board: &mut Board) {
 ///
 /// A copper layer goes to the row of the layer that is as far from the bottom as it is from the
 /// top, so that a table in the order of the stack stays in that order. Every other layer keeps
-/// its row and changes its side. The name of a copper row stays, as it says the place in the
-/// stack.
+/// its row and changes its side. The names of a copper row and of a sheet of the stack stay, as
+/// they say the place in the stack.
 fn turn_layers_over(board: &mut Board) -> Vec<usize> {
     let old = board.layers.clone();
     let mut mates: Vec<usize> = (0..old.len()).collect();
@@ -546,7 +546,16 @@ fn turn_layers_over(board: &mut Board) -> Vec<usize> {
     for sheet in &mut board.strata {
         sheet.layer = sheet.layer.map(|l| mates.get(l).copied().unwrap_or(l));
     }
+    // The name of a sheet says its place too, as "dielectric 1" does, so the names stay.
+    let names: Vec<String> = board
+        .strata
+        .iter()
+        .map(|sheet| sheet.name.clone())
+        .collect();
     board.strata.reverse();
+    for (sheet, name) in board.strata.iter_mut().zip(names) {
+        sheet.name = name;
+    }
     if let Some(stack) = &mut board.stack {
         stack.copper.reverse();
         stack.mask.reverse();
