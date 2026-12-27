@@ -218,10 +218,25 @@ fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
         "{notes:?}"
     );
     // The four-layer export reads with its four copper layers in the stack.
-    let (ok, v, stderr) = read_json(&board("k10-four-layer-stackup"), &out_dir)?;
-    assert!(ok, "{stderr}");
-    let text = v.to_string();
-    assert!(text.contains("IN1.CU") || text.contains("copper"), "{text}");
+    let job = board("k10-four-layer-stackup");
+    let written = out_dir.join("four-layer.json");
+    let (from, to) = (job.to_string_lossy(), written.to_string_lossy());
+    let out = command(&["convert", &from, "--to", "neutral", "--out", &to])?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let document: serde_json::Value = serde_json::from_slice(&std::fs::read(&written)?)?;
+    let board = &document["boards"]["board"];
+    let strata = board["stackup"]["strata"].as_array().ok_or("no stack")?;
+    let copper: Vec<&str> = (strata.iter())
+        .filter_map(|s| s["layer"].as_str())
+        .map(|id| &board["layers"][id])
+        .filter(|l| l["kind"] == "copper")
+        .filter_map(|l| l["name"].as_str())
+        .collect();
+    assert_eq!(copper, ["F.CU", "IN1.CU", "IN2.CU", "B.CU"]);
     let _ = std::fs::remove_dir_all(&out_dir);
     Ok(())
 }
