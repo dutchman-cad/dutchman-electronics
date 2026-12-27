@@ -135,6 +135,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2893` | {count} pad(s) with solder paste on the side without their copper: that paste was omitted |
 | `crates/altium-pcbdoc/src/mask.rs:120` | {drilled} pad(s) with a hole have a solder paste expansion of their own; their  paste was omitted, as whether they get any (pin in paste) is unknown |
 | `crates/kicad-pcb/src/reader.rs:3631` | {count} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/altium-pcbdoc/src/copper.rs` | {opening_expansions} pad(s) on a solder mask layer have a mask expansion of  their own, which is omitted: each opening has the pad's own size |
+| `crates/altium-pcbdoc/src/copper.rs` | {opening_shifts} pad(s) on a solder mask layer state a shift that we cannot  read for certain; it is omitted, so each opening is centered and may be out of  place |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} pad(s) on {layer}, which is not a copper layer, are read as drawings;  the pad number, net, and mask and paste settings of each are omitted |
 | `crates/altium-pcbdoc/src/lib.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was  omitted |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) that the layer mapping changes: their zone connection settings were omitted |
@@ -767,8 +769,6 @@ We report assumptions and omitted details on the generated part.
 | `crates/dutchman-electronics/src/standard/families/sh.rs` | We omit the pin 1 mark because the pad number is unknown. |
 | `crates/dutchman-electronics/src/standard/families/cell.rs` | We show a typical empty holder with a simplified retaining spring. |
 | `crates/dutchman-electronics/src/standard/families/relay.rs` | We use a typical plastic relay case and omit the internal mechanism. |
-| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
-| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |
 
 ## Connector notes in board data
 
@@ -945,6 +945,13 @@ manifest and in the conversion report.
 | `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
 | `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
 
+### Stated LED light colors
+
+- Info: a parts-table `light` replaces a different file color; names the part, table line, and both colors.
+- Info: consecutive rows state different light colors; names both colors and the first row we keep.
+- Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
+- Info: a matched `light` only matters for board data when the output does not write that file.
+- Error: an invalid `light` word stops table reading and names its line.
 ## Displays, motors, and haptics in board data
 
 These lists use the same grouped notes, pad collector, common fields, LED channel code,
