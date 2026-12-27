@@ -75,7 +75,10 @@ fn without_ids(value: &Value, name: &str) -> String {
             let mut items: Vec<_> = items.iter().map(|item| without_ids(item, "")).collect();
             // These fields hold closed rings. A route or a path is not turned.
             if matches!(name, "points" | "vertices" | "outline") {
+                // The first ring in the order of text starts at a least item, and few are least.
+                let least = items.iter().min().cloned();
                 let turned = (0..items.len())
+                    .filter(|&by| items.get(by) == least.as_ref())
                     .map(|by| [&items[by..], &items[..by]].concat())
                     .min();
                 items = turned.unwrap_or_default();
@@ -186,7 +189,28 @@ fn check(source: &Source, target: Target) -> Vec<String> {
             neutral_again(board).map(|again| (first, again))
         }
         _ => run(board, "again").and_then(|(mut again, shown)| {
-            let (mut third, _) = run(shown.board(), "third")?;
+            let (mut third, shown) = run(shown.board(), "third")?;
+            // The board data tells of the file that was read, so it is one trip behind the new
+            // board: a KiCad file of a board without a solder mask gets the mask's layers on the
+            // second trip, and KiCad's own rule then makes the board's core thinner. It has to
+            // stay the same from the next trip on.
+            let data = |name: &&PathBuf| name.to_string_lossy().ends_with(".board-data.json");
+            let late: Vec<PathBuf> = again
+                .keys()
+                .filter(data)
+                .filter(|name| third.contains_key(*name) && again.get(*name) != third.get(*name))
+                .cloned()
+                .collect();
+            if target == Target::Kicad && !late.is_empty() {
+                let (mut fourth, _) = run(shown.board(), "fourth")?;
+                for name in late {
+                    if let (Some(before), Some(after)) = (third.remove(&name), fourth.remove(&name))
+                    {
+                        again.insert(name.clone(), before);
+                        third.insert(name, after);
+                    }
+                }
+            }
             if target == Target::Tscircuit {
                 without_order(&mut again);
                 without_order(&mut third);
