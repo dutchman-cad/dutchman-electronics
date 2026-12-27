@@ -19,7 +19,9 @@
 ))]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use board_model::{Board, Contour, CopperItem, Graphic, LayerKind, Point, ReadOutcome, Segment};
+use board_model::{
+    copper_number, Board, Contour, CopperItem, Graphic, LayerKind, Point, ReadOutcome, Segment,
+};
 use dutchman_electronics::convert::Target;
 use every_board::{every_format, read_back, write, New, Source};
 use geo::{Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon};
@@ -281,12 +283,40 @@ fn stand_ins_stay(before: &Board, after: &mut Board) {
     }
 }
 
+/// On a plane a drilled pad has no ring, so a shape that a file states for it there is no
+/// copper: the KiCad file keeps one and says to remove it. We take it out of both boards.
+fn no_plane_rings(source: &Board, board: &mut Board) {
+    let planes: BTreeSet<usize> = (0..source.layers.len())
+        .filter(|&layer| source.layers[layer].kind == LayerKind::Plane)
+        .filter_map(|layer| copper_number(&source.layers, layer))
+        .collect();
+    let layers = board.layers.clone();
+    for item in &mut board.copper {
+        if let CopperItem::Pad {
+            hole: Some(_),
+            inner,
+            ..
+        }
+        | CopperItem::PolygonPad {
+            hole: Some(_),
+            inner,
+            ..
+        } = item
+        {
+            inner.retain(|(layer, _)| {
+                copper_number(&layers, *layer).is_none_or(|row| !planes.contains(&row))
+            });
+        }
+    }
+}
+
 fn compare(source: &Source, read: &ReadOutcome, change: Change, target: Target) -> Vec<String> {
     let from_kicad = source.format.is_kicad();
     let other = ReadOutcome {
         board: changed(&read.board, change),
         ..read.clone()
     };
+    let other_source = other.board.clone();
     let as_it_is = write(read, from_kicad, target);
     let first = write(&other, from_kicad, target);
     let (mut new, mut other) = match (as_it_is, first) {
@@ -311,6 +341,8 @@ fn compare(source: &Source, read: &ReadOutcome, change: Change, target: Target) 
         ..ReadOutcome::default()
     };
     stand_ins_stay(&new.back.board, &mut expected.board);
+    no_plane_rings(&other_source, &mut expected.board);
+    no_plane_rings(&other_source, &mut other.back.board);
     let kept = |read: &ReadOutcome| -> Vec<Piece> {
         let mut pieces = pieces(read);
         pieces.retain(|piece| !cut_freely(piece, strips));
