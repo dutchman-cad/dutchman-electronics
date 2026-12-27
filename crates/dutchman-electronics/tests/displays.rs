@@ -266,3 +266,16 @@ fn new_entries_match_the_schema_fields() {
         }
     }
 }
+
+#[test]
+fn a_reference_alone_lists_nothing() {
+    let parts = ["LCD", "Y-STEPPER0", "SERVO1"].map(|name| {
+        footprint(name, &pad("1", "A"))
+            .replace("\"Motor\"", "\"KK-156-4\"")
+            .replace("DC motor", "")
+    });
+    let (data, _) = read("names.kicad_pcb", &board(&parts.concat()));
+    for list in ["displays", "motors"] {
+        assert!(data[list].as_array().is_none_or(Vec::is_empty), "{list}");
+    }
+}
