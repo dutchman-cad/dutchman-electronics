@@ -1308,7 +1308,10 @@ fn write(
                 .flat_map(|fp| fp.pads.keys())
                 .filter(|pad| !c.pad_nets.contains_key(*pad));
             for pad in unknown.chain(left_out) {
-                loss(&mut notes, &format!("{source}/pad_nets/{pad}"));
+                loss(
+                    &mut notes,
+                    &format!("{source}/pad_nets/{}", envelope::step(pad)),
+                );
                 growth.report(&notes)?;
             }
             let mut kept = vec![

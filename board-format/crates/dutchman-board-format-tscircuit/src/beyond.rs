@@ -2,7 +2,7 @@
 //! to `inner8`. One note says which layers are left out, and what was on them is counted, so the
 //! report does not grow with the number of objects.
 use super::areas::{Copper, INNER};
-use super::envelope::listed;
+use super::envelope::{listed, step};
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -153,7 +153,7 @@ impl<'a> Tally<'a> {
         let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
         let paths = self.nets.iter().take(MOST);
         note.field_paths
-            .extend(paths.map(|id| format!("/boards/{bid}/nets/{id}")));
+            .extend(paths.map(|id| format!("/boards/{}/nets/{}", step(bid), step(id))));
         note.count = self.nets.len() as u64;
         note.omitted_examples = more as u64;
         notes.push(note);
