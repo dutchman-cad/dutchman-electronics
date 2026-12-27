@@ -242,7 +242,9 @@ fn a_locked_pad_and_a_locked_dimension_come_back() {
     let root = parse(&once).unwrap();
     let dimension = root.child("dimension").unwrap();
     assert_eq!(said(dimension, "locked"), "yes");
-    assert_eq!(root.children("gr_line").count(), 0);
+    // The edge's rectangle comes back as lines; the dimension's own lines do not.
+    let drawn = root.children("gr_line");
+    assert_eq!(drawn.filter(|l| said(l, "layer") == "Dwgs.User").count(), 0);
     let part = root.child("footprint").unwrap();
     let locks: Vec<(&str, &str)> = (part.children("pad"))
         .map(|pad| (pad.str_at(0).unwrap(), said(pad, "locked")))
