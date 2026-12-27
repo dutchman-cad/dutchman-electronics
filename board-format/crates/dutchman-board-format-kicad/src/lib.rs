@@ -19,6 +19,7 @@ mod marks;
 mod mask_settings;
 mod models;
 mod net_rules;
+mod numbers;
 mod pad_shapes;
 mod project;
 mod sizes;
@@ -234,7 +235,11 @@ fn curve_with_ends(
             } else {
                 *sweep * (b - a)
             };
-            let parts = if sweep.abs() > 180.0 { 2 } else { 1 };
+            let parts = if sweep.abs() > numbers::HALF_TURN {
+                2
+            } else {
+                1
+            };
             let mut out = Vec::new();
             for i in 0..parts {
                 let t = a + (b - a) * f64::from(i) / f64::from(parts);
@@ -1574,7 +1579,7 @@ fn write_board(
     output.push_str(")\n");
     growth.check(&output, &notes)?;
     let encoded = Encoded {
-        bytes: output.into_bytes(),
+        bytes: numbers::settle(&output).into_bytes(),
         notes: dutchman_board_core::gather(notes),
     };
     Ok((encoded, growth.sizes, files))

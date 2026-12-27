@@ -6,6 +6,7 @@
 use super::annotations::{area_in_footprint, owner as part_of};
 use super::marks::Marks;
 use super::{point, quoted};
+use crate::numbers::HALF_TURN;
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     contours_meet as edges_meet, point_in_polygon, Board, Bounds, CopperRegion, Curve, CurveUse,
@@ -1381,7 +1382,7 @@ fn point_list(path: &[CurveUse], split: u32) -> Option<(String, usize)> {
             _ => return None,
         };
         // No test board shows an arc of more than half a turn, so we write two shorter ones.
-        let parts = split * if sweep.abs() > 180.0 { 2 } else { 1 };
+        let parts = split * if sweep.abs() > HALF_TURN { 2 } else { 1 };
         for i in 0..parts {
             let t = a + (b - a) * f64::from(i) / f64::from(parts);
             let u = a + (b - a) * f64::from(i + 1) / f64::from(parts);
@@ -1541,7 +1542,7 @@ fn contour_corners(path: &[CurveUse]) -> Option<Vec<Corner>> {
         };
         // No test board shows an arc of more than half a turn, so we write two shorter ones.
         let (first, second) = match bend {
-            Some(bend) if bend.sweep.abs() > 180.0 => {
+            Some(bend) if bend.sweep.abs() > HALF_TURN => {
                 let (first, second) = bend.split(bend.sweep / 2.0);
                 (Some(first), Some(second))
             }
