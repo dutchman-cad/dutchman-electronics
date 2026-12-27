@@ -74,9 +74,37 @@ and [the completed nine-step roadmap](../eagle/plan.md). Fusion Electronics expo
 feature in [Fusion Electronics](../eagle/fusion.md).
 
 We draw board and placed-package silkscreen wires, arcs, rectangles, polygons
-(including their edge width) and filled or ringed circles. Names and values on
-25–28 are included as silkscreen; CAM print selection is not saved. This policy
-is controlled by DRAW_NAMES_VALUES in the reader. Smashed name/value attributes
+(including their edge width) and filled or ringed circles. `read --part-text names`
+is the default: names on 25/26 are printed, and values on 27/28 are left out.
+`all` keeps both, as before; `none` leaves both out. It covers free texts,
+package placeholders, smashed attributes, and drawn lines on those layers, on
+both sides using ordinary drawing layers. On those sides, layers 21/22 stay unchanged, including `>NAME` and `>VALUE` there.
+The file does not save which layers its maker printed. One Info note counts
+omitted name texts, value texts, and drawings, and names the option; there is no
+omission note when nothing leaves. Part values, fields, model matching, and
+bodies stay unchanged. `convert` and existing reader callers keep all part texts.
+Other formats ignore an explicit `--part-text` with an Info note. See
+[the export evidence](../eagle/format-notes.md#which-part-texts-are-printed).
+
+`read --silk-from auto|drawing|made|both` defaults to `auto`. We consider only names
+`_tsilk` and `_bsilk` (case ignored, any number). The extra layer replaces a side's
+normal place/name/value layers when its lines and areas draw at least half the parts
+again, within 0.5 mm of their own normal drawing boxes.
+With no such parts, extra readable drawings must at least match that side's
+place/name drawing count. Otherwise, as with labels or a logo, we print both, without the
+normal name layer when the extra one writes half the names itself. This is our choice by name
+and coverage; no source proves the exported print. `drawing` keeps the normal
+layers; `made` prints only the extra layers, even when partial, `both` prints the two; `made` reports
+missing artwork without an error. Each side gets an Info note with the layer,
+omitted counts, coverage, and option. Explicit layer mappings win for their
+side. `--part-text` has no effect on a side using only the extra layer; its note says
+so when given. Mirrored package drawings keep the custom layer's named side,
+an assumption stated in the note. The bounded coverage check keeps normal
+layers if its cap is reached. `convert` retains editable and extra artwork,
+with a note naming extra drawings. Bodies and stored values stay unchanged.
+See [the policy and its limits](../eagle/format-notes.md#finished-silkscreen-layers).
+
+Smashed name/value attributes
 use board coordinates; unsmashed placeholders use package coordinates.
 We draw copper text only on stacked layers. Fixed-font text is counted and omitted.
 
@@ -144,7 +172,7 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | Attribute or kind | Applied behavior and notes |
 |---|---|
 | Vertex `x`, `y`, and optional `curve` | We close the outline and use the signed curve on the outgoing edge. Circular edges are sampled within 0.001 mm for fill operations. |
-| `width` | We expand the outline by half the width; the CC0 rectangle reaches (28,16) through (40,26). |
+| `width` | We expand the outline by half the width; the CC0 rectangle reaches (28,16) through (40,26). In every readable version, we shrink cleared solid fill by half the width and grow it back. We retain only removed patches needed for earlier connections, with a Warning. Unmeasured versions get an Info note stating the assumed round pen rule ([evidence and limits](../eagle/format-notes.md#circular-fill-pens)). |
 | `isolate` | We clear other-net copper by at least this distance. We use the largest saved copper clearance rule if larger, with an Info note explaining the conservative policy. Board outlines and cutouts clip the result, with saved copper-to-Dimension clearance. |
 | `pour="solid"` or absent | We reconstruct solid copper regions. The absent-value policy is not a measured application default. |
 | `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
@@ -154,6 +182,16 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
 | `orphans` | `no` removes islands without same-net copper contact, with a counted Dropped note; `yes` keeps them. Without the attribute, versions 6, 7, and 9.0 to 9.6 remove them as the program's exports do, version 8 removes them by assumption, and 9.7 and later keep them ([Islands of a pour](../eagle/format-notes.md#islands-of-a-pour)). |
 | Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
+
+If fitting the fill pen would separate previously joined pads, vias, or tracks,
+we retain necessary patches of earlier fill with a Warning naming their net,
+layer, area, and location. Those pours stay fixed copper so a refill cannot cut
+the neck. If the bounded check cannot finish, we retain the earlier fill for that
+net and warn. Other solid zones keep the pen's minimum width. Unobstructed pours
+keep their exact copper geometry. Thermal reliefs remain solid with their existing
+warnings; the
+[thermal screening](../eagle/format-notes.md#thermal-relief-evidence-still-missing)
+does not establish enough geometry to draw spokes.
 
 Unavailable layers and failed or over-budget pour operations receive omission
 notes. A missing board outline receives a Warning because clipping is unavailable.

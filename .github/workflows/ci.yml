@@ -60,6 +60,14 @@ jobs:
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
       - run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+      # The boards are pinned, so keep them between runs: their server answers 503 at times.
+      # fetch.sh checks the SHA-256 of a kept board too, and downloads only what is missing.
+      - uses: actions/cache@v4
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ runner.temp }}/eagle-boards
+          key: eagle-boards-${{ hashFiles('fixtures/eagle/boards.tsv') }}
+          restore-keys: eagle-boards-
       - run: fixtures/eagle/fetch.sh "$RUNNER_TEMP/eagle-boards"
         # The tests run even after a failed lint, and then need these boards too.
         if: ${{ !cancelled() }}
