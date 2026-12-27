@@ -201,8 +201,11 @@ fn simple_intersection(p: &Polygon, clip: &MultiPolygon) -> Option<Polygon> {
 }
 
 fn union_group(g: MultiPolygon) -> Vec<Polygon> {
-    if g.0.len() == 1 {
-        return g.0;
+    if let [p] = g.0.as_slice() {
+        if super::joined::ordinary(p, &mut super::validity::Validity::default()) {
+            return g.0;
+        }
+        return super::joined::union(&g.0).0;
     }
     if let [a, b] = g.0.as_slice() {
         if a.interiors().is_empty() && contains_ring(a, b.exterior()) {
@@ -212,7 +215,7 @@ fn union_group(g: MultiPolygon) -> Vec<Polygon> {
             return vec![b.clone()];
         }
     }
-    geo::unary_union(&g).0
+    super::joined::union(&g.0).0
 }
 
 /// We reuse translated unions only within the exact-subtraction, exponent-band and
@@ -235,7 +238,7 @@ fn coords(p: &Polygon) -> impl Iterator<Item = &geo::Coord> {
 impl UnionMemo {
     fn union(&mut self, shape: MultiPolygon) -> Vec<Polygon> {
         if shape.0.len() < 2 {
-            return shape.0;
+            return union_group(shape);
         }
         let signature = super::validity::group(&shape);
         if let Some(ref signature) = signature {
@@ -466,15 +469,15 @@ pub fn components(shape: &MultiPolygon, margin: f64) -> Option<Vec<MultiPolygon>
 
 pub fn union(shape: &MultiPolygon) -> MultiPolygon {
     match components(shape, 0.0) {
-        None => geo::unary_union(shape),
+        None => super::joined::union(&shape.0),
         Some(groups) => {
-            // Raw piles may contain self-crossing contours. We preserve the global fill rule
-            // for those, and avoid expensive validity checks on complex raw polygons.
-            let mut validity = super::validity::Validity::default();
-            if groups.iter().flat_map(|g| g.iter()).any(|p| {
-                p.exterior().0.len() > 256 || p.interiors().len() > 64 || !validity.valid(p)
-            }) {
-                return geo::unary_union(shape);
+            // Preserve the previous global coordinate grid for large rings and hole sets.
+            if groups
+                .iter()
+                .flat_map(|g| g.iter())
+                .any(|p| p.exterior().0.len() > 256 || p.interiors().len() > 64)
+            {
+                return super::joined::union(&shape.0);
             }
             let mut memo = UnionMemo::default();
             MultiPolygon::new(groups.into_iter().flat_map(|g| memo.union(g)).collect())
