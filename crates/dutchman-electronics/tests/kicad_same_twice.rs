@@ -182,6 +182,16 @@ fn boards() -> Vec<(String, String)> {
     found
 }
 
+/// The ends of each item of a kind on the front copper.
+fn copper_ends(text: &str, kind: &str) -> Vec<[(f64, f64); 2]> {
+    let root = parse(text).unwrap();
+    let end = |n: &Node, name: &str| n.child(name).and_then(Node::pair).unwrap();
+    (root.children(kind))
+        .filter(|n| n.child("layer").and_then(|l| l.str_at(0)) == Some("F.Cu"))
+        .map(|n| [end(n, "start"), end(n, "end")])
+        .collect()
+}
+
 /// A second conversion changes nothing: all that a board can lose is lost, and noted, in the first.
 #[test]
 fn every_board_is_the_same_after_a_second_conversion() {
@@ -197,6 +207,15 @@ fn every_board_is_the_same_after_a_second_conversion() {
                     once = converted(&once);
                 }
             }
+        }
+        // A curve drawn on copper comes back as short lines, and the next conversion takes a line on
+        // copper as a track, like any other. The copper is the same.
+        if name == "k10-feature-sweep.kicad_pcb" {
+            let drawn = copper_ends(&once, "gr_line");
+            assert!(drawn.len() > 40, "{}", drawn.len());
+            once = converted(&once);
+            let tracks = copper_ends(&once, "segment");
+            assert!(drawn.iter().all(|ends| tracks.contains(ends)));
         }
         let twice = converted(&once);
         if once != twice {
