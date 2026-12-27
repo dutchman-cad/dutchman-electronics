@@ -411,7 +411,8 @@ fn every_polygon_comes_back_in_canonical_form() {
     }
 }
 
-/// A board whose drawings belong to a part with this ID, one drawing of each kind.
+/// A board whose drawings belong to a part with this ID: twenty lines of each kind that do not
+/// touch, each a drawing of its own, and one arc and one area.
 fn drawings(owner: &str, layer: &str) -> Value {
     let mut value = board();
     for (id, kind) in [("mech", "mechanical"), ("yard", "courtyard")] {
@@ -422,10 +423,6 @@ fn drawings(owner: &str, layer: &str) -> Value {
     value["components"] = json!({});
     value["components"][owner] = json!({"footprint":"f","designator":"U1","body_mode":"unknown",
         "placement":{"position":{"x":10,"y":20},"side":"top"}});
-    // Twenty lines that do not touch, so that each one is an element of its own.
-    let lines: Vec<Value> = (0..20)
-        .map(|i| line([f64::from(i), 0.0], [f64::from(i) + 0.5, 0.0]))
-        .collect();
     let path = |layer: &str, path: Value| {
         json!({"layer":layer,"stroke":{"width":0.1},"owner":{"kind":"component","id":owner},
             "geometry":{"type":"path","path":path}})
@@ -436,14 +433,18 @@ fn drawings(owner: &str, layer: &str) -> Value {
         line([5.0, 4.0], [1.0, 1.0]),
     ];
     value["graphics"] = json!({
-        "copper": path("top", json!(lines)),
-        "mechanical": path("mech", json!(lines)),
         "yard": path("yard", json!([arc(5.0, 0.0, 90.0)])),
-        "silk": path("silk", json!(lines)),
         "fill": {"layer":"silk","filled":true,"stroke":{"width":0.1},
             "owner":{"kind":"component","id":owner},
             "geometry":{"type":"area","region":{"outer":triangle}}},
     });
+    for i in 0..20 {
+        let x = f64::from(i);
+        for (kind, layer) in [("copper", "top"), ("mechanical", "mech"), ("silk", "silk")] {
+            let lines = json!([line([x, 0.0], [x + 0.5, 0.0])]);
+            value["graphics"][format!("{kind}-{i:02}")] = path(layer, lines);
+        }
+    }
     value
 }
 
@@ -476,8 +477,9 @@ fn long_names_count_on_every_element_of_a_drawing() {
         ("fill", "c".repeat(9000), "l".into()),
     ] {
         let mut value = drawings(&owner, &layer);
-        let drawing = value["graphics"][kept].take();
-        value["graphics"] = json!({kept:drawing});
+        let all = value["graphics"].as_object_mut().unwrap();
+        all.retain(|id, _| id.starts_with(kept));
+        assert!(!all.is_empty(), "{kept}");
         let doc = document(value);
         encode(&doc, &Budget::default(), false).unwrap();
         let work = Budget::default().max_work_units;
