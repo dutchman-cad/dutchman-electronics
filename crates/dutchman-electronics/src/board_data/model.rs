@@ -61,11 +61,11 @@ impl LedColor {
     }
 }
 
-/// Which file an answer comes from. A parts list is named by the format, but this version
-/// reads none.
+/// Where we found the evidence for an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Schematic,
+    PartsList,
     Layout,
 }
 
@@ -74,6 +74,7 @@ impl Source {
         match self {
             Self::Schematic => "schematic",
             Self::Layout => "layout",
+            Self::PartsList => "parts list",
         }
     }
 }
@@ -201,7 +202,8 @@ pub struct BoardData {
     pub files: Vec<String>,
     pub led_types: BTreeMap<String, LedType>,
     pub leds: Vec<Led>,
-    pub connectors: Vec<super::Connector>,
+    /// `None` when we do not look for connectors in the board's format.
+    pub connectors: Option<Vec<super::Connector>>,
     pub controls: Controls,
 }
 
@@ -278,9 +280,12 @@ impl BoardData {
             "units": "mm",
             "source": {"format": self.format, "files": self.files},
             "led_types": types,
-            "connectors": self.connectors.iter().map(super::Connector::to_json).collect::<Vec<_>>(),
             "leds": self.leds.iter().map(led).collect::<Vec<_>>(),
         });
+        if let (Some(fields), Some(connectors)) = (data.as_object_mut(), &self.connectors) {
+            let list: Vec<_> = connectors.iter().map(super::Connector::to_json).collect();
+            fields.insert("connectors".into(), json!(list));
+        }
         if let Some(fields) = data.as_object_mut().filter(|_| !self.controls.is_empty()) {
             fields.insert("test_points".into(), json!(self.controls.test_points));
             fields.insert("buttons".into(), json!(self.controls.buttons));

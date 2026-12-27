@@ -193,3 +193,41 @@ fn a_sketch_becomes_a_kicad_board() {
     });
     assert!(has_pin, "{:#?}", board.copper);
 }
+
+#[test]
+fn the_sketch_value_names_an_led_when_its_part_supplies_pads() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let parts = root.join("../fritzing/tests/boards/two-parts");
+    let sketch = root.join("tests/boards/board-data/formats/red.fz");
+    let bytes = stored_zip(&[
+        ("sketch.fz", std::fs::read(sketch).unwrap()),
+        (
+            "part.demo.fzp",
+            std::fs::read(parts.join("part.demo.fzp")).unwrap(),
+        ),
+        (
+            "svg.pcb.demo.svg",
+            std::fs::read(parts.join("svg.pcb.demo.svg")).unwrap(),
+        ),
+    ]);
+    let package = dutchman_electronics::package::build_selected(
+        Path::new("red.fzz"),
+        &bytes,
+        &[],
+        &[],
+        &Default::default(),
+    )
+    .unwrap();
+    let (_, data) = package
+        .files
+        .iter()
+        .find(|(name, _)| name == "board-data.json")
+        .unwrap();
+    let board: serde_json::Value = serde_json::from_slice(data).unwrap();
+    assert_eq!(board["source"]["format"], "fritzing");
+    assert_eq!(board["leds"][0]["ref"], "D1");
+    let light = &board["leds"][0]["channels"][0];
+    assert_eq!(light["color"], "red");
+    assert_eq!(light["from"]["color"], "layout");
+    assert!(light["rail"].is_null());
+}

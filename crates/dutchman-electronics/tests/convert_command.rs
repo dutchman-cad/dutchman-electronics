@@ -395,7 +395,9 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
 
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
     let artifacts: Vec<_> = report.artifacts.iter().map(|a| a.path.as_str()).collect();
-    let expected: Vec<&str> = std::iter::once(&out)
+    let data = out.with_extension("board-data.json");
+    let expected: Vec<&str> = [&out, &data]
+        .into_iter()
         .chain(&models)
         .chain([&project])
         .map(|p| p.to_str().unwrap())
@@ -649,6 +651,7 @@ fn an_existing_project_file_stays_unless_forced() {
     let done = convert(&board, "kicad", &out, &["--force"]);
     assert!(done.status.success(), "{}", text(&done.stderr));
     wrote_with_models(&text(&done.stdout), &out, &[&project]);
+    std::fs::remove_file(out.with_extension("board-data.json")).unwrap();
     let models = scratch.0.join("3dmodels");
     assert_eq!(json(&project)["meta"]["filename"], "b.kicad_pro");
     std::fs::remove_dir_all(&models).unwrap();
@@ -724,7 +727,7 @@ fn an_unread_kicad_version_gives_no_empty_board() {
     assert_eq!(scratch.files(), ["old.kicad_pcb"]);
 }
 
-/// Checks that the command says it wrote the board, then every file in the folder of the
+/// Checks that the command says it wrote the board, its LED data, then every file in the folder of the
 /// models beside it, then `after`; gives the model files in the order it names them.
 fn wrote_with_models(said: &str, board: &Path, after: &[&Path]) -> Vec<PathBuf> {
     let folder = board.parent().unwrap().join("3dmodels");
@@ -732,7 +735,8 @@ fn wrote_with_models(said: &str, board: &Path, after: &[&Path]) -> Vec<PathBuf> 
         .lines()
         .map(|line| PathBuf::from(line.strip_prefix("wrote ").unwrap()))
         .collect();
-    let models = paths[1..paths.len() - after.len()].to_vec();
+    let models = paths[2..paths.len() - after.len()].to_vec();
+    assert_eq!(paths[1], board.with_extension("board-data.json"));
     assert_eq!(paths[0], board);
     assert_eq!(paths[paths.len() - after.len()..], *after);
     let mut named = models.clone();
