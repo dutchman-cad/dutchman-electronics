@@ -202,6 +202,7 @@ fn written(outcome: &ReadOutcome) -> ReadOutcome {
     board.fabrication = Default::default();
     board.dimensions.clear();
     board.marks = Default::default();
+    board.kept = Default::default();
     board.appearance.color_words.names_only = Default::default();
     board.appearance.line_styles.clear();
     board.appearance.default_colors = false;

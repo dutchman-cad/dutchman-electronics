@@ -169,6 +169,11 @@ impl Models {
         Ok(name.map_err(why_not))
     }
 
+    /// Takes files that the board itself holds: its pictures.
+    pub(super) fn use_files(&mut self, files: &BTreeSet<Id>) {
+        self.used.extend(files.iter().cloned());
+    }
+
     /// Notes what of the document's resources does not go with the board, and gives the files.
     pub(super) fn finish(
         self,

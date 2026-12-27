@@ -6,6 +6,7 @@
 use super::annotations::{area_in_footprint, owner as part_of};
 use super::marks::Marks;
 use super::{point, quoted};
+use crate::numbers::HALF_TURN;
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     contours_meet as edges_meet, point_in_polygon, Board, Bounds, CopperRegion, Curve, CurveUse,
@@ -40,7 +41,7 @@ const KICAD_ZONE: &str = "kicad.zone";
 const UNKNOWN: &str =
     "The original board does not give this value, so KiCad may use its own. Check it there";
 
-/// Writes every copper region, zone, and keepout of the board, in ID order.
+/// Writes every copper region, zone, and keepout of the board, in the order of [`super::in_order`].
 pub(super) fn write(
     board: &Board,
     copper: &[(String, String)],
@@ -61,7 +62,7 @@ pub(super) fn write(
         placed: Vec::new(),
         shapes: Vec::new(),
     };
-    for (id, region) in &board.copper_regions {
+    for (id, region) in super::in_order(&board.copper_regions) {
         writer.check()?;
         // A shape of a part is in its footprint.
         if part_of(board, region.owner.as_ref()).is_some() {
@@ -72,7 +73,7 @@ pub(super) fn write(
         let locked = region.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::CopperRegion, id, locked);
     }
-    for (id, zone) in &board.zones {
+    for (id, zone) in super::in_order(&board.zones) {
         writer.check()?;
         let from = writer.output.len();
         writer.zone(&format!("{path}/zones/{id}"), zone)?;
@@ -82,7 +83,7 @@ pub(super) fn write(
         marks.stamp(writer.output, from, ObjectKind::Zone, id, locked);
     }
     writer.unordered_zones()?;
-    for (id, keepout) in &board.keepouts {
+    for (id, keepout) in super::in_order(&board.keepouts) {
         writer.check()?;
         let from = writer.output.len();
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
@@ -116,7 +117,7 @@ pub(super) fn footprint_shapes(
         placed: Vec::new(),
         shapes: Vec::new(),
     };
-    for (id, region) in &board.copper_regions {
+    for (id, region) in super::in_order(&board.copper_regions) {
         let Some(part) = part_of(board, region.owner.as_ref()) else {
             continue;
         };
@@ -144,10 +145,10 @@ pub(super) fn footprint_shapes(
         };
         let from = writer.output.len();
         writer.copper_region(&path, &local, false)?;
-        spans.push((part, from..writer.output.len()));
         if region.locked == Some(true) {
-            writer.left_out(&format!("{path}/locked"));
+            super::marks::lock(writer.output, from);
         }
+        spans.push((part, from..writer.output.len()));
     }
     let mut held: BTreeMap<Id, String> = BTreeMap::new();
     for (part, span) in spans {
@@ -1381,7 +1382,7 @@ fn point_list(path: &[CurveUse], split: u32) -> Option<(String, usize)> {
             _ => return None,
         };
         // No test board shows an arc of more than half a turn, so we write two shorter ones.
-        let parts = split * if sweep.abs() > 180.0 { 2 } else { 1 };
+        let parts = split * if sweep.abs() > HALF_TURN { 2 } else { 1 };
         for i in 0..parts {
             let t = a + (b - a) * f64::from(i) / f64::from(parts);
             let u = a + (b - a) * f64::from(i + 1) / f64::from(parts);
@@ -1541,7 +1542,7 @@ fn contour_corners(path: &[CurveUse]) -> Option<Vec<Corner>> {
         };
         // No test board shows an arc of more than half a turn, so we write two shorter ones.
         let (first, second) = match bend {
-            Some(bend) if bend.sweep.abs() > 180.0 => {
+            Some(bend) if bend.sweep.abs() > HALF_TURN => {
                 let (first, second) = bend.split(bend.sweep / 2.0);
                 (Some(first), Some(second))
             }

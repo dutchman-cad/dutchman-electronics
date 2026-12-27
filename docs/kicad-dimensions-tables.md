@@ -114,6 +114,13 @@ differences are about 0.302%; mask net area differences are below 0.006%.
 These small whole-board percentages do not conceal the local missing islands.
 We do not claim full layer-boundary parity.
 
+## Tables and other barcodes in a converted board
+
+A converted KiCad board gets a table again, not only its lines and texts, and the barcodes that we
+do not draw keep their settings; see
+[What a KiCad source keeps](neutral-format/kicad-writer.md#what-a-kicad-source-keeps). Other outputs
+get the lines and texts of a table, and a note for each such barcode.
+
 ## Dimension reference drawings
 
 We read aligned, orthogonal, radial, leader, and center dimensions, of the board

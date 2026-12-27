@@ -65,6 +65,7 @@ there are `noted`, not `wrong`.
 | parts | The saved copy, and the files beside the board | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted. A component that only holds pads of no part is out of the bill of materials and the position files. For each 3D model of the source part, [a `model` line and its STEP file](#3d-models), or a note that says why not |
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | shorts | `pcb drc --format json`, on the file as written and after KiCad filled its zones, and the files themselves | [No two nets may touch](#shorts) that do not touch in the source |
+| settings | The saved copy, and the project and custom rules files beside our board | [Locks, line styles, how zones join each pad, zone fills, net classes, and design rules](#settings) |
 | notes | Nothing | Number of notes from reading and from writing |
 
 The netlist export keeps only the last 58 characters of a longer net name, so the check reads the whole name from the saved board where one net alone ends so.
@@ -327,6 +328,34 @@ on its baseline and left-justified, a TrueType text without a frame, a text in a
 frame whose letter widths we do not have. A text that the document holds as an expression is compared
 with the document alone. A difference is `noted` when a note stands at the text's string or position.
 
+## Settings
+
+This column holds what shows on no plot. Each entry is right, `noted`, or `wrong`, as in every other
+column, and the number counts only what is set.
+
+- **Locks** of tracks, vias, pads, parts, texts, drawings, copper shapes, zones, rule areas, and
+  dimensions. What the document does not lock must not be locked. KiCad drops the lock of a pad when
+  it saves, and the writer notes that.
+- **Line styles** of drawings. KiCad's word `default` counts as solid.
+- **Pads and zones.** How zones join the pad, the spoke width and angle, the gap, and the pad's own
+  clearance. KiCad's saved copy leaves out a spoke angle that is the usual one, 45 degrees for a
+  round pad and 90 degrees for the others; we saw that on a board of our own.
+- **Zone fills.** Solid or hatched, the hatch's line, gap, and angle, what a refill does with
+  islands, and for a zone of a KiCad board also its corner smoothing and the settings of the hatch's
+  border.
+- **Net classes and rules.** Each class with its values, priority, and nets; each rule for the whole
+  board against KiCad's minimum; each rule for one net or one class against the custom rules; and the
+  minimums and severities of a KiCad project. KiCad does not write these files back, so we read the
+  ones we wrote. A note that a rule goes into the custom rules file does not explain that it is not
+  there.
+
+- **Title block and variants.** The date, revision, company, and comments; each variant's
+  description, and the marks and fields that it sets for a part.
+- **Pictures and barcodes.** Each one's place, layer, and lock; a picture's scale and data, letter by
+  letter; and a barcode's text, kind, size, and other settings.
+
+The check fails on none of these entries: a `wrong` one shows in the table.
+
 ## 3D models
 
 For each 3D model of a source part, the part in KiCad's copy has a `model` line, its path starts with
@@ -460,14 +489,12 @@ only draws has a STEP file that we make, and it is compared like any other model
 
 Arcs that go once around are one circle. A line of a part on copper is compared once, as a drawing or
 as a track. A dimension that the file holds as a KiCad dimension is compared by its kind, layer, two
-points, height, and text, and stands for the lines and text that draw it in the document.
+points, height, and text, and stands for the lines and text that draw it in the document. A table is
+compared by its place, layer, sizes, lines, and cells, and stands for what draws it in the same way.
 
 - [Shorts](#shorts) of copper texts beyond what KiCad reports.
-- The thermal and connection settings of pads, the hatch and island removal of zones, and whether
-  anything is locked.
-- The texts, drawings, and rule areas that the document has in a footprint, paste drawings on other
-  layers than paste, the line style of a drawing, and 3D models.
-- Design rules, net classes, assembly variants, and the project file.
+- Rule areas owned by a footprint and paste drawings on layers other than paste.
+- Project settings beyond the net classes, minimums, severities, and custom rules listed above.
 - A cut-out that the writer merged with another one or with the outline: its note makes every
   difference of the outline `noted`.
 - KiCad's own edit and save of our boards. The Circuit JSON output has

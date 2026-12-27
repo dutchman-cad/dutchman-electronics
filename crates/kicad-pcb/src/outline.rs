@@ -35,6 +35,28 @@ pub struct Joined {
     pub gap_at: Option<Point>,
 }
 
+/// A closed drawing and its place among the open edge pieces.
+#[derive(Debug)]
+pub struct Closed {
+    pub contour: Contour,
+    pub width: f64,
+    pub after: usize,
+}
+
+/// The tuple form used by geometry tests.
+#[cfg(test)]
+pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, pads: &[Point]) -> Joined {
+    let closed = closed
+        .into_iter()
+        .map(|(contour, width)| Closed {
+            contour,
+            width,
+            after: 0,
+        })
+        .collect();
+    join_ordered(open, closed, pads)
+}
+
 /// The most boards read beside the biggest one.
 pub const MAX_MORE: usize = 63;
 
@@ -49,7 +71,7 @@ const CLOSED: f64 = 0.001;
 /// Joins `open` pieces end to end, adds the `closed` contours (circles, rectangles, polygons),
 /// and takes the biggest contour as the outer one and the rest as cutouts. Each piece and closed
 /// contour comes with its line width, which follows its segments.
-pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, pads: &[Point]) -> Joined {
+pub fn join_ordered(open: Vec<(Segment, f64)>, closed: Vec<Closed>, pads: &[Point]) -> Joined {
     let mut exact = chains(open.clone(), closed, JOIN_TOLERANCE);
     if exact.open_chains == 0 {
         return sorted(exact);
@@ -69,6 +91,7 @@ pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, pads: &[Poin
         Ok(true) => {
             exact.repaired_with_closed = true;
             exact.contours.extend(loose.contours);
+            exact.places.extend(loose.places);
             exact.open_chains = loose.open_chains;
             exact.points = exact.points.saturating_add(loose.points);
             if loose.widest_gap > exact.widest_gap {
@@ -86,6 +109,8 @@ pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, pads: &[Poin
 #[derive(Default)]
 pub(crate) struct Chains {
     pub contours: Vec<(Contour, Vec<f64>)>,
+    /// File order, separate from the geometry used by the repair checks.
+    places: Vec<(usize, bool)>,
     pub open: Vec<(Segment, f64)>,
     open_chains: usize,
     points: usize,
@@ -138,14 +163,17 @@ fn meet(chain: &mut Vec<Segment>, widths: &mut Vec<f64>) -> (f64, Option<Point>)
     (widest, at)
 }
 
-/// [`join`], with ends that are at most `tolerance` apart taken as one point.
-fn chains(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance: f64) -> Chains {
-    let mut out = Chains::default();
+/// [`join_ordered`], with ends that are at most `tolerance` apart taken as one point.
+fn chains(open: Vec<(Segment, f64)>, closed: Vec<Closed>, tolerance: f64) -> Chains {
+    let mut out = Chains {
+        places: closed.iter().map(|c| (c.after, false)).collect(),
+        ..Chains::default()
+    };
     let mut contours: Vec<(Contour, Vec<f64>)> = closed
         .into_iter()
-        .map(|(c, width)| {
-            let widths = vec![width; c.segments.len()];
-            (c, widths)
+        .map(|c| {
+            let widths = vec![c.width; c.contour.segments.len()];
+            (c.contour, widths)
         })
         .collect();
     let mut pieces = open;
@@ -215,6 +243,7 @@ fn chains(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance: f64
         } else if dist(start, tail) <= tolerance {
             let (gap, at) = meet(&mut chain, &mut widths);
             contours.push((Contour { segments: chain }, widths));
+            out.places.push((i, true));
             if gap > out.widest_gap {
                 out.widest_gap = gap;
                 out.gap_at = at;
@@ -240,18 +269,19 @@ fn sorted(chains: Chains) -> Joined {
         gap_at: chains.gap_at,
         ..Joined::default()
     };
-    let mut contours = chains.contours;
+    let mut contours: Vec<_> = chains.places.into_iter().zip(chains.contours).collect();
+    contours.sort_by_key(|(place, _)| *place);
     let area =
         |c: &Contour| contour_bounds(c).map_or(0.0, |(x0, y0, x1, y1)| (x1 - x0) * (y1 - y0));
     let Some(biggest) = contours
         .iter()
         .enumerate()
-        .max_by(|a, b| area(&a.1 .0).total_cmp(&area(&b.1 .0)))
+        .max_by(|a, b| area(&a.1 .1 .0).total_cmp(&area(&b.1 .1 .0)))
         .map(|(i, _)| i)
     else {
         return out;
     };
-    let (outer, outer_widths) = contours.swap_remove(biggest);
+    let (_, (outer, outer_widths)) = contours.remove(biggest);
     out.widths.push(outer_widths);
     let bounds = contour_bounds(&outer);
     let eps = JOIN_TOLERANCE;
@@ -269,7 +299,7 @@ fn sorted(chains: Chains) -> Joined {
         _ => false,
     };
     let mut beside: Vec<Contour> = Vec::new();
-    for (c, widths) in contours {
+    for (_, (c, widths)) in contours {
         if within(contour_bounds(&c), bounds) {
             out.outline.cutouts.push(c);
             out.widths.push(widths);

@@ -80,6 +80,36 @@ pub(crate) fn locked(node: &Node) -> bool {
             .is_some_and(|l| l.str_at(0) != Some("no"))
 }
 
+/// How many of the reader's counted lock flags a locked item with a place in the result answers.
+/// The reader does not count a copper zone's lock as lost, so it is not one of those that are kept
+/// either. KiCad 10.0.9 saves the lock of a dimension on its text too (`k10-keeps`).
+pub(crate) fn flags(node: &Node) -> usize {
+    match node.head() {
+        Some("zone") if node.child("keepout").is_none() => 0,
+        Some("dimension") => {
+            let texts = node.children("gr_text").filter(|text| locked(text));
+            texts.count().saturating_add(1)
+        }
+        _ => 1,
+    }
+}
+
+/// What the reader made of one item that is no footprint: the lists were `before` long, and are
+/// `after` long now.
+pub(crate) fn added(node: &Node, before: Lengths, after: Lengths) -> Vec<MarkedItem> {
+    let mut items: Vec<MarkedItem> = Vec::new();
+    items.extend((before.pours..after.pours).map(MarkedItem::Pour));
+    items.extend((before.keepouts..after.keepouts).map(MarkedItem::Keepout));
+    // A zone's saved copper belongs to the zone.
+    if node.head() != Some("zone") || items.is_empty() {
+        items.extend((before.copper..after.copper).map(MarkedItem::Copper));
+        items.extend((before.graphics..after.graphics).map(MarkedItem::Graphic));
+        items.extend((before.texts..after.texts).map(MarkedItem::Text));
+        items.extend((before.mask_openings..after.mask_openings).map(MarkedItem::MaskOpening));
+    }
+    items
+}
+
 impl<'a> Collector<'a> {
     pub(crate) fn new(root: &'a Node) -> Collector<'a> {
         let mut found = Collector {
@@ -173,39 +203,38 @@ impl<'a> Collector<'a> {
     /// are `after` long now.
     pub(crate) fn item(&mut self, node: &'a Node, before: Lengths, after: Lengths) {
         let footprint = matches!(node.head(), Some("footprint" | "module"));
-        let zone = node.head() == Some("zone");
-        let mut items: Vec<MarkedItem> = Vec::new();
-        if footprint && after.components > before.components {
-            items.push(MarkedItem::Part(before.components));
+        let items = if footprint && after.components > before.components {
+            vec![MarkedItem::Part(before.components)]
         } else {
-            items.extend((before.pours..after.pours).map(MarkedItem::Pour));
-            items.extend((before.keepouts..after.keepouts).map(MarkedItem::Keepout));
-            // A zone's saved copper belongs to the zone.
-            if !zone || items.is_empty() {
-                items.extend((before.copper..after.copper).map(MarkedItem::Copper));
-                items.extend((before.graphics..after.graphics).map(MarkedItem::Graphic));
-                items.extend((before.texts..after.texts).map(MarkedItem::Text));
-                items.extend(
-                    (before.mask_openings..after.mask_openings).map(MarkedItem::MaskOpening),
-                );
-            }
-        }
+            added(node, before, after)
+        };
         if items.is_empty() {
             return;
         }
         if locked(node) {
             self.marks.locked.extend(items.iter().copied());
-            // The reader does not count a copper zone's lock as lost, so it is not one of those
-            // that are kept either.
-            if !(zone && node.child("keepout").is_none()) {
-                self.locks = self.locks.saturating_add(1);
-            }
+            self.locks = self.locks.saturating_add(flags(node));
         }
         let group = id_of(node).and_then(|id| self.group_of.remove(id));
         if let Some(group) = group.and_then(|g| self.groups.get_mut(g)) {
             group.found = group.found.saturating_add(1);
             group.members.extend(items);
         }
+    }
+
+    /// Takes the lock of an item that is kept but is in none of the board's lists, a picture or a
+    /// barcode.
+    pub(crate) fn kept_lock(&mut self, node: &Node) {
+        if locked(node) {
+            self.locks = self.locks.saturating_add(flags(node));
+        }
+    }
+
+    /// Takes the locks of what a footprint holds: the locked items, and how many of the file's
+    /// lock flags they answer.
+    pub(crate) fn part_locks(&mut self, items: &[MarkedItem], flags: usize) {
+        self.marks.locked.extend(items.iter().copied());
+        self.locks = self.locks.saturating_add(flags);
     }
 
     /// Takes the marks of the footprint that became part `part`, whose own shapes on copper and
@@ -391,8 +420,8 @@ impl<'a> Collector<'a> {
             (
                 flags.saturating_sub(self.locks),
                 Severity::Info,
-                "locked flag(s) of pads, of items inside footprints, or of items that are not \
-                 in the result omitted",
+                "locked flag(s) of hidden fields, or of other items that are not in the result, \
+                 omitted",
             ),
         ] {
             if count > 0 {

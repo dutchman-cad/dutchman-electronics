@@ -5,6 +5,7 @@ use dutchman_board_model::{
 };
 use serde_json::Value;
 use std::cell::OnceCell;
+use std::collections::BTreeSet;
 
 mod annotations;
 mod colors;
@@ -12,11 +13,13 @@ mod copper_areas;
 mod dimensions;
 mod distances;
 mod fit;
+mod kept;
 mod losses;
 mod marks;
 mod mask_settings;
 mod models;
 mod net_rules;
+mod numbers;
 mod pad_shapes;
 mod project;
 mod sizes;
@@ -232,7 +235,11 @@ fn curve_with_ends(
             } else {
                 *sweep * (b - a)
             };
-            let parts = if sweep.abs() > 180.0 { 2 } else { 1 };
+            let parts = if sweep.abs() > numbers::HALF_TURN {
+                2
+            } else {
+                1
+            };
             let mut out = Vec::new();
             for i in 0..parts {
                 let t = a + (b - a) * f64::from(i) / f64::from(parts);
@@ -627,6 +634,20 @@ fn net_token(
     Some(format!(" (net {})", quoted(name)))
 }
 
+/// The objects of a list in the order of the numbers that their IDs end with: `graphic-2` before
+/// `graphic-10`. Our readers number objects in the order of their file, so a board that is
+/// written, read, and written again comes out the same.
+fn in_order<T>(objects: &std::collections::BTreeMap<String, T>) -> Vec<(&String, &T)> {
+    fn key(id: &str) -> (&str, usize, &str) {
+        let stem = id.trim_end_matches(|c: char| c.is_ascii_digit());
+        let number = id.get(stem.len()..).unwrap_or_default();
+        (stem, number.len(), number)
+    }
+    let mut all: Vec<_> = objects.iter().collect();
+    all.sort_by(|a, b| key(a.0).cmp(&key(b.0)));
+    all
+}
+
 fn routes(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
@@ -639,7 +660,7 @@ fn routes(
     // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
     // refuses a file with a `net` line of its own.
     let mut met = std::collections::BTreeMap::<(String, String), track_ends::TrackEnds>::new();
-    for (id, route) in &board.routes {
+    for (id, route) in in_order(&board.routes) {
         growth.report(notes)?;
         let field = format!("{path}/routes/{id}");
         let layer = board
@@ -723,6 +744,7 @@ fn routes(
                 _ => "",
             };
             let text = held.entry(part.clone()).or_default();
+            let from = text.len();
             for shape in geometry {
                 let shape = shape.replacen("(gr_", "(fp_", 1);
                 text.push_str(&format!(
@@ -730,6 +752,9 @@ fn routes(
                     quoted(&name)
                 ));
                 growth.check(text, notes)?;
+            }
+            if route.locked == Some(true) {
+                marks::lock(text, from);
             }
         } else {
             growth.sizes.track(*width);
@@ -750,13 +775,10 @@ fn routes(
         // Report metadata and stroke semantics separately from preserved geometry.
         let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
         if let Some(fields) = value.as_object_mut() {
-            for key in ["net", "layer", "path", "width"] {
+            for key in ["net", "layer", "path", "width", "locked"] {
                 fields.remove(key);
             }
-            // A shape of a footprint takes no lock.
-            if part.is_none() {
-                fields.remove("locked");
-            } else {
+            if part.is_some() {
                 fields.remove("owner");
             }
             for (key, value) in fields {
@@ -783,7 +805,7 @@ fn vias(
     };
     let mut unlike = Vec::new();
     let mut drawn = Vec::new();
-    for (id, via) in &board.vias {
+    for (id, via) in in_order(&board.vias) {
         growth.report(notes)?;
         let field = format!("{path}/vias/{id}");
         let geometry = (|| {
@@ -987,11 +1009,12 @@ fn footprints(
     ),
     layers: &pad_shapes::Layers,
     growth: &mut Growth,
-    (annotations, variants, models, marks): (
+    (annotations, variants, models, marks, kept): (
         &mut annotations::Writer,
         &fit::Variants,
         &mut models::Models,
         &mut marks::Marks,
+        &kept::Kept,
     ),
     output: &mut String,
     notes: &mut Vec<Note>,
@@ -1010,7 +1033,7 @@ fn footprints(
             }
         }
     }
-    for (id, component) in &board.components {
+    for (id, component) in in_order(&board.components) {
         growth.report(notes)?;
         let field = format!("{path}/components/{id}");
         let placement = &component.placement;
@@ -1059,6 +1082,7 @@ fn footprints(
             &field,
         )?;
         annotations.footprint(id, footprint, placement, output, notes)?;
+        kept.write(Some(id), annotations, growth, output, notes)?;
         for shapes in &held {
             if let Some(text) = shapes.get(id) {
                 output.push_str(text);
@@ -1091,6 +1115,9 @@ pub struct SharedSettings<'a> {
     rules: OnceCell<(bool, bool)>,
     /// How many dimensions are written, and how many of them point at their text.
     dimensions: OnceCell<(usize, usize)>,
+    /// The messages that the title block, the variants, the pictures, the tables, and the barcodes
+    /// of the board answer.
+    kept: OnceCell<BTreeSet<String>>,
 }
 
 impl<'a> SharedSettings<'a> {
@@ -1099,6 +1126,7 @@ impl<'a> SharedSettings<'a> {
             document,
             rules: OnceCell::new(),
             dimensions: OnceCell::new(),
+            kept: OnceCell::new(),
         }
     }
 
@@ -1115,7 +1143,12 @@ impl<'a> SharedSettings<'a> {
                 .dimensions
                 .get_or_init(|| dimensions::counts(self.document))
         };
-        pad_shapes::keeps_the_rule(note, rules) || dimensions::keeps_the_link(note, drawn)
+        pad_shapes::keeps_the_rule(note, rules)
+            || dimensions::keeps_the_link(note, drawn)
+            || self
+                .kept
+                .get_or_init(|| kept::answers(self.document))
+                .contains(&note.message)
     }
 }
 
@@ -1173,6 +1206,7 @@ fn write_board(
     let mut said = Document::clone(document);
     said.boards.clear();
     said.resources.clear();
+    said.extensions.clear();
     let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect document"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
@@ -1292,8 +1326,11 @@ fn write_board(
         ));
     }
     output.push_str(&stack_output);
+    let kept = kept::Kept::read(document, board, &mut notes);
+    growth.report(&notes)?;
     let variants = fit::Variants::write(
         board,
+        &kept.variants,
         &mut growth,
         &mut output,
         &mut notes,
@@ -1310,7 +1347,12 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    let mut annotations = annotations::Writer::new(board, &copper, budget, format!("/boards/{id}"));
+    let mut annotations = annotations::Writer::new(
+        (board, kept.layers()),
+        &copper,
+        budget,
+        format!("/boards/{id}"),
+    );
     let mut models = models::Models::new(with_models);
     let areas = copper_areas::footprint_shapes(
         board,
@@ -1323,7 +1365,7 @@ fn write_board(
         (document, board, [lines, areas]),
         &layers,
         &mut growth,
-        (&mut annotations, &variants, &mut models, &mut marks),
+        (&mut annotations, &variants, &mut models, &mut marks, &kept),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -1352,7 +1394,14 @@ fn write_board(
         &format!("/boards/{id}"),
     )?;
     let written = dimensions::dimensions(document, board);
-    annotations.board(&written, &mut marks, &mut output, &mut notes)?;
+    annotations.board(
+        (&written, &kept.tables),
+        &mut marks,
+        &mut output,
+        &mut notes,
+    )?;
+    kept.write(None, &annotations, &mut growth, &mut output, &mut notes)?;
+    models.use_files(&kept.files);
     annotations.list_layers(&mut output);
     if stack_written {
         colors::list_layers(board, &mut output);
@@ -1374,7 +1423,7 @@ fn write_board(
     }
     losses::write_marks(board, &mut output, &mut notes, &format!("/boards/{id}"));
     mask_settings::write_board_margin(&mut output, layers.mask_margin(), layers.paste_rule());
-    if let Some(title) = losses::title_block(board) {
+    if let Some(title) = kept::title_block(document, board) {
         // Where our boards have it: before the layer table.
         if let Some(at) = output.find("(layers ") {
             output.insert_str(at, &title);
@@ -1530,7 +1579,7 @@ fn write_board(
     output.push_str(")\n");
     growth.check(&output, &notes)?;
     let encoded = Encoded {
-        bytes: output.into_bytes(),
+        bytes: numbers::settle(&output).into_bytes(),
         notes: dutchman_board_core::gather(notes),
     };
     Ok((encoded, growth.sizes, files))

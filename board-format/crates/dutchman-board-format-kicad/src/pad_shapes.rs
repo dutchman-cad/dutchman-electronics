@@ -7,6 +7,7 @@
 use super::sizes::{ring, Bored};
 use super::unused_layers::{self, Joins, Place};
 use super::{dropped, point, quoted, Growth};
+use crate::numbers::HALF_TURN;
 use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Document, Drill,
@@ -447,8 +448,9 @@ pub(super) fn write_pads(
         }
     }
     let mut drawn = String::new();
+    let mut locked = Vec::new();
     let grown = abutting::growth(board, component, pads, meter)?;
-    for (id, pad) in pads {
+    for (id, pad) in super::in_order(pads) {
         let path = format!("{path}/pads/{id}");
         // One footprint may be placed many times, so its shapes are paid for each time.
         meter.spend(work(pad).saturating_add(layers.looked_at))?;
@@ -540,12 +542,18 @@ pub(super) fn write_pads(
                     flip.sign() * one_turn(pad.rotation, built.turn)
                 )),
             ));
+            if pad.locked == Some(true) {
+                output.push_str(" (locked yes)");
+            }
             output.push_str(&opening.margins);
             output.push_str(&net_name);
             output.push_str(joined);
             output.push_str(&zones);
             output.push_str(&built.stack);
             output.push_str(")\n");
+        }
+        if pad.locked == Some(true) {
+            locked.push(format!("{path}/locked"));
         }
         let numbered = pad.number.as_ref().is_some_and(|n| !n.is_empty());
         if pad.number.is_none() {
@@ -606,6 +614,13 @@ pub(super) fn write_pads(
                  have none. Check the pad there",
             );
         }
+    }
+    if !locked.is_empty() {
+        let message = "KiCad reads the lock of a pad and drops it when it saves the file";
+        let mut lost = Note::new("target.feature_dropped", Stage::Encode, message);
+        lost.count = locked.len() as u64;
+        lost.field_paths = locked;
+        notes.push(lost);
     }
     output.push_str(&drawn);
     Ok(())
@@ -1709,7 +1724,9 @@ fn custom(
         extra.push_str(&format!(" (gr_poly {points} (width 0) (fill yes))"));
     }
     extra.push(')');
-    // Half the free radius keeps the anchor inside the copper with room to spare.
+    // Half the free radius keeps the anchor inside the copper with room to spare. Whole
+    // nanometers, so that the size found again from the rounded points is the same.
+    let room = (room * 1e6).round() / 1e6;
     let copper = Copper {
         name: "custom",
         width: room,
@@ -1888,7 +1905,7 @@ fn is_circle(path: &[CurveUse], center: Point, radius: f64) -> bool {
 fn corners(path: &[CurveUse], map: impl Fn(Point) -> Point) -> Option<String> {
     // No test board shows an arc of more than half a turn, so we write two shorter ones.
     let halves = |used: &CurveUse| match circular(used) {
-        Some((.., sweep)) if sweep.abs() > 180.0 + SAME => 2u32,
+        Some((.., sweep)) if sweep.abs() > HALF_TURN => 2u32,
         _ => 1,
     };
     let pieces: u32 = path.iter().map(halves).sum();

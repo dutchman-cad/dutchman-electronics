@@ -2,9 +2,10 @@
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::copper_areas::{filled_graphic, joined_notes, points, rings, Arcs};
 use super::dimensions::Dimension;
+use super::kept::Table;
 use super::marks::Marks;
 use super::pad_shapes::{num, one_turn};
-use super::{curve, fit, point, quoted, WELD};
+use super::{curve, fit, in_order, point, quoted, WELD};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
@@ -511,7 +512,8 @@ pub(super) struct Writer<'a> {
 
 impl<'a> Writer<'a> {
     pub(super) fn new(
-        board: &'a Board,
+        // `kept` has the layers of what the document keeps beside the board's own lists.
+        (board, kept): (&'a Board, BTreeSet<&'a Id>),
         copper: &'a [(String, String)],
         budget: &'a Budget,
         path: String,
@@ -524,14 +526,15 @@ impl<'a> Writer<'a> {
             })
             .chain(board.graphics.values().map(|g| &g.layer))
             .chain(board.texts.values().map(|t| &t.layer))
+            .chain(kept)
             .collect();
         let mut owned: BTreeMap<&Id, Owned> = BTreeMap::new();
-        for (id, graphic) in &board.graphics {
+        for (id, graphic) in in_order(&board.graphics) {
             if let Some(part) = owner(board, graphic.owner.as_ref()) {
                 owned.entry(part).or_default().graphics.push((id, graphic));
             }
         }
-        for (id, text) in &board.texts {
+        for (id, text) in in_order(&board.texts) {
             if let Some(part) = owner(board, text.owner.as_ref()) {
                 owned.entry(part).or_default().texts.push((id, text));
             }
@@ -578,10 +581,10 @@ impl<'a> Writer<'a> {
         output.insert_str(at, &missing);
     }
 
-    /// Writes the graphics and texts that no part owns, in ID order.
+    /// Writes the graphics and texts that no part owns, in the order of [`in_order`].
     pub(super) fn board(
         &mut self,
-        dimensions: &[Dimension],
+        (dimensions, tables): (&[Dimension], &[Table]),
         marks: &mut Marks,
         output: &mut String,
         notes: &mut Vec<Note>,
@@ -592,15 +595,21 @@ impl<'a> Writer<'a> {
             .iter()
             .filter_map(|d| Some((d, self.layer(&d.layer, None)?)))
             .collect();
-        let graphics: BTreeSet<&str> = dimensions
+        let tables: Vec<(&Table, String)> = tables
+            .iter()
+            .filter_map(|t| Some((t, self.layer(t.layer, None)?)))
+            .collect();
+        let mut graphics: BTreeSet<&str> = dimensions
             .iter()
             .flat_map(|(d, _)| d.graphics.iter().map(String::as_str))
             .collect();
-        let texts: BTreeSet<&str> = dimensions
+        graphics.extend(tables.iter().flat_map(|(t, _)| t.graphics.iter().copied()));
+        let mut texts: BTreeSet<&str> = dimensions
             .iter()
             .filter_map(|(d, _)| d.text.as_deref())
             .collect();
-        for (id, graphic) in &board.graphics {
+        texts.extend(tables.iter().flat_map(|(t, _)| t.texts.iter().copied()));
+        for (id, graphic) in in_order(&board.graphics) {
             if owner(board, graphic.owner.as_ref()).is_none() && !graphics.contains(id.as_str()) {
                 let path = format!("{}/graphics/{id}", self.path);
                 let from = output.len();
@@ -609,7 +618,7 @@ impl<'a> Writer<'a> {
                 marks.stamp(output, from, ObjectKind::Graphic, id, locked);
             }
         }
-        for (id, text) in &board.texts {
+        for (id, text) in in_order(&board.texts) {
             if owner(board, text.owner.as_ref()).is_none() && !texts.contains(id.as_str()) {
                 let path = format!("{}/texts/{id}", self.path);
                 let from = output.len();
@@ -630,8 +639,28 @@ impl<'a> Writer<'a> {
             }
             let from = output.len();
             output.push_str(&dimension.form(&layer, &written));
-            if let Some(id) = dimension.graphics.first() {
-                marks.stamp(output, from, ObjectKind::Graphic, id, false);
+            let lines = dimension.graphics.iter().map(String::as_str);
+            let text = dimension.text.iter().map(String::as_str);
+            let drawn = lines
+                .map(|id| (ObjectKind::Graphic, id))
+                .chain(text.map(|id| (ObjectKind::Text, id)));
+            marks.stamp_all(output, from, drawn);
+            self.check(output, notes)?;
+        }
+        for (table, layer) in tables {
+            let from = output.len();
+            table.write(&layer, output);
+            let lines = table.graphics.iter().map(|id| (ObjectKind::Graphic, *id));
+            let texts = table.texts.iter().map(|id| (ObjectKind::Text, *id));
+            marks.stamp_all(output, from, lines.chain(texts));
+            if table.names_a_font {
+                let path = format!("/extensions/{}", super::kept::TABLES);
+                dropped(
+                    notes,
+                    &path,
+                    "The font is named but not embedded, so the letters look right only where it \
+                     is installed",
+                );
             }
             self.check(output, notes)?;
         }
@@ -699,10 +728,12 @@ impl<'a> Writer<'a> {
             let path = format!("{}/texts/{text_id}", self.path);
             (path, *text, Local::owned(placement))
         });
-        let own = footprint.texts.iter().map(|(text_id, text)| {
-            let path = format!("{}/components/{id}/texts/{text_id}", self.path);
-            (path, text, Local::new(placement))
-        });
+        let own = in_order(&footprint.texts)
+            .into_iter()
+            .map(|(text_id, text)| {
+                let path = format!("{}/components/{id}/texts/{text_id}", self.path);
+                (path, text, Local::new(placement))
+            });
         let mut found = None;
         let mut looked_at = 0;
         for (path, text, local) in owned.chain(own) {
@@ -727,7 +758,7 @@ impl<'a> Writer<'a> {
     }
 
     /// Writes one occurrence's footprint graphics and texts, and those the board holds of it, in
-    /// ID order.
+    /// the order of [`in_order`].
     pub(super) fn footprint(
         &mut self,
         id: &Id,
@@ -757,7 +788,7 @@ impl<'a> Writer<'a> {
             }
         }
         let local = Some(Local::new(placement));
-        for (id, graphic) in &footprint.graphics {
+        for (id, graphic) in in_order(&footprint.graphics) {
             self.graphic(
                 &format!("{path}/graphics/{id}"),
                 graphic,
@@ -766,7 +797,7 @@ impl<'a> Writer<'a> {
                 notes,
             )?;
         }
-        for (id, text) in &footprint.texts {
+        for (id, text) in in_order(&footprint.texts) {
             let path = format!("{path}/texts/{id}");
             if !self.shown.contains(&path) {
                 self.text(&path, text, local, None, output, notes)?;
@@ -852,6 +883,14 @@ impl<'a> Writer<'a> {
         )?;
         self.report.check(self.budget, notes)?;
         Ok(())
+    }
+
+    /// The KiCad layer of a picture or a barcode, whose layer is the one it is on. KiCad 10.0.9
+    /// keeps a picture on the edge layer, where it cuts nothing.
+    pub(super) fn kept_layer(&self, id: &Id) -> Option<String> {
+        let outline = |l: &&dutchman_board_model::Layer| l.kind == LayerKind::Outline;
+        let edge = self.board.layers.get(id).filter(outline);
+        edge.map_or_else(|| self.layer(id, None), |_| Some("Edge.Cuts".into()))
     }
 
     /// The KiCad layer of the same kind on the side where the object ends up.
@@ -961,6 +1000,7 @@ impl<'a> Writer<'a> {
             Some(StrokeStyle::DashDot) => "dash_dot",
             Some(StrokeStyle::DashDotDot) => "dash_dot_dot",
         };
+        let from = output.len();
         for (shape, width, filled) in shapes {
             let shape = if local.is_some() {
                 shape.replacen("(gr_", "(fp_", 1)
@@ -977,6 +1017,10 @@ impl<'a> Writer<'a> {
             output.push_str(&format!(
                 "{shape} (stroke (width {width}) (type {line})){fill} (layer \"{layer}\"))\n"
             ));
+        }
+        // The caller locks a drawing of the board, together with the ID that a group needs.
+        if local.is_some() && graphic.locked == Some(true) {
+            super::marks::lock(output, from);
         }
         self.check(output, notes)?;
         if bridged {
@@ -1006,7 +1050,6 @@ impl<'a> Writer<'a> {
                 ("name", graphic.name.is_some()),
                 ("attributes", !graphic.attributes.is_empty()),
                 ("source_ref", graphic.source_ref.is_some()),
-                ("locked", local.is_some() && graphic.locked.is_some()),
             ],
             graphic.owner.as_ref().filter(|_| !is_owned(local)),
         );
@@ -1041,8 +1084,7 @@ impl<'a> Writer<'a> {
             (None, Some(_)) => format!("(fp_text user {}", quoted(&content)),
             (None, None) => format!("(gr_text {}", quoted(&content)),
         });
-        let locked = local.is_none() && text.locked == Some(true);
-        if locked {
+        if text.locked == Some(true) {
             output.push_str(" (locked yes)");
         }
         let knockout = if text.knockout == Some(true) {
@@ -1151,8 +1193,6 @@ impl<'a> Writer<'a> {
                 ("name", text.name.is_some()),
                 ("attributes", !text.attributes.is_empty()),
                 ("source_ref", text.source_ref.is_some()),
-                // An unlocked board text is one without the token.
-                ("locked", local.is_some() && text.locked.is_some()),
             ],
             text.owner.as_ref().filter(|_| !is_owned(local)),
         );
@@ -1370,7 +1410,7 @@ fn flattened(notes: &mut Vec<Note>, path: &str, message: &str) {
 fn metadata(
     notes: &mut Vec<Note>,
     path: &str,
-    fields: [(&str, bool); 4],
+    fields: [(&str, bool); 3],
     owner: Option<&ObjectRef>,
 ) {
     for (key, present) in fields.into_iter().chain([("owner", owner.is_some())]) {

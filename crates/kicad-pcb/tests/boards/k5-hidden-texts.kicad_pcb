@@ -1,0 +1,44 @@
+(kicad_pcb (version 20171130) (host pcbnew 5.1.12)
+  (general (thickness 1.6) (drawings 4) (tracks 0) (zones 0) (modules 2) (nets 1))
+  (page A4)
+  (layers (0 F.Cu signal) (31 B.Cu signal) (36 B.SilkS user) (37 F.SilkS user) (44 Edge.Cuts user) (48 B.Fab user) (49 F.Fab user))
+  (net 0 "")
+  (module hidden:a (layer F.Cu) (tedit 5A02FF57) (tstamp 5F000001)
+    (at 110 110)
+    (fp_text reference U1 (at 0 -2) (layer F.SilkS)
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text value V (at 0 2) (layer F.Fab)
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user first (at 0 3) (layer F.SilkS) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user shown (at 0 4) (layer F.SilkS)
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user %R (at 0 5) (layer F.Fab)
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user second (at 0 6) (layer F.Fab) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user %R (at 0 7) (layer F.Fab) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user "" (at 0 8) (layer F.Fab) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user first (at 0 9) (layer F.Fab) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+  )
+  (module hidden:c (layer B.Cu) (tedit 5A02FF57) (tstamp 5F000002)
+    (at 120 110 90)
+    (fp_text user early (at 0 3) (layer B.SilkS) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text reference U2 (at 0 -2) (layer B.SilkS)
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text value V (at 0 2) (layer B.Fab) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user shown (at 0 4) (layer B.SilkS)
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user late (at 0 5) (layer B.SilkS) hide
+      (effects (font (size 1 1) (thickness 0.15))))
+  )
+  (gr_line (start 100 100) (end 130 100) (layer Edge.Cuts) (width 0.1))
+  (gr_line (start 130 100) (end 130 125) (layer Edge.Cuts) (width 0.1))
+  (gr_line (start 130 125) (end 100 125) (layer Edge.Cuts) (width 0.1))
+  (gr_line (start 100 125) (end 100 100) (layer Edge.Cuts) (width 0.1))
+)

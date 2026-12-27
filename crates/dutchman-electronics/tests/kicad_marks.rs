@@ -167,3 +167,88 @@ fn the_document_states_the_marks_and_no_longer_calls_them_lost() {
         );
     }
 }
+
+const KEEPS: &str = include_str!("../../kicad-pcb/tests/boards/k10-keeps.kicad_pcb");
+
+/// The locked items of each footprint, by what they are and where.
+fn locked_inside(text: &str) -> BTreeMap<String, Vec<String>> {
+    let root = parse(text).unwrap();
+    (root.children("footprint"))
+        .map(|footprint| {
+            let mut locked: Vec<String> = (footprint.args().iter())
+                .filter(|item| item.head().is_some() && said(item, "locked") == "yes")
+                .map(|item| match item.head().unwrap() {
+                    // The writer draws a rectangle as a polygon or as lines.
+                    "fp_rect" | "fp_poly" => "area".to_string(),
+                    "property" | "fp_text" | "pad" => {
+                        format!("{} {}", item.head().unwrap(), item.str_at(0).unwrap())
+                    }
+                    other => other.to_string(),
+                })
+                .collect();
+            locked.sort();
+            locked.dedup();
+            (reference(footprint).to_string(), locked)
+        })
+        .collect()
+}
+
+#[test]
+fn locks_inside_a_footprint_come_back() {
+    let original = locked_inside(KEEPS);
+    assert_eq!(
+        original["R1"],
+        [
+            "area",
+            "fp_arc",
+            "fp_circle",
+            "fp_line",
+            "fp_text user",
+            "property Reference"
+        ]
+    );
+    let once = written(KEEPS);
+    let found = locked_inside(&once);
+    for kind in &original["R1"] {
+        assert!(found["R1"].contains(kind), "{kind}: {found:?}");
+    }
+    // One of its lines is not locked.
+    let root = parse(&once).unwrap();
+    let part = (root.children("footprint"))
+        .find(|f| reference(f) == "R1")
+        .unwrap();
+    assert!(part
+        .children("fp_line")
+        .any(|l| said(l, "locked").is_empty() && said(l, "layer") == "F.SilkS"));
+    assert_eq!(locked_inside(&written(&once)), found);
+}
+
+#[test]
+fn a_locked_pad_and_a_locked_dimension_come_back() {
+    // A center mark drawn by two lines, locked as KiCad 10.0.9 saves one.
+    let text = r#"(kicad_pcb (version 20260206) (generator "pcbnew")
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (17 "Dwgs.User" user) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 30 30) (stroke (width 0.1) (type solid)) (fill no)
+            (layer "Edge.Cuts"))
+        (dimension (type center) (locked yes) (layer "Dwgs.User") (pts (xy 20 20) (xy 22 20))
+            (style (thickness 0.1) (arrow_length 1.27) (text_position_mode 0)
+                (extension_offset 0.5) (keep_text_aligned yes)))
+        (footprint "a:b" (layer "F.Cu") (at 10 10)
+            (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS") (hide yes))
+            (attr smd)
+            (pad "1" smd rect (at 0 0) (locked yes) (size 1 1) (layers "F.Cu"))
+            (pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu"))))"#;
+    let once = written(text);
+    let root = parse(&once).unwrap();
+    let dimension = root.child("dimension").unwrap();
+    assert_eq!(said(dimension, "locked"), "yes");
+    // The edge's rectangle comes back as lines; the dimension's own lines do not.
+    let drawn = root.children("gr_line");
+    assert_eq!(drawn.filter(|l| said(l, "layer") == "Dwgs.User").count(), 0);
+    let part = root.child("footprint").unwrap();
+    let locks: Vec<(&str, &str)> = (part.children("pad"))
+        .map(|pad| (pad.str_at(0).unwrap(), said(pad, "locked")))
+        .collect();
+    assert_eq!(locks, [("1", "yes"), ("2", "")]);
+    assert_eq!(written(&once), once);
+}
