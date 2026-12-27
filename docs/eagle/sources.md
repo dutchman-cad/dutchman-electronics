@@ -129,3 +129,20 @@ layers; mirrored packages keep the named side as an assumption. The format
 syntax stays as documented here; policy tests use only
 [our hand-written CC0 boards](../../crates/eagle-brd/tests/written-boards/made-silk/README.txt).
 See [the coverage policy](format-notes.md#finished-silkscreen-layers).
+
+## Circular pour pens and thermal screening
+
+We use only XML and copper Gerber files whose SHA-256 matches
+[fixtures/eagle/MEASURED.md](../../fixtures/eagle/MEASURED.md), under its stated
+CC BY-SA 4.0 terms. We read local files without downloading anything and commit
+none of them. No installation files, SDKs, importers, or vendor program code
+supply these rules. The [pen observations](format-notes.md#circular-fill-pens)
+state the saved-version scope. They report agreement, disagreement, and
+projected area differences. They also state the limits of the thermal screening. Individual hashes and
+measurements remain in the local hand-off.
+
+The tests are original CC0 XML written by hand, with exact dimensions in
+[their README](../../crates/eagle-brd/tests/written-boards/pen-fit/README.txt).
+They check the geometry and warnings, and do not serve as export evidence.
+The circular opening uses the existing permissively licensed `geo` dependency;
+we add no dependency or external source code.
