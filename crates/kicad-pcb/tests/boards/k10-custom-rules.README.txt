@@ -1,0 +1,27 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-custom-rules: copper and holes on either side of three rules that only the custom rules file k10-custom-rules.kicad_dru states. The board was written as text by fixtures/kicad/build_k10_own_cases.py, then loaded and saved by KiCad 10.0.9 (kicad-cli pcb upgrade --force; file version 20260206). All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 30 x 20, two copper layers, 1.6 thick, with KiCad's default stackup. All copper is on net A.
+
+Rules in k10-custom-rules.kicad_dru:
+  "holes apart"  hole_to_hole    min 0.3
+  "ring"         annular_width   min 0.15
+  "edge"         edge_clearance  min 0.5
+
+Vias (drill 0.4, F.Cu to B.Cu):
+
+| At | Size | Ring | Hole to the next hole |
+|---|---|---|---|
+| (6, 6) | 0.9 | 0.25 | 0.25 to (6.65, 6) |
+| (6.65, 6) | 0.9 | 0.25 | |
+| (14, 6) | 0.9 | 0.25 | 0.35 to (14.75, 6) |
+| (14.75, 6) | 0.9 | 0.25 | |
+| (6, 12) | 0.6 | 0.1 | |
+| (14, 12) | 0.76 | 0.18 | |
+
+Tracks (F.Cu, 0.2 wide): from (29.5, 4) to (29.5, 8), whose copper is 0.4 from the board's edge, and from (29.3, 12) to (29.3, 16), 0.6 from it.
+
+KiCad 10.0.9's design rule check with the rules file names each rule once: hole to hole 0.25 between the vias at (6, 6) and (6.65, 6), a ring of 0.1 at (6, 12), and 0.4 to the edge for the first track. The other pair, ring, and track pass. It also reports that the copper of net A is not joined and that tracks and vias dangle.
+
+The rule words are in the table of constraints of KiCad's published PCB editor manual, https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html.

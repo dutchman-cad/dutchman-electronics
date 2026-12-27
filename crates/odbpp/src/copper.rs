@@ -198,6 +198,8 @@ pub(super) struct Layer {
     unmarked: usize,
     /// The round pads marked as a via's, with their diameters.
     via_pads: Vec<(usize, Point, f64)>,
+    /// The place of every pad marked as a via's, of any symbol; `None` when it cannot be read.
+    pub(super) via_places: Vec<Option<Point>>,
 }
 
 /// The via pads of every copper layer, for the drill layers to match their hits to.
@@ -517,6 +519,7 @@ pub(super) fn parse_as(
                     out.lose(NEGATIVE);
                 } else if usage == Some(USAGE_VIA) {
                     // The via comes with the drill layers; a round pad gives its ring.
+                    out.via_places.push(at);
                     if let (Some(at), Some(Some(Symbol::Round(d)))) = (at, named(2)) {
                         out.via_pads.push((index, at, d));
                     }

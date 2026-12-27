@@ -1925,6 +1925,15 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             "message": "via caps and plugs are not modeled in the Plating part"
         }));
     }
+    if board.copper.iter().any(|item| {
+        matches!(item, CopperItem::Via { protection, .. }
+            if protection.covered.contains(&Some(true)))
+    }) {
+        notes.push(json!({
+            "severity": "Info",
+            "message": "via covers are not modeled"
+        }));
+    }
     if not_cut > 0 {
         notes.push(json!({
             "severity": "Dropped",

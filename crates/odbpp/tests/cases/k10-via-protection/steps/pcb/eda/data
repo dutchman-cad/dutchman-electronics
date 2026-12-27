@@ -1,0 +1,164 @@
+# 2026-12-24T23:20:27
+HDR KiCad EDA 10.0.9
+UNITS=MM
+LYR b.cu b.mask capping_f.cu-b.cu covering_back covering_front drill_plated_b.cu-in2.cu drill_plated_f.cu-b.cu drill_plated_f.cu-in1.cu drill_plated_in1.cu-in2.cu f.cu f.mask filling_f.cu-b.cu in1.cu in2.cu plugging_back plugging_front tenting_back tenting_front
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#NET 0
+NET $NONE$ 
+#NET 1
+NET A 
+SNT VIA
+FID C 0 0
+FID H 6 0
+FID C 9 0
+FID C 12 0
+FID C 13 0
+SNT VIA
+FID C 0 1
+FID H 6 1
+FID C 9 1
+FID C 12 1
+FID C 13 1
+SNT VIA
+FID H 7 0
+FID C 9 2
+FID C 12 2
+SNT VIA
+FID C 0 2
+FID H 6 2
+FID C 9 3
+FID C 12 3
+FID C 13 2
+FID C 16 0
+FID C 17 0
+SNT VIA
+FID C 0 3
+FID H 6 3
+FID C 9 4
+FID C 12 4
+FID C 13 3
+SNT VIA
+FID C 0 4
+FID H 2 0
+FID H 6 4
+FID C 9 5
+FID H 11 0
+FID C 12 5
+FID C 13 4
+SNT VIA
+FID C 0 5
+FID H 2 1
+FID H 6 5
+FID C 9 6
+FID C 12 6
+FID C 13 5
+SNT VIA
+FID C 0 6
+FID H 6 6
+FID C 9 7
+FID C 12 7
+FID C 13 6
+SNT VIA
+FID C 0 7
+FID H 6 7
+FID C 9 8
+FID H 11 1
+FID C 12 8
+FID C 13 7
+SNT VIA
+FID C 0 8
+FID H 6 8
+FID C 9 9
+FID C 10 0
+FID C 12 9
+FID C 13 8
+FID C 16 1
+SNT VIA
+FID C 0 9
+FID C 3 0
+FID H 6 9
+FID C 9 10
+FID C 12 10
+FID C 13 9
+SNT VIA
+FID C 0 10
+FID C 1 0
+FID H 6 10
+FID C 9 11
+FID C 10 1
+FID C 12 11
+FID C 13 10
+SNT VIA
+FID C 0 11
+FID C 1 1
+FID H 6 11
+FID C 9 12
+FID C 12 12
+FID C 13 11
+FID C 17 1
+SNT VIA
+FID C 0 12
+FID H 6 12
+FID C 9 13
+FID C 12 13
+FID C 13 12
+SNT VIA
+FID C 0 13
+FID H 6 13
+FID C 9 14
+FID C 12 14
+FID C 13 13
+FID H 15 0
+SNT VIA
+FID C 0 14
+FID H 6 14
+FID C 9 15
+FID C 12 15
+FID C 13 14
+FID H 14 0
+SNT VIA
+FID C 0 15
+FID H 6 15
+FID C 9 16
+FID C 12 16
+FID C 13 15
+FID H 14 1
+FID H 15 1
+SNT VIA
+FID C 0 16
+FID C 3 1
+FID C 4 0
+FID H 6 16
+FID C 9 17
+FID C 12 17
+FID C 13 16
+SNT VIA
+FID H 7 1
+FID C 9 18
+FID C 12 18
+SNT VIA
+FID C 0 17
+FID C 4 1
+FID H 6 17
+FID C 9 19
+FID C 12 19
+FID C 13 17
+SNT VIA
+FID H 8 0
+FID C 12 20
+FID C 13 18
+SNT VIA
+FID C 0 18
+FID H 5 0
+FID C 13 19
+SNT VIA
+FID C 0 19
+FID H 5 1
+FID C 13 20

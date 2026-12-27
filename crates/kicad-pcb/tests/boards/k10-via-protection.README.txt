@@ -1,0 +1,34 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-via-protection: blind, buried, and micro vias, and vias with one protection each on the front, on the back, on both sides, and on neither. The board was written as text by fixtures/kicad/build_k10_own_cases.py, then loaded and saved by KiCad 10.0.9 (kicad-cli pcb upgrade --force; file version 20260206). All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 50 x 30, four copper layers (F.Cu, In1.Cu, In2.Cu, B.Cu), 1.6 thick, with KiCad's default stackup. All vias are on net A.
+
+Y = 5, without settings of their own:
+
+| X | Kind | Layers | Size | Drill |
+|---|---|---|---|---|
+| 5 | blind | F.Cu to In1.Cu | 0.8 | 0.4 |
+| 11 | blind | In2.Cu to B.Cu | 0.8 | 0.4 |
+| 17 | buried | In1.Cu to In2.Cu | 0.8 | 0.4 |
+| 23 | micro | F.Cu to In1.Cu | 0.3 | 0.1 |
+| 29 | micro | In2.Cu to B.Cu | 0.3 | 0.1 |
+| 35 | through | F.Cu to B.Cu | 0.8 | 0.4 |
+
+The others are through vias, size 0.8, drill 0.4:
+
+| Y | Setting | X = 5 | X = 11 | X = 17 | X = 23 |
+|---|---|---|---|---|---|
+| 11 | tenting | front | back | both | neither |
+| 17 | covering | front | back | both | neither |
+| 23 | plugging | front | back | both | neither |
+
+  (29, 11) filling yes; (35, 11) filling no
+  (29, 17) capping yes; (35, 17) capping no
+  (29, 23) capping yes and filling yes
+
+The board's defaults, as KiCad 10.0.9 saved them: tenting on both sides; no covering, plugging, capping, or filling. A via with no setting of its own follows them.
+
+KiCad's Gerber plots open the mask, 0.8 across, over four vias only: on F.Mask at (11, 11) and (23, 11), on B.Mask at (5, 11) and (23, 11). The vias of the row Y = 11 are the only ones whose own tenting leaves a side open.
+
+KiCad's published pages about the board file do not name these settings of a via, so this board, saved by KiCad, is where their words come from.
