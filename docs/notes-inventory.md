@@ -952,3 +952,25 @@ manifest and in the conversion report.
 - Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
 - Info: a matched `light` only matters for board data when the output does not write that file.
 - Error: an invalid `light` word stops table reading and names its line.
+## Displays, motors, and haptics in board data
+
+These lists use the same grouped notes, pad collector, common fields, LED channel code,
+and circuit walk as encoders and buzzers. The existing notes for pad limits, conflicting
+pad nets, duplicate references, missing centers, unknown colors, and circuit walks apply.
+The new notes are below; each reason names references together, up to the existing limit.
+
+| Source | Note |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | displays, motors, and haptics after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | a display or actuator without a bounded reference is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display or actuator kind is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | some display or actuator net roles are not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display bus claims contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what lights the display backlight is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display window and active area are not stated by the board file |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what switches the haptic on is unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display dimensions have no proven unit |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator text beyond the size or count limit is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
