@@ -28,6 +28,11 @@ def edit(document, ops):
             at[key] = op["value"]
 
 
+# A small file, but its 168 QR codes come close to our work limit on purpose: with the fuzzer's
+# memory checks, converting it takes longer than the 10 seconds that count as a hang.
+HEAVY = {"k10-qr-encoder.kicad_pcb"}
+
+
 def seed_neutral(root, put, cap):
     # Neutral documents: the valid examples, each invalid case as the document it describes, and
     # examples with one more feature each, so that every part of the writers has a small seed.
@@ -52,7 +57,7 @@ def seed_neutral(root, put, cap):
     ):
         base = root / "crates" / crate / "tests/boards"
         for path in sorted(base.rglob(pattern)):
-            if path.stat().st_size < cap:
+            if path.stat().st_size < cap and path.name not in HEAVY:
                 key = path.relative_to(base).as_posix().replace("/", "_")
                 put("neutral_convert", key, selector + path.read_bytes())
 

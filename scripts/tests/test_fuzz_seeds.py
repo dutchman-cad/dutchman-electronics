@@ -184,6 +184,9 @@ class FuzzSeeds(unittest.TestCase):
             "k9-paste-ratio",
         ):
             self.assertIn(name + ".kicad_pcb", boards)
+        # This one takes too long for the fuzzer. Smaller boards with QR codes stay.
+        self.assertTrue((ROOT / "crates/kicad-pcb/tests/boards/k10-qr-encoder.kicad_pcb").is_file())
+        self.assertNotIn("k10-qr-encoder.kicad_pcb", boards)
 
     def test_edits_of_invalid_cases(self):
         document = {"a/b": [1, 2], "c": {"d": 3}}
