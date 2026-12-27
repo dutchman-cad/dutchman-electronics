@@ -1,4 +1,9 @@
-//! Two runs give the same bytes, and reading a new file and writing it again gives the same file.
+//! Two runs give the same bytes, and a file that went through our own reader and writer once does
+//! not change when it goes through them again.
+//!
+//! The first reading of a new file may lose what its format or our reader does not hold;
+//! `every_board_counts.rs` compares that with the source. From then on nothing may be lost, grow,
+//! or drift. A neutral document holds everything, so it may not change even the first time.
 //!
 //! This runs the command itself, with its files, so the project file, the custom rules file, and
 //! the 3D model files count too.
@@ -22,7 +27,6 @@ use dutchman_board_core::Budget;
 use dutchman_electronics::convert::Target;
 use every_board::{command, every_format, Scratch, Source};
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 #[path = "support/every_board.rs"]
@@ -113,20 +117,21 @@ fn check(source: &Source, target: Target) -> Vec<String> {
         Err(why) => wrong.push(format!("the second run is refused: {why}")),
     }
     let board = shown.board();
-    let mut first = first;
-    // A KiCad board brings its own rules file, so the command writes none for one and says so.
-    first.retain(|name, _| name.extension() != Some(OsStr::new("kicad_dru")));
-    // A neutral document is one file: what stands beside it is made from the source board.
-    if target == Target::Neutral {
-        first.retain(|name, _| name.as_os_str() == every_board::file_name(target));
-    }
     let again = match target {
-        Target::Neutral => neutral_again(board),
-        _ => run(board, "again").map(|(again, _)| again),
+        Target::Neutral => {
+            // A neutral document is one file: what stands beside it is made from the source board.
+            let mut first = first;
+            first.retain(|name, _| name.as_os_str() == every_board::file_name(target));
+            neutral_again(board).map(|again| (first, again))
+        }
+        _ => run(board, "again").and_then(|(again, shown)| {
+            let (third, _) = run(shown.board(), "third")?;
+            Ok((again, third))
+        }),
     };
     match again {
-        Ok(again) => wrong.extend(
-            difference(&first, &again)
+        Ok((before, after)) => wrong.extend(
+            difference(&before, &after)
                 .into_iter()
                 .map(|w| format!("read and written again: {w}")),
         ),

@@ -350,8 +350,10 @@ fn compare(source: &Source, read: &ReadOutcome, change: Change, target: Target) 
     };
     wrong.extend(differences(&kept(&expected), &kept(&other.back)));
     wrong.extend(areas_differ(&expected.board, &other.back.board, strips));
+    // A turned or mirrored board can lose more or less: a format may hold no turn of a text, or no
+    // mirrored one. What is lost without a note is for `every_board_counts.rs` to find.
     let (before, after) = (noted(&new), noted(&other));
-    if before != after {
+    if change == Change::Moved && before != after {
         wrong.push(format!(
             "the notes differ: {before:?}, then {after:?}: {}",
             differing_words(&new, &other)
