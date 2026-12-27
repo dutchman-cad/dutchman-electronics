@@ -404,6 +404,7 @@ impl Altium {
             let first = copper.len();
             pad_paste.extend(pads.paste.into_iter().map(|(i, p)| (first + i, p)));
             copper.extend(pads.items);
+            mask_openings.extend(pads.openings);
             copper::draw_pads(pads.drawings, &mut layers, &mut graphics, &mut notes);
         }
         if let Some(data) = &vias6 {
