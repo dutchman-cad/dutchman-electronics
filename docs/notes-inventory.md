@@ -997,20 +997,30 @@ findings. These notes describe the contact check, without dropping source copper
 - Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
 - Info: a matched `light` only matters for board data when the output does not write that file.
 - Error: an invalid `light` word stops table reading and names its line.
+## Displays, motors, and haptics in board data
+
+These lists use the same grouped notes, pad collector, common fields, LED channel code,
+and circuit walk as encoders and buzzers. The existing notes for pad limits, conflicting
+pad nets, duplicate references, missing centers, unknown colors, and circuit walks apply.
+The new notes are below; each reason names references together, up to the existing limit.
 
 ## KiCad design preservation
 
-| Source | Reported assumption or omission |
+| Source | Note |
 |---|---|
-| `crates/kicad-pcb/src/marks.rs` | Info: locked flag(s) of hidden fields, or of other items that are not in the result, omitted. Shown footprint items keep their locks in a design conversion. |
-| `crates/board-neutral/src/marks.rs` | `target.feature_dropped`: locked objects have no object of their own in the new file, so their locks are gone. |
-| `crates/board-neutral/src/kept.rs` | `target.feature_dropped`: a picture is missing because its bytes exceed the resource or file budget, or its part or layer is missing. |
-| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: unreadable title block words, variant descriptions, marks, or fields are omitted. A missing variant part also receives this note. |
-| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a changed or unreadable table stays as drawn lines and texts. A malformed or oversized record list receives the corresponding omission note. |
-| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: an unreadable picture or barcode, or one whose resource, layer, or part is missing, is omitted. |
-| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a picture or barcode on a layer with no KiCad equivalent is missing from the new file. |
-| `board-format/crates/dutchman-board-format-kicad/src/annotations.rs` | `target.feature_dropped`: a table cell's font is named but not embedded; its letters require that installed font. |
-| `board-format/crates/dutchman-board-format-kicad/src/pad_shapes.rs` | `target.feature_dropped`: KiCad reads a pad's lock but drops it when saving the file. |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | displays, motors, and haptics after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | a display or actuator without a bounded reference is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display or actuator kind is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | some display or actuator net roles are not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display bus claims contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what lights the display backlight is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display window and active area are not stated by the board file |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what switches the haptic on is unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display dimensions have no proven unit |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator text beyond the size or count limit is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
 
 The source's title block, variant, picture, table, and barcode notes remain for outputs without
 these features. The KiCad writer answers a source note only when it preserves everything counted
@@ -1077,27 +1087,23 @@ A netlist or placement file that cannot be parsed uses the existing `{name} was 
 
 | Source | Message or dynamic fragment |
 | `crates/gerber/src/design.rs` | {shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; the rest of their number and function was omitted |
-## Displays, motors, and haptics in board data
+## KiCad design preservation
 
-These lists use the same grouped notes, pad collector, common fields, LED channel code,
-and circuit walk as encoders and buzzers. The existing notes for pad limits, conflicting
-pad nets, duplicate references, missing centers, unknown colors, and circuit walks apply.
-The new notes are below; each reason names references together, up to the existing limit.
+| Source | Reported assumption or omission |
+| `crates/kicad-pcb/src/marks.rs` | Info: locked flag(s) of hidden fields, or of other items that are not in the result, omitted. Shown footprint items keep their locks in a design conversion. |
+| `crates/board-neutral/src/marks.rs` | `target.feature_dropped`: locked objects have no object of their own in the new file, so their locks are gone. |
+| `crates/board-neutral/src/kept.rs` | `target.feature_dropped`: a picture is missing because its bytes exceed the resource or file budget, or its part or layer is missing. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: unreadable title block words, variant descriptions, marks, or fields are omitted. A missing variant part also receives this note. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a changed or unreadable table stays as drawn lines and texts. A malformed or oversized record list receives the corresponding omission note. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: an unreadable picture or barcode, or one whose resource, layer, or part is missing, is omitted. |
+| `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a picture or barcode on a layer with no KiCad equivalent is missing from the new file. |
+| `board-format/crates/dutchman-board-format-kicad/src/annotations.rs` | `target.feature_dropped`: a table cell's font is named but not embedded; its letters require that installed font. |
+| `board-format/crates/dutchman-board-format-kicad/src/pad_shapes.rs` | `target.feature_dropped`: KiCad reads a pad's lock but drops it when saving the file. |
 
+The source's title block, variant, picture, table, and barcode notes remain for outputs without
+these features. The KiCad writer answers a source note only when it preserves everything counted
+by that note. Unknown extension versions retain the existing extension-loss note.
 | Source | Note |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | displays, motors, and haptics after the first 10000 are left out |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | a display or actuator without a bounded reference is left out |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display or actuator kind is not proven |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | some display or actuator net roles are not proven |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display bus claims contradict each other |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what lights the display backlight is not proven |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display window and active area are not stated by the board file |
-| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what switches the haptic on is unknown |
-| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display dimensions have no proven unit |
-| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator text beyond the size or count limit is left out |
-| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
-| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
-| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
 ### Stated LED light colors
 
 - Info: a parts-table `light` replaces a different file color; names the part, table line, and both colors.
