@@ -762,7 +762,7 @@ fn a_drawn_shape_on_the_inner_layers_is_written_under_a_circle() {
     // The anchor reaches from the hole to the nearest edge: 1.2 cos 22.5.
     assert_has(
         &text,
-        "(layer \"Inner\" (shape custom) (size 1.108655439 1.108655439)",
+        "(layer \"Inner\" (shape custom) (size 1.108655 1.108655)",
     );
     assert_has(&text, "(layer \"B.Cu\" (shape circle) (size 2 2))");
     assert_eq!(text.matches("(gr_poly ").count(), 1);

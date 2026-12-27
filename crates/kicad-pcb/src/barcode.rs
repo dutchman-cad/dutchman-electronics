@@ -14,6 +14,11 @@ const MAX_SQUARES: u64 = 100_000;
 /// area each.
 const SQUARE_WORK: u64 = 40;
 
+/// Why a barcode past the budget is left out. It is not kept for a KiCad file either: read back
+/// without the barcodes that are drawn by then, it would fit the budget and be drawn.
+pub(crate) const OVER_BUDGET: &str =
+    "barcode(s) omitted: the board's barcodes take more work than we allow";
+
 /// What the barcodes of one board may still cost.
 pub(crate) struct Budget {
     work: u64,
@@ -31,9 +36,7 @@ impl Default for Budget {
 
 /// Takes `cost` from what is left.
 fn spend(left: &mut u64, cost: u64) -> Result<(), &'static str> {
-    *left = left
-        .checked_sub(cost)
-        .ok_or("barcode(s) omitted: the board's barcodes take more work than we allow")?;
+    *left = left.checked_sub(cost).ok_or(OVER_BUDGET)?;
     Ok(())
 }
 

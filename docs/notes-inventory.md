@@ -337,6 +337,15 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:100` | net-tie pad group(s) (electrical grouping is not retained) |
 | `crates/kicad-pcb/src/reader.rs:119` | {} field(s) (source metadata is not retained) |
 | `crates/kicad-pcb/src/reader.rs:129` | {} footprint setting(s) (source metadata is not retained) |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) of an unsupported kind |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) without a position |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) with unreadable position |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) with unreadable rotation |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) with unreadable size |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) with empty or oversized text |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) with unreadable error correction |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) with unreadable caption size |
+| `crates/kicad-pcb/src/barcode.rs` | non-square QR barcode(s) |
 | `crates/kicad-pcb/src/reader.rs:469` | drawing item(s) of kind \"{kind}\" (not read) |
 | `crates/kicad-pcb/src/reader.rs:480` | drawing item(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:1101` | table(s) with unreadable cell bounds |
