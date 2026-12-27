@@ -64,7 +64,7 @@ We can instead pass `--layer-map FILE`, a UTF-8 file containing one
 For example, a file containing `Mechanical 1 = silkscreen-top` replaces the
 inline option in the second example. Limits are 64 KiB and 1024 entries.
 Options and file entries apply in order; the last entry for a source wins.
-For an ODB++ job, `layers` and `convert` take both options too; for other formats, only `read` does.
+`layers` and `convert` take both options too, for the formats that `read` takes them for.
 Exact names are case-sensitive; KiCad also accepts unique custom layer names.
 `purpose:CourtyardTop` selects layers by purpose and side; purpose matching is
 case-insensitive. Exact-name mappings override purpose mappings. Unknown names
