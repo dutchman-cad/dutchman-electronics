@@ -22,7 +22,7 @@ texts, pours, and mask settings are only drawn.
 | Parts | Designator, footprint name, value, place, turn, and side | The same |
 | Silkscreen | Lines, arcs, and texts as pen strokes | Strokes. A text cannot be edited anymore |
 | Solder mask and solder paste | Openings and paste areas | Filled shapes |
-| Via filling, capping, plugging, and covering | When the file has layers for it | A note |
+| Via filling, capping, plugging, and covering | When the file has layers for it | Each property by itself, plugging by side. What the file does not say is unknown |
 
 ## What is kept
 
@@ -42,7 +42,7 @@ texts, pours, and mask settings are only drawn.
 | Silkscreen | Kept as strokes | Written as strokes, with arcs as chords. The owner of a drawing gets a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 | Solder paste | Kept as filled shapes. Our KiCad reader does not read them back, so the test looks at the written file | A note for each |
-| Via protection | A note at each via | The same |
+| Via protection | Filling, capping, and plugging are kept | A note for each setting of a via |
 
 ## The second trip
 

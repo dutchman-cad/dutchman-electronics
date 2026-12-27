@@ -1647,6 +1647,7 @@ fn build(
                 );
             }
             b::CopperItem::Via {
+                protection,
                 at,
                 diameter,
                 drill,
@@ -1712,8 +1713,11 @@ fn build(
                     .collect();
                 let mut v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(invalid)?;
                 masks.via(item, [from == 0, Some(to) == last], &mut v.padstack);
+                v.protection = mask::protection(protection);
                 out.vias.insert(id, v);
-                mask::via_losses(&mut doc, i, item, through);
+                if !through {
+                    mask::unknown_kind(&mut doc, i);
+                }
             }
             _ => dropped(
                 &mut doc,

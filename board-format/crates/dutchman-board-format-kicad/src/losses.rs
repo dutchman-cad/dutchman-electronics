@@ -3,7 +3,9 @@
 //!
 //! The forms written here (the title block, the material values of a sheet, and the copper finish)
 //! are those of our CC0 KiCad 10 boards. See `docs/neutral-format/kicad-writer.md`.
-use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
+use super::{
+    annotations, escaped, layer_label, meaningful, quoted, refuse, via_protection, Growth,
+};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
     copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, MarginOrder, Pad,
@@ -709,7 +711,7 @@ fn components(
     Ok(())
 }
 
-/// What a written via says beyond its place, rings, hole, mask, and net.
+/// What a written via says beyond its place, rings, hole, mask, protection, and net.
 pub(super) fn via(
     via: &dutchman_board_model::Via,
     field: &str,
@@ -718,12 +720,28 @@ pub(super) fn via(
     rest(
         serde_json::to_value(via),
         &[
-            "net", "position", "via_type", "span", "padstack", "drills", "locked",
+            "net",
+            "position",
+            "via_type",
+            "span",
+            "padstack",
+            "drills",
+            "locked",
+            "fill",
+            "protection",
         ],
         field,
         "via",
         notes,
     )?;
+    if via_protection::plugged_somewhere(via) {
+        lost(
+            notes,
+            format!("{field}/fill"),
+            "This via is plugged, but the original does not say from which side, and KiCad asks \
+             for the side. The new file does not say that it is plugged. Set it there",
+        );
+    }
     rest(
         serde_json::to_value(&via.padstack),
         &["layers", "margins", "tenting"],

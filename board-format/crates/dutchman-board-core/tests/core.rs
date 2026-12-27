@@ -442,6 +442,10 @@ fn what_is_left_out_is_said_in_plain_words() {
             "A via could not be written and is missing from the file. Add it there if you need it.",
         ),
         (
+            "/boards/b/vias/v/protection/plugged",
+            "A via loses its plugging setting in the file. Tell the board maker if it matters.",
+        ),
+        (
             "/free_models",
             "This is not in the file: the board's free models. Compare it with the original board.",
         ),

@@ -159,7 +159,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `paper` | Skipped | `read`: page size. |
 | `title_block` | Read | `read` (title), `title_block_variables` (text variables), and `kept.rs`: a conversion to KiCad keeps the date, revision, company, and the comments 1 to 9, each up to 4,096 bytes. Another output has them only where a text names them, and a note counts them. |
 | `layers` | Read | `read_layers`, `shown_layer_names`, and `layer_list.rs`. |
-| `setup` | Read in part | `read_stack`, `stackup.rs`, `appearance.rs`, `read` (`pad_to_mask_clearance`), and `tenting_sides`. Stack-up fields we do not use are noted. We skip plot settings, `zone_defaults`, via protection settings, and `allow_soldermask_bridges_in_footprints` without a note. |
+| `setup` | Read in part | `read_stack`, `stackup.rs`, `appearance.rs`, `read` (`pad_to_mask_clearance`), and `tenting_sides`. Stack-up fields we do not use are noted. A note names each board default that turns on filling, capping, plugging, or covering of vias, and the setting that allows solder mask bridges; we use neither. We skip plot settings and `zone_defaults` without a note. |
 | `net` | Read | `read` and `Reader::net_name`: names by number. |
 | `property` | Read | `read`: text variables, except when reading for STEP. |
 | `variants` | Read | `board_variants`: variant names. A conversion to KiCad keeps the descriptions too; another output notes them. |
@@ -181,7 +181,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `group` | Read in part | `marks.rs`: name, lock, and members, kept by a conversion; another read counts it. The members are ordinary items and are read. |
 | `segment` | Read | `Reader::segment`. One of width 0 is omitted with a note: KiCad plots no copper for it. |
 | `arc` | Read | `Reader::track_arc`. The same for a width of 0. One whose three points are the same is a dot. |
-| `via` | Read | `Reader::via` and `layer_list::via_span`. Its own `tenting`, `filling`, `capping`, `plugging`, and `covering` are read, the last two for each side. A conversion to KiCad or Circuit JSON keeps only the tenting and names each via that loses the others. |
+| `via` | Read | `Reader::via` and `layer_list::via_span`. Its own `tenting`, `filling`, `capping`, `plugging`, and `covering` are read, the last two for each side. A conversion to KiCad keeps them all. Circuit JSON keeps only the tenting, and a note names each other setting that a via loses. |
 | `zone` | Read in part | `Reader::zone`: saved `filled_polygon` copper and its net; `zones.rs`: the outline with its holes and the fill settings. We do not recalculate fills. A zone with a setting we do not carry stays fixed copper, with a note. A rule area is read as a keepout (`Reader::keepout`): one outline, copper layers, and the five settings; a package notes it instead. Zones with no saved fill are noted. |
 
 ### Inside a footprint

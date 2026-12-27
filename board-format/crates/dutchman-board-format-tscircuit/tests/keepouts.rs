@@ -214,3 +214,40 @@ fn each_part_of_one_footprint_has_its_own_keepout() {
         near(&keepout["width"], 2.0);
     }
 }
+
+/// The same from the property of each via, where every via has to be plugged from both sides.
+#[test]
+fn vias_plugged_from_both_sides_say_so_on_the_board() {
+    let via = |x: f64, drill: &str, protection: serde_json::Value| {
+        let ring = json!({"state":"shape","shape":{"type":"circle","diameter":0.8}});
+        json!({"via_type":"through","position":{"x":x,"y":3},"net":{"state":"unconnected"},
+            "protection":protection,"padstack":{"layers":{"top":ring,"bottom":ring}},
+            "drills":[{"id":drill,"profile":{"type":"round","diameter":0.4},"plating":"plated",
+                "span":{"type":"through"}}]})
+    };
+    let both = json!({"plugged":{"top":true,"bottom":true}});
+    for (second, plugged) in [
+        (both.clone(), true),
+        (json!({"plugged":{"top":true,"bottom":false}}), false),
+        (json!({"plugged":{"top":true}}), false),
+    ] {
+        let mut value = keepout_board::value();
+        value["boards"]["b"]["vias"] =
+            json!({"a":via(1.0, "da", both.clone()),"c":via(3.0, "dc", second)});
+        let (elements, notes) = written(value);
+        let board = of(&elements, "pcb_board")[0];
+        assert_eq!(board.get("default_via_plugged").is_some(), plugged);
+        for id in ["a", "c"] {
+            let path = format!("/boards/b/vias/{id}/protection/plugged");
+            assert_eq!(said(&notes, &path).is_none(), plugged, "{id}");
+        }
+    }
+    // One via without a word: the board says nothing for it.
+    let mut value = keepout_board::value();
+    value["boards"]["b"]["vias"] = json!({"a":via(1.0, "da", both),"c":via(3.0, "dc", json!({}))});
+    let (elements, notes) = written(value);
+    let board = of(&elements, "pcb_board")[0];
+    assert!(board.get("default_via_plugged").is_none());
+    assert!(said(&notes, "/boards/b/vias/a/protection/plugged").is_some());
+    assert_eq!(said(&notes, "/boards/b/vias/c/protection"), None);
+}

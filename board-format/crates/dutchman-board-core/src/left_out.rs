@@ -51,6 +51,7 @@ const SAID: &[Said] = &[
         "loses the shape of its ends",
         "They can look different, such as round in place of square.",
     ),
+    ("capped", "loses its capping setting", TELL_MAKER),
     (
         "classes",
         "loses a net class",
@@ -62,6 +63,7 @@ const SAID: &[Said] = &[
         "Check its distance to other copper there.",
     ),
     ("copper_weight_oz", "loses its copper weight", TELL_MAKER),
+    ("covered", "loses its covering setting", TELL_MAKER),
     (
         "dielectric_constant",
         "loses its dielectric constant",
@@ -245,6 +247,7 @@ const SAID: &[Said] = &[
         "loses the thickness of the copper in its hole",
         TELL_MAKER,
     ),
+    ("plugged", "loses its plugging setting", TELL_MAKER),
     (
         "priority",
         "loses its place in the fill order",

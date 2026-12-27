@@ -1902,6 +1902,19 @@ impl V<'_> {
             self.layer_ref(&j(&sp, "end"), b, &s.end, None);
             self.span_order(&sp, b, &s.start, &s.end);
         }
+        // The one word and the single properties may not contradict each other.
+        let denied = v.fill.and_then(|fill| match fill {
+            ViaFill::Filled => (v.protection.filled == Some(false)).then_some("filled"),
+            ViaFill::Capped => (v.protection.capped == Some(false)).then_some("capped"),
+            ViaFill::Plugged => v.protection.plugged.both(false).then_some("plugged"),
+        });
+        if let Some(property) = denied {
+            self.err(
+                "via.fill_conflict",
+                &j(&j(&p, "protection"), property),
+                "the via's fill says yes and its protection says no",
+            );
+        }
         for s in &v.stack {
             if !b.vias.contains_key(s) {
                 self.err("ref.missing", &j(&p, "stack"), "stacked via does not exist");

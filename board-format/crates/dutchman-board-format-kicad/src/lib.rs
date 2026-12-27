@@ -29,6 +29,7 @@ mod scan;
 mod sizes;
 mod track_ends;
 mod unused_layers;
+mod via_protection;
 mod zone_rules;
 pub use dutchman_board_model::{ModelFile, MODEL_FOLDER};
 pub use project::{
@@ -984,9 +985,10 @@ fn vias(
             notes,
             &field,
         );
+        let protection = via_protection::tokens(via);
         let from = output.len();
         output.push_str(&format!(
-            "(via {token}(at {}) (size {at_front}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
+            "(via {token}(at {}) (size {at_front}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{protection}{net})\n",
             point(via.position)
         ));
         let kind = dutchman_board_model::ObjectKind::Via;

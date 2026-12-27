@@ -318,6 +318,29 @@ fn a_via_is_named_field_by_field() {
     );
 }
 
+/// The one word `fill` is a KiCad setting when it names a property of the whole via. Plugged is a
+/// setting for each side, so without a side it has a note.
+#[test]
+fn the_fill_of_a_via_is_written_where_kicad_has_a_word_for_it() {
+    for (fill, token) in [("filled", "(filling yes)"), ("capped", "(capping yes)")] {
+        let (text, notes) = changed(|board| board["vias"]["v"]["fill"] = fill.into());
+        assert!(text.contains(token), "{text}");
+        assert_eq!(paths(&notes), [""; 0], "{fill}");
+    }
+    let (text, notes) = changed(|board| {
+        board["vias"]["v"]["fill"] = "plugged".into();
+        board["vias"]["v"]["protection"] = json!({"plugged": {"top": true}});
+    });
+    assert!(
+        text.contains("(plugging (front yes) (back none))"),
+        "{text}"
+    );
+    assert_eq!(paths(&notes), [""; 0]);
+    let (text, notes) = changed(|board| board["vias"]["v"]["fill"] = "plugged".into());
+    assert!(!text.contains("(plugging"), "{text}");
+    assert!(message(&notes, "vias/v/fill").contains("from which side"));
+}
+
 #[test]
 fn what_a_sheet_of_the_stack_says_beyond_the_file_is_named() {
     let (_, notes) = changed(|board| {
