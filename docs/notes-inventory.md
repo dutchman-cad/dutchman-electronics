@@ -944,3 +944,11 @@ manifest and in the conversion report.
 |---|---|
 | `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
 | `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
+
+### Stated LED light colors
+
+- Info: a parts-table `light` replaces a different file color; names the part, table line, and both colors.
+- Info: consecutive rows state different light colors; names both colors and the first row we keep.
+- Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
+- Info: a matched `light` only matters for board data when the output does not write that file.
+- Error: an invalid `light` word stops table reading and names its line.
