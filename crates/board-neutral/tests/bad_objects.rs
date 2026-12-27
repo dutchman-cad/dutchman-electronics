@@ -152,6 +152,7 @@ fn part(x: f64) -> Placement {
         side: Side::Top,
         models: Vec::new(),
         models_hidden: false,
+        footprint_library: None,
         hidden_models: Vec::new(),
         source_kind: String::new(),
         comment: String::new(),

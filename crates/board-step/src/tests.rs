@@ -2599,6 +2599,7 @@ fn part_designator_step_names_round_trip() {
         side: Side::Top,
         models: vec![],
         models_hidden: false,
+        footprint_library: None,
         hidden_models: Vec::new(),
         source_kind: String::new(),
         comment: String::new(),

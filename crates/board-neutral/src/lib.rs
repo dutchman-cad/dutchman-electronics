@@ -1310,9 +1310,13 @@ fn build(
             );
         }
         let fid = format!("footprint-{i}");
+        let mut library = BTreeMap::new();
+        if let Some(name) = &c.footprint_library {
+            library.insert(n::LIBRARY_ATTRIBUTE, name);
+        }
         out.footprints.insert(
             fid.clone(),
-            serde_json::from_value(json!({"name":c.footprint,"attributes":{},"pads":{}}))
+            serde_json::from_value(json!({"name":c.footprint,"attributes":library,"pads":{}}))
                 .map_err(invalid)?,
         );
         out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(invalid)?);

@@ -40,6 +40,20 @@ Callers using `package::open` set the same mode in `package::Open` and in the
 packaging selection. Source opening performs the read or export once;
 packaging uses those bytes. The CLI does this automatically.
 
+## Models that lie beside the file
+
+A link that is a relative path, such as `./3dmodels/part.step`, is loaded from the folder of the Circuit JSON file.
+`convert --to tscircuit` writes its models this way, so a board that we converted keeps them when it is read again.
+`convert` and `read` both load them, for the formats that we take from the web, and a material or texture file that a
+mesh names is read the same way. `--no-downloads` does not stop this: nothing is downloaded. A link may use `/` or `\`,
+start with `file://` before a relative path, or be written with percent escapes.
+
+The file may come from anyone, so we read nothing outside its folder. A link is not followed when it is an absolute
+path, has a drive letter, names a network computer or a variable, holds `..`, or leads out of the folder through a
+symbolic link. A note names each such link, and each file that is not there. The limits are those of downloaded models:
+50 MB for one file, and the same limits on their number and total size. With `--models DIR`, `read` then looks for
+what is left by its file name in those folders.
+
 ## Models linked by URL
 
 A part can link OBJ, STEP, GLB, glTF, STL, or WRL by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`, `model_wrl_url`). We preserve OBJ then STEP preference, followed by GLB, glTF, STL, and WRL. We download it once, over `https` only, into the Dutchman

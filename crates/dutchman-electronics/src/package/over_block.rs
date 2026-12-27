@@ -204,6 +204,7 @@ mod tests {
     fn part(models: Vec<ModelRef>) -> Placement {
         Placement {
             models_hidden: false,
+            footprint_library: None,
             hidden_models: Vec::new(),
             source_kind: String::new(),
             designator: "D1".into(),

@@ -135,6 +135,7 @@ mod tests {
                 opacity: None,
             }],
             models_hidden: false,
+            footprint_library: None,
             hidden_models: Vec::new(),
             source_kind: String::new(),
             fitted: true,

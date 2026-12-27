@@ -109,7 +109,8 @@ opacity on its instance, as `(opacity 0.5)`: KiCad gets it, and Circuit JSON has
 A neutral file gets no such files: the body has a note at its part.
 
 These are not carried: a linked model file the board does not hold, the part's height, and the
-opacity of a model file the board holds. A KiCad board's [links](#links-of-a-kicad-board) are the exception.
+opacity of a model file the board holds. A KiCad board's [links](#links-of-a-kicad-board) are the exception,
+and so are the [files beside a Circuit JSON file](../tscircuit.md#models-that-lie-beside-the-file).
 
 ### Links of a KiCad board
 
@@ -775,7 +776,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Pads whose shape differs between layers | Kept when the front, the inner layers, and the back each have a named shape. A pad with a trapezoid on one layer only gets a note | The hole, and the copper that is right on the most layers. Each other layer gets a note |
 | Pad numbers | Kept, empty ones too; an unknown one becomes empty, with a note | Kept, empty ones too; a pad with an empty or unknown one on a net gets a generated port name |
 | Net names | Kept on tracks, vias, pads, and filled copper. Our KiCad reader does not read the net of a filled shape back | Kept |
-| Components | Designator, place, turn, side, value, footprint name without its library, and fitted state | Designator, place, turn, side, and fitted state |
+| Components | Designator, place, turn, side, value, footprint name, the library in front of it, and fitted state | Designator, place, turn, side, and fitted state |
 | Assembly variants | Name, fitted parts, and values | A note for each variant |
 | Zones | The saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges. The zone's outline and settings are not kept | The saved fill, with its net and exact holes |
 | Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net: lines and arcs as traces, filled shapes as pours. A curve is kept as its short lines |
