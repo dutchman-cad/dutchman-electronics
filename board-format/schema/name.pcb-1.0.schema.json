@@ -2533,6 +2533,17 @@
             "null"
           ]
         },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The component whose footprint the area is part of, when it is one."
+        },
         "regions": {
           "items": {
             "$ref": "#/$defs/Region"

@@ -29,6 +29,7 @@ mod courtyard;
 mod design;
 mod keepout;
 mod layer_list;
+mod layered;
 mod loss;
 mod mapping;
 mod nets;
@@ -766,7 +767,9 @@ impl Reader {
         // Mask openings that are not a pad grown evenly: uneven SMT pad margins and the bare
         // ring tscircuit's view draws round a covered hole with a margin.
         let mut mask_openings = Vec::new();
-        let texts = Vec::new();
+        // The knockout silkscreen texts of a design read, and the `pcb_component` each names.
+        let mut texts = Vec::new();
+        let mut text_parts: Vec<Option<&str>> = Vec::new();
         // Pen strokes drawn for silkscreen texts so far (see [`MAX_TEXT_STROKES`]).
         let mut text_strokes = 0usize;
         let mut graphics = Vec::new();
@@ -832,6 +835,8 @@ impl Reader {
         };
         // The SMT pads by their element's ID, for the solder paste of a design read.
         let mut smt_pads: Vec<(Option<&str>, usize)> = Vec::new();
+        // The pads that a design read may join into one (see [`layered`]).
+        let mut stacked: Vec<layered::Drawn> = Vec::new();
         let mut keepouts = Vec::new();
         let mut pours = 0usize;
         let copper_nets = nets::CopperNets::new(elements);
@@ -953,6 +958,11 @@ impl Reader {
                         {
                             self.assume("plated hole(s) whose layers leave out an outer layer: drawn on every copper layer");
                         }
+                        stacked.push(layered::Drawn {
+                            element: e,
+                            index: copper.len(),
+                            surface: false,
+                        });
                         copper.push(pad);
                     }
                     None => self.bad(kind),
@@ -978,6 +988,11 @@ impl Reader {
                 "pcb_smtpad" => match smt_pad(e, copper_layer(layer_name(e))) {
                     Some((pad, opening)) => {
                         smt_pads.push((text(e, "pcb_smtpad_id"), copper.len()));
+                        stacked.push(layered::Drawn {
+                            element: e,
+                            index: copper.len(),
+                            surface: true,
+                        });
                         copper.push(pad);
                         let side = match layer_name(e) {
                             Some("top") => Some(Side::Top),
@@ -1072,13 +1087,19 @@ impl Reader {
                             if let Some(why) = why {
                                 self.assume(why);
                             }
-                            set_owner(&mut self.copied, &mut silk.graphics, part)?;
-                            if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
-                                self.skip("knockout silkscreen texts (drawn as plain ink)");
-                            }
-                            for what in silk.assumed {
+                            for what in std::mem::take(&mut silk.assumed) {
                                 self.assume(what);
                             }
+                            if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
+                                if self.design {
+                                    texts.push(design::knockout(e, layer, bottom));
+                                    text_parts.push(text(e, "pcb_component_id"));
+                                    self.skip(design::KNOCKOUT);
+                                    continue;
+                                }
+                                self.skip("knockout silkscreen texts (drawn as plain ink)");
+                            }
+                            set_owner(&mut self.copied, &mut silk.graphics, part)?;
                             for _ in 0..missing {
                                 self.skip("text characters tscircuit's alphabet has no glyph for (left blank)");
                             }
@@ -1202,10 +1223,18 @@ impl Reader {
                     }
                 }
                 "pcb_keepout" => match keepout::read(e, &copper_layer) {
-                    Some(read) => {
+                    Some(mut read) => {
                         for what in read.lost {
                             self.skip(what);
                         }
+                        let part = owner_of(e);
+                        if part.is_none()
+                            && given(e, "pcb_component_id").is_some_and(|id| id.as_str() != Some(""))
+                        {
+                            self.assume("keepout(s) whose pcb_component_id names no part with a name: read without a part");
+                        }
+                        self.copied.add(part.unwrap_or_default(), 1)?;
+                        read.keepout.owner = part.map(str::to_owned);
                         keepouts.push(read.keepout);
                     }
                     None => self.skip("pcb_keepout element(s) of a shape or layers we cannot read, omitted"),
@@ -1294,8 +1323,25 @@ impl Reader {
                 ),
             });
         }
+        if !texts.is_empty() {
+            let parts = cad_owners.iter().enumerate();
+            let parts: BTreeMap<&str, usize> = parts
+                .filter_map(|(index, (_, pcb))| Some(((*pcb)?, index)))
+                .collect();
+            for (text, part) in texts.iter_mut().zip(&text_parts) {
+                text.component = part.and_then(|id| parts.get(id).copied());
+            }
+        }
         let mut pad_paste = BTreeMap::new();
         if self.design {
+            let count = usize::try_from(copper_count).unwrap_or(0);
+            layered::merge(
+                &mut self,
+                elements,
+                (&stacked, count),
+                &mut copper,
+                &mut smt_pads,
+            );
             design::add(
                 &mut self,
                 elements,

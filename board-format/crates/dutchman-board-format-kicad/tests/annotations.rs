@@ -351,6 +351,7 @@ fn text_outside_the_envelope_has_notes() {
     let mut lost = text("silk");
     lost.as_object_mut().unwrap().remove("pen_width");
     lost["font"] = json!({"type": "stroke", "name": "original"});
+    lost["text"] = json!("A\nB");
     lost["line_spacing"] = json!(1.2);
     lost["wrap_width"] = json!(20);
     lost["name"] = json!("title");
@@ -366,6 +367,8 @@ fn text_outside_the_envelope_has_notes() {
         json!({"expression": ".Comment", "scope": "component", "resolved": "10k"});
     let mut literal = text("silk");
     literal["text"] = json!("${X}");
+    // One line has no spacing to lose.
+    literal["line_spacing"] = json!(1.2);
     value["boards"]["b1"]["texts"] = json!({"lost": lost, "hidden": hidden,
         "variable": variable, "special": special, "literal": literal});
     let (text, encoded) = write(&value);
@@ -381,6 +384,7 @@ fn text_outside_the_envelope_has_notes() {
     ] {
         assert!(dropped(&encoded, &format!("texts/{path}")), "{path}");
     }
+    assert!(!dropped(&encoded, "texts/literal/line_spacing"));
     assert!(flattened(&encoded, "texts/special/expression"));
     assert!(text.contains("\"Rev ${REVISION}\"") && text.contains("\"Part 10k\""));
     assert!(!text.contains("HIDDEN"));
@@ -467,6 +471,53 @@ fn what_a_part_owns_on_the_board_is_written_in_its_footprint() {
         assert!(!outside.contains("(gr_arc ") && !any_note(&encoded, "graphics"));
         assert!(!any_note(&encoded, "texts"), "{:?}", encoded.notes);
     }
+}
+
+/// A keepout from (22, 11) to (24, 12) of R1, which stands at (20, 10).
+fn part_keepout() -> Value {
+    json!({"name": "antenna", "layers": ["top_cu"], "affects": ["track"],
+        "restriction": "prohibit", "owner": {"kind": "component", "id": "r"},
+        "regions": [{"outer": contour(&[[22.0, 11.0], [24.0, 11.0], [24.0, 12.0], [22.0, 12.0]])}]})
+}
+
+#[test]
+fn a_keepout_of_a_part_is_in_its_footprint_in_board_coordinates() {
+    for side in ["top", "bottom"] {
+        let mut value = part(side, json!({}), json!({}));
+        let mut locked = part_keepout();
+        locked["locked"] = json!(true);
+        value["boards"]["b1"]["keepouts"] = json!({"k": locked});
+        let (text, encoded) = write(&value);
+        let (inside, outside) = around_footprint(&text);
+        assert!(
+            inside.contains("(zone (layer \"F.Cu\") (name \"antenna\")"),
+            "{inside}"
+        );
+        for corner in ["(xy 22 -11)", "(xy 24 -11)", "(xy 24 -12)", "(xy 22 -12)"] {
+            assert!(inside.contains(corner), "{corner}\n{inside}");
+        }
+        assert!(!outside.contains("(zone "), "{outside}");
+        assert!(dropped(&encoded, "keepouts/k/locked"));
+        assert!(!any_note(&encoded, "keepouts/k/owner"));
+    }
+}
+
+#[test]
+fn copper_of_a_part_that_is_not_written_stays_on_the_board() {
+    let mut value = part("internal", json!({}), json!({}));
+    let keepout = part_keepout();
+    value["boards"]["b1"]["copper_regions"] = json!({"c": {"layer": "top_cu",
+        "net": {"state": "unconnected"}, "owner": keepout["owner"], "regions": keepout["regions"]}});
+    value["boards"]["b1"]["keepouts"] = json!({"k": keepout});
+    let (text, encoded) = write(&value);
+    assert!(!text.contains("(footprint "), "{text}");
+    assert_eq!(text.matches("(zone ").count(), 1);
+    let copper = text
+        .lines()
+        .filter(|l| l.starts_with("(gr_poly ") && l.contains("(layer \"F.Cu\")"));
+    assert_eq!(copper.count(), 1, "{text}");
+    assert!(dropped(&encoded, "keepouts/k/owner"));
+    assert!(dropped(&encoded, "copper_regions/c/owner"));
 }
 
 #[test]

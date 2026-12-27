@@ -50,6 +50,9 @@ pub(super) fn read(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) 
     {
         lost.push("keepout exception(s) for named parts, omitted");
     }
+    if given(e, "description").is_some_and(|v| !v.is_string()) {
+        lost.push("keepout description(s) that are not text, omitted");
+    }
     let flag = |key: &str| e.get(key).and_then(Value::as_bool) == Some(true);
     let blocks = !flag("warning_only");
     let parts = blocks && !flag("allow_placements");
@@ -63,6 +66,10 @@ pub(super) fn read(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) 
             pads: Some(parts),
             pours: Some(blocks),
             parts: Some(parts),
+            owner: None,
+            name: text(e, "description")
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
         },
         lost,
     })
