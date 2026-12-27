@@ -26,7 +26,7 @@ pub(super) const HIDDEN_TEXT: &str =
 pub(super) const NEGATIVE_TEXT: &str = "A text on a negative plane is a gap in its copper, which \
     Circuit JSON cannot hold, so it is left out";
 pub(super) const NO_SIDE: &str = "Circuit JSON places it on the top or the bottom, and the layer \
-    is on neither";
+    is on neither, so it is left out";
 pub(super) const NOT_DRAWN: &str =
     "It has no line width, or has holes or curves that Circuit JSON cannot hold, so it is left out";
 const NO_PART: &str = "A courtyard in Circuit JSON belongs to a part, and this one has none that \

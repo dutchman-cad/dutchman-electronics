@@ -467,12 +467,13 @@ fn notes_that_say_the_same_are_counted_in_one() {
 }
 
 #[test]
-fn an_object_said_twice_is_counted_once() {
+fn a_path_said_twice_is_listed_once() {
     let about = |path: &str| {
         Note::new("target.feature_dropped", Stage::Encode, "It is left out").with_path(path)
     };
     let gathered = dutchman_board_core::gather(vec![about("/a"), about("/a"), about("/b")]);
     assert_eq!(gathered.len(), 1);
-    assert_eq!(gathered[0].count, 2);
+    assert_eq!(gathered[0].count, 3);
+    assert_eq!(gathered[0].omitted_examples, 1);
     assert_eq!(gathered[0].field_paths, ["/a", "/b"]);
 }

@@ -581,11 +581,12 @@ fn table_aliases_share_one_group_member_and_later_groups_note_the_loss() {
         .filter(|path| path.ends_with("/members"))
         .map(String::as_str)
         .collect();
-    assert_eq!(
-        lost,
-        [
-            "/boards/b/groups/later/members",
-            "/boards/b/groups/later/members"
-        ]
-    );
+    // Two members are lost of the one list, which the note names once.
+    assert_eq!(lost, ["/boards/b/groups/later/members"]);
+    let counted = encoded.notes.iter().filter(|note| {
+        note.field_paths
+            .iter()
+            .any(|path| path.ends_with("/members"))
+    });
+    assert_eq!(counted.map(|note| note.count).sum::<u64>(), 2);
 }

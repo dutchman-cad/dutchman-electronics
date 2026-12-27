@@ -330,6 +330,7 @@ const SAYS_WHAT: &[&str] = &[
     "gets the size",
     "gone",
     "has no net",
+    "has no number",
     "has none",
     "higher or lower",
     "holds each as",
@@ -426,6 +427,9 @@ fn object_of(path: &str) -> Vec<String> {
         if parts.get(end).is_some_and(|p| p == "pads") {
             end = parts.len().min(end + 2);
         }
+    } else if start > 0 {
+        // Fields of an object without an ID of its own, such as the stack of the board.
+        end = end.saturating_sub(1);
     }
     parts.into_iter().take(end).collect()
 }
@@ -473,6 +477,15 @@ fn compare(shown: &Shown, back: Option<&ReadOutcome>) -> Vec<String> {
                 continue;
             }
             if note.severity != Severity::Dropped || of_reader {
+                continue;
+            }
+            // A note about a whole text may tell of a feature of it, such as its font: it calls
+            // the text itself lost only when it says so.
+            let of_feature = matches!(whole_object(&parts), Some(Object::Text(_)))
+                && !["left out", "missing", "is not in"]
+                    .iter()
+                    .any(|word| note.message.contains(word));
+            if of_feature {
                 continue;
             }
             if let (Some(object), Some((back, all))) = (whole_object(&parts), &all) {

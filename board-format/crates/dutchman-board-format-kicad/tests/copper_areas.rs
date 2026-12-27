@@ -1802,9 +1802,9 @@ fn a_hole_in_saved_copper_is_named_by_the_path_of_its_region() {
     zone.as_object_mut().unwrap().remove("clearance");
     let fill = &mut zone["fill"];
     let square = [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0]];
-    let hole = [[12.0, 12.0], [14.0, 12.0], [14.0, 14.0], [12.0, 14.0]];
     fill["validity"] = json!("current");
-    fill["regions"] = json!({"bot_cu": [{"outer": contour(&square), "holes": [contour(&hole)]}]});
+    fill["regions"] =
+        json!({"bot_cu": [{"outer": contour(&square), "holes": [hole(12.0, 12.0, 14.0, 14.0)]}]});
     let (_, encoded) = write(&value);
     assert!(flattened(
         &encoded,

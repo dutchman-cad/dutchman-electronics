@@ -262,12 +262,6 @@ fn dropped(doc: &mut n::Document, field: &str, message: impl Into<String>) {
         .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(field));
 }
 
-/// A note about an object that is in the document and is not as it was.
-fn differs(doc: &mut n::Document, field: &str, message: impl Into<String>) {
-    doc.notes
-        .push(Note::new("geometry.approximated", Stage::Encode, message).with_path(field));
-}
-
 /// A note of the reader as a note of the document.
 fn reader_note(note: &b::Note) -> Note {
     let code = match note.severity {
@@ -772,7 +766,8 @@ fn pad(
         dropped(
             doc,
             &format!("/copper/{i}/owner"),
-            format!("Several parts are named {name:?}; the pad was given to the first."),
+            format!("Several parts are named {name:?}, so we cannot tell which one this pad belongs to. It was \
+                 given to the first."),
         );
     }
     if number.is_none() {
@@ -1861,8 +1856,7 @@ fn build(
             .filter(|c| *c < board.components.len())
             .map(drawings::part);
         if let Some(message) = drawings::text_losses(t, copper.is_some()) {
-            // The text is in the document: what differs is how it looks, or what it needs.
-            differs(&mut doc, &path_of(i), message);
+            dropped(&mut doc, &path_of(i), message);
         }
         out.texts.insert(format!("text-{i}"), text);
         // The font of each text is looked for among all fonts of the board.

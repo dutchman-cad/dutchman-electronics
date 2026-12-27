@@ -191,16 +191,22 @@ pub fn gather(notes: Vec<Note>) -> Vec<Note> {
             error_bound: note.error_bound.map(f64::to_bits),
         };
         let place = *places.entry(says).or_insert(out.len());
-        // The same said about an object twice, as of two arcs of one outline, is one object.
+        // The same said about a path twice, as of two arcs of one outline, names it once. Both
+        // are counted, and the second has no path of its own.
+        let said = note.count;
         note.field_paths
             .retain(|path| held.insert((place, path.clone())));
         match out.get_mut(place) {
             Some(first) => {
-                first.count = first.count.saturating_add(note.field_paths.len() as u64);
+                first.count = first.count.saturating_add(said);
+                first.omitted_examples = first
+                    .count
+                    .saturating_sub(first.field_paths.len() as u64)
+                    .saturating_sub(note.field_paths.len() as u64);
                 first.field_paths.append(&mut note.field_paths);
             }
             None => {
-                note.count = note.field_paths.len() as u64;
+                note.omitted_examples = said.saturating_sub(note.field_paths.len() as u64);
                 out.push(note);
             }
         }

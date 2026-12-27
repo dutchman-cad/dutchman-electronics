@@ -237,3 +237,39 @@ fn a_knockout_text_does_not_grow_on_the_way_through_convert() {
     assert!((text.height - 1.842522).abs() < 0.005, "{}", text.height);
     assert!(text.knockout && near(text.at.x, 2.0) && near(text.at.y, 3.0));
 }
+
+/// A knockout text that we read from Circuit JSON has the letters of Circuit JSON, so it keeps its
+/// font size when it is written again.
+#[test]
+fn a_knockout_text_of_circuit_json_keeps_its_size_through_convert() {
+    let folder = std::env::temp_dir().join(format!("de-knockout-again-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (input, out) = (
+        folder.join("source.circuit.json"),
+        folder.join("board.circuit.json"),
+    );
+    let mut source = knockout_board();
+    source.as_array_mut().unwrap().insert(
+        0,
+        json!({"type":"pcb_board","center":{"x":0,"y":0},"width":20,"height":20}),
+    );
+    std::fs::write(&input, serde_json::to_vec(&source).unwrap()).unwrap();
+    let done = std::process::Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .arg("convert")
+        .arg(&input)
+        .args(["--to", "tscircuit", "--force", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{error}");
+    let written: Vec<Value> = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    std::fs::remove_dir_all(&folder).ok();
+    let size = |content: &str| {
+        let text = written
+            .iter()
+            .find(|e| e["type"] == "pcb_silkscreen_text" && e["text"] == content);
+        text.unwrap()["font_size"].as_f64().unwrap()
+    };
+    assert!(near(size("OUT\nPUT"), 1.5) && near(size("IN"), 0.2));
+}

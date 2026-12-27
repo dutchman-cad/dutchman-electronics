@@ -809,7 +809,7 @@ pub(super) fn pours<'a>(
                     continue;
                 }
                 let Some(regions) = fill.regions.get(layer) else {
-                    loss(notes, &place);
+                    loss(notes, &format!("{path}/fill"));
                     continue;
                 };
                 for (i, region) in regions.iter().enumerate() {
