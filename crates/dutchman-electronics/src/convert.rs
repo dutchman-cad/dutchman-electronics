@@ -316,7 +316,7 @@ fn convert(
     let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
     request.look.apply(&mut outcome);
-    let colors = request
+    let mut colors = request
         .model_map
         .as_ref()
         .map(|table| {
@@ -328,6 +328,7 @@ fn convert(
         })
         .transpose()?
         .unwrap_or_default();
+    let lights = std::mem::take(&mut colors.1);
     let modules = request
         .module_map
         .as_deref()
@@ -389,6 +390,11 @@ fn convert(
             .unwrap_or_default();
         let _ = colors.apply_for(&mut outcome, package::Bodies::Standard, &format_id);
     }
+    let mut table_notes = Vec::new();
+    let maps = (modules.as_ref(), heatsinks.as_ref());
+    let stated = (lights.as_slice(), &mut table_notes);
+    let board_data = board_data(&format, &outcome, &input, maps, stated);
+    outcome.notes.extend(table_notes);
     let budget = limits(request.target);
     // Only a target that takes model files gets the ones we make for bodies.
     let read = if keep_links {
@@ -471,8 +477,6 @@ fn convert(
         );
     }
 
-    let maps = (modules.as_ref(), heatsinks.as_ref());
-    let board_data = board_data(&format, &outcome, &input, maps);
     if let Some(built) = &board_data {
         if !built.notes.is_empty() {
             losses.push_str("\nIn the board data:");
@@ -590,6 +594,10 @@ fn board_data(
         Option<&crate::module_map::ModuleMap>,
         Option<&crate::heatsink_map::HeatsinkMap>,
     ),
+    (lights, table_notes): (
+        &[crate::model_map_light::Request],
+        &mut Vec<board_model::Note>,
+    ),
 ) -> Option<crate::board_data::Built> {
     let id = format_id(format)?;
     let board = &outcome.board;
@@ -610,6 +618,7 @@ fn board_data(
             planes,
             modules,
             heatsinks,
+            lights,
         },
         &|index| {
             let part = board.components.get(index)?;
@@ -618,6 +627,7 @@ fn board_data(
                 designator => designator.to_string(),
             })
         },
+        table_notes,
     )
 }
 
