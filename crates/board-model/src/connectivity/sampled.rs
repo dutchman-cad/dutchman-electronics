@@ -1,5 +1,7 @@
 //! The check as it was with every round shape sampled into a ring of points. Tests compare the
-//! check with it; nothing else uses it.
+//! check with it; nothing else uses it. It takes the holes of an area as they are, so only boards
+//! whose holes keep apart from each other and inside their outline are compared with it;
+//! `holes_tests.rs` has a reference of its own for the others.
 use super::*;
 use crate::{Hole, MaskOpening, Side};
 use geo::Contains;

@@ -12,6 +12,9 @@ use crate::{
 
 #[cfg(test)]
 mod compare;
+pub(crate) mod holes;
+#[cfg(test)]
+mod holes_tests;
 mod lands;
 mod round;
 #[cfg(test)]
@@ -250,6 +253,13 @@ impl Budget {
     }
 }
 
+impl holes::Cost for Budget {
+    type Stop = &'static str;
+    fn charge(&mut self, amount: usize) -> Result<(), &'static str> {
+        self.work(amount)
+    }
+}
+
 pub(crate) struct Edge(pub(crate) Line<f64>);
 impl RTreeObject for Edge {
     type Envelope = AABB<[f64; 2]>;
@@ -346,6 +356,9 @@ struct Piece {
     made: Rc<Made>,
     implied: bool,
     item: usize,
+    /// The copper area that this is a part of. Its parts are apart, also where they only meet in
+    /// a point.
+    area: Option<usize>,
     bounds: AABB<[f64; 2]>,
 }
 impl Piece {
@@ -554,7 +567,10 @@ fn contacts(
     let mut barrels = BTreeMap::new();
     for (item_id, item) in board.copper.iter().enumerate() {
         let shapes = geometry(board, item, &layers, &mut budget)?;
+        let area = matches!(item, CopperItem::Region { .. }).then_some(item_id);
+        // The holes of an area may take all of it.
         if shapes.is_empty()
+            && area.is_none()
             && !matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. })
         {
             return Err("an item has no copper shape");
@@ -586,7 +602,7 @@ fn contacts(
             if id >= MAX_ITEMS {
                 return Err("more than 200,000 expanded copper pieces");
             }
-            labels.push((item.net(), !matches!(item, CopperItem::Region { .. })));
+            labels.push((item.net(), area.is_none()));
             items.push(item_id);
             parents.insert(id, id);
             let piece = Piece {
@@ -594,11 +610,13 @@ fn contacts(
                 made,
                 implied,
                 item: id,
+                area,
             };
             let tree = trees.entry(layer).or_default();
             for other in tree.locate_in_envelope_intersecting(&piece.bounds) {
                 budget.work(1)?;
-                if root(&mut parents, id) != root(&mut parents, other.item)
+                if (area.is_none() || other.area != area)
+                    && root(&mut parents, id) != root(&mut parents, other.item)
                     && piece.touches(other, &mut budget)?
                 {
                     join(&mut parents, id, other.item);
@@ -626,12 +644,44 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
     Ok(findings(contacts(board, MAX_VERTICES, MAX_WORK)?))
 }
 
+/// The islands that are one part of an area cut up by its holes and touch nothing: a fill has many
+/// such scraps between its clearances. An area that touches nothing with any of its parts still
+/// counts once, by its first part.
+fn left_over(
+    parents: &mut BTreeMap<usize, usize>,
+    labels: &[(Option<&str>, bool)],
+    items: &[usize],
+) -> BTreeSet<usize> {
+    let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut areas: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (piece, ((_, joins), &item)) in labels.iter().zip(items).enumerate() {
+        let size = sizes.entry(root(parents, piece)).or_default();
+        *size = size.saturating_add(1);
+        if !joins {
+            areas.entry(item).or_default().push(piece);
+        }
+    }
+    let mut left = BTreeSet::new();
+    for parts in areas.values().filter(|parts| parts.len() > 1) {
+        // A piece alone in its island is the root of it.
+        let alone: Vec<usize> = parts
+            .iter()
+            .copied()
+            .filter(|&piece| root(parents, piece) == piece && sizes.get(&piece) == Some(&1))
+            .collect();
+        let counted = usize::from(alone.len() == parts.len());
+        left.extend(alone.into_iter().skip(counted));
+    }
+    left
+}
+
 fn findings(found: Contacts<'_>) -> Connectivity {
     let Contacts {
         mut parents,
         labels,
-        ..
+        items,
     } = found;
+    let left_over = left_over(&mut parents, &labels, &items);
     // Per island: its named nets, and whether it holds anything but region copper.
     let mut islands: BTreeMap<usize, (BTreeSet<String>, bool)> = BTreeMap::new();
     for (id, (net, joins)) in labels.into_iter().enumerate() {
@@ -645,7 +695,10 @@ fn findings(found: Contacts<'_>) -> Connectivity {
         complete: true,
         ..Connectivity::default()
     };
-    for (nets, joins) in islands.values() {
+    for (id, (nets, joins)) in &islands {
+        if left_over.contains(id) {
+            continue;
+        }
         let counts = if *joins {
             &mut result.nets
         } else {
