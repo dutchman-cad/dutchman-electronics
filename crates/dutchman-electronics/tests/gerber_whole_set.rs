@@ -233,11 +233,7 @@ fn strokes(board: &Board, name: &str) -> Vec<Stroke> {
 
 #[test]
 fn the_lines_of_the_drawings_are_the_lines_of_the_board_in_kicad() {
-    let (_, text, _) = converted(
-        "full/k10-fab-set-job.gbrjob",
-        Target::Kicad,
-        "lines.kicad_pcb",
-    );
+    let (_, text, _) = converted("full/k10-fab-set-job.gbrjob", "kicad", "lines.kicad_pcb");
     let back = kicad(&text);
     let source = kicad(&std::fs::read_to_string(fab_set("k10-fab-set.kicad_pcb")).unwrap());
     let near = |a: Point, b: Point| (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001;
