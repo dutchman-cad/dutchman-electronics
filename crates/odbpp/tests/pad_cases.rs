@@ -1,5 +1,6 @@
-//! Every pad shape with every kind of hole, pads on the back, and a part on the back, on our own
-//! exports (`tests/cases/k10-pad-kinds.README.txt` and `k10-pad-settings.README.txt`).
+//! Every pad shape with every kind of hole, pads on the back, a part on the back, and pads with cut
+//! corners, on our own exports (`tests/cases/k10-pad-kinds.README.txt`,
+//! `k10-pad-settings.README.txt`, and `k10-cut-corners.README.txt`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -52,6 +53,15 @@ const SLOT: Option<Hole> = Some(Hole::Slot {
     length: 1.2,
     rotation_deg: 0.0,
 });
+/// A 3 x 2 rectangle with its top left and bottom right corners cut by 0.4.
+const CUT: [(f64, f64); 6] = [
+    (-1.5, -1.0),
+    (1.1, -1.0),
+    (1.5, -0.6),
+    (1.5, 1.0),
+    (-1.1, 1.0),
+    (-1.5, 0.6),
+];
 const TRAPEZOID: [(f64, f64); 4] = [(-1.5, -1.3), (1.5, -0.7), (1.5, 0.7), (-1.5, 1.3)];
 const CUSTOM: [(f64, f64); 5] = [
     (1.8, -0.5),
@@ -150,123 +160,144 @@ fn plain_pads_keep_their_shape_their_turn_and_their_hole() {
     }
 }
 
-/// A pad's place, its turn, and its corners.
-type Wanted<'a> = (Point, f64, &'a [(f64, f64)]);
+/// A pad that is drawn by its outline, from the README.txt of the board.
+struct Drawn {
+    part: &'static str,
+    number: Option<String>,
+    at: Point,
+    turn: f64,
+    corners: &'static [(f64, f64)],
+    hole: Option<Hole>,
+    plated: bool,
+}
+
+/// The pads of the last three columns on one side: cut corners, trapezoids, and custom pads.
+fn drawn(side: Side) -> Vec<Drawn> {
+    let mut out = Vec::new();
+    let mut add = |part, number: Option<String>, (x, y), turn, corners, hole, plated| {
+        out.push(Drawn {
+            part,
+            number,
+            at: Point { x, y },
+            turn,
+            corners,
+            hole,
+            plated,
+        });
+    };
+    for (x, letter, corners) in [
+        (COLUMNS[4], 'E', CUT.as_slice()),
+        (COLUMNS[5], 'F', TRAPEZOID.as_slice()),
+        (COLUMNS[6], 'G', CUSTOM.as_slice()),
+    ] {
+        for (y, hole, plated) in ROWS {
+            let number = match y {
+                y if near(y, -111.0) => Some(format!("2{letter}")),
+                y if near(y, -117.0) => Some(format!("3{letter}")),
+                _ => None,
+            };
+            add("U1", number, (x, y), 0.0, corners, hole, plated);
+        }
+        let (part, number, y, turn) = match side {
+            Side::Top => ("U1", format!("1{letter}"), -105.0, 0.0),
+            Side::Bottom => ("U2", format!("B{letter}"), -135.0, 30.0),
+        };
+        add(part, Some(number), (x, y), turn, corners, None, false);
+    }
+    if side == Side::Bottom {
+        // The part on the back.
+        for (number, at, corners) in [
+            ("2", (129.301537, -143.710101), CUT.as_slice()),
+            ("3", (134.0, -142.0), TRAPEZOID.as_slice()),
+            ("4", (138.698463, -140.289899), CUSTOM.as_slice()),
+        ] {
+            add("U3", Some(number.into()), at, 20.0, corners, None, false);
+        }
+    }
+    out
+}
+
+/// Whether an outline has these corners of its pad's frame, at `at` and turned by `turn`.
+fn has_corners(shapes: &[Contour], at: Point, turn: f64, corners: &[(f64, f64)]) -> bool {
+    let [contour] = shapes else {
+        return false;
+    };
+    let got: Vec<Point> = contour
+        .segments
+        .iter()
+        .map(|s| match s {
+            Segment::Line { from, .. } => *from,
+            other => panic!("not a line: {other:?}"),
+        })
+        .collect();
+    let (sin, cos) = turn.to_radians().sin_cos();
+    got.len() == corners.len()
+        && corners.iter().all(|(x, y)| {
+            let corner = Point {
+                x: at.x + x * cos - y * sin,
+                y: at.y + x * sin + y * cos,
+            };
+            got.iter().any(|g| same(*g, corner))
+        })
+}
 
 #[test]
-fn trapezoids_and_custom_pads_are_areas_where_kicad_drew_them() {
+fn drawn_pads_have_their_corners_their_names_and_their_holes() {
     let out = read("k10-pad-kinds");
-    for side in [Side::Top, Side::Bottom] {
+    for (side, count) in [(Side::Top, 15), (Side::Bottom, 18)] {
         let layer = copper(&out, side);
-        let mut wanted: Vec<Wanted<'_>> = Vec::new();
-        for y in [-111.0, -117.0, -123.0, -129.0] {
-            wanted.push((Point { x: 137.0, y }, 0.0, &TRAPEZOID));
-            wanted.push((Point { x: 143.0, y }, 0.0, &CUSTOM));
-        }
-        match side {
-            Side::Top => {
-                let y = -105.0;
-                wanted.push((Point { x: 137.0, y }, 0.0, &TRAPEZOID));
-                wanted.push((Point { x: 143.0, y }, 0.0, &CUSTOM));
-            }
-            Side::Bottom => {
-                let y = -135.0;
-                wanted.push((Point { x: 137.0, y }, 30.0, &TRAPEZOID));
-                wanted.push((Point { x: 143.0, y }, 30.0, &CUSTOM));
-                // The part on the back.
-                let (x, y) = (134.0, -142.0);
-                wanted.push((Point { x, y }, 20.0, &TRAPEZOID));
-                let (x, y) = (138.698463, -140.289899);
-                wanted.push((Point { x, y }, 20.0, &CUSTOM));
-            }
-        }
-        let areas: Vec<Vec<Point>> = out
+        let wanted = drawn(side);
+        assert_eq!(wanted.len(), count);
+        let found = out
             .board
             .copper
             .iter()
-            .filter_map(|c| match c {
-                CopperItem::Region {
-                    layer: l,
-                    contour,
-                    holes,
-                    ..
-                } if *l == layer => {
-                    assert!(holes.is_empty());
-                    Some(
-                        contour
-                            .segments
-                            .iter()
-                            .map(|s| match s {
-                                Segment::Line { from, .. } => *from,
-                                other => panic!("not a line: {other:?}"),
-                            })
-                            .collect(),
-                    )
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(areas.len(), wanted.len(), "{side:?}");
-        for (center, turn, corners) in wanted {
-            let (sin, cos) = turn.to_radians().sin_cos();
-            let on_board = |&(x, y): &(f64, f64)| Point {
-                x: center.x + x * cos - y * sin,
-                y: center.y + x * sin + y * cos,
-            };
-            assert!(
-                areas.iter().any(|area| area.len() == corners.len()
-                    && corners
-                        .iter()
-                        .all(|c| area.iter().any(|a| same(*a, on_board(c))))),
-                "{side:?}: no area at {center:?}"
-            );
-        }
-    }
-}
-
-/// A hole inside an area or a pad that is not read is a pad of its own size.
-#[test]
-fn holes_without_a_plain_pad_stay() {
-    let out = read("k10-pad-kinds");
-    for x in [131.0, 137.0, 143.0] {
-        for (y, hole, plated) in ROWS {
-            let at = Point { x, y };
-            let found: Vec<_> = out
+            .filter(|c| matches!(c, CopperItem::PolygonPad { layer: l, .. } if *l == layer))
+            .count();
+        assert_eq!(found, count, "{side:?}");
+        for want in wanted {
+            let pads: Vec<_> = out
                 .board
                 .copper
                 .iter()
-                .filter_map(|c| match c {
-                    CopperItem::Pad {
-                        at: a,
-                        hole,
-                        plated,
-                        owner: None,
-                        ..
-                    } if same(*a, at) => Some((*hole, *plated)),
-                    _ => None,
+                .filter(|c| {
+                    matches!(c, CopperItem::PolygonPad { layer: l, at, .. }
+                        if *l == layer && same(*at, want.at))
                 })
                 .collect();
-            assert_eq!(found, [(hole, plated)], "{at:?}");
+            let [CopperItem::PolygonPad {
+                number,
+                shapes,
+                hole,
+                plated,
+                owner,
+                ..
+            }] = pads.as_slice()
+            else {
+                panic!("{side:?} {:?}: {pads:?}", want.at);
+            };
+            assert_eq!(*number, want.number, "{:?}", want.at);
+            assert_eq!(owner.as_deref(), Some(want.part), "{:?}", want.at);
+            assert_eq!((*hole, *plated), (want.hole, want.plated), "{:?}", want.at);
+            assert!(
+                has_corners(shapes, want.at, want.turn, want.corners),
+                "{side:?} {:?}: {shapes:?}",
+                want.at
+            );
         }
     }
-    assert_eq!(out.board.copper.len(), 2 * 22 + 10 + 12 + 12);
+    // Each hole is in its pad, so no pad of a bare hole is added.
+    assert_eq!(out.board.copper.len(), 37 + 41);
 }
 
-/// Two things are not read, and notes count them: the symbol of a rectangle with cut corners (5
-/// pads in front, 6 behind), and the turned pad 1 of the part on the back.
 #[test]
-fn what_is_not_read_is_counted() {
-    let out = read("k10-pad-kinds");
-    for message in [
-        "ODB++: 11 copper record(s) are omitted: a symbol that is not understood \
-         (rect3000.0x2000.0xc400.0x24)",
-        "ODB++: 1 copper record(s) are omitted: a mirrored pad turned by an angle that is not a \
-         multiple of 90 degrees",
-    ] {
-        assert!(
-            out.notes.iter().any(|n| n.message == message),
-            "no note: {message}"
-        );
+fn no_copper_record_is_left_out() {
+    for name in ["k10-pad-kinds", "k10-cut-corners"] {
+        let out = read(name);
+        assert!(!out
+            .notes
+            .iter()
+            .any(|n| n.message.contains("copper record(s) are omitted")));
     }
 }
 
@@ -340,43 +371,63 @@ fn mask_and_paste_openings_have_the_sizes_the_pads_ask_for() {
     }
 }
 
-/// `k10-cut-corners.README.txt`: the rectangle and the oval of each part. Those of the turned part on
-/// the back are not read, and neither are the twenty pads with cut corners; notes count both.
+/// `k10-cut-corners.README.txt`: each part has five rectangles with cut corners, a rectangle, and
+/// an oval, turned or not, in front and behind.
 #[test]
-fn turned_pads_in_front_are_read_and_those_behind_are_counted() {
+fn cut_corners_and_turns_are_read_on_both_sides() {
     let out = read("k10-cut-corners");
-    let mut pads = 0;
-    for (y, turn, side) in [
-        (-105.0, 0.0, Side::Top),
-        (-112.0, 30.0, Side::Top),
-        (-119.0, 0.0, Side::Bottom),
+    assert_eq!(out.board.copper.len(), 4 * 7);
+    for (part, y, turn, side) in [
+        ("U1", -105.0, 0.0, Side::Top),
+        ("U2", -112.0, 30.0, Side::Top),
+        ("U3", -119.0, 0.0, Side::Bottom),
+        ("U4", -126.0, 30.0, Side::Bottom),
     ] {
-        for (x, want) in [(130.0, PadShape::Rectangle), (135.0, PadShape::Oval)] {
+        let layer = copper(&out, side);
+        // The cut corners: top left, top right, bottom right, and bottom left.
+        for (name, x, cut) in [
+            ("1", 105.0, [true, false, false, false]),
+            ("2", 110.0, [false, true, false, false]),
+            ("3", 115.0, [false, false, true, false]),
+            ("4", 120.0, [false, false, false, true]),
+            ("5", 125.0, [true, true, false, false]),
+        ] {
+            let mut corners = Vec::new();
+            let signs = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+            for ((sx, sy), cut) in signs.into_iter().zip(cut) {
+                if cut {
+                    corners.push((sx * 1.1, sy));
+                    corners.push((sx * 1.5, sy * 0.6));
+                } else {
+                    corners.push((sx * 1.5, sy));
+                }
+            }
+            let at = Point { x, y };
             assert!(
                 out.board.copper.iter().any(|c| matches!(c,
-                    CopperItem::Pad { layer, at, shape, size_x, size_y, rotation_deg, .. }
-                    if out.board.layers[*layer].side == Some(side)
+                    CopperItem::PolygonPad { layer: l, at: a, number, shapes, owner, .. }
+                    if *l == layer
+                        && same(*a, at)
+                        && number.as_deref() == Some(name)
+                        && owner.as_deref() == Some(part)
+                        && has_corners(shapes, at, turn, &corners))),
+                "{part} {name}"
+            );
+        }
+        for (x, want) in [(130.0, PadShape::Rectangle), (135.0, PadShape::Oval)] {
+            // A rectangle and an oval look the same after half a turn.
+            assert!(
+                out.board.copper.iter().any(|c| matches!(c,
+                    CopperItem::Pad { layer: l, at, shape, size_x, size_y, rotation_deg, owner, .. }
+                    if *l == layer
                         && same(*at, Point { x, y })
                         && *shape == want
                         && near(*size_x, 3.0)
                         && near(*size_y, 2.0)
-                        && near(*rotation_deg, turn))),
-                "no {want:?} at ({x}, {y})"
+                        && near((rotation_deg - turn + 90.0).rem_euclid(180.0), 90.0)
+                        && owner.as_deref() == Some(part))),
+                "{part}: no {want:?} at ({x}, {y})"
             );
-            pads += 1;
         }
-    }
-    assert_eq!(out.board.copper.len(), pads);
-    for message in [
-        "ODB++: 20 copper record(s) are omitted: a symbol that is not understood \
-         (rect3000.0x2000.0xc400.0x1, rect3000.0x2000.0xc400.0x12, rect3000.0x2000.0xc400.0x2, \
-         rect3000.0x2000.0xc400.0x3, rect3000.0x2000.0xc400.0x4)",
-        "ODB++: 2 copper record(s) are omitted: a mirrored pad turned by an angle that is not a \
-         multiple of 90 degrees",
-    ] {
-        assert!(
-            out.notes.iter().any(|n| n.message == message),
-            "no note: {message}"
-        );
     }
 }
