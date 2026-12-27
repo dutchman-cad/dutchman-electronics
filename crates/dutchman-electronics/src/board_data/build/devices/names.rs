@@ -283,11 +283,16 @@ impl Description {
             return None;
         }
         let mut out = Self::default();
-        out.scan(
+        // A reference alone proves nothing: a part named `LCD` or `X-STEPPER` is mostly the plug
+        // for one. It can only say that the part is something else, such as `LCD-CONN`.
+        let mut reference = Self::default();
+        reference.scan(
             part.designator
                 .trim_end_matches(|c: char| c.is_ascii_digit()),
             Source::Layout,
         );
+        out.other = reference.other;
+        out.limited = reference.limited;
         out.scan(&part.footprint, Source::Layout);
         out.other |= pin_header(&part.footprint);
         out.scan(&part.comment, Source::Layout);

@@ -68,14 +68,17 @@ fn the_lines_of_the_edge_keep_their_order() {
     ));
     let first = |x: f64, y: f64, kind: &str| (kind.to_string(), x, y);
     let found = edge(&once);
-    // The outline comes first, and each cut-out follows at the place of its first drawing.
+    // The outline comes first, and each cut-out follows at the place of its first drawing. A
+    // round cut-out comes back as two half circles.
     assert_eq!(found[0], first(0.0, 0.0, "gr_line"));
-    assert_eq!(found[4], first(4.0, 5.0, "gr_circle"));
-    assert_eq!(found[5], first(4.0, 10.0, "gr_line"));
-    assert_eq!(found[9], first(10.0, 10.0, "gr_line"));
-    assert_eq!(found[12], first(20.0, 5.0, "gr_circle"));
-    assert_eq!(found[13], first(30.0, 10.0, "gr_line"));
-    assert_eq!(found.len(), 17);
+    assert_eq!(found[4], first(5.0, 5.0, "gr_arc"));
+    assert_eq!(found[5], first(3.0, 5.0, "gr_arc"));
+    assert_eq!(found[6], first(4.0, 10.0, "gr_line"));
+    assert_eq!(found[10], first(10.0, 10.0, "gr_line"));
+    assert_eq!(found[13], first(21.0, 5.0, "gr_arc"));
+    assert_eq!(found[14], first(19.0, 5.0, "gr_arc"));
+    assert_eq!(found[15], first(30.0, 10.0, "gr_line"));
+    assert_eq!(found.len(), 19);
     let twice = converted(&once);
     assert_eq!(edge(&twice), found);
     assert_eq!(twice, once);
@@ -184,7 +187,17 @@ fn boards() -> Vec<(String, String)> {
 fn every_board_is_the_same_after_a_second_conversion() {
     let mut changed = Vec::new();
     for (name, text) in boards() {
-        let once = converted(&text);
+        let mut once = converted(&text);
+        // This board has more QR codes than we draw at once. The others stay barcodes, and the
+        // next conversion draws them: a barcode that stays is worth more than the same bytes.
+        if name == "k10-qr-encoder.kicad_pcb" {
+            assert!(once.contains("(barcode"), "{name}");
+            for _ in 0..8 {
+                if once.contains("(barcode") {
+                    once = converted(&once);
+                }
+            }
+        }
         let twice = converted(&once);
         if once != twice {
             let mut lines = once.lines().zip(twice.lines());

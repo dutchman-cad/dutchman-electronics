@@ -322,15 +322,13 @@ fn convert_keeps_the_drawings_in_circuit_json() {
                 .iter()
                 .all(|x| route.iter().any(|p| near(&p["x"], *x)))
     }));
-    // That of `User.Drawings`, which names its layer.
-    assert!(elements.iter().any(|e| {
-        e["type"] == "pcb_note_line"
-            && e["name"] == "USER.DRAWINGS"
-            && wide(e)
-            && near(&e["y1"], -13.0)
-            && near(&e["y2"], -13.0)
-    }));
+    // The job does not say which side `User.Drawings` is on, so its line has no place.
+    assert!(!elements.iter().any(|e| e["name"] == "USER.DRAWINGS"));
     let notes = std::fs::read_to_string(format!("{file}.notes.json")).unwrap();
+    assert!(
+        notes.contains(r#"Layer \"USER.DRAWINGS\" (mechanical, side none)"#),
+        "{notes}"
+    );
     assert!(notes.to_lowercase().contains("courtyard"), "{notes}");
 }
 

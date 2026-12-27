@@ -354,7 +354,7 @@ impl Ring {
                         start: start_deg,
                         sweep,
                     };
-                    if sweep.abs() > 180.0 {
+                    if sweep.abs() > crate::HALF_TURN {
                         edges.extend([whole.part(0.0, 0.5), whole.part(0.5, 1.0)]);
                     } else {
                         edges.push(whole);
