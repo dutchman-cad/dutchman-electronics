@@ -3233,6 +3233,11 @@ impl Reader {
                         _ => {}
                     }
                 }
+                // The part keeps its designator and value, so a hidden text of one loses nothing,
+                // as with a hidden field.
+                "fp_text"
+                    if matches!(item.str_at(0), Some("reference" | "value"))
+                        && (item.has_flag("hide") || item.is_yes("hide")) => {}
                 "fp_text" => match (Self::text_spot(item), item.str_at(1)) {
                     (Some(spot), Some(text)) => {
                         self.text(text, item, spot, &frame, Some(fields_at));

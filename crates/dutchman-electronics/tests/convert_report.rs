@@ -124,6 +124,7 @@ fn display_and_motion_board_data_notes_reach_the_conversion_report() {
             board: None,
             project: None,
             entry: None,
+            layer_map: Default::default(),
             look: Default::default(),
             model_map: None,
             module_map: None,

@@ -124,7 +124,14 @@ fn free_drawings_keep_their_recorded_numbers() {
     assert_eq!(styles.get(&line.unwrap()), Some(&LineStyle::Dashed));
     let notes = on(&out.board, "Build notes");
     let filled = notes.iter().filter(|g| matches!(g, Graphic::Area { .. }));
-    assert_eq!(filled.count(), 2, "a triangle and a rectangle");
+    assert_eq!(filled.count(), 1, "the triangle; the rectangle is hollow");
+    let corner = Point {
+        x: 142.0,
+        y: -133.0,
+    };
+    assert!(notes
+        .iter()
+        .any(|g| points(g).0.iter().any(|p| near(corner, *p))));
     // "Fit R3 last": the file has its strokes and, as an attribute, its words.
     assert!(notes.len() > 2);
     assert!(out.board.texts.is_empty());
