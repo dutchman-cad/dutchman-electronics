@@ -47,15 +47,34 @@ impl NetIndex {
     pub(crate) fn new<'a>(
         objects: impl IntoIterator<Item = (&'a Area, Option<&'a Arc<str>>)>,
     ) -> Self {
-        let mut entries = Vec::new();
-        let mut boxes: Vec<Bounds> = Vec::new();
+        let mut found = Vec::new();
         for (area, net) in objects {
             let solid = Area::solid(area.outer.clone());
             let Some(bounds) = solid.bounds() else {
                 continue;
             };
+            found.push((FlattenedArea::new(&solid), net, bounds));
+        }
+        Self::build(found)
+    }
+
+    /// Indexes each area of `objects`; a point in a hole of an area does not touch it.
+    pub(crate) fn with_holes<'a>(
+        objects: impl IntoIterator<Item = (&'a Area, Option<&'a Arc<str>>)>,
+    ) -> Self {
+        let found = objects
+            .into_iter()
+            .filter_map(|(area, net)| Some((FlattenedArea::new(area), net, area.bounds()?)))
+            .collect();
+        Self::build(found)
+    }
+
+    fn build(found: Vec<(FlattenedArea, Option<&Arc<str>>, Bounds)>) -> Self {
+        let mut entries = Vec::new();
+        let mut boxes: Vec<Bounds> = Vec::new();
+        for (area, net, bounds) in found {
             entries.push(Entry {
-                area: FlattenedArea::new(&solid),
+                area,
                 net: net.cloned(),
             });
             boxes.push(bounds);

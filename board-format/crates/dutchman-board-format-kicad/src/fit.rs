@@ -1,5 +1,6 @@
 //! Fitted state, properties, and assembly variants, in the forms of our CC0 KiCad 10 boards. The
 //! evidence for each form is in `docs/neutral-format/kicad-writer.md`.
+use super::kept::{VariantDetails, VariantPart};
 use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
 use dutchman_board_model::{
@@ -42,22 +43,32 @@ fn check(budget: &Budget, output: &str) -> Result<(), Refusal> {
 
 /// The variants of a board, sorted by the component they change.
 pub(super) struct Variants<'a> {
-    changes: BTreeMap<&'a Id, Vec<(&'a str, &'a VariantOverride)>>,
+    changes: BTreeMap<&'a Id, Vec<Change<'a>>>,
+}
+
+/// What one variant changes of one component.
+struct Change<'a> {
+    /// The variant's name.
+    name: &'a str,
+    change: Option<&'a VariantOverride>,
+    /// The marks and fields that the document keeps for KiCad.
+    kept: Option<&'a VariantPart<'a>>,
 }
 
 impl<'a> Variants<'a> {
     /// Writes the board's list of variants and notes what no form of KiCad's holds.
     pub(super) fn write(
         board: &'a Board,
+        kept: &'a BTreeMap<&'a str, VariantDetails<'a>>,
         growth: &mut Growth,
         output: &mut String,
         notes: &mut Vec<Note>,
         path: &str,
     ) -> Result<Variants<'a>, Refusal> {
         let mut names = BTreeSet::from([BASE]);
-        let mut changes: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut changes: BTreeMap<&Id, Vec<Change>> = BTreeMap::new();
         let mut list = String::new();
-        for (id, variant) in &board.variants {
+        for (id, variant) in super::in_order(&board.variants) {
             growth.report(notes)?;
             let field = format!("{path}/variants/{id}");
             let given = variant.name.as_deref().filter(|n| !n.is_empty());
@@ -71,7 +82,13 @@ impl<'a> Variants<'a> {
                 );
                 continue;
             }
-            list.push_str(&format!("(variant (name {}))", quoted(name)));
+            let details = kept.get(id.as_str());
+            let description = details
+                .map(|d| d.description)
+                .filter(|text| !text.is_empty())
+                .map(|text| format!(" (description {})", quoted(text)))
+                .unwrap_or_default();
+            list.push_str(&format!("(variant (name {}){description})", quoted(name)));
             for (key, present) in [
                 ("attributes", !variant.attributes.is_empty()),
                 ("source_ref", variant.source_ref.is_some()),
@@ -108,7 +125,25 @@ impl<'a> Variants<'a> {
                 {
                     dropped(notes, &format!("{field}/value"), VARIABLE);
                 }
-                changes.entry(component).or_default().push((name, change));
+                let kept = details.and_then(|d| d.parts.get(component.as_str()));
+                changes.entry(component).or_default().push(Change {
+                    name,
+                    change: Some(change),
+                    kept,
+                });
+            }
+            // The parts of which the variant changes only a mark or a field.
+            for (component, said) in details.into_iter().flat_map(|d| &d.parts) {
+                if variant.overrides.contains_key(*component) {
+                    continue;
+                }
+                if let Some((component, _)) = board.components.get_key_value(*component) {
+                    changes.entry(component).or_default().push(Change {
+                        name,
+                        change: None,
+                        kept: Some(said),
+                    });
+                }
             }
         }
         if !list.is_empty() {
@@ -126,18 +161,35 @@ impl<'a> Variants<'a> {
         budget: &Budget,
         output: &mut String,
     ) -> Result<(), Refusal> {
-        for (name, change) in self.changes.get(id).into_iter().flatten() {
+        for Change { name, change, kept } in self.changes.get(id).into_iter().flatten() {
             let mut entry = String::new();
-            if let Some(fitted) = change.fitted.filter(|f| Some(*f) != component.fitted) {
+            let fitted = change.and_then(|c| c.fitted);
+            if let Some(fitted) = fitted.filter(|f| Some(*f) != component.fitted) {
                 entry.push_str(if fitted { " (dnp no)" } else { " (dnp yes)" });
             }
+            // In the order that KiCad 10.0.9 saves (`k10-keeps`), the fields by their names.
+            let mut fields: BTreeMap<&str, &str> = BTreeMap::new();
+            if let Some(kept) = kept {
+                for (word, set) in [
+                    ("exclude_from_bom", kept.exclude_from_bom),
+                    ("exclude_from_pos_files", kept.exclude_from_position_files),
+                ] {
+                    if let Some(set) = set {
+                        entry.push_str(&format!(" ({word} {})", if set { "yes" } else { "no" }));
+                    }
+                }
+                fields.extend(&kept.fields);
+            }
             if let Some(value) = change
-                .value
-                .as_ref()
-                .filter(|v| Some(*v) != component.value.as_ref())
+                .and_then(|c| c.value.as_deref())
+                .filter(|v| Some(*v) != component.value.as_deref())
             {
+                fields.insert("Value", value);
+            }
+            for (field, value) in fields {
                 entry.push_str(&format!(
-                    " (field (name \"Value\") (value {}))",
+                    " (field (name {}) (value {}))",
+                    quoted(field),
                     quoted(value)
                 ));
             }

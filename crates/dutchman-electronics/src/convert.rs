@@ -33,6 +33,7 @@ pub const USAGE: &str =
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
        dutchman-electronics convert --help";
 
 /// What `convert --help` prints.
@@ -95,6 +96,11 @@ options:
   --heatsink-map FILE.csv
                    a table of your own that names the chips that take a heat sink; the
                    board data then says where each one sits
+  --layer NAME=ROLE
+                   read a layer as another one, such as F.Fab=silkscreen-top; repeat it for
+                   more layers. The `layers` command lists the names. Only layers with a role
+                   are converted then, but an IPC-2581 board keeps its other drawings
+  --layer-map FILE a file with one NAME = ROLE on each line
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
@@ -166,8 +172,6 @@ pub struct Request {
     pub board: Option<String>,
     pub project: Option<PathBuf>,
     pub entry: Option<String>,
-    /// The roles that `--layer` and `--layer-map` give layers of an ODB++ job.
-    pub layer_map: board_model::LayerMap,
     /// The colors that win over the file's.
     pub look: crate::look::Look,
     /// The person's own table of the parts' 3D models.
@@ -176,6 +180,8 @@ pub struct Request {
     pub module_map: Option<PathBuf>,
     /// The person's own table of the chips that take a heat sink.
     pub heatsink_map: Option<PathBuf>,
+    /// The layers to read in another role; empty for the file's own.
+    pub layer_map: board_model::LayerMap,
 }
 
 /// Parses the words after `convert`, or says what is wrong.
@@ -227,15 +233,11 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
                     .ok_or("--entry needs a file name inside the ZIP")?;
                 entry = Some(name.to_string());
             }
-            "--layer" => layer_map.push(rest.next().ok_or("--layer needs layer=role")?)?,
-            "--layer-map" => {
-                add_layer_map(
-                    &mut layer_map,
-                    rest.next().ok_or("--layer-map needs a file")?,
-                )?;
-            }
             flag if !matches!(flag, "--part-text" | "--silk-from")
                 && look.option(flag, || rest.next().copied())? => {}
+            "--layer" | "--layer-map" => {
+                crate::layer_roles::take_option(word, &mut rest, &mut layer_map)?;
+            }
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if input.is_none() => input = Some(PathBuf::from(file)),
             extra => return Err(format!("unexpected {extra}")),
@@ -260,28 +262,12 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
         board,
         project,
         entry,
-        layer_map,
         look,
         model_map,
         module_map,
         heatsink_map,
+        layer_map,
     })
-}
-
-/// Adds the entries of a `--layer-map` file to `map`.
-pub fn add_layer_map(map: &mut board_model::LayerMap, path: &str) -> Result<(), String> {
-    use std::io::Read as _;
-    // One byte more than a mapping may have, so that a longer file is refused, not cut.
-    const MOST: u64 = 64 * 1024 + 1;
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MOST).read_to_string(&mut text))
-        .map_err(|e| format!("layer map {path}: {e}"))?;
-    let entries = board_model::LayerMap::parse(&text)?;
-    for (name, role) in entries.0 {
-        map.push(&format!("{name}={role}"))?;
-    }
-    Ok(())
 }
 
 /// How a conversion went.
@@ -1808,7 +1794,7 @@ mod tests {
                 "--entry",
                 "a.gbr",
                 "--layer",
-                "F.CU=copper-2",
+                "F.Fab=silkscreen-top",
                 "--force",
                 "--to",
                 "kicad",
@@ -1824,11 +1810,11 @@ mod tests {
                 board: Some("main".into()),
                 project: Some("q.PrjPcb".into()),
                 entry: Some("a.gbr".into()),
-                layer_map: board_model::LayerMap::parse("F.CU=copper-2").unwrap(),
                 look: crate::look::Look::default(),
                 model_map: None,
                 module_map: None,
                 heatsink_map: None,
+                layer_map: board_model::LayerMap(vec![("F.Fab".into(), "silkscreen-top".into())]),
             }
         );
     }

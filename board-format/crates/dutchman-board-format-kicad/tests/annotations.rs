@@ -229,6 +229,36 @@ fn a_user_layer_keeps_the_name_of_its_mechanical_layer() {
 }
 
 #[test]
+fn glue_of_a_side_is_on_kicads_adhesive_layer() {
+    let mut value = board();
+    for (id, side, name) in [
+        ("m1", "top", "board-glue.gta"),
+        ("m2", "bottom", "B.Adhesive"),
+        // KiCad has one layer of glue on a side, and glue of no side stays a user layer.
+        ("m3", "top", "More glue"),
+        ("m4", "none", "Glue"),
+    ] {
+        let b = &mut value["boards"]["b1"];
+        b["layers"][id] =
+            json!({"kind": "mechanical", "side": side, "name": name, "roles": ["adhesive"]});
+        b["texts"][id] = text(id);
+    }
+    let (text, encoded) = write(&value);
+    for entry in [
+        "(9 \"F.Adhes\" user \"F.Adhesive\")",
+        "(11 \"B.Adhes\" user \"B.Adhesive\")",
+        "(39 \"User.1\" user \"More glue\")",
+        "(41 \"User.2\" user \"Glue\")",
+    ] {
+        assert_eq!(text.matches(entry).count(), 1, "{entry}\n{text}");
+    }
+    for layer in ["F.Adhes", "B.Adhes", "User.1", "User.2"] {
+        assert!(text.contains(&format!("(layer \"{layer}\")")), "{layer}");
+    }
+    assert!(!any_note(&encoded, "texts"));
+}
+
+#[test]
 fn graphics_outside_the_envelope_have_notes() {
     let ring = json!({"outer": contour(&[[1.0, 1.0], [9.0, 1.0], [9.0, 9.0], [1.0, 9.0]]),
         "holes": [contour(&[[3.0, 3.0], [3.0, 6.0], [6.0, 6.0], [6.0, 3.0]])]});

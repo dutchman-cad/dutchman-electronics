@@ -31,6 +31,7 @@ pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Bare, Recognizer, Standard};
 
+mod block_height;
 mod motion;
 mod over_block;
 
@@ -276,9 +277,7 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     Ok(input)
 }
 
-/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
-/// one as `read --board` does): the format's id and every layer the file defines. A format that
-/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built.
+/// Lists the file's layers with their original roles.
 pub fn list_layers(
     path: &Path,
     board: Option<&str>,
@@ -286,16 +285,18 @@ pub fn list_layers(
     list_layers_mapped(path, board, &board_model::LayerMap::default())
 }
 
-/// Why `layers` and `convert` refuse `--layer` for a board of another format; `{}` is the command.
-const ONLY_ODB: &str =
-    "{} takes --layer for an ODB++ job only; for other boards use --layer with read";
-
-/// [`list_layers`], with the roles that `map` gives the layers. Only an ODB++ job takes one.
+/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
+/// one as `read --board` does): the format's id and every layer the file defines. A format that
+/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built. With a
+/// `mapping`, each layer it names shows its new role.
 pub fn list_layers_mapped(
     path: &Path,
     board: Option<&str>,
-    map: &board_model::LayerMap,
+    mapping: &board_model::LayerMap,
 ) -> Result<(&'static str, Vec<board_model::LayerListing>), String> {
+    let mapped = |(format, listed): (&'static str, Vec<board_model::LayerListing>)| {
+        crate::layer_roles::mapped(listed, mapping).map(|listed| (format, listed))
+    };
     let format_of = |path: &Path, head: &[u8]| {
         let extension =
             crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
@@ -303,14 +304,14 @@ pub fn list_layers_mapped(
             .ok_or_else(|| "not a board file this module reads".to_string())
     };
     #[cfg(feature = "odbpp")]
-    if let Some(listed) = crate::odb_job::layers_of(path, map)? {
+    if let Some(listed) = crate::odb_job::layers_of(path, mapping)? {
         return Ok(("odbpp", listed));
-    }
-    if !map.0.is_empty() {
-        return Err(ONLY_ODB.replace("{}", "layers"));
     }
     #[cfg(feature = "librepcb")]
     if let Some(listed) = crate::librepcb_project::layers_of(path, board)? {
+        if !mapping.0.is_empty() {
+            return Err("--layer does not apply to a LibrePCB project yet".into());
+        }
         return Ok(("librepcb", listed));
     }
     let input = open(
@@ -327,17 +328,24 @@ pub fn list_layers_mapped(
     let format = format_of(&input.path, head)?;
     #[cfg(feature = "gerber")]
     if format.id() == "gerber_x2" {
-        return crate::gerber_set::layers(&input.path, &input.bytes).map(|l| (format.id(), l));
+        return crate::gerber_set::layers(&input.path, &input.bytes)
+            .and_then(|l| mapped((format.id(), l)));
     }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
             .layers_of_board(&input.bytes, board)
-            .map(|l| (format.id(), l))
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string())
+            .and_then(|l| mapped((format.id(), l)));
     }
     let listed = format.layers(&input.bytes).map_err(|e| e.to_string())?;
-    Ok((format.id(), listed))
+    // A role that `read` refuses for a layer is refused here in the same words.
+    if matches!(format.id(), "ipc2581" | "gencad") && !mapping.0.is_empty() {
+        format
+            .read_mapped(&input.bytes, mapping)
+            .map_err(|e| e.to_string())?;
+    }
+    mapped((format.id(), listed))
 }
 
 /// Project data passed to the package, without learning format details here.
@@ -954,9 +962,7 @@ fn tree_board(
     Ok(crate::odbpp().zip(odb_board(path, selection, design)?))
 }
 
-/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
-/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
-/// and the board, with the notes on how it was opened.
+/// Reads the original design without a layer mapping.
 pub fn read_design(
     input: &Input,
     board: Option<&str>,
@@ -965,17 +971,20 @@ pub fn read_design(
     read_design_mapped(input, board, entry, &board_model::LayerMap::default())
 }
 
-/// [`read_design`], with the roles that `map` gives an ODB++ job's layers.
+/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
+/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
+/// and the board, with the notes on how it was opened. The layers a `mapping` names have the roles it
+/// gives them.
 pub fn read_design_mapped(
     input: &Input,
     board: Option<&str>,
     entry: Option<&str>,
-    map: &board_model::LayerMap,
+    mapping: &board_model::LayerMap,
 ) -> Result<(String, board_model::ReadOutcome), String> {
     let selection = Selection {
         board,
         entry,
-        layer_map: (!map.0.is_empty()).then_some(map),
+        layer_map: (!mapping.0.is_empty()).then_some(mapping),
         ..Selection::default()
     };
     let head = input
@@ -983,9 +992,6 @@ pub fn read_design_mapped(
         .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
     let (tree_format, tree) = tree_board(&input.path, &selection, true)?.unzip();
-    if tree_format.as_ref().is_none_or(|f| f.id() != "odbpp") && !map.0.is_empty() {
-        return Err(ONLY_ODB.replace("{}", "convert"));
-    }
     let format = match tree_format {
         Some(format) => format,
         None => {
@@ -1062,6 +1068,33 @@ fn read_design_board(
     input: &Input,
     selection: &Selection<'_>,
 ) -> Result<board_model::ReadOutcome, String> {
+    // A design file also keeps the courtyards, drawings, and package outlines of an IPC-2581 board,
+    // with a mapping too.
+    #[cfg(feature = "ipc2581")]
+    if format.id() == board_model::InputFormat::id(&ipc2581::Ipc2581) {
+        let none = board_model::LayerMap::default();
+        return ipc2581::Ipc2581
+            .read_for_design(&input.bytes, selection.layer_map.unwrap_or(&none))
+            .map_err(|e| e.to_string());
+    }
+    if let Some(mapping) = selection.layer_map {
+        #[cfg(feature = "tscircuit")]
+        if format.id() == "tscircuit_circuit_json" {
+            return tscircuit_json::CircuitJson
+                .read_board_mapped(&input.bytes, selection.board, mapping)
+                .map_err(|e| e.to_string());
+        }
+        let mut outcome =
+            read_mapped_board(format, &input.path, &input.bytes, selection.entry, mapping)?;
+        outcome.notes.push(Note {
+            severity: Severity::Dropped,
+            message:
+                "With --layer, drawings on layers that have no role in `read` and none in the \
+                      mapping are omitted from the new file."
+                    .into(),
+        });
+        return Ok(outcome);
+    }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
@@ -2980,11 +3013,11 @@ pub(crate) fn standard_body(
     })
 }
 
-/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
-/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+/// A recognized package sized to the part's stated height (`.CHgt` in a Gerber set), or to
+/// its own plain block's top, with a note saying so or why the standard height stays.
 fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     let Some(height) = p.height else {
-        return (found, None);
+        return block_height::sized(p, found);
     };
     match found.with_height(height) {
         Ok(resized) => {

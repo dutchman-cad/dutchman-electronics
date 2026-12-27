@@ -181,7 +181,7 @@ fn check_frame(packed: &[u8], limit: usize) -> Result<(), String> {
 }
 
 /// Decodes base64, ignoring white space; `None` for any other stray character.
-fn base64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut acc, mut bits) = (0u32, 0u32);
     let mut padding = 0usize;

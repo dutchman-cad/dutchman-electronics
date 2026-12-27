@@ -56,7 +56,7 @@ The Gerber reader (`crates/gerber`) is derived only from three documents Ucamco 
 
 Their SHA-256 checksums and a summary of their terms are in [docs/gerber-sources.md](docs/gerber-sources.md). These documents are free to read but not free of conditions, and we follow them: we never commit the PDFs, copy none of their text into code, comments, or docs (code names commands by their identifiers and cites sections), follow the latest revision, read only what they define, add no extensions of our own, and use "Gerber Format", Ucamco's trademark, only to say which files the reader works with. Never from another Gerber or drill reader's code (gerbv and KiCad's GerbView are GPL).
 
-Some writers put things in their files that these documents do not define. The reader accepts only the ones listed in docs/gerber-sources.md ("What we learned from our own exports"), each with the export we observed it in.
+Some writers put things in their files that these documents do not define. The reader accepts only the ones listed in docs/gerber-sources.md ("What we learned from our own exports"), each with the export we observed it in. The test netlist (IPC-D-356) and the placement file beside a set are read only as KiCad 10.0.9 wrote them for our own CC0 boards (docs/gerber/ipc-d-356.md and docs/gerber-sources.md, "Placement files"); the IPC-D-356 standard was not used.
 
 The file roles the reader accepts, compared without regard to case: `Copper`, `Plated`, `NonPlated`, `Profile`, `Soldermask`, `Legend`, `Paste`, and `Component`, as the Layer Format Specification spells them; and `SolderMask` and `SolderPaste`, which KiCad 10.0.8 writes in its job files (our export `crates/gerber/tests/boards/kicad-all-features`).
 

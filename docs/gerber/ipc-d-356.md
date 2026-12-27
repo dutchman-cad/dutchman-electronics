@@ -1,108 +1,96 @@
-# Plan: reading an IPC-D-356 netlist beside a Gerber set
+# The test netlist beside a Gerber set (IPC-D-356)
 
-Status: plan only. No reader code changes with this document.
+A Gerber set often has a text file for the bare-board test beside it. It lists every pad, via, and
+hole with its net. Our `gerber` crate reads it (`crates/gerber/src/netlist.rs`), so a set whose
+Gerber files state no net gets the real net names instead of made-up ones.
 
-## Where we stand
+## Sources
 
-The `gerber` crate reads Gerber X2 layer files, XNC drill files, the job file, and X3 component
-layers. It does not read an IPC-D-356 file: no code or document in the repository mentions the
-format, and a `.ipc` file in a set is not claimed by any reader. A set's copper is read as filled
-areas ([`CopperItem::Region`]), so those items carry no net name (`net: None`). We found no open
-branch or pull request for this topic; the IPC-2581 branches deal with a different format.
+The standard (IPC-D-356) is a paid document. We did not use it. Everything below comes from
+files that KiCad 10.0.9 wrote for our own CC0 boards with `kicad-cli pcb export ipcd356`:
 
-## What the file gives us
+- `k10-fab-set` (`crates/gerber/tests/fab-set`), written by
+  `fixtures/kicad/build_k10_fab_set.py`. The script can change one thing at a time: a net renamed,
+  a pad moved, one more via, short net names, a long designator, a long pin name. Comparing two
+  files then shows which columns hold it.
+- `k10-all-features`, for blind and buried vias
+  (`crates/gerber/tests/fab-set/netlists/k10-all-features.d356`).
+- `k10-oval-drills`, for slots and turned pads.
 
-An IPC-D-356 file is a text netlist that fabricators use for bare-board electrical test. For each
-test point it gives the net name, the part and pin, the position, and which sides can be probed.
-That is exactly what a Gerber set lacks: with X2 attributes switched off (as in several of our
-exports) the layers carry no nets, and even with them on, vias and plain copper often have none.
+A file from another program is read only where it is laid out the same way.
 
-## Sources and how we learn the layout
+## What the file holds
 
-The standard (IPC-D-356, revision A) is a paid IPC document. We do not copy it, and we write down
-no column layout we cannot source. The layout comes from two places only:
+Columns are counted from 0. All lines are 80 characters long, filled up with spaces.
 
-1. Public descriptions with no restrictive license (to be found and listed, with a checksum or
-   revision, in `docs/gerber-sources.md` before any code is written).
-2. Files we export ourselves from our own CC0 boards, compared by changing one thing at a time
-   (one net renamed, one pad moved by a known amount, one via added).
-
-Anything here marked "to confirm" must be settled by a hand check of such an export before it
-reaches code. KiCad's source tree is never consulted (see `LEGAL.md`).
-
-## Records and where they would land
-
-Record codes are the first three characters of a line. Our expectations, each to confirm against
-an export:
-
-| Record | Meaning (to confirm) | Neutral model |
+| Columns | What | The pair that shows it |
 |---|---|---|
-| 317 | Through-hole test point: net, part, pin, hole size, position, sides | The net of the matching pad or via: set `net` on the [`CopperItem::Via`] or pad at that position; a part-and-pin pair names a pad of a [`Placement`] |
-| 327 | Surface-mount test point: net, part, pin, position, side | The net of the SMD pad at that position on that side |
-| 367 | Other test point (to confirm: board-edge or non-component points) | Same, when it names a pad or via; otherwise a Note |
-| 999 | End of file | Stops reading; a file without it gets a Degraded note |
-| 3 characters `P01` | Parameter and comment lines (units, job name) | Units convert to millimeters at the edge; the rest is read only if an export shows we need it |
+| 0 to 2 | The kind of record, below | Pads, vias, and holes of the two boards |
+| 3 to 16 | The net, or its stand-in | `renamed`: `SIG` becomes `ALERT` in three lines, and nothing else changes |
+| 20 to 25 | The part. A longer designator is cut | `long-ref`: `R1_LONGNAME` is `R1_LON` |
+| 26 to 30 | `-` and the pin. A longer pin name is cut to 4 characters | `long-pin`: `ANODE1` is `ANOD` |
+| 31 | `M` on vias and on unplated holes; not used | Both boards |
+| 32 to 37 | `D`, the hole in 0.0001 inch (a slot's width), and `P` for plated or `U` for unplated | A via hole of 0.4 mm is `D0157P`, the hole of 3.2 mm `D1260U`, the slot of 1 x 2 mm `D0394P` |
+| 38 to 40 | `A` and the copper layer that is probed, counted from the top; `00` is both faces | Bottom parts are `A02` on two copper layers and `A04` on four |
+| 41 to 48, 49 to 56 | `X` and `Y`, each a sign and six digits, in 0.0001 inch, Y up | `moved`: 1 mm to the left changes `X+003622` to `X+003228` |
+| 57 to 70 | The size and turn of the pad; not used, the Gerber files have the shape | |
+| 72, 73 | `S` and the sides the mask covers; not used, the mask files say it | |
+| 74 to 79 | The layers a blind or buried via joins; not used, the drill files say it | `L01L02` |
 
-Mapping rules, all in the `gerber` crate (the format stays out of `board-model`):
-
-- **Position match.** A record's X and Y (converted to millimeters, Y up) is matched to the pad,
-  via, or hole in the set within the coarser of the two files' coordinate steps. Because the
-  Gerber copper is areas, the match is to a flash center where the layer has one, and to a
-  drilled hole center otherwise.
-- **Nets.** The record's net name is the neutral model's `net` string, unchanged.
-- **Part and pin.** Used to cross-check against X3 component placements when the set has them: a
-  disagreement is a Note, not a silent overwrite.
-- **Test access.** Which sides can be probed has no field in the model today; it is a Note (Info)
-  until a model field is justified by a second format.
-- **Conflict and loss.** A record that matches nothing, two records at one spot with different
-  nets, an unknown record code, or a line that does not parse becomes a Note with the line number.
-  Nothing is dropped silently.
-
-Limits for hostile input: a cap on file size and on lines, every number parsed with checked
-arithmetic, every slice taken with `get`, and no field width trusted.
-
-## Where it plugs in
-
-`read_set` gets the file by content first (the header lines), then by the `.ipc` and `.d356`
-extensions as a fallback with a Degraded note. The result is applied after copper is assembled and
-before the component step, so part cross-checks see the nets. A set with no netlist reads as
-today.
-
-## Test boards we could export
-
-The `kicad-cli` of the KiCad version we use for our boards may offer an IPC-D-356 export; check
-`kicad-cli pcb export --help` on the machine that makes the files, and if it does not, the board
-is exported from KiCad's graphical export instead. Only the k10 boards with nets are useful:
-
-| Board | Why |
+| Record | What it is |
 |---|---|
-| `k10-all-features` | 13 named nets, 8 vias, and both through-hole and SMD pads: covers all of 317 and 327, and several parts for the part-and-pin check. Its Gerber sets already exist in `crates/gerber/tests/boards` (`kicad-all-features`, `-plain`, `-separate-drills`) |
-| `k10-via-fill` | 9 nets and 5 vias with different protection: vias carrying nets with no pads, the pure via case |
-| A new small board (to make) | One net renamed, one pad moved by a known amount, one via added, so each field's column is found by comparison |
+| `317` | A plated through hole: a pad of a part, or a via (`VIA`, without `-`) |
+| `327` | A surface pad |
+| `367` | An unplated hole |
+| `307` | The hole of a blind or buried via; `A` has its first layer |
+| `027` | The ring of such a via on a face |
+| `999` | The end |
+| `P  UNITS CUST 0` | The unit, 0.0001 inch |
+| `P  NNAME` | A stand-in (`M0000`) and the net name it stands for |
+| Other `P` lines | The job, the version, and the image; not used |
 
-Boards with no nets (`k10-one-thru-hole-pads`, `k10-feature-sweep`, `k10-four-layer`) are not
-useful, except as the "no netlist, no nets" negative.
+Three things a reader has to know:
 
-## Test files we need
+- **Names change.** KiCad writes a net name of up to 14 characters in capitals (`a,b*c%d` is
+  `A,B*C%D`), and `?` for a space or a character that is not ASCII. A longer name, a net named
+  `N/C`, and two names that differ only in case get a stand-in; there the case is kept. Of a name of
+  more than 58 characters the end is kept. `N/C` in the net columns is no net.
+- **The origin differs.** KiCad measures this file from the board's drill and place origin, and the
+  Gerber and drill files from the page's corner, unless told otherwise.
+- **Rounding.** A place is up to 0.0013 mm off in each direction.
 
-Each is exported by us from our own board, carries a CC0 line in its README, and sits beside the
-existing Gerber set it belongs to:
+## How we use it
 
-1. `k10-all-features.ipc`, beside `kicad-all-features`. Expected: each net on the pads and vias
-   the board's maker wrote down, to 0.001 mm.
-2. `k10-via-fill.ipc`, beside `k10-via-fill`. Expected: the nets on the five vias.
-3. Two small derivation boards with their `.ipc` files, differing in one thing each (net name,
-   pad position, via added), to fix the layout without outside help.
-4. Hand-made broken files for the Note paths, written as plain test strings: missing 999, unknown
-   record, unmatched position, two nets at one spot, truncated line, oversized number.
-5. A set with the `.ipc` file removed, to show the unchanged read.
+1. The file is known by its content: a first `P  ` line, and a `P  VER   IPC-D-356` or `P  UNITS
+   CUST` line. Its name does not matter. The command finds it in the folder, ZIP, or tar archive of
+   the set.
+2. When fewer than half of its holes are holes of the drill files, we look for one shift that lays
+   all its holes on all of ours, of the same width, with none left over (three or more). If there is
+   one, the points are moved, and a note gives the shift. If there is none, the file is omitted.
+   A file without any hole is taken as it lies, and omitted when most of its points are on no copper.
+3. Each point belongs to the pad, via, or hole whose middle is within 0.003 mm on that side, else to
+   the copper it lies on.
+4. Which copper is one net comes from the copper alone: areas that touch, joined through plated
+   holes. Each area takes the name of its points. An area whose points all say `N/C` gets no net.
+   One without any point gets a made-up name (`Net-1` and on), with a note.
+5. When the set states no parts (no component layer, no `.P`), the part and pin of a point make the
+   pad there that part's pad. All pins of a part must fit, or none is taken.
 
-No existing README.txt is edited; new boards get their own.
+The Gerber files' own net names win. The netlist then only names areas that state none.
 
-## Order of work
+| What does not fit | What happens |
+|---|---|
+| Two net names on one connected area | The area is not split. It takes the name with the most points, and a note gives all names with their lines |
+| A point on no copper, an unknown record, a damaged line | Omitted, with a count and the line numbers |
+| A pad or via without a point | A count |
+| Names of up to 14 characters, whose small letters are lost | A count |
+| Another net than the Gerber files state | Theirs stays; a count with the line numbers |
+| Several netlists | Copies count once, and files that do not fit are omitted. If more than one is left, none is used |
+| A designator of 6 characters with one pin in two places | It may be two parts that were cut to one name, so it gets no pads |
 
-1. Add the public source and its checksum to `docs/gerber-sources.md`.
-2. Export files 1 to 3 and write down the layout from them in the same document.
-3. Reader: parse into records, with tests on the strings in file 4.
-4. Apply to a set, with tests on files 1 and 2.
-5. Cross-check against X3 parts, if a board exported with component layers has an `.ipc` file.
+Limits: 1,000,000 points, and 50,000,000 comparisons of points with copper.
+
+## Unsourced
+
+Not read, because none of our files shows it: units other than `CUST 0` (the whole file is omitted
+with a note), other record kinds, and continued lines. We made no file with another program.

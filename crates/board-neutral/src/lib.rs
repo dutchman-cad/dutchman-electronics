@@ -16,6 +16,7 @@ pub use drawings::{leave_out_kept_purposes, PLACED_BY_BASELINE};
 mod drawn;
 mod fit;
 mod keepouts;
+mod kept;
 mod letters;
 mod loose;
 mod marks;
@@ -747,6 +748,7 @@ fn pad(
 }
 
 pub use dimensions::DIMENSIONS;
+pub use kept::{BARCODES, PICTURES, TABLES, TITLE_BLOCK, VARIANTS};
 
 /// The document extension that holds every design rule as its source record.
 pub const SOURCE_RULES: &str = "board_neutral.source_rules";
@@ -1824,6 +1826,7 @@ fn build(
     classes::differential_pairs(board, &mut out, &doc, &mut limits)?;
     classes::part_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
+    kept::extensions(board, &out, budget, &mut doc);
     let lost_look = stackup::colors(board, &mut out);
     if !lost_look.is_empty() {
         dropped(

@@ -8,8 +8,8 @@
 //!   k10-one-bottom-resistor, k10-model-placements) carry no courtyard geometry in any format:
 //!   their KiCad files draw none, and the exports hold the courtyard layers empty (Gerber files
 //!   with no objects, ODB++ `F 0`, IPC-2581 layers with no features).
-//! - The IPC-2581 reader takes no layer mapping yet. It refuses one instead of ignoring it, which
-//!   this test pins so a silent change shows. The ODB++ reader takes one, and draws nothing here.
+//! - The ODB++ and IPC-2581 readers take a layer mapping too, and draw nothing for these boards. The
+//!   IPC-2581 reader's courtyards are compared with the KiCad ones in its own `tests/mapping.rs`.
 #![cfg(all(
     feature = "kicad",
     feature = "gerber",
@@ -21,6 +21,7 @@ use board_model::{Board, Graphic, InputFormat, LayerKind, LayerMap, Segment, Sid
 use dutchman_electronics::gerber::{read_set_mapped, SetFile};
 use dutchman_electronics::kicad_pcb::KiCad;
 use dutchman_electronics::package::{build_selected, Selection};
+use ipc2581::Ipc2581;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -179,7 +180,6 @@ fn exports_of_boards_with_no_courtyard_geometry_agree_with_kicad_on_none() -> Re
             courtyards(&kicad(name)?.board).is_empty(),
             "{name}: KiCad reads a courtyard"
         );
-        // The IPC-2581 reader takes no mapping yet: expected difference, it refuses.
         let mapping = LayerMap::parse(MAPPING)?;
         let job = crates().join(format!("odbpp/tests/boards/{name}"));
         let overlays = |layer_map| -> Result<_> {
@@ -207,7 +207,12 @@ fn exports_of_boards_with_no_courtyard_geometry_agree_with_kicad_on_none() -> Re
                 ..Selection::default()
             },
         );
-        assert!(ipc.is_err(), "{name}: IPC-2581 took a layer mapping");
+        assert!(ipc.is_ok(), "{name}: {:?}", ipc.map(|_| ()));
+        let out = Ipc2581.read_mapped(&std::fs::read(&path)?, &LayerMap::parse(MAPPING)?)?;
+        assert!(
+            courtyards(&out.board).is_empty(),
+            "{name}: IPC-2581 reads a courtyard"
+        );
     }
     Ok(())
 }

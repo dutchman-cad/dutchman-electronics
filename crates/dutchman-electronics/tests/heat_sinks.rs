@@ -247,6 +247,7 @@ fn convert_writes_the_same_section() {
         model_map: None,
         module_map: None,
         heatsink_map: Some(file("heat.csv")),
+        layer_map: Default::default(),
     };
     convert::run(&request).written.unwrap();
     let written = std::fs::read(folder.join("new.board-data.json")).unwrap();

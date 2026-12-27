@@ -46,6 +46,40 @@ pub(super) fn read(path: &Path) -> Result<(CircuitFacts, Vec<String>), String> {
             .take(MAX_FACT_FIELDS)
             .map(|f| (f.name.clone(), f.value.clone()))
             .collect();
+        // Keep the existing control fields first so their bounded selection is unchanged.
+        for f in part
+            .fields
+            .iter()
+            .filter(|f| f.name.len() <= MAX_FACT_BYTES && f.value.len() <= MAX_FACT_BYTES)
+        {
+            if found.fields.len() >= MAX_FACT_FIELDS {
+                break;
+            }
+            let text = format!("{} {}", f.name, f.value).to_ascii_lowercase();
+            if [
+                "display",
+                "screen",
+                "lcd",
+                "oled",
+                "tft",
+                "epaper",
+                "motor",
+                "stepper",
+                "servo",
+                "haptic",
+                "vibration",
+                "erm",
+                "lra",
+                "controller",
+                "touch",
+                "digits",
+            ]
+            .iter()
+            .any(|w| text.contains(w))
+            {
+                found.fields.insert(f.name.clone(), f.value.clone());
+            }
+        }
         facts.parts.insert(part.reference.clone(), found);
     }
     for pin in schematic.nets.iter().flat_map(|n| &n.pins) {

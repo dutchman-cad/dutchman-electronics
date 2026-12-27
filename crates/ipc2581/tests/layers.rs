@@ -79,7 +79,7 @@ fn four_layer_stack_and_empty_counts() {
 }
 
 #[test]
-fn read_and_listing_share_counts_and_mapping_is_refused() {
+fn read_and_listing_share_counts_and_a_role_is_checked() {
     for name in [
         "k10-one-track-arc-via",
         "k10-one-resistor",
@@ -112,7 +112,7 @@ fn read_and_listing_share_counts_and_mapping_is_refused() {
         .read_mapped(xml.as_bytes(), &mapping)
         .unwrap_err()
         .to_string()
-        .contains("layer mapping"));
+        .contains("unknown layer role outline"));
 }
 
 #[test]

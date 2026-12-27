@@ -12,7 +12,7 @@ use super::super::{Notes, MAX_PADS};
 const TOLERANCE: f64 = 0.01;
 
 /// The pads of one number.
-pub(super) struct Pin<'a> {
+pub(in crate::board_data::build) struct Pin<'a> {
     /// `None` when they lie at several places.
     at: Option<Point>,
     /// `None` on no net, and when they are on several.
@@ -20,7 +20,7 @@ pub(super) struct Pin<'a> {
 }
 
 #[derive(Default)]
-pub(super) struct Pads<'a> {
+pub(in crate::board_data::build) struct Pads<'a> {
     pub pins: BTreeMap<&'a str, Pin<'a>>,
     bounds: Option<(Point, Point)>,
     /// Some pads are left out, so what the others are not does not prove anything.
@@ -53,7 +53,7 @@ impl<'a> Pads<'a> {
     }
 
     /// The middle between the outermost pads, as for a connector.
-    pub(super) fn center(&self) -> Option<Point> {
+    pub(in crate::board_data::build) fn center(&self) -> Option<Point> {
         let (low, high) = self.bounds?;
         Some(Point {
             x: low.x.midpoint(high.x),
@@ -63,7 +63,10 @@ impl<'a> Pads<'a> {
 
     /// The pads of each way of a DIP switch, when their numbers and places prove them: 1 to n
     /// along one row, and n + 1 to 2n back along the other.
-    pub(super) fn ways(&self, is_contact: &dyn Fn(&str) -> bool) -> Option<Vec<[&'a str; 2]>> {
+    pub(in crate::board_data::build) fn ways(
+        &self,
+        is_contact: &dyn Fn(&str) -> bool,
+    ) -> Option<Vec<[&'a str; 2]>> {
         let mut by_number = BTreeMap::new();
         for (name, pin) in self.pins.iter().filter(|(name, _)| is_contact(name)) {
             let number: usize = name.parse().ok()?;
@@ -118,7 +121,7 @@ impl<'a> Pads<'a> {
 }
 
 /// Fills in the pads of the parts in `parts`, by reference.
-pub(super) fn collect<'a>(
+pub(in crate::board_data::build) fn collect<'a>(
     board: &'a Board,
     parts: &mut BTreeMap<&str, Pads<'a>>,
     notes: &mut Notes,

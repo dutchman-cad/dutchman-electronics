@@ -3,8 +3,9 @@
 //!
 //! **A folder:** the job file or layer file `read` was given, and the other fab files beside it.
 //! Only regular files directly in that folder are taken: no subfolders, and no symbolic link is
-//! followed. Each file's first bytes are looked at; only job, layer and drill files are read in
-//! full, at most [`gerber::MAX_SET_FILES`] of them and [`MAX_INPUT_BYTES`] together.
+//! followed. Each file's first bytes are looked at; only job, layer, and drill files, test
+//! netlists, and placement files are read in full, at most [`gerber::MAX_SET_FILES`] of them and
+//! [`MAX_INPUT_BYTES`] together.
 //!
 //! **A ZIP** (read from memory, nothing is written to disk) has no file the user named, so the
 //! entry is picked by content: the one Gerber job file; with none, the layer files of one
