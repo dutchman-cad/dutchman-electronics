@@ -228,11 +228,12 @@ on other boards, preserving their existing board-data output. Every entry has th
 `from` gives each answer's source; `nets` gives sources by role, and `bus` and `touch` give
 sources by their nested field names. Unknown answers have a null source.
 
-We require whole words in the reference, footprint or device name, value, fields, or matching
-schematic symbol. Library names prove nothing. `display`, `screen`, `LCD`, `OLED`, `TFT`,
+We require whole words in the footprint or device name, value, fields, or matching schematic
+symbol. Library names prove nothing, and neither does a reference alone: a part named `LCD` or
+`X-STEPPER` is mostly the plug for one. `display`, `screen`, `LCD`, `OLED`, `TFT`,
 and `epaper` identify screens. `motor`, `stepper`, and `servo` identify motors. `haptic`,
 `haptics`, `vibration`, `vibrator`, `ERM`, and `LRA` identify haptics; a vibration motor is a
-haptic only. Reference suffix numbers do not change a word. `motorized` and `undisplayed`
+haptic only. `motorized` and `undisplayed`
 are near misses. A display connector or motor connector remains a connector.
 A footprint named only by rows and pins, such as `1X22`, is a pin header, whatever its value says. A display
 controller or motor driver chip remains a chip. We exclude connector and chip references,
