@@ -1,7 +1,8 @@
 # Measured export observations
 
-Evidence is solely the twelve CC0 XML exports in crates/ipc2581/tests/boards,
-not the standard, schema, or exporter source.
+We use only the CC0 XML exports in crates/ipc2581/tests/boards and tests/twins,
+with the source boards and numbers in their README files. We use no standard,
+schema, or exporter source.
 
 F1 has root IPC-2581, namespace http://webstds.ipc.org/2581 and revision C.
 CadHeader and dictionaries declare MILLIMETER. F1 profile corners are
@@ -142,8 +143,9 @@ polylines with PolyBegin, PolyStepSegment and a LineDescRef. We read three more 
 records seen elsewhere in them: a StandardPrimitiveRef outside a pad resolves in the standard
 dictionary as in a pad; an Xform rotation turns the shape as it turns a pad; and a polyline may
 carry its own LineDesc, as F3's Line does. A standard shape on a copper layer is copper of its
-Set's net. A PolyStepCurve in a polyline keeps a straight line to its end, as on a pour's edge,
-because no export gives its bulge. Mirrors and other Xform settings here, turns of lines and
+Set's net. A PolyStepCurve is a circular arc about `centerX`, `centerY` from the point before it to
+its own `x`, `y`, with `clockwise` as in an `Arc` (`k10-drawings`, in the outline of a package). We read
+it so in a polyline, and keep a pour's edge straight, with a note. Mirrors and other Xform settings here, turns of lines and
 fills, and standard shapes of other kinds are counted in notes.
 
 ## Step 5: measured placement and BOM joins
@@ -165,7 +167,7 @@ R_0603/Part, unlike the Component's suffixed package definition, so it is not
 used as a package-definition reference. Quantity equals the RefDes count.
 All observed populate values are true; false is read as not fitted, which no
 export shows yet. BOM-only references never
-create components. Procurement and unrepresented package outlines remain losses.
+create components. Procurement data remains a loss.
 Copper Pad PinRef identifies componentRef and pin; ownership retains designator, and pin
 is the pad number. k10-one-thru-hole-pads writes pin NPTH0 for the pad its board leaves
 unnumbered, so NPTH and a count is read as no number.
@@ -185,7 +187,7 @@ available as metadata, unlike the missing font semantics.
 F5 R1's label likewise uses TEXT-tagged strokes, LINE_2 width 0.15, in board
 coordinates already transformed through the placement. componentRef supplies
 ownership, not an instruction to apply the component transform a second time.
-Package Outline is a separate documentation feature and remains omitted.
+Package Outline is a separate documentation feature: see [Package outlines](#package-outlines).
 
 F4/F5/F7 mask LayerFeature pads use the same dictionary shapes and board-space
 locations as copper pads. We retain explicit contours; no expansion is guessed.
@@ -320,3 +322,42 @@ material properties are the same text.
 - A corner radius of half the shorter side is rounded on its own: 0.035433 inch wide and 0.017717 round.
   A radius within 0.0001 mm of the half counts as the half.
 - One position is the same text wherever it is written, in inches too, so holes, slots, and pads still meet.
+
+## Drawings
+
+Measured on `crates/ipc2581/tests/twins/k10-drawings.C.mm.xml` and its twins, against the source board:
+
+- The drawings of courtyard (`COURTYARD`), fabrication (`ASSEMBLY`), and user layers (`DOCUMENT`, side
+  `NONE`) are in a `LayerFeature` each, on the board and not in the frame of the part. `componentRef` names
+  the part they belong to. The layer names are those KiCad shows: `User.Drawings` is its `Dwgs.User`.
+- A text is strokes. Its words are only in a `NonstandardAttribute` named `TEXT`, with no size or place.
+- `lineProperty` on a `LineDesc` is the pattern: `DASHED`, `DOTTED`, `CENTER` for dash-dot, and `PHANTOM`
+  for dash-dot-dot (`line-styles.C.mm.xml`). A solid line has none.
+
+## Package outlines
+
+`Package` holds an `Outline`: a `Polygon` in the frame of its pins with Y up, and a `LineDescRef`. We placed
+the outlines of the five parts of `k10-drawings` as we place their pins and compared them with the courtyards:
+
+- Where the footprint has a courtyard, the outline is that courtyard drawn 0.005 mm further in on each
+  side: every corner is 0.0071 mm or less from the courtyard's. Its line is 0.05 mm wide. Without a
+  courtyard it is a hull around the part, with a line of width 0.
+- An `OtherSideView` can hold a second `Outline`. For the one back part of `k10-drawings` that has both, the
+  one in `OtherSideView` fits its courtyard to 0.0071 mm and the other one only to 0.027 mm. We draw the
+  one in `OtherSideView` for a back part and the package's own one for every other part.
+- `AssemblyDrawing` repeats the drawings of the fabrication layer in the frame of the pins: its points
+  meet those of that layer. We do not read them twice.
+
+## Back parts
+
+`crates/ipc2581/tests/twins/k10-drawings.C.mm.xml` has three back parts at the turns 0, 30, and 90 of
+the source, exported as `Xform rotation` 180, 150, and 90 with `mirror="true"`. We placed every
+`Package` `Pin` of this board and of our other boards with parts and compared it with the copper pad of
+the same `PinRef`:
+
+- a front pin meets its pad when it is turned counter-clockwise by the rotation and moved to `Location`;
+- a back pin meets its pad when it is turned by the rotation, **then** mirrored left to right, and then
+  moved. Our model mirrors a back part top to bottom before it turns it, which is the same place for a
+  turn of 180 degrees less the rotation. The first back parts we measured were at 90 and 270 degrees,
+  where both numbers agree, so this was read wrong for every other turn.
+- Two pads of `k10-oval-drills` meet no pin by either rule. We have no explanation, and read no pad from a pin.

@@ -17,9 +17,9 @@
 //! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
 //! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
 //! more than one candidate (several job files, or several boards' layer files).
-//! `layers <file> [--board NAME] [--json]` lists every layer an Altium, KiCad, or LibrePCB board defines:
-//! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
-//! pair, and how many lines, arcs, areas, texts and pads lie on it.
+//! `layers <file> [--board NAME] [--layer NAME=ROLE]... [--json]` lists every layer that a board
+//! defines: its name as `--layer` takes it, what `read` draws it as (with the mapping, if one is
+//! given), its side, kind, and pair, and how many lines, arcs, areas, texts, and pads lie on it.
 //! `schematic <file.kicad_sch> [--json]` lists the parts and nets of a KiCad schematic, with the
 //! sheets below it (`src/schematic.rs`).
 //! `convert <file> --to kicad|tscircuit|neutral --out FILE` writes the board as another
@@ -29,7 +29,7 @@
 
 use std::process::ExitCode;
 
-use dutchman_electronics::module;
+use dutchman_electronics::{layer_roles, module};
 
 /// Reads a file, refusing one bigger than the model's limit before loading it.
 #[cfg(feature = "altium")]
@@ -58,6 +58,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--fail-on-boxes] [--part-text all|names|none]
                                 [--silk-from auto|drawing|made|both]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
        dutchman-electronics schematic <schematic.kicad_sch> [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
@@ -65,6 +66,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
        dutchman-electronics convert --help
        dutchman-electronics --version
        dutchman-electronics formats
@@ -318,20 +320,8 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
     while let Some(word) = rest.next() {
         match *word {
             "--json" => args.json = true,
-            "--layer" => args
-                .layer_map
-                .push(rest.next().ok_or("--layer needs layer=role")?)?,
-            "--layer-map" => {
-                use std::io::Read;
-                let path = rest.next().ok_or("--layer-map needs a file")?;
-                let mut text = String::new();
-                std::fs::File::open(path)
-                    .and_then(|f| f.take(65537).read_to_string(&mut text))
-                    .map_err(|e| format!("layer map {path}: {e}"))?;
-                let map = board_model::LayerMap::parse(&text)?;
-                for (name, role) in map.0 {
-                    args.layer_map.push(&format!("{name}={role}"))?;
-                }
+            "--layer" | "--layer-map" => {
+                layer_roles::take_option(word, &mut rest, &mut args.layer_map)?;
             }
             "--out" => out = Some(rest.next().ok_or("--out needs a folder")?.to_string()),
             "--board" => {
@@ -587,11 +577,12 @@ fn boxes_message(parts: &[serde_json::Value]) -> String {
     )
 }
 
-/// What `layers` was asked for: the file, `--board` and `--json`.
+/// What `layers` was asked for: the file, `--board`, the layer mapping, and `--json`.
 #[derive(Debug, Default, PartialEq)]
 struct LayersArgs {
     path: String,
     board: Option<String>,
+    layer_map: board_model::LayerMap,
     json: bool,
 }
 
@@ -605,6 +596,9 @@ fn layers_args(words: &[&str]) -> Result<LayersArgs, String> {
             "--json" => args.json = true,
             "--board" => {
                 args.board = Some(rest.next().ok_or("--board needs a name")?.to_string());
+            }
+            "--layer" | "--layer-map" => {
+                layer_roles::take_option(word, &mut rest, &mut args.layer_map)?;
             }
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if path.is_none() => path = Some(file.to_string()),
@@ -692,9 +686,10 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
 
 /// Lists the layers of a board file, or of the board of an Altium project.
 fn layers(args: &LayersArgs) -> ExitCode {
-    let listed = dutchman_electronics::package::list_layers(
+    let listed = dutchman_electronics::package::list_layers_mapped(
         std::path::Path::new(&args.path),
         args.board.as_deref(),
+        &args.layer_map,
     );
     match (listed, args.json) {
         (Ok((format, listed)), true) => print_json(&module::layers(format, &listed)),
@@ -1120,10 +1115,11 @@ mod layers_command_tests {
     #[test]
     fn layers_takes_a_file_a_board_and_json_in_any_order() {
         assert_eq!(
-            layers_args(&["--json", "p.PrjPcb", "--board", "b2"]),
+            layers_args(&["--json", "--layer", "A=none", "p.PrjPcb", "--board", "b2"]),
             Ok(LayersArgs {
                 path: "p.PrjPcb".into(),
                 board: Some("b2".into()),
+                layer_map: board_model::LayerMap(vec![("A".into(), "none".into())]),
                 json: true,
             })
         );
@@ -1132,6 +1128,9 @@ mod layers_command_tests {
             &["a", "b"],
             &["a", "--board"],
             &["a", "--out", "d"],
+            &["a", "--layer"],
+            &["a", "--layer", "A=nothing"],
+            &["a", "--layer-map"],
         ] {
             assert!(layers_args(words).is_err(), "{words:?}");
         }

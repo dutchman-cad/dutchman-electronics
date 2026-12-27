@@ -28,8 +28,11 @@ Material properties dominate, but the neutral model has no individual dielectric
 material records. The exports give unspecified colors, so we cannot infer a color
 mapping. Reusable definitions already supply the supported copper, mask, and silk
 shapes; their blanket note also counts dictionary containers and descriptions.
-Package outlines and documentation artwork have no drawn counterpart in the
-current KiCad reader. BOM references and metadata are not geometry.
+The table describes an earlier read of a finished board. `convert` now also reads
+package outlines and courtyard, fabrication, and documentation drawings, as
+[the support page](../support/ipc2581.md) describes. A plain `read` still omits
+them unless a layer mapping requests the drawings. BOM references and metadata
+are not geometry.
 
 Paste pads are the most frequent remaining omitted geometry with a direct
 measured counterpart in the KiCad result: the four SMD exports contain 20
