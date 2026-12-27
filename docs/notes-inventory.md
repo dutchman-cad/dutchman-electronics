@@ -204,6 +204,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
+| `crates/dutchman-electronics/src/package/block_height.rs` | the height of the file's own body of this part was not used ({why}); the body keeps the standard {height} mm |
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
 | `crates/gencad/src/layers.rs` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/gencad/src/tracks.rs` | via(s) whose padstack does not say where they end: they are read as through vias |
@@ -443,6 +444,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 |---|---|
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
 | `crates/dutchman-electronics/src/package/over_block.rs` | height {top} mm, as the file's own body of this part gives it, in place of the typical {height} mm |
+| `crates/dutchman-electronics/src/package/block_height.rs` | height {height} mm, as the file's own body of this part gives it, in place of the standard {height} mm; any standoff up to 0.500 mm is included |
 | `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
 | `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
 | `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
