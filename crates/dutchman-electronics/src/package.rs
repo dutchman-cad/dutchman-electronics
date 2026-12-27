@@ -31,6 +31,8 @@ pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Bare, Recognizer, Standard};
 
+mod block_height;
+mod motion;
 mod over_block;
 
 /// Schema of the package manifest.
@@ -848,6 +850,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// Include the board data file for Altium boards. Off by default to keep existing package hashes.
+    pub altium_board_data: bool,
     /// One-based tscircuit panel board index.
     pub board: Option<&'a str>,
     /// None follows saved dist output when present, otherwise exports temporarily.
@@ -871,6 +875,10 @@ pub struct Selection<'a> {
     pub look: Option<&'a crate::look::Look>,
     /// The person's own table of the parts' 3D models, which wins over the file's.
     pub model_map: Option<&'a crate::model_map::ModelMap>,
+    /// The person's own table of the sockets and plugs on the board.
+    pub module_map: Option<&'a crate::module_map::ModuleMap>,
+    /// The person's own table of the chips that take a heat sink, for the board data.
+    pub heatsink_map: Option<&'a crate::heatsink_map::HeatsinkMap>,
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
     /// and reads no cache: such a model keeps its generic body.
     #[cfg(feature = "tscircuit")]
@@ -1150,11 +1158,20 @@ pub fn build_selected(
         look.apply(&mut outcome);
     }
     crate::part_text::note_ignored(format.as_ref(), selection.look, &mut outcome);
-    let colors = selection
+    let mut colors = selection
         .model_map
         .map(|map| map.apply_path(path, selection.board, &mut outcome))
         .transpose()?
         .unwrap_or_default();
+    if selection.module_map.is_some() {
+        let unused = crate::module_map::ModuleMap::not_looked_for(format.id());
+        outcome.notes.extend(unused);
+    }
+    if selection.heatsink_map.is_some() {
+        outcome
+            .notes
+            .extend(crate::heatsink_map::unused_note(format.id()));
+    }
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
         let notes = altium_pcbdoc::special_strings::resolve_texts(&mut outcome.board, parameters);
@@ -1200,6 +1217,7 @@ pub fn build_selected(
         );
         outcome.notes.extend(linked_notes);
     }
+    let lights = std::mem::take(&mut colors.1);
     let colored_styles = colors.apply_for(&mut outcome, selection.bodies, format.id());
     let name = if outcome.board.name.trim().is_empty() {
         {
@@ -1225,6 +1243,7 @@ pub fn build_selected(
         selection,
         body_artwork,
         Some((path, bytes)),
+        &lights,
     )?;
     colored_styles.apply(&mut package);
     #[cfg(feature = "tscircuit")]
@@ -1300,6 +1319,7 @@ pub fn build_outcome(
             ..Selection::default()
         },
         None,
+        &[],
     )
 }
 
@@ -1311,9 +1331,10 @@ fn build_outcome_selected(
     name: &str,
     selection: &Selection<'_>,
     source: Option<(&Path, &[u8])>,
+    lights: &[crate::model_map_light::Request],
 ) -> Result<Package, String> {
     let none = (Vec::new(), Vec::new());
-    build_outcome_with_artwork(outcome, format, name, selection, none, source)
+    build_outcome_with_artwork(outcome, format, name, selection, none, source, lights)
 }
 
 fn build_outcome_with_artwork(
@@ -1323,6 +1344,7 @@ fn build_outcome_with_artwork(
     selection: &Selection<'_>,
     body_artwork: (Vec<board_model::Graphic>, Vec<board_model::Layer>),
     source: Option<(&Path, &[u8])>,
+    lights: &[crate::model_map_light::Request],
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1441,7 +1463,8 @@ fn build_outcome_with_artwork(
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
         let recognizer = Recognizer::new(body_board.as_ref().unwrap_or(&board))
             .with_tscircuit(format.id() == "tscircuit_circuit_json")
-            .with_kicad(format.id() == "kicad_pcb");
+            .with_kicad(format.id() == "kicad_pcb")
+            .with_legacy_buttons(format.id().starts_with("altium"));
         let mut placed = components_accepting(
             &board.components,
             &outcome.models,
@@ -1488,7 +1511,11 @@ fn build_outcome_with_artwork(
         if placed.missing_more > 0 {
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
+        let mut table_notes = Vec::new();
         let board_data = source.and_then(|(path, bytes)| {
+            if format.id() == "altium_pcbdoc" && !selection.altium_board_data {
+                return None;
+            }
             let planes = board
                 .stack
                 .as_ref()
@@ -1515,10 +1542,18 @@ fn build_outcome_with_artwork(
                     bytes,
                     bodies: (bodies, selection.accept_models),
                     planes,
+                    modules: selection.module_map,
+                    heatsinks: selection.heatsink_map,
+                    lights,
                 },
                 &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
+                &mut table_notes,
             )
         });
+        if source.is_none() || (format.id() == "altium_pcbdoc" && !selection.altium_board_data) {
+            table_notes.extend(crate::model_map_light::unavailable(lights, &board));
+        }
+        notes.extend(table_notes.iter().map(note));
         let missing_models = placed.missing_models;
         let kicad_version = placed.kicad_version;
         parts.extend(placed.parts);
@@ -2892,17 +2927,21 @@ pub(crate) fn standard_body(
     if !extruded_body {
         return recognizer.recognize(p).map(older);
     }
-    recognizer.recognize_over_body(p).map(older).or_else(|| {
+    let over = |found: Standard| match p.height.is_none().then(|| over_block::led(p, &found)) {
+        Some(Some((found, note))) => (found, Some(note), false),
+        _ => older(found),
+    };
+    recognizer.recognize_over_body(p).map(over).or_else(|| {
         let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
         Some((chosen.found, Some(chosen.note), chosen.stands_in))
     })
 }
 
-/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
-/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+/// A recognized package sized to the part's stated height (`.CHgt` in a Gerber set), or to
+/// its own plain block's top, with a note saying so or why the standard height stays.
 fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     let Some(height) = p.height else {
-        return (found, None);
+        return block_height::sized(p, found);
     };
     match found.with_height(height) {
         Ok(resized) => {
@@ -2945,13 +2984,18 @@ fn standard_parts(
     let mut ids: Vec<String> = Vec::new();
     let mut fresh: Vec<(String, String, Vec<u8>)> = Vec::new();
     let mut pieces = vec![
-        (&found.body, found.body_look, "body"),
-        (&found.leads, found.leads_look, "leads"),
+        (&found.body, found.body_look, "body", None),
+        (&found.leads, found.leads_look, "leads", None),
     ];
-    pieces.extend(found.extras.iter().map(|e| (&e.solids, e.look, e.name)));
+    pieces.extend(
+        found
+            .extras
+            .iter()
+            .map(|e| (&e.solids, e.look, e.name, e.motion)),
+    );
     // A part without leads of its own, such as a mounting hole's spacer, has no second model.
-    pieces.retain(|(solids, _, what)| *what == "body" || !solids.is_empty());
-    for (solids, _, what) in &pieces {
+    pieces.retain(|(solids, _, what, _)| *what == "body" || !solids.is_empty());
+    for (solids, _, what, _) in &pieces {
         let key = format!("{solids:?}");
         let cached = models.get(&key).cloned().or_else(|| {
             fresh
@@ -2989,7 +3033,7 @@ fn standard_parts(
         Side::Bottom => GROUP_BOTTOM,
     };
     let transform = part_frame(p, thickness);
-    for (model, (_, look, what)) in ids.iter().zip(&pieces) {
+    for (model, (_, look, what, motion)) in ids.iter().zip(&pieces) {
         let mut part = name.to_string();
         if *what != "body" {
             part = format!("{name} {what}");
@@ -3016,7 +3060,7 @@ fn standard_parts(
         if let (Some(note), "body") = (height_note, *what) {
             notes.push(note.clone());
         }
-        placed.parts.push(json!({
+        let mut entry = json!({
             "name": part,
             "model_source": "standard",
             "model": model,
@@ -3027,7 +3071,12 @@ fn standard_parts(
             "metallic": BODY_FINISH.metallic,
             "roughness": look.roughness,
             "notes": notes,
-        }));
+        });
+        if let (Some(motion), Some(fields)) = (motion, entry.as_object_mut()) {
+            let moves = self::motion::in_board(*motion, &transform);
+            fields.insert("motion".to_string(), moves);
+        }
+        placed.parts.push(entry);
     }
     Ok(())
 }
@@ -3112,6 +3161,7 @@ mod tests {
             "test",
             &selection,
             None,
+            &[],
         )?;
         // Synthetic signatures test only the package contract, not new Altium layouts.
         let mut iges = vec![b' '; 80];
@@ -3152,6 +3202,7 @@ mod tests {
                 "test",
                 &negotiated,
                 None,
+                &[],
             )?;
             assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
             let entry = pkg.manifest["models"]
@@ -4173,7 +4224,7 @@ mod tests {
         let color = |name: &str| overlay_named(m, "one-plated-pad", name)["color"].clone();
         for side in ["top", "bottom"] {
             assert_eq!(color(&format!("Solder mask {side}")), "#247832");
-            assert_eq!(color(&format!("Finish {side}")), "#d4af37");
+            assert_eq!(color(&format!("Finish {side}")), "#d6bd78");
         }
         assert_eq!(part_named(m, "Board")["color"], "#c8b27a");
         assert_eq!(part_named(m, "Board")["metallic"], 0.0);
@@ -4292,7 +4343,7 @@ mod tests {
         let enig = package_of("one-enig-resistor");
         let hasl = package_of("one-hasl-resistor");
         let gold = overlay_named(&enig.manifest, "enig", "Finish top");
-        assert_eq!(gold["color"], "#d4af37");
+        assert_eq!(gold["color"], "#d6bd78");
         assert_eq!(gold["roughness"], 0.45);
         assert_eq!(gold["metallic"], 0.0);
         let silver = overlay_named(&hasl.manifest, "hasl", "Finish top");
@@ -4408,7 +4459,7 @@ mod tests {
             .iter()
             .find(|o| o["name"] == "Finish bottom")
             .unwrap();
-        assert_eq!(pads["color"], "#d4af37");
+        assert_eq!(pads["color"], "#d6bd78");
     }
 
     #[cfg(feature = "altium")]
@@ -4473,7 +4524,7 @@ mod tests {
         assert!(radii.iter().any(|r| (r - 0.25).abs() < 1e-3), "{radii:?}");
         let part = part_named(m, "Plating");
         assert_eq!(part["model"], "plating");
-        assert_eq!(part["color"], "#d4af37");
+        assert_eq!(part["color"], "#d6bd78");
         assert_eq!(part["transform"], json!(IDENTITY));
         assert!(m["models"]
             .as_array()

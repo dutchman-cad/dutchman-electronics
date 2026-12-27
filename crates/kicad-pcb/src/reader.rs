@@ -5810,6 +5810,8 @@ pub(crate) fn read(
                 notes: BTreeMap::new(),
             },
             shown_names,
+            // `circuit_facts` says whether a KiCad board states its thickness.
+            thickness_assumed: false,
             dimensions: r.dimensions,
             outline_width,
             outline_segment_widths,

@@ -1,0 +1,12 @@
+board,reference,footprint,kind,interface,group,anchor,side,source
+# The two rows of one socket share a group.
+carrier.*,J1,,socket,grid.json,A,J1.1=EN,,ours
+carrier.*,J2,,socket,grid.json,A,,,
+carrier.*,J3,,socket,grid.json,B,1=EN,,
+carrier.*,J4,,socket,grid.json,B,,,
+carrier.*,,*Grid_2x08,socket,grid.json,,1=EN,,
+module-down.*,J1,,plug,grid.json,,16=EN,,
+module-up.*,J*,,plug,grid.json,M,J1.1=EN,,
+carrier-eagle.*,X1,,socket,grid.json,A,1=EN,,
+carrier-eagle.*,X2,,socket,grid.json,A,,,
+carrier-eagle.*,,GRID,socket,grid.json,,P$1=EN,,

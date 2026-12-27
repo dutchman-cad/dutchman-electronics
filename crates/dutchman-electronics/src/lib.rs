@@ -13,6 +13,7 @@ pub mod convert;
 pub mod download;
 #[cfg(feature = "gerber")]
 mod gerber_set;
+pub mod heatsink_map;
 #[cfg(feature = "kicad")]
 mod kicad_project;
 #[cfg(feature = "librepcb")]
@@ -22,8 +23,10 @@ pub mod look;
 mod model_format;
 pub mod model_map;
 mod model_map_color;
+mod model_map_light;
 mod model_names;
 pub mod module;
+pub mod module_map;
 #[cfg(feature = "odbpp")]
 mod odb_job;
 pub mod overlay;

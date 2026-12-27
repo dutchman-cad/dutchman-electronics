@@ -92,6 +92,8 @@ pub fn info() -> Value {
             "silk_from": { "flag": "--silk-from", "values": crate::look::SILK_FROM, "default": "auto" },
             "part_text": { "flag": "--part-text", "values": crate::look::PART_TEXT, "default": "names" },
             "model_map": { "flag": "--model-map", "format": "csv" },
+            "module_map": { "flag": "--module-map", "format": "csv" },
+            "heatsink_map": { "flag": "--heatsink-map", "format": "csv" },
             "fail_on_boxes": { "flag": "--fail-on-boxes" },
             "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "plated-holes", "unplated-holes", "mechanical", "none"] },
             "layer_map": { "flag": "--layer-map", "format": "text", "syntax": "layer = role" },

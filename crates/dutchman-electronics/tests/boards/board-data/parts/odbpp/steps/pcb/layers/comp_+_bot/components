@@ -1,0 +1,6 @@
+UNITS=MM
+@0 .comp_mount_type
+CMP 0 45 5 0 M TP2 TestPoint_Hole ;0=0
+PRP Value ''
+TOP 0 45 5 0.0 M 3 0 1
+#
