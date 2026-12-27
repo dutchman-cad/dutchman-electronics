@@ -47,7 +47,7 @@
   "$defs": {
     "text_or_null": { "type": ["string", "null"] },
     "color": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
-    "from": { "enum": ["schematic", "parts list", "layout", null] },
+    "from": { "enum": ["schematic", "parts list", "parts table", "layout", null] },
     "point_or_null": {
       "type": ["array", "null"],
       "items": { "type": "number" },
