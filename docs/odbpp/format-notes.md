@@ -593,6 +593,9 @@ corresponding property; absence leaves it unknown.
 size of the via, not that of the drill. Covering says nothing about the mask: the vias
 on these layers have no opening, as the board's own setting says.
 
+The pads of the covering and tenting layers carry `.pad_usage` 1, which marks a via's own pad; those of
+plugging, filling, and capping do not. We read the protection from both kinds.
+
 ## Solder paste, and what is still not read
 
 - A paste layer is a matrix row with `TYPE=SOLDER_PASTE` and `CONTEXT=BOARD`. Its side is by its

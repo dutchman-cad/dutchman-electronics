@@ -73,8 +73,14 @@ pub(super) fn read(
             ))
         });
         let mut lost = parsed.lost.values().copied().sum::<usize>();
-        for (_, shape) in parsed.found {
-            let copper::Shape::Pad { at, .. } = shape else {
+        // KiCad marks the pads of covering and tenting as the via's own, and those of the other
+        // protections as no via's (`k10-via-protection`). Both say which via they lie on.
+        let places = parsed.found.into_iter().map(|(_, shape)| match shape {
+            copper::Shape::Pad { at, .. } => Some(at),
+            _ => None,
+        });
+        for place in places.chain(parsed.via_places) {
+            let Some(at) = place else {
                 lost = lost.saturating_add(1);
                 continue;
             };

@@ -123,5 +123,23 @@ fn covering_is_read_on_each_side() {
         assert_eq!((read.filled, read.capped), (None, None), "x = {x}");
         assert_eq!(via(&out, x, 11.0).covered, [None, None], "x = {x}");
     }
+    // The board's defaults turn on neither covering nor plugging.
     assert!(!said(&out, "covering"));
+    assert!(!said(&out, "board default(s) that turn on via protection"));
+}
+
+/// A default that turns a protection on for one side is named.
+#[test]
+fn a_board_default_that_is_on_is_named() {
+    let text = std::str::from_utf8(BOARD).unwrap();
+    let (before, after) = text.split_once("(covering").unwrap();
+    let changed = format!(
+        "{before}(covering{}",
+        after.replacen("(back no)", "(back yes)", 1)
+    );
+    let out = design(changed.as_bytes());
+    assert!(said(
+        &out,
+        "turn on via protection (only each via's own settings are read): covering"
+    ));
 }
