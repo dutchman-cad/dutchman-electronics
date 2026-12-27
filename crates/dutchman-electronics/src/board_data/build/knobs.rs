@@ -2,7 +2,7 @@
 //! switches other than push buttons, relays, and buzzers. docs/board-data.md has the rules.
 
 mod names;
-mod pads;
+pub(super) mod pads;
 mod roles;
 mod turns;
 
@@ -56,31 +56,31 @@ fn from<T>(answer: &Proven<T>) -> Value {
 }
 
 /// One entry under work: its fields and the source of each.
-struct Entry {
+pub(super) struct Entry {
     fields: Map<String, Value>,
     from: Map<String, Value>,
 }
 
 impl Entry {
-    fn add(&mut self, name: &str, value: Value, from: Value) {
+    pub(super) fn add(&mut self, name: &str, value: Value, from: Value) {
         self.fields.insert(name.into(), value);
         self.from.insert(name.into(), from);
     }
 
-    fn finish(mut self) -> Value {
+    pub(super) fn finish(mut self) -> Value {
         self.fields.insert("from".into(), Value::Object(self.from));
         Value::Object(self.fields)
     }
 }
 
-fn entry(
+pub(super) fn entry(
     request: &Request<'_>,
-    part: &Part<'_>,
+    placed: &Placement,
+    from: Source,
     body: Option<String>,
     pads: &Pads<'_>,
     notes: &mut Notes,
 ) -> Entry {
-    let placed = part.placed;
     let board = request.board;
     let z = match placed.side {
         Side::Top => board.stack.as_ref().map(|s| s.body_top).or(board.thickness),
@@ -109,7 +109,7 @@ fn entry(
     out.fields.insert("side".into(), json!(side));
     out.fields
         .insert("rotation_deg".into(), number(placed.rotation_deg));
-    out.from.insert("part".into(), source(Some(part.from)));
+    out.from.insert("part".into(), source(Some(from)));
     out.add("at", json!(at), layout(at.is_some()));
     let known = !pins.is_empty();
     out.add("pins", json!(pins), layout(known));
@@ -342,7 +342,7 @@ fn ends<'a>(pads: &Pads<'a>, roles: &Roles<'a>) -> [Proven<&'a str>; 2] {
 
 /// What puts power across the part. Without named ends we try a part with two pads both ways
 /// round: current flows from a supply to ground, so at most one of them gives an answer.
-fn power(
+pub(super) fn power(
     pads: &Pads<'_>,
     [plus, minus]: [Proven<&str>; 2],
     conflict: bool,
@@ -525,7 +525,14 @@ pub(super) fn read(
         if roles.conflict {
             notes.add("its pin names contradict each other", reference);
         }
-        let mut entry = entry(request, part, body(part.index), pads, notes);
+        let mut entry = entry(
+            request,
+            part.placed,
+            part.from,
+            body(part.index),
+            pads,
+            notes,
+        );
         match part.family {
             Family::Encoder => {
                 encoder(&mut entry, part, pads, &roles, facts, notes);

@@ -16,7 +16,7 @@ not a promise to calculate a new fill.
 
 We distinguish native text from drawn strokes. IPC-2581 and ODB++ retain text
 strokes as silkscreen but not font and anchor semantics. Gerber artwork has no
-native text, courtyard, or dimensional annotation semantics. Nets means names
+native text or dimensional annotation semantics; only its component layers name courtyards. Nets means names
 on copper, not a connectivity solution. Courtyards means geometry, not just a
 layer purpose. Dimensions means annotations, not the board outline.
 The compact inventories on the linked pages are checked against this table.
@@ -41,7 +41,7 @@ format compliance or exact rendered output.
 | Mask | read | read | read | read | read | read | read | read | noted | not in the format |
 | Paste | noted | read | read | noted | noted | noted | read | read | noted | not in the format |
 | Silkscreen | read | read | read | read | read | read | read | read | noted | read |
-| Courtyards | noted | noted | not in the format | noted | noted | noted | noted | read | noted | not in the format |
+| Courtyards | noted | noted | noted | noted | noted | noted | noted | read | noted | not in the format |
 | Components | read | read | read | read | read | read | read | read | read | read |
 | Nets | read | read | read | read | read | read | read | read | read | read |
 | Text | read | read | not in the format | read | read | noted | noted | read | noted | read |

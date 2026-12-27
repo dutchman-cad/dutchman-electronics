@@ -16,11 +16,13 @@ use std::collections::{BTreeMap, BTreeSet};
 const SAME_HEIGHT: f64 = 1e-6;
 
 /// The user names that our layer table gives KiCad's own layers.
-const SHOWN_NAMES: [(&str, &str); 4] = [
+const SHOWN_NAMES: [(&str, &str); 6] = [
     ("F.SilkS", "F.Silkscreen"),
     ("B.SilkS", "B.Silkscreen"),
     ("F.CrtYd", "F.Courtyard"),
     ("B.CrtYd", "B.Courtyard"),
+    ("F.Adhes", "F.Adhesive"),
+    ("B.Adhes", "B.Adhesive"),
 ];
 
 fn lost(notes: &mut Vec<Note>, path: String, message: impl Into<String>) {

@@ -204,6 +204,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
+| `crates/dutchman-electronics/src/package/block_height.rs` | the height of the file's own body of this part was not used ({why}); the body keeps the standard {height} mm |
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
 | `crates/gencad/src/layers.rs` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/gencad/src/tracks.rs` | via(s) whose padstack does not say where they end: they are read as through vias |
@@ -443,6 +444,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 |---|---|
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
 | `crates/dutchman-electronics/src/package/over_block.rs` | height {top} mm, as the file's own body of this part gives it, in place of the typical {height} mm |
+| `crates/dutchman-electronics/src/package/block_height.rs` | height {height} mm, as the file's own body of this part gives it, in place of the standard {height} mm; any standoff up to 0.500 mm is included |
 | `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
 | `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
 | `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
@@ -959,11 +961,95 @@ manifest and in the conversion report.
 - Warning: a `light` cell names a part outside the LED list, an LED with several channels, or an addressable LED; names the part and table line, and leaves its channel data alone.
 - Info: a matched `light` only matters for board data when the output does not write that file.
 - Error: an invalid `light` word stops table reading and names its line.
+## Displays, motors, and haptics in board data
+
+These lists use the same grouped notes, pad collector, common fields, LED channel code,
+and circuit walk as encoders and buzzers. The existing notes for pad limits, conflicting
+pad nets, duplicate references, missing centers, unknown colors, and circuit walks apply.
+The new notes are below; each reason names references together, up to the existing limit.
+
+| Source | Note |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | displays, motors, and haptics after the first 10000 are left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | a display or actuator without a bounded reference is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display or actuator kind is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | some display or actuator net roles are not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display bus claims contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what lights the display backlight is not proven |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | display window and active area are not stated by the board file |
+| `crates/dutchman-electronics/src/board_data/build/devices.rs` | what switches the haptic on is unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display dimensions have no proven unit |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator text beyond the size or count limit is left out |
+| `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
+| `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
+
+## Gerber whole sets: retained information
+
+| Source | Message or dynamic fragment |
+| `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
+| `crates/gerber/src/assemble.rs` | the net names are those of the test netlist {name} (IPC-D-356): {} name(s) on {} connected copper area(s) |
+| `crates/gerber/src/netlist.rs` | {name} measures from another origin than the Gerber files: its points were moved by ({}, {}) mm |
+| `crates/gerber/src/netlist.rs` | {name} has no end record (999): it may be cut off |
+| `crates/gerber/src/netlist.rs` | {} pad(s) or via(s) of the set have no test point in {name} |
+| `crates/gerber/src/netlist.rs` | {capitals} net name(s) of {name} are in capitals, as KiCad writes every name of up to {SHORT_NAME} characters there: small letters of the board's own names are not known |
+| `crates/gerber/src/assemble.rs` | {} part(s) were made from the test netlist {}, each at the middle of its pads at rotation 0, with no footprint name or value; one without a surface pad is put on top |
+| `crates/gerber/src/assemble.rs` | {count} net(s) with no test point in {from} got made-up names, Net-1 and on |
+| `crates/gerber/src/netlist.rs` | {replaced} net name(s) of {name} hold a question mark, which KiCad writes for a space or a character that is not ASCII |
+| `crates/gerber/src/netlist.rs` | {cut} net name(s) of {name} have {LONGEST_NAME} characters, the most the file holds: the start of a longer one is missing |
+| `crates/gerber/src/netlist.rs` | {} pad(s) are pads of {} part(s) because the test netlist {name} has their part and pin exactly there |
+| `crates/gerber/src/netlist.rs` | {name} cuts a designator after {PART_WIDTH} characters and a pin name after {PIN_WIDTH} |
+| `crates/gerber/src/assemble.rs` | {covered_pads} flash(es) without a solder mask opening became pads, because the test netlist has a pad exactly there |
+| `crates/gerber/src/placement.rs` | placed {count} part(s) from the placement file {name}, with no 3D models; it does not say which parts are not to be placed, so every part is read as fitted |
+| `crates/gerber/src/placement.rs` | {name} measures from the origin of the test netlist: its parts were moved by ({}, {}) mm |
+| `crates/gerber/src/placement.rs` | {name} has the X of its bottom parts negated: they fit the board only when it is turned back |
+| `crates/gerber/src/placement.rs` | the bottom parts of {name} would fit the board with their X negated as well; they were read as the file states them |
+| `crates/gerber/src/placement.rs` | {name} has more than one line for a designator; each is a part of its own, and their pads cannot be told apart: {} |
+| `crates/gerber/src/design.rs` | {outlines} outline(s) and {pins} pin(s) of the component layers are drawn on layers of their own; a pin's number and function stand beside it in letters of {PIN_TEXT} mm, and its copper is no pad of the part unless the copper file says so |
+| `crates/gerber/src/design.rs` | component outline(s) that do not end where they start, kept as they are drawn: {} |
+
+## Gerber whole sets: omissions and limits
+
+| Source | Message or dynamic fragment |
+| `crates/gerber/src/assemble.rs` | {name} was omitted: most of the drilled points of this test netlist are not holes of the set, also when its origin is moved |
+| `crates/gerber/src/assemble.rs` | {name} was omitted: most points of this test netlist lie on no copper of the set, and it has no drilled point that could show another origin |
+| `crates/gerber/src/assemble.rs` | omitted as copies of a test netlist that was read: {} |
+| `crates/gerber/src/assemble.rs` | omitted: {} are different test netlists that fit the set, and nothing says which one holds; keep one of them |
+| `crates/gerber/src/assemble.rs` | {name} is in the set twice; the second was omitted |
+| `crates/gerber/src/netlist.rs` | {name}: {} line(s) that are not laid out as a test netlist's were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} record(s) of a kind that is not read were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} line(s) after the end of the netlist were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} test point(s) past the most a file may give were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} test point(s) that lie on no copper of the set were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name}: {} test point(s) name another net than the Gerber files state there; their names were omitted ({lines}) |
+| `crates/gerber/src/netlist.rs` | {name} gives several net names to one connected copper area; the copper was not split, it takes the name with the most points, and the others were omitted: {} |
+| `crates/gerber/src/netlist.rs` | more than {MAX_CHECKS} checks for the copper under the points of {name}: the net names of the points left were omitted |
+| `crates/gerber/src/netlist.rs` | part(s) of {name} with a pin that is not at the middle of a pad of the set; which pads are theirs was omitted: {} |
+| `crates/gerber/src/netlist.rs` | designator(s) of {name} with {PART_WIDTH} characters, where the file cuts them, and one pin in two places: they may be several parts, so which pads are theirs was omitted: {} |
+| `crates/gerber/src/placement.rs` | {name} has another {place, turn, side, package, or value} than {the component layers or the placement file read before it} for {} part(s); its {field} was omitted: {} |
+| `crates/gerber/src/placement.rs` | {name} was omitted: the set has no outline and no copper, so nothing shows whether its parts fit the board |
+| `crates/gerber/src/placement.rs` | {name} was omitted: too many of its {} part(s) lie outside the board or off their own pads, so it measures from another origin than the Gerber files |
+| `crates/gerber/src/placement.rs` | {name}: {} line(s) that do not give a part, its place, turn, and side were omitted ({lines}) |
+| `crates/gerber/src/placement.rs` | {name}: {} part(s) without a designator were omitted ({lines}) |
+| `crates/gerber/src/placement.rs` | {name}: {} part(s) past the most a file may give were omitted ({lines}) |
+| `crates/gerber/src/placement.rs` | {name}: {} column(s) with names that are not read were omitted: {} |
+| `crates/gerber/src/placement.rs` | placement pairing passed the limit of {MAX_PAIR_CHECKS} comparisons: repeated designators left were paired without comparing their places |
+| `crates/gerber/src/component.rs` | placed {} part(s) from the component layers {}, with no 3D models; in a design read the layers' objects other than parts, outlines, and pins were omitted |
+| `crates/gerber/src/design.rs` | {name} asks for {work}; it is kept as a drawing, and the board itself was read without it, so that was omitted there |
+| `crates/gerber/src/design.rs` | outlines or pins of the component layers name no part, or none that is there once and on that side, so their tie to a part was omitted: {} |
+| `crates/gerber/src/design.rs` | component outline(s) of a type the Layer Format does not define were omitted: {} |
+| `crates/gerber/src/design.rs` | {over} outline(s) and pin(s) of the component layers past the first {MAX_DRAWN} were omitted |
+| `crates/gerber/src/layer.rs` | {n} ComponentOutline draw(s) were omitted: clear, inside a block or step and repeat, or not drawn with a circle |
+| `crates/gerber/src/layer.rs` | {n} ComponentPin flash(es) were omitted: without a .P, clear, or inside a block or step and repeat |
+
+A netlist or placement file that cannot be parsed uses the existing `{name} was omitted: {reason}` note. Reasons include missing, conflicting, or unsupported units and missing required columns.
+
+| Source | Message or dynamic fragment |
+| `crates/gerber/src/design.rs` | {shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; the rest of their number and function was omitted |
 
 ## KiCad design preservation
 
 | Source | Reported assumption or omission |
-|---|---|
 | `crates/kicad-pcb/src/marks.rs` | Info: locked flag(s) of hidden fields, or of other items that are not in the result, omitted. Shown footprint items keep their locks in a design conversion. |
 | `crates/board-neutral/src/marks.rs` | `target.feature_dropped`: locked objects have no object of their own in the new file, so their locks are gone. |
 | `crates/board-neutral/src/kept.rs` | `target.feature_dropped`: a picture is missing because its bytes exceed the resource or file budget, or its part or layer is missing. |
