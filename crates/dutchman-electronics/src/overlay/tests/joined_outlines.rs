@@ -229,3 +229,50 @@ fn an_outline_that_overlaps_itself_keeps_the_overlap_and_its_hole() {
         assert!(result.is_valid());
     }
 }
+
+/// The strips of a drawing made of one-pixel rows: a disk with a slot, 120 rows high.
+fn strips() -> Vec<Polygon> {
+    let mut out = Vec::new();
+    for row in 0..120 {
+        let y = 80.137 + f64::from(row) * 0.0254;
+        let half = (60.0f64.powi(2) - (f64::from(row) - 59.5).powi(2))
+            .sqrt()
+            .floor()
+            * 0.0254;
+        for (from, to) in [
+            (52.411 - half, 52.411 - 0.254),
+            (52.411 + 0.254, 52.411 + half),
+        ] {
+            if to - from > 0.01 {
+                out.push(contour(&square(from, y, to, y + 0.0254)).unwrap());
+            }
+        }
+        if row % 40 == 20 {
+            out.push(contour(&square(52.157, y, 52.665, y + 0.0254)).unwrap());
+        }
+    }
+    out
+}
+
+#[test]
+fn one_outline_that_crosses_itself_does_not_change_the_strips_beside_it() {
+    let strips = strips();
+    let alone = geo::unary_union(&strips);
+    let drawn: f64 = strips.iter().map(Area::unsigned_area).sum();
+    assert!((alone.unsigned_area() - drawn).abs() < 1e-3);
+    let mut all = strips.clone();
+    all.push(self_touching());
+    let joined = joined::union(&all);
+    assert!((joined.unsigned_area() - drawn - 12.0).abs() < 1e-3);
+    // The strips still meet: no gaps between them.
+    assert_eq!(joined.0.len(), alone.0.len() + 1);
+}
+
+#[test]
+fn outlines_that_agree_keep_their_direction_and_corners() {
+    let strips: Vec<_> = strips()
+        .iter()
+        .map(|p| geo::orient::Orient::orient(p, geo::orient::Direction::Reversed))
+        .collect();
+    assert_eq!(joined::union(&strips), geo::unary_union(&strips));
+}
