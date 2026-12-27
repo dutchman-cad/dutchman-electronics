@@ -20,6 +20,8 @@ mod radial;
 mod relay;
 mod sh;
 mod smd_shroud;
+mod switches;
+pub(super) use switches::recognize as switches;
 mod value;
 mod wired;
 mod xt30;
@@ -161,7 +163,12 @@ fn made(package: String, body: Vec<Solid>, look: Look, leads: Vec<Solid>) -> Sta
 impl Standard {
     fn and(mut self, name: &'static str, solids: Vec<Solid>, look: Look) -> Standard {
         if !solids.is_empty() {
-            self.extras.push(Extra { name, solids, look });
+            self.extras.push(Extra {
+                name,
+                solids,
+                look,
+                motion: None,
+            });
         }
         self
     }

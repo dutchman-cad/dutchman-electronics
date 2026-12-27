@@ -5,7 +5,7 @@ We write compact JSON to `manifest.json` and return the same object from
 successful `dutchman.parts/1` packages, not command error replies.
 
 We use millimeters, degrees, counter-clockwise angles, and Y up. No manifest
-field stores an angle directly: part rotations are matrix coefficients. The
+rotation field stores an angle directly: part rotations are matrix coefficients. The
 board bottom is z = 0, and its top is z = board thickness. Overlay points use
 the board frame. Model coordinates become board coordinates through transform.
 
@@ -56,6 +56,14 @@ A dash in the units column means no physical unit.
 | `parts[]` | object | — | Placed instances, including Board and optional Plating. |
 | `parts[].name` | string | — | Stable instance name: Board, Plating, component designator, or additional body name. |
 | `parts[].model` | string | — | Identifier of an entry in models. |
+| `parts[].motion` | object | — | Optional motion of a separate standard cap, shaft, or lever. Fixed pieces omit it. |
+| `parts[].motion.kind` | string | — | `press`, `turn`, or `slide`. |
+| `parts[].motion.axis` | array | dimensionless | Unit direction in design coordinates; positive press/slide follows this direction, and turn uses the right-hand rule. |
+| `parts[].motion.axis[]` | number | dimensionless | One of the three direction components, x, y, and z. |
+| `parts[].motion.through` | array | mm | A point on the motion axis in design coordinates, after placement, rotation, and bottom-side flip. |
+| `parts[].motion.through[]` | number | mm | One of the three point coordinates, x, y, and z. |
+| `parts[].motion.travel` | number or null | mm or degrees | Total typical excursion: mm for press/slide, degrees for turn. Null means we do not know the excursion. |
+| `parts[].motion.typical` | boolean | — | True when the motion or travel is a rounded typical estimate rather than a dimension saved in the input. |
 | `parts[].transform` | array | mm translation; dimensionless rotation | Three rows of four numbers: affine local-to-board matrix; translation is the fourth column. |
 | `parts[].transform[]` | array | mm translation; dimensionless rotation | Three rows of four numbers: affine local-to-board matrix; translation is the fourth column. |
 | `parts[].transform[][]` | number | mm translation; dimensionless rotation | Three rows of four numbers: affine local-to-board matrix; translation is the fourth column. |
@@ -144,3 +152,23 @@ A dash in the units column means no physical unit.
 | `circuit_json_source` | object | — | How Circuit JSON was supplied. |
 | `circuit_json_source.mode` | string | — | `circuit-json`, `follow-build`, or `build`; build has no path. |
 | `circuit_json_source.path` | string | — | Project-relative Circuit JSON path; absent in build mode. |
+
+### Moving standard pieces
+
+We name moving extras `<ref> cap`, `<ref> shaft`, `<ref> lever`, or
+`<ref> lever 3` for the third DIP way. Names remain unique with the usual
+` (2)` suffix when a designator already uses that name. These pieces have their
+own model and placement, so a viewer can move them independently. No `role`
+field is needed. Motion points and directions are already in the design frame;
+applying the piece transform to them again would place them twice.
+
+We draw controls in a neutral position. Slide travel is the total excursion
+centered on that position; press travel starts there and follows the axis.
+Encoder turn travel is null because the file does not establish stops. Toggle
+turn travel is also null because the angle is unknown. We mark the typical
+0.25 mm tact press, 2 mm slide travel, and 0.8 mm DIP travel with `typical: true`.
+The metadata describes an intended motion, not a collision-free animation or an
+electrical state. We omit encoder push motion and DIP ON direction with notes.
+Altium push buttons retain the historical key or housing path, without motion,
+to preserve existing package bytes. Parts without a moving piece keep the same
+manifest fields and geometry.

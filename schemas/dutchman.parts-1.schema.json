@@ -345,6 +345,25 @@
       ],
       "additionalProperties": false
     },
+    "motion": {
+      "description": "Motion in design coordinates. Axis is a unit vector; through is a point on the axis. Travel is millimeters for press/slide and degrees for turn. Null travel is unknown. Typical values are estimates, not file dimensions.",
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["press", "turn", "slide"] },
+        "axis": { "$ref": "#/$defs/vector3" },
+        "through": { "$ref": "#/$defs/vector3" },
+        "travel": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "typical": { "type": "boolean" }
+      },
+      "required": ["kind", "axis", "through", "travel", "typical"],
+      "additionalProperties": false
+    },
+    "vector3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
     "part": {
       "type": "object",
       "properties": {
@@ -399,6 +418,7 @@
             "board"
           ]
         },
+        "motion": { "$ref": "#/$defs/motion" },
         "comment": {
           "type": "string"
         }

@@ -44,6 +44,7 @@ pub(super) fn apply(part: &Part<'_>, one: Option<StdPad>, mut found: Standard) -
         (cap(center, radius, angle), top, top + 0.01, DARK)
     };
     found.extras.push(Extra {
+        motion: None,
         name: "minus mark",
         solids: vec![Solid {
             outline,
