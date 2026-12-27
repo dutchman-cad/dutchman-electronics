@@ -47,7 +47,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone layer(s) that are not copper layers of the board left out |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone placement setting(s) (only what is kept out is read) |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone setting(s) that are neither allowed nor not_allowed; read  as not stated |
-| `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) with a name or another setting that is not kept |
+| `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) with another setting that is not kept |
 | `crates/altium-pcbdoc/src/board.rs:478` | /Regions6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
 | `crates/altium-pcbdoc/src/copper.rs` | /Regions6/Data: {count} region(s) could not be read and are omitted: region {n} ({layer}, {net}, byte {at}) {why} |
 | `crates/altium-pcbdoc/src/fonts.rs` | /EmbeddedFonts6/Data: {count} embedded font(s) could not be read and are omitted: font {n} at byte {at}: {why} |
@@ -269,6 +269,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs` | plated hole(s) whose layers leave out an outer layer: drawn on every copper layer |
 | `crates/tscircuit-json/src/lib.rs` | tapered trace segment(s): drawn at their start width |
 | `crates/tscircuit-json/src/lib.rs` | {count} copper pour(s) are fixed copper: Circuit JSON gives no fill settings |
+| `crates/tscircuit-json/src/lib.rs` | keepout(s) whose pcb_component_id names no part with a name: read without a part |
+| `crates/tscircuit-json/src/layered.rs` | {merged} plated hole(s) with more copper on some layers: each is read as one pad with the surface pads over it |
+| `crates/tscircuit-json/src/layered.rs` | Surface copper over the hole of {names} stays a separate pad: one pad cannot hold its solder mask or paste |
 | `crates/tscircuit-json/src/design.rs` | {count} courtyard outline(s) read, drawn with a 0.1 mm line |
 | `crates/tscircuit-json/src/design.rs` | oval solder paste opening(s): approximated by pill contours |
 | `crates/tscircuit-json/src/design.rs` | text(s) on copper or in notes with an unusable field: drawn with the default |

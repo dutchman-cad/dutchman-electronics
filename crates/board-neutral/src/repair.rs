@@ -870,6 +870,7 @@ fn search_work(doc: &n::Document, object: &Object) -> u64 {
             [
                 board.graphics.len(),
                 board.texts.len(),
+                board.keepouts.len(),
                 board.variants.len(),
             ]
             .into_iter()
@@ -934,14 +935,16 @@ fn leave_out(doc: &mut n::Document, object: &Object, found: &[&Finding], stuck: 
         .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(object.path()));
 }
 
-/// Frees the drawings and texts of a part that is gone, and gives the paths of their owners.
+/// Frees the drawings, texts, and keepouts of a part that is gone, and gives the paths of their owners.
 fn without_owner(board: &mut n::Board, part: &str) -> Vec<String> {
     let mut freed = Vec::new();
     let graphics = board.graphics.iter_mut();
     let graphics = graphics.map(|(id, g)| ("graphics", id, &mut g.owner));
     let texts = board.texts.iter_mut();
     let texts = texts.map(|(id, t)| ("texts", id, &mut t.owner));
-    for (kind, id, owner) in graphics.chain(texts) {
+    let keepouts = board.keepouts.iter_mut();
+    let keepouts = keepouts.map(|(id, k)| ("keepouts", id, &mut k.owner));
+    for (kind, id, owner) in graphics.chain(texts).chain(keepouts) {
         let own = |o: &n::ObjectRef| o.kind == n::ObjectKind::Component && o.id == part;
         if owner.as_ref().is_some_and(own) {
             *owner = None;

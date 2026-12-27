@@ -36,7 +36,7 @@ Every `.lp` file is nested lists in parentheses. The first word of a list is its
 | `netsegment` / `via` | `position`, `size`, `drill`, `from`, `to`, `exposure`; `shape` in 0.1 | observed | yes; square and octagon as round, with a note |
 | `netsegment` / `pad` | A pad on the board itself (version 2) | observed | yes |
 | `plane` | Outline and settings of a pour; its filled copper is not in the file | observed | outline and settings, with a note |
-| `zone` | Keepout: `no_copper`, `no_planes`, `no_exposure`, `no_devices` | names observed; their meaning is to confirm | read by their names, with a note; `no_exposure` noted |
+| `zone` | Keepout: `no_copper`, `no_planes`, `no_exposure`, `no_devices` | names observed; their meaning is to confirm | read by their names, with a note; `no_exposure` noted. One in a footprint names its part |
 | `plane` / `priority` | Of two overlapping planes on different nets, the one with the higher number keeps the shared area | observed (`Nested Planes` and its published fill, `BoardPlaneFragmentsBuilderTest/expected.lp`: every overlapping pair agrees) | yes |
 | `hole` | Unplated hole: one vertex is round, more are a slot | observed | round and straight; bent slots noted |
 | `stroke_text` | Text in a line font | observed | yes, with our own letters |

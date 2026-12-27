@@ -353,7 +353,7 @@ end of a line shares that corner.
 | Thermal relief | `thermal_gap` and `thermal_bridge_width` in `fill` | `k10-zone-thermal` |
 | Hatched fill | `mode hatch`, `hatch_thickness`, `hatch_gap`, and `hatch_orientation` in `fill` | `k10-feature-sweep` |
 | Saved fill | `filled_polygon` | `k10-one-zone` and `k10-zone-cutout` |
-| Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints` | `k10-footprint-zone` and `k10-feature-sweep` |
+| Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints`. A keepout with an `owner` stands in the footprint of that part, still in board coordinates. Its name is `(name "area")` | `k10-footprint-zone`, `k10-feature-sweep`, and `k10-zone-layers` for the name |
 
 Two things of a zone that came from KiCad decide what a refill there gives:
 
@@ -664,8 +664,8 @@ boundary on the screen; it is our display choice, as all our boards have it, and
 design value. The tests read `copper-areas.json` back and compare the net, layer, and
 area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). Tests with
 round holes and rounded edges change that example and compare areas worked out by hand. Our
-reader gives rule areas as keepouts, so a KiCad keepout comes back with its layers, corners, and
-settings.
+reader gives rule areas as keepouts, so a KiCad keepout comes back with its layers, corners,
+settings, and name.
 
 A keepout from a board file goes in the neutral document only when the file states at least one
 layer and at least one thing it keeps out. An Altium keepout states neither what it keeps out nor,

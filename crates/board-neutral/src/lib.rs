@@ -116,11 +116,11 @@ impl<'a> Lookup<'a> {
         if self.repeated.contains(designator) {
             return Err(format!(
                 "More than one part is named {designator:?}, and the source does not say which one \
-                 this drawing belongs to."
+                 this object belongs to."
             ));
         }
         self.components.get(designator).copied().ok_or_else(|| {
-            format!("No part of the board is named {designator:?}, so this drawing has no owner.")
+            format!("No part of the board is named {designator:?}, so this object has no owner.")
         })
     }
 
@@ -1780,7 +1780,8 @@ fn build(
     }
     for (i, keepout) in board.keepouts.iter().enumerate() {
         limits.check(1, &doc)?;
-        keepouts::write(board, (i, keepout), &mut out, &mut doc);
+        let part = keepout.owner.as_deref().map(|name| lookup.owner(name));
+        keepouts::write(board, (i, keepout), part, &mut out, &mut doc);
     }
     let mut drawer = letters::Drawer::new(fonts);
     for (i, t) in board.texts.iter().enumerate() {

@@ -277,7 +277,8 @@ fn transform(p: Point, place: &Placement) -> Point {
 fn shared(fp: &Footprint) -> (Vec<String>, u64) {
     let value = serialized(fp);
     let mut lost = Vec::new();
-    extras(&value, &["pads"], "/footprint", &mut lost);
+    // The keepouts are written with those of the board.
+    extras(&value, &["pads", "rule_areas"], "/footprint", &mut lost);
     let paths = lost.into_iter().flat_map(|note| note.field_paths).collect();
     (
         paths,
@@ -1476,7 +1477,8 @@ fn write(
         tally.notes(b, bid, &mut notes);
         growth.report(&notes)?;
         let limits = (&mut work, &mut growth);
-        keepouts::write(&copper, &bp, &mut out, &mut notes, limits)?;
+        let on = (bp.as_str(), &parts);
+        keepouts::write(&copper, on, &mut out, &mut notes, limits)?;
         silk::graphics(
             b,
             (&bp, &parts),

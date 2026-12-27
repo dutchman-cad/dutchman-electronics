@@ -63,13 +63,13 @@ reader's [`lib.rs`][libsource] unless another file is named.
 | `pcb_board` | Read in part | `Reader::read` (outline, or center, width, and height; thickness; layer count) and `view_look` (colors). The material and copper weight are only noted. |
 | `pcb_hole` | Read | `hole_contour`, into the outline's cutouts. |
 | `pcb_cutout` | Read in part | `cutout_contour` (rectangle, circle, and polygon), into the outline's cutouts. A `path` cutout is noted and left out. |
-| `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. |
+| `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. A conversion joins it with the surface pads over it into one pad whose layers differ, in [`layered.rs`][layeredsource]. |
 | `pcb_smtpad` | Read | `smt_pad` and `pad_mask`, into pads and mask openings. |
 | `pcb_trace` | Read | `traces`, into tracks and vias. |
 | `pcb_via` | Read | The `pcb_via` arm of `Reader::read`, with `via_tenting` and `via_span::read`. |
 | `pcb_copper_pour` | Read | `pour_contour`, with its net from [`nets.rs`][netsource]. |
 | `pcb_silkscreen_circle`, `pcb_silkscreen_line`, `pcb_silkscreen_path`, `pcb_silkscreen_rect` | Read | `silk_graphics`. |
-| `pcb_silkscreen_text` | Read | `silk_text`, as pen strokes. |
+| `pcb_silkscreen_text` | Read | `silk_text`, as pen strokes. A conversion keeps a knockout text as a text, without its padding, which a note says. |
 | `pcb_component` | Read in part | Placements in `Reader::read`. `do_not_place` leaves the part out. A part without a named source component is noted. |
 | `pcb_port` | Read in part | Only links a pad to its part. |
 | `pcb_courtyard_circle`, `pcb_courtyard_outline`, `pcb_courtyard_rect` | Read in part | [`courtyard.rs`][courtyardsource]: listed by `layers`, and read by a layer mapping or a conversion. A plain read notes them as dropped. |
@@ -84,9 +84,11 @@ reader's [`lib.rs`][libsource] unless another file is named.
 | `source_component_pins_underspecified_warning`, `source_missing_manufacturer_part_number_warning`, `source_no_ground_pin_defined_warning`, `source_no_power_pin_defined_warning`, `source_pin_missing_trace_warning`, `source_unnamed_trace_warning` | Noted as dropped | [`loss.rs`][losssource]. |
 | `schematic_component`, `schematic_group`, `schematic_missing_sheet_warning`, `schematic_port`, `schematic_text`, `schematic_trace` | Noted as dropped | [`loss.rs`][losssource]. |
 
-Our boards have no `pcb_keepout`, `pcb_silkscreen_oval`, or
+Our saved boards have no `pcb_keepout`, `pcb_silkscreen_oval`, or
 `pcb_silkscreen_pill` elements, so this table makes no claim from a board about
-them.
+them. Our tests read keepouts we wrote ourselves from the published definition,
+with the part each one belongs to: see the
+[keepout tests](../../crates/dutchman-electronics/tests/circuit_json_keepouts.rs).
 
 [strokes]: ../../crates/tscircuit-json/tests/silk_strokes.rs
 [audit]: ../../crates/tscircuit-json/tests/token_audit.rs
@@ -94,6 +96,7 @@ them.
 [testboards]: ../../crates/tscircuit-json/tests/boards
 [libsource]: ../../crates/tscircuit-json/src/lib.rs
 [netsource]: ../../crates/tscircuit-json/src/nets.rs
+[layeredsource]: ../../crates/tscircuit-json/src/layered.rs
 [designsource]: ../../crates/tscircuit-json/src/design.rs
 [losssource]: ../../crates/tscircuit-json/src/loss.rs
 [courtyardsource]: ../../crates/tscircuit-json/src/courtyard.rs
