@@ -148,7 +148,7 @@ pub fn read(
             "zone" => {
                 let zone = library::zone(list, &mut r.tally)?;
                 r.lock(list)?;
-                r.zone(&zone, &Frame::BOARD)?;
+                r.zone(&zone, &Frame::BOARD, None)?;
             }
             "stroke_text" => r.text(list, None)?,
             _ => {}
@@ -445,7 +445,7 @@ impl<'a> Reader<'a> {
             self.bare_hole(hole, frame, Some(part))?;
         }
         for zone in &footprint.zones {
-            self.zone(zone, frame)?;
+            self.zone(zone, frame, Some(part))?;
         }
         Ok(())
     }
@@ -1212,8 +1212,14 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// A keepout. Its settings are read by their names.
-    fn zone(&mut self, spec: &library::Zone, frame: &Frame) -> Result<(), ReadError> {
+    /// A keepout, of the board or of a part. Its settings are read by their names.
+    fn zone(
+        &mut self,
+        spec: &library::Zone,
+        frame: &Frame,
+        part: Option<Part<'_>>,
+    ) -> Result<(), ReadError> {
+        self.room(part, None)?;
         self.pieces.spend(spec.path.len().saturating_add(1))?;
         let contour = closed(&frame.path(&spec.path));
         if contour.segments.len() < 2 {
@@ -1281,6 +1287,8 @@ impl<'a> Reader<'a> {
             pads: spec.no_copper,
             pours: either,
             parts: spec.no_devices,
+            owner: part.map(|p| p.name.to_string()),
+            name: None,
         });
         Ok(())
     }

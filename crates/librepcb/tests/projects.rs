@@ -906,6 +906,36 @@ fn unknown_records_are_counted() {
 }
 
 #[test]
+fn a_keepout_of_a_part_names_the_part() {
+    let package = "library/pkg/00000000-0000-4000-8000-000000000500/package.lp";
+    let hole = "(hole 00000000-0000-4000-8000-000000000544";
+    let zone = format!(
+        "(zone 00000000-0000-4000-8000-000000000545 (top true) (inner false) (bottom false)
+   (no_copper true) (no_planes true) (no_exposure false) (no_devices false)
+   (vertex (position 1.0 1.0) (angle 0.0))
+   (vertex (position 2.0 1.0) (angle 0.0))
+   (vertex (position 2.0 2.0) (angle 0.0))
+  )
+  {hole}"
+    );
+    let out = Files::of("version-2").with(package, hole, &zone).read();
+    let mut found: Vec<_> = (out.unwrap().board.keepouts.into_iter())
+        .map(|k| (k.owner, k.layers))
+        .collect();
+    found.sort();
+    // The second part is on the bottom. The keepout of the board belongs to no part.
+    let part = |name: &str| Some(name.to_string());
+    assert_eq!(
+        found,
+        [
+            (None, vec![0, 2]),
+            (part("U1"), vec![0]),
+            (part("U2"), vec![3])
+        ]
+    );
+}
+
+#[test]
 fn a_hole_off_the_middle_and_a_second_one() {
     let board = "(diameter 0.6)\n    (vertex (position 0.4 0.0) (angle 0.0))\n    (vertex (position -0.4 0.0) (angle 0.0))\n   )";
     let files = Files::of("version-2")
