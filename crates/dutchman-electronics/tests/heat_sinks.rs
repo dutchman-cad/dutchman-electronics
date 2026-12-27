@@ -121,7 +121,13 @@ fn an_opening_over_all_or_half_of_the_copper_is_told_apart() {
 fn a_board_that_does_not_say_whether_vias_are_covered_leaves_bare_unknown() {
     let silent = KICAD.replace("(setup (tenting (front yes) (back yes)))", "");
     assert_ne!(silent, KICAD);
-    let (list, notes) = surfaces("heat.kicad_pcb", &silent);
+    // KiCad 10 takes the vias of such a board as covered.
+    let (list, _) = surfaces("heat.kicad_pcb", &silent);
+    assert_eq!(of(&list, "U1")["bare"], false);
+    // We have not measured what a KiCad 9 board without the setting has.
+    let older = silent.replace("(version 20260206)", "(version 20241229)");
+    assert_ne!(older, silent);
+    let (list, notes) = surfaces("heat.kicad_pcb", &older);
     assert!(of(&list, "U1")["bare"].is_null());
     assert_eq!(of(&list, "U2")["bare"], true);
     let said = "the file does not say whether the solder mask covers the vias";

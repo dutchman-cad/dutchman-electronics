@@ -325,6 +325,7 @@ const SAYS_WHAT: &[&str] = &[
     "do not",
     "does not",
     "drawn as",
+    "drops",
     "draws them",
     "flattened",
     "gets the size",
