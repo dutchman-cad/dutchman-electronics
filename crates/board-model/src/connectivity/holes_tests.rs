@@ -352,7 +352,7 @@ fn many_overlapping_holes_stop_at_the_budget() {
     assert_eq!(result, Connectivity::default());
     assert_eq!(
         notes[0].message,
-        format!("Copper connectivity was not checked: {reason}")
+        format!("Copper connectivity was not checked completely on layer one (index 0): {reason}")
     );
 }
 
