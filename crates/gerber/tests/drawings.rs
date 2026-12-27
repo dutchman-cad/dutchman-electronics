@@ -136,6 +136,27 @@ fn every_line_of_the_drawings_is_the_boards_own_line() {
     }
 }
 
+/// The start, the middle, and the end of an arc.
+fn three_points(segment: &Segment) -> [Point; 3] {
+    let Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        ..
+    } = segment
+    else {
+        panic!("{segment:?}");
+    };
+    let sweep = segment.sweep_deg().unwrap();
+    [0.0, 0.5, 1.0].map(|at| {
+        let turn = (start_deg + sweep * at).to_radians();
+        Point {
+            x: center.x + radius * turn.cos(),
+            y: center.y + radius * turn.sin(),
+        }
+    })
+}
+
 /// README.txt: a filled circle of radius 0.2 at the place of each part. KiCad draws it as a circle
 /// of radius 0.1 with a line 0.2 wide.
 #[test]
@@ -156,7 +177,9 @@ fn glue_dots_are_circles_of_their_part() {
             else {
                 panic!("{g:?}");
             };
-            assert!((width - 0.2).abs() < 1e-9 && contour.segments.len() == 2);
+            // The dot of D1, which is turned, has a pen of 0.199999.
+            assert!((width - 0.2).abs() < 0.001, "{width}");
+            assert_eq!(contour.segments.len(), 2);
             let part = board
                 .components
                 .iter()
@@ -169,6 +192,14 @@ fn glue_dots_are_circles_of_their_part() {
                 assert!(near(*center, part.at.x, part.at.y), "{center:?}");
                 assert!((radius - 0.1).abs() < 0.001);
                 assert!((s.sweep_deg().unwrap().abs() - 180.0).abs() < 0.01);
+            }
+            // Both halves run clockwise from the right: through the bottom, then the top.
+            let (x, y) = (part.at.x, part.at.y);
+            for (s, (from, middle)) in contour.segments.iter().zip([(0.1, -0.1), (-0.1, 0.1)]) {
+                let points = three_points(s);
+                assert!(near(points[0], x + from, y), "{points:?}");
+                assert!(near(points[1], x, y + middle), "{points:?}");
+                assert!(near(points[2], x - from, y), "{points:?}");
             }
             found.push(part.designator.clone());
         }
@@ -207,10 +238,35 @@ fn every_drawing_of_a_full_set_is_kept() {
     // The files have 635 and 428 draws, and their letters and frames go on from draw to draw.
     assert_eq!(find("PTH-drl_map.gbr"), (None, "drill map", 105));
     assert_eq!(find("NPTH-drl_map.gbr"), (None, "drill map", 71));
-    let draws = |name: &str| {
+    // Every draw is one line or arc of a path.
+    let segments = |name: &str| {
         let full = format!("k10-fab-set-{name}");
-        strokes(&out.board, &full).len()
+        let index = out.board.layers.iter().position(|l| l.name == full);
+        let graphics = out.board.graphics.iter();
+        let own = graphics.filter(|g| Some(layer_of(g)) == index);
+        own.flat_map(|g| match g {
+            Graphic::Path { contour, .. } => contour.segments.clone(),
+            other => panic!("{name}: {other:?}"),
+        })
+        .collect::<Vec<_>>()
     };
+    let draws = |name: &str| segments(name).len();
+    // A round mark of the plated map is two half circles, clockwise from (130.5, -110) through
+    // the bottom and back through the top.
+    let map = segments("PTH-drl_map.gbr");
+    for points in [
+        [(130.5, -110.0), (130.0, -110.5), (129.5, -110.0)],
+        [(129.5, -110.0), (130.0, -109.5), (130.5, -110.0)],
+    ] {
+        let same = |s: &&Segment| {
+            matches!(s, Segment::Arc { .. })
+                && three_points(s)
+                    .iter()
+                    .zip(points)
+                    .all(|(is, (x, y))| near(*is, x, y))
+        };
+        assert!(map.iter().any(|s| same(&s)), "{points:?}");
+    }
     assert_eq!(draws("PTH-drl_map.gbr"), 635);
     assert_eq!(draws("NPTH-drl_map.gbr"), 428);
     for text in ["kept as filled areas", "tie to", "size zero"] {
@@ -253,8 +309,12 @@ fn the_courtyards_of_the_component_layers() {
     let bottom = "k10-fab-set-bottom-pos.gbr (courtyards)";
     assert!(found.contains(&(top, Some(Side::Top), "courtyard".into(), 4)));
     assert!(found.contains(&(bottom, Some(Side::Bottom), "courtyard".into(), 2)));
+    // The drawings of a part are its own too, so only the courtyard layers are looked at.
     let outline = |part: &str| {
-        let mut found = board.graphics.iter().filter_map(|g| match g {
+        let courtyard =
+            |g: &&Graphic| board.layers[layer_of(g)].purpose == Some(LayerPurpose::Courtyard);
+        let own = board.graphics.iter().filter(courtyard);
+        let mut found = own.filter_map(|g| match g {
             Graphic::Path {
                 contour,
                 width,
