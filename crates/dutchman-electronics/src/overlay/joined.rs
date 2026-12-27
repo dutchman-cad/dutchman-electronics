@@ -2,61 +2,68 @@
 use geo::algorithm::bool_ops::FillRule;
 use geo::orient::{Direction, Orient};
 use geo::winding_order::{Winding, WindingOrder};
-use geo::{BooleanOps, MultiPolygon, Polygon};
+use geo::{Area, BooleanOps, MultiPolygon, Polygon};
 
-/// Keep the original solver and coordinate order for ordinary valid outlines. Large single
-/// rings use the spatial validator; complicated sets of holes skip quadratic validation.
-/// Unverified outlines are resolved alone, then joined in a balanced tree, never an expanding
-/// accumulator. The caller has already charged the input to its geometry budget.
+/// The area, in square millimeters, that the solver's rounding of one outline can change.
+const SAME_AREA: f64 = 1e-5;
+
+/// Clean outlines stay exactly as they are. Only one that touches or crosses itself is resolved
+/// first, and then all are joined at once. We never join pair by pair: each join rounds on a grid
+/// of its own, and the thousands of touching strips of a bitmap then get gaps between them and lose
+/// whole parts. The caller has already charged the input to its geometry budget.
 pub(super) fn union(polygons: &[Polygon]) -> MultiPolygon {
     let mut validity = super::validity::Validity::default();
-    let valid = polygons.iter().all(|p| ordinary(p, &mut validity));
-    if valid {
-        // Saved graphics, mirrored glyphs, and solver output may wind in opposite directions. The
-        // first outline sets the direction, so outlines that agree stay exactly as they are: the
-        // solver picks other corner points on a curve when a ring runs the other way.
-        let direction = match polygons.first().and_then(|p| p.exterior().winding_order()) {
-            Some(WindingOrder::Clockwise) => Direction::Reversed,
-            _ => Direction::Default,
-        };
-        return geo::unary_union(
-            &polygons
-                .iter()
-                .map(|p| p.orient(direction))
-                .collect::<Vec<_>>(),
-        );
+    let mut clean = Vec::with_capacity(polygons.len());
+    for p in polygons {
+        if ordinary(p, &mut validity) {
+            clean.push(p.clone());
+        } else {
+            clean.extend(alone(p));
+        }
     }
-    // Unary union counts directed winding, so it needs clean outlines. We resolve each one first.
-    in_pairs(polygons.iter().map(alone).collect())
+    at_once(&clean)
+}
+
+/// The union of outlines that do not touch themselves. Saved graphics, mirrored glyphs, and solver
+/// output may wind in opposite directions. The first outline sets the direction, so outlines that
+/// agree stay as they are: the solver picks other corner points on a curve when a ring runs the
+/// other way.
+fn at_once(clean: &[Polygon]) -> MultiPolygon {
+    let direction = match clean.first().and_then(|p| p.exterior().winding_order()) {
+        Some(WindingOrder::Clockwise) => Direction::Reversed,
+        _ => Direction::Default,
+    };
+    geo::unary_union(
+        &clean
+            .iter()
+            .map(|p| p.orient(direction))
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// One outline as it is filled: a ring that overlaps itself, as the letters of some fonts do,
 /// keeps the overlap, and each hole is cut whatever its direction is.
-fn alone(p: &Polygon) -> MultiPolygon {
+fn alone(p: &Polygon) -> Vec<Polygon> {
     let empty = MultiPolygon::new(Vec::new());
     let filled = |ring: &geo::LineString| {
         Polygon::new(ring.clone(), Vec::new()).union_with_fill_rule(&empty, FillRule::NonZero)
     };
-    let shell = filled(p.exterior());
-    if p.interiors().is_empty() {
-        return shell;
+    let mut found = filled(p.exterior());
+    if !p.interiors().is_empty() {
+        let holes: Vec<_> = p.interiors().iter().flat_map(filled).collect();
+        found = found.difference(&at_once(&holes));
     }
-    shell.difference(&in_pairs(p.interiors().iter().map(filled).collect()))
-}
-
-fn in_pairs(mut level: Vec<MultiPolygon>) -> MultiPolygon {
-    while level.len() > 1 {
-        let mut next = Vec::with_capacity(level.len().div_ceil(2));
-        let mut iter = level.into_iter();
-        while let Some(left) = iter.next() {
-            next.push(match iter.next() {
-                Some(right) => left.union(&right),
-                None => left,
-            });
+    // An outline that was clean after all keeps its own corners, so that it still meets its
+    // neighbors.
+    match found.0.as_slice() {
+        [one]
+            if one.interiors().len() == p.interiors().len()
+                && (one.unsigned_area() - p.unsigned_area()).abs() <= SAME_AREA =>
+        {
+            vec![p.clone()]
         }
-        level = next;
+        _ => found.0,
     }
-    level.pop().unwrap_or_else(|| MultiPolygon::new(Vec::new()))
 }
 
 /// A certificate for the unchanged singleton and unary fast paths.
