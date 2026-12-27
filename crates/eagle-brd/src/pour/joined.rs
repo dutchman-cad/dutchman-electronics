@@ -3,74 +3,74 @@ use super::*;
 use geo::algorithm::bool_ops::FillRule;
 use geo::Validation;
 
+/// The area, in square millimeters, that the solver's rounding of one outline can change.
+const SAME_AREA: f64 = 1e-5;
+
+/// Clean outlines stay as they are. Only one that touches or crosses itself is resolved first, and
+/// then all are joined at once: joining pair by pair rounds each time on another grid, which leaves
+/// gaps between shapes that touch.
 pub(super) fn batch(shapes: Vec<Polygon<f64>>) -> Result<Area, ReadError> {
     let shapes = MultiPolygon(shapes);
     check(&shapes)?;
     if shapes.0.is_empty() {
         return Ok(shapes);
     }
-    // Preserve the original union for small valid rings. Large outlines skip quadratic
-    // validation and use balanced pairs; ring direction alone cannot fix self-contact.
-    if shapes.iter().all(|p| {
-        std::iter::once(p.exterior())
+    let mut clean = Vec::with_capacity(shapes.0.len());
+    let mut points = 0usize;
+    for p in shapes {
+        // Validation compares every edge with every other, so a large outline is resolved instead.
+        let small = std::iter::once(p.exterior())
             .chain(p.interiors())
             .fold(0usize, |n, r| n.saturating_add(r.0.len()))
-            <= 256
-            && p.is_valid()
-    }) {
-        let polygons: Vec<_> = shapes
-            .iter()
-            .map(|p| {
-                Polygon::new(
-                    oriented(p.exterior(), true),
-                    p.interiors().iter().map(|r| oriented(r, false)).collect(),
-                )
-            })
-            .collect();
-        return checked(geo::unary_union(&polygons));
+            <= 256;
+        let found = if small && p.is_valid() {
+            Area::new(vec![p])
+        } else {
+            alone(p)?
+        };
+        charge(&found, &mut points)?;
+        clean.extend(found);
     }
-    in_pairs(shapes.iter().map(alone))
+    at_once(&clean)
+}
+
+/// The union of outlines that do not touch themselves.
+fn at_once(clean: &[Polygon<f64>]) -> Result<Area, ReadError> {
+    let polygons: Vec<_> = clean
+        .iter()
+        .map(|p| {
+            Polygon::new(
+                oriented(p.exterior(), true),
+                p.interiors().iter().map(|r| oriented(r, false)).collect(),
+            )
+        })
+        .collect();
+    checked(geo::unary_union(&polygons))
 }
 
 /// One outline as it is filled: a ring that overlaps itself keeps the overlap, and each hole is
 /// cut whatever its direction is.
-fn alone(p: &Polygon<f64>) -> Result<Area, ReadError> {
+fn alone(p: Polygon<f64>) -> Result<Area, ReadError> {
     let empty = Area::new(Vec::new());
     let filled = |ring: &LineString<f64>| {
         checked(
             Polygon::new(ring.clone(), Vec::new()).union_with_fill_rule(&empty, FillRule::NonZero),
         )
     };
-    let shell = filled(p.exterior())?;
-    if p.interiors().is_empty() {
-        return Ok(shell);
-    }
-    checked(shell.difference(&in_pairs(p.interiors().iter().map(filled))?))
-}
-
-fn in_pairs(areas: impl Iterator<Item = Result<Area, ReadError>>) -> Result<Area, ReadError> {
-    let mut level = Vec::new();
-    let mut points = 0usize;
-    for area in areas {
-        let area = area?;
-        charge(&area, &mut points)?;
-        level.push(area);
-    }
-    while level.len() > 1 {
-        let mut next = Vec::with_capacity(level.len().div_ceil(2));
-        let mut iter = level.into_iter();
-        let mut points = 0usize;
-        while let Some(left) = iter.next() {
-            let both = match iter.next() {
-                Some(right) => checked(left.union(&right))?,
-                None => left,
-            };
-            charge(&both, &mut points)?;
-            next.push(both);
+    let mut found = filled(p.exterior())?;
+    if !p.interiors().is_empty() {
+        let mut holes = Vec::new();
+        for ring in p.interiors() {
+            holes.extend(filled(ring)?);
         }
-        level = next;
+        found = checked(found.difference(&at_once(&holes)?))?;
     }
-    checked(level.pop().unwrap_or_else(|| Area::new(Vec::new())))
+    // An outline that was clean after all keeps its own corners, so that it still meets its
+    // neighbors.
+    let same = matches!(found.0.as_slice(), [one]
+        if one.interiors().len() == p.interiors().len()
+            && (one.unsigned_area() - p.unsigned_area()).abs() <= SAME_AREA);
+    Ok(if same { Area::new(vec![p]) } else { found })
 }
 
 fn charge(area: &Area, points: &mut usize) -> Result<(), ReadError> {
