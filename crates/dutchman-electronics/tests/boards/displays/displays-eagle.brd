@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.7.0">
+<drawing>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="4" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="85" y2="0" width="0" layer="20"/>
+<wire x1="85" y1="0" x2="85" y2="50" width="0" layer="20"/>
+<wire x1="85" y1="50" x2="0" y2="50" width="0" layer="20"/>
+<wire x1="0" y1="50" x2="0" y2="0" width="0" layer="20"/>
+</plain>
+<libraries>
+<library name="parts">
+<packages>
+<package name="BLOCK-DS1">
+<smd name="1" x="-3" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="3" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="4" x="3" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-DS2">
+<smd name="1" x="-3" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="3" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="4" x="3" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-DS3">
+<smd name="1" x="-8" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="-6" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="3" x="-4" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="4" x="-2" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="5" x="0" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="6" x="2" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="7" x="4" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="8" x="6" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="9" x="8" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-DS4">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-DS5">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-M1">
+<smd name="1" x="-3" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="3" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="4" x="3" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-M2">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-M3">
+<smd name="1" x="-2" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="0" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="3" x="2" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-HAP1">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-HAP2">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-HAP3">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-Q1">
+<smd name="1" x="-2" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="0" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="3" x="2" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-R1">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-D1">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-U2">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-U3">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-ZZ1">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="BLOCK-U1">
+<smd name="1" x="-3" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="3" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="4" x="3" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+<package name="HEADER-J1">
+<smd name="1" x="-1" y="0" dx="0.8" dy="0.8" layer="1"/>
+<smd name="2" x="1" y="0" dx="0.8" dy="0.8" layer="1"/>
+</package>
+</packages>
+</library>
+</libraries>
+<elements>
+<element name="DS1" library="parts" package="BLOCK-DS1" value="OLED 128x64 SSD1306 I2C" x="12" y="38" rot="R90"/>
+<element name="DS2" library="parts" package="BLOCK-DS2" value="Character LCD 20x4 parallel" x="25" y="38" rot="MR0"/>
+<element name="DS3" library="parts" package="BLOCK-DS3" value="TFT graphic display 240x320 SPI capacitive touch" x="40" y="38" rot="R0"><attribute name="Controller" value="ST7789"/><attribute name="Touch controller" value="FT6206"/></element>
+<element name="DS4" library="parts" package="BLOCK-DS4" value="Panel" x="60" y="38" rot="R0"/>
+<element name="DS5" library="parts" package="BLOCK-DS5" value="Segment display 4 digits" x="12" y="25" rot="R0"/>
+<element name="M1" library="parts" package="BLOCK-M1" value="Stepper motor" x="25" y="25" rot="MR30"/>
+<element name="M2" library="parts" package="BLOCK-M2" value="DC motor" x="40" y="25" rot="R0"/>
+<element name="M3" library="parts" package="BLOCK-M3" value="Servo motor" x="50" y="25" rot="R0"/>
+<element name="HAP1" library="parts" package="BLOCK-HAP1" value="ERM vibration motor" x="65" y="25" rot="R0"/>
+<element name="HAP2" library="parts" package="BLOCK-HAP2" value="LRA haptic" x="12" y="12" rot="MR0"/>
+<element name="HAP3" library="parts" package="BLOCK-HAP3" value="Vibrator" x="25" y="12" rot="R0"/>
+<element name="Q1" library="parts" package="BLOCK-Q1" value="NPN" x="40" y="12" rot="R0"/>
+<element name="R1" library="parts" package="BLOCK-R1" value="1k" x="50" y="12" rot="R0"/>
+<element name="D1" library="parts" package="BLOCK-D1" value="1N4148" x="55" y="12" rot="R0"/>
+<element name="J1" library="parts" package="HEADER-J1" value="Display motor connector" x="65" y="12" rot="R0"/>
+<element name="U2" library="parts" package="BLOCK-U2" value="Display controller SSD1306" x="12" y="5" rot="R0"/>
+<element name="U3" library="parts" package="BLOCK-U3" value="Stepper motor driver" x="25" y="5" rot="R0"/>
+<element name="ZZ1" library="parts" package="BLOCK-ZZ1" value="Undisplayed motorized 128x64 20x4" x="40" y="5" rot="R0"/>
+<element name="U1" library="parts" package="BLOCK-U1" value="MCU" x="65" y="5" rot="R0"/>
+</elements>
+<signals>
+<signal name="GND">
+<contactref element="DS1" pad="1"/>
+<contactref element="DS3" pad="7"/>
+<contactref element="DS4" pad="1"/>
+<contactref element="M2" pad="2"/>
+<contactref element="M3" pad="3"/>
+<contactref element="HAP2" pad="2"/>
+<contactref element="Q1" pad="2"/>
+<contactref element="U2" pad="1"/>
+<contactref element="U3" pad="1"/>
+</signal>
+<signal name="+5V">
+<contactref element="DS1" pad="2"/>
+<contactref element="DS3" pad="6"/>
+<contactref element="DS4" pad="2"/>
+<contactref element="M3" pad="2"/>
+<contactref element="HAP1" pad="1"/>
+<contactref element="D1" pad="1"/>
+<contactref element="U2" pad="2"/>
+<contactref element="U3" pad="2"/>
+</signal>
+<signal name="CLOCK">
+<contactref element="DS1" pad="3"/>
+<contactref element="J1" pad="1"/>
+</signal>
+<signal name="DATA">
+<contactref element="DS1" pad="4"/>
+<contactref element="J1" pad="2"/>
+</signal>
+<signal name="RS">
+<contactref element="DS2" pad="1"/>
+</signal>
+<signal name="ENABLE">
+<contactref element="DS2" pad="2"/>
+</signal>
+<signal name="DB0">
+<contactref element="DS2" pad="3"/>
+</signal>
+<signal name="DB1">
+<contactref element="DS2" pad="4"/>
+</signal>
+<signal name="SCLK">
+<contactref element="DS3" pad="1"/>
+</signal>
+<signal name="MOSI">
+<contactref element="DS3" pad="2"/>
+</signal>
+<signal name="SCREEN_CS">
+<contactref element="DS3" pad="3"/>
+</signal>
+<signal name="RESET">
+<contactref element="DS3" pad="4"/>
+</signal>
+<signal name="D_C">
+<contactref element="DS3" pad="5"/>
+</signal>
+<signal name="TCLK">
+<contactref element="DS3" pad="8"/>
+</signal>
+<signal name="TDATA">
+<contactref element="DS3" pad="9"/>
+</signal>
+<signal name="SEG_A">
+<contactref element="DS5" pad="1"/>
+</signal>
+<signal name="SEG_B">
+<contactref element="DS5" pad="2"/>
+</signal>
+<signal name="A_P">
+<contactref element="M1" pad="1"/>
+</signal>
+<signal name="A_N">
+<contactref element="M1" pad="2"/>
+</signal>
+<signal name="B_P">
+<contactref element="M1" pad="3"/>
+</signal>
+<signal name="B_N">
+<contactref element="M1" pad="4"/>
+</signal>
+<signal name="DRIVE">
+<contactref element="M2" pad="1"/>
+<contactref element="U1" pad="3"/>
+</signal>
+<signal name="SERVO">
+<contactref element="M3" pad="1"/>
+<contactref element="U1" pad="4"/>
+</signal>
+<signal name="HAP_N">
+<contactref element="HAP1" pad="2"/>
+<contactref element="Q1" pad="3"/>
+<contactref element="D1" pad="2"/>
+</signal>
+<signal name="SHAKE">
+<contactref element="HAP2" pad="1"/>
+<contactref element="U1" pad="2"/>
+</signal>
+<signal name="UNPROVEN1">
+<contactref element="HAP3" pad="1"/>
+</signal>
+<signal name="UNPROVEN2">
+<contactref element="HAP3" pad="2"/>
+</signal>
+<signal name="BASE">
+<contactref element="Q1" pad="1"/>
+<contactref element="R1" pad="1"/>
+</signal>
+<signal name="HAPTIC">
+<contactref element="R1" pad="2"/>
+<contactref element="U1" pad="1"/>
+</signal>
+</signals>
+</board>
+</drawing>
+</eagle>
