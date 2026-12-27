@@ -1,0 +1,160 @@
+//! Two runs give the same bytes, and reading a new file and writing it again gives the same file.
+//!
+//! This runs the command itself, with its files, so the project file, the custom rules file, and
+//! the 3D model files count too.
+#![cfg(all(
+    feature = "altium",
+    feature = "kicad",
+    feature = "tscircuit",
+    feature = "gerber",
+    feature = "eagle",
+    feature = "ipc2581",
+    feature = "odbpp",
+    feature = "easyeda"
+))]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use board_model::ReadOutcome;
+use dutchman_board_core::Budget;
+use dutchman_electronics::convert::Target;
+use every_board::{command, every_format, Scratch, Source};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+#[path = "support/every_board.rs"]
+mod every_board;
+
+/// The bytes of each written file, by its path from the folder of the board.
+fn contents(folder: &Path, written: &[PathBuf]) -> BTreeMap<PathBuf, Vec<u8>> {
+    written
+        .iter()
+        .map(|path| {
+            let name = path.strip_prefix(folder).unwrap_or(path).to_path_buf();
+            (name, std::fs::read(path).unwrap())
+        })
+        .collect()
+}
+
+/// Where two sets of files differ, in words.
+fn difference(
+    first: &BTreeMap<PathBuf, Vec<u8>>,
+    second: &BTreeMap<PathBuf, Vec<u8>>,
+) -> Vec<String> {
+    let (names, others): (Vec<_>, Vec<_>) = (first.keys().collect(), second.keys().collect());
+    if names != others {
+        return vec![format!("the files are {names:?}, then {others:?}")];
+    }
+    let mut found = Vec::new();
+    for (name, bytes) in first {
+        let other = &second[name];
+        if bytes == other {
+            continue;
+        }
+        let same = bytes.iter().zip(other).take_while(|(a, b)| a == b).count();
+        // A few words on each side of the first byte that differs.
+        let near = |bytes: &[u8]| {
+            let from = same.saturating_sub(80);
+            let to = bytes.len().min(same + 80);
+            String::from_utf8_lossy(&bytes[from.min(to)..to]).into_owned()
+        };
+        found.push(format!(
+            "{} differs from byte {same}: {:?}, then {:?}",
+            name.display(),
+            near(bytes),
+            near(other)
+        ));
+    }
+    found
+}
+
+fn check(source: &Source, target: Target) -> Vec<String> {
+    let scratch = Scratch::new(&format!("{}-{target:?}", source.name));
+    let run = |input: &Path, name: &str| {
+        let folder = scratch.0.join(name);
+        let shown = command(input, target, &folder)?;
+        Ok::<_, String>((contents(&folder, &shown.written), shown))
+    };
+    let (first, shown) = match run(&source.path, "first") {
+        Ok(first) => first,
+        // A refusal must be the same refusal twice.
+        Err(why) => {
+            return match run(&source.path, "second") {
+                Err(again) if again == why => Vec::new(),
+                Err(again) => vec![format!("{target:?}: refused with {why:?}, then {again:?}")],
+                Ok(_) => vec![format!("{target:?}: refused with {why:?}, then written")],
+            };
+        }
+    };
+    let mut wrong = Vec::new();
+    match run(&source.path, "second") {
+        Ok((second, _)) => wrong.extend(
+            difference(&first, &second)
+                .into_iter()
+                .map(|w| format!("two runs: {w}")),
+        ),
+        Err(why) => wrong.push(format!("the second run is refused: {why}")),
+    }
+    let board = shown.board();
+    let mut first = first;
+    // A KiCad board brings its own rules file, so the command writes none for one and says so.
+    first.retain(|name, _| name.extension() != Some(OsStr::new("kicad_dru")));
+    let again = match target {
+        Target::Neutral => neutral_again(board),
+        _ => run(board, "again").map(|(again, _)| again),
+    };
+    match again {
+        Ok(again) => wrong.extend(
+            difference(&first, &again)
+                .into_iter()
+                .map(|w| format!("read and written again: {w}")),
+        ),
+        Err(why) => wrong.push(format!("the new file cannot be converted again: {why}")),
+    }
+    wrong
+        .into_iter()
+        .map(|what| format!("{target:?}: {what}"))
+        .collect()
+}
+
+/// The command does not read a neutral document, so its own reader does it here.
+fn neutral_again(board: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
+    let budget = Budget::default();
+    let bytes = std::fs::read(board).map_err(|error| error.to_string())?;
+    let read = dutchman_board_format_neutral::decode(&bytes, &budget)
+        .map_err(|refusal| refusal.to_string())?;
+    let written = dutchman_board_format_neutral::encode(&read.document, &budget)
+        .map_err(|refusal| refusal.to_string())?;
+    let name = PathBuf::from(every_board::file_name(Target::Neutral));
+    Ok(BTreeMap::from([(name, written.bytes)]))
+}
+
+fn to_kicad(source: &Source, _: &ReadOutcome) -> Vec<String> {
+    check(source, Target::Kicad)
+}
+
+fn to_circuit_json(source: &Source, _: &ReadOutcome) -> Vec<String> {
+    check(source, Target::Tscircuit)
+}
+
+fn to_neutral(source: &Source, _: &ReadOutcome) -> Vec<String> {
+    check(source, Target::Neutral)
+}
+
+mod kicad {
+    use super::*;
+
+    every_format!(to_kicad);
+}
+
+mod circuit_json {
+    use super::*;
+
+    every_format!(to_circuit_json);
+}
+
+mod neutral {
+    use super::*;
+
+    every_format!(to_neutral);
+}

@@ -203,6 +203,21 @@ fn an_eleventh_layer_is_named_and_left_out() {
     );
 }
 
+/// A path is a JSON pointer, where `/` and `~` in a key have other names.
+#[test]
+fn a_net_with_a_slash_in_its_id_has_a_path_that_finds_it() {
+    let id = "/SD~A";
+    let (_, notes) = written(11, |board| {
+        let mut net = board["nets"]["signal"].clone();
+        net["net_name"] = json!(id);
+        net["pins"] = json!([]);
+        board["nets"][id] = net;
+        board["copper_regions"]["area"]["net"] = json!({"state":"net","id":id});
+    });
+    let paths = &about(&notes, "Copper of these nets").field_paths;
+    assert_eq!(paths, &["/boards/b/nets/~1SD~0A", "/boards/b/nets/signal"]);
+}
+
 #[test]
 fn eighteen_layers_leave_out_eight_with_bounded_notes() {
     let (elements, notes) = written(16, |board| {
