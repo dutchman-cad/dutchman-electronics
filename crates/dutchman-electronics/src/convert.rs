@@ -30,7 +30,8 @@ pub const USAGE: &str =
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
-                                [--model-map FILE.csv]
+                                [--model-map FILE.csv] [--module-map FILE.csv]
+                                [--heatsink-map FILE.csv]
        dutchman-electronics convert --help";
 
 /// What `convert --help` prints.
@@ -83,6 +84,12 @@ options:
   --finish NAME    the finish of the bare pads: gold, tin, or copper
   --model-map FILE.csv
                    a table of your own that gives parts their 3D models (STEP files)
+  --module-map FILE.csv
+                   a table of your own that names the sockets and plugs of a KiCad or Eagle
+                   board, for the board data file
+  --heatsink-map FILE.csv
+                   a table of your own that names the chips that take a heat sink; the
+                   board data then says where each one sits (KiCad and Eagle boards)
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
@@ -158,6 +165,10 @@ pub struct Request {
     pub look: crate::look::Look,
     /// The person's own table of the parts' 3D models.
     pub model_map: Option<PathBuf>,
+    /// The person's own table of the sockets and plugs on the board.
+    pub module_map: Option<PathBuf>,
+    /// The person's own table of the chips that take a heat sink.
+    pub heatsink_map: Option<PathBuf>,
 }
 
 /// Parses the words after `convert`, or says what is wrong.
@@ -168,7 +179,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
     let (mut notes, mut strict, mut force) = (false, false, false);
     let (mut board, mut project, mut entry) = (None, None, None);
     let mut look = crate::look::Look::default();
-    let mut model_map = None;
+    let (mut model_map, mut module_map, mut heatsink_map) = (None, None, None);
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match *word {
@@ -190,6 +201,16 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
             "--model-map" => {
                 model_map = Some(PathBuf::from(
                     rest.next().ok_or("--model-map needs a CSV file")?,
+                ));
+            }
+            "--module-map" => {
+                module_map = Some(PathBuf::from(
+                    rest.next().ok_or("--module-map needs a CSV file")?,
+                ));
+            }
+            "--heatsink-map" => {
+                heatsink_map = Some(PathBuf::from(
+                    rest.next().ok_or("--heatsink-map needs a CSV file")?,
                 ));
             }
             "--entry" => {
@@ -226,6 +247,8 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
         entry,
         look,
         model_map,
+        module_map,
+        heatsink_map,
     })
 }
 
@@ -305,6 +328,25 @@ fn convert(
         })
         .transpose()?
         .unwrap_or_default();
+    let modules = request
+        .module_map
+        .as_deref()
+        .map(crate::module_map::ModuleMap::read)
+        .transpose()?;
+    if modules.is_some() {
+        let id = format_id(&format).unwrap_or_default();
+        outcome
+            .notes
+            .extend(crate::module_map::ModuleMap::not_looked_for(id));
+    }
+    let heatsinks = match &request.heatsink_map {
+        Some(table) => Some(crate::heatsink_map::HeatsinkMap::read(table)?),
+        None => None,
+    };
+    if heatsinks.is_some() {
+        let id = format_id(&format).unwrap_or_default();
+        outcome.notes.extend(crate::heatsink_map::unused_note(id));
+    }
     outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
     // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
     // hold them for it.
@@ -429,7 +471,8 @@ fn convert(
         );
     }
 
-    let board_data = board_data(&format, &outcome, &input);
+    let maps = (modules.as_ref(), heatsinks.as_ref());
+    let board_data = board_data(&format, &outcome, &input, maps);
     if let Some(built) = &board_data {
         if !built.notes.is_empty() {
             losses.push_str("\nIn the board data:");
@@ -513,7 +556,10 @@ fn convert(
         files.insert(0, (beside, text));
     }
     // Nothing is written yet: no destination may be a file that was read on the way here.
-    let read = ReadFiles::of(request, &input, &format);
+    let mut read = ReadFiles::of(request, &input, &format);
+    if let Some(map) = &modules {
+        read.files.extend_from_slice(map.files());
+    }
     for (path, _) in &files {
         read.check(path)?;
     }
@@ -529,21 +575,23 @@ fn convert(
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
 }
 
-/// The board data of a conversion's board, when it has LEDs.
+/// The id of the format with this name.
+fn format_id(name: &str) -> Option<&'static str> {
+    let mut formats = crate::formats().into_iter();
+    formats.find(|f| f.name() == name).map(|f| f.id())
+}
+
+/// The board data of a conversion's board, when it has any.
 fn board_data(
     format: &str,
     outcome: &board_model::ReadOutcome,
     input: &package::Input,
+    (modules, heatsinks): (
+        Option<&crate::module_map::ModuleMap>,
+        Option<&crate::heatsink_map::HeatsinkMap>,
+    ),
 ) -> Option<crate::board_data::Built> {
-    let mut id = None;
-    #[cfg(feature = "kicad")]
-    if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {
-        id = Some(board_model::InputFormat::id(&kicad_pcb::KiCad));
-    }
-    #[cfg(feature = "eagle")]
-    if format == board_model::InputFormat::name(&eagle_brd::Eagle) {
-        id = Some(board_model::InputFormat::id(&eagle_brd::Eagle));
-    }
+    let id = format_id(format)?;
     let board = &outcome.board;
     let planes = board
         .stack
@@ -554,12 +602,14 @@ fn board_data(
         &crate::board_data::Request {
             board,
             embedded: &outcome.models,
-            format: id?,
+            format: id,
             name: &board.name,
             path: &input.path,
             bytes: &input.bytes,
             bodies: Default::default(),
             planes,
+            modules,
+            heatsinks,
         },
         &|index| {
             let part = board.components.get(index)?;
@@ -1728,6 +1778,8 @@ mod tests {
                 entry: Some("a.gbr".into()),
                 look: crate::look::Look::default(),
                 model_map: None,
+                module_map: None,
+                heatsink_map: None,
             }
         );
     }

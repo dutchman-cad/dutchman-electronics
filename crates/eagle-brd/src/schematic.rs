@@ -117,10 +117,11 @@ impl Libraries {
                 let Some(symbol) = self.gates.get(&(set.clone(), gate.clone())) else {
                     continue;
                 };
-                let symbol = (set.0.clone(), symbol.clone());
-                if !self.pins.contains(&(symbol, pin.clone())) {
+                let key = (set.0.clone(), symbol.clone());
+                if !self.pins.contains(&(key, pin.clone())) {
                     continue;
                 }
+                part.symbols.insert(symbol.clone());
                 part.pins.insert(
                     pad.clone(),
                     PinFact {

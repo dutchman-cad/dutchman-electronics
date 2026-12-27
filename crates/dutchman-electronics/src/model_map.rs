@@ -31,10 +31,10 @@ const PLACES: [&str; 6] = ["dx", "dy", "dz", "rx", "ry", "rz"];
 
 /// A cell to compare with: texts between the `*`s, in lower case. `None` matches everything.
 #[derive(Clone, Debug, PartialEq)]
-struct Pattern(Option<Vec<String>>);
+pub(crate) struct Pattern(Option<Vec<String>>);
 
 impl Pattern {
-    fn new(cell: &str) -> Result<Self, String> {
+    pub(crate) fn new(cell: &str) -> Result<Self, String> {
         let cell = cell.trim().to_lowercase();
         if cell.chars().count() > MOST_PATTERN {
             return Err(format!("a cell is longer than {MOST_PATTERN} characters"));
@@ -45,7 +45,7 @@ impl Pattern {
     }
 
     /// `text` is in lower case.
-    fn matches(&self, text: &str) -> bool {
+    pub(crate) fn matches(&self, text: &str) -> bool {
         let Some(parts) = &self.0 else {
             return true;
         };
@@ -194,7 +194,7 @@ pub struct ModelMap {
 
 /// Splits a table into records of cells, each with the line it starts on. A cell in quotes may
 /// hold commas, line ends, and doubled quotes.
-fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
+pub(crate) fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
     let mut out = Vec::new();
     let (mut line, mut start) = (1_usize, 1_usize);
     let (mut cells, mut cell) = (Vec::new(), String::new());
@@ -246,22 +246,28 @@ fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
     Ok(out)
 }
 
+/// The text of a table, whose kind `what` names in an error.
+pub(crate) fn text_of(path: &Path, what: &str) -> Result<String, String> {
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| {
+            f.take(MOST_BYTES.saturating_add(1))
+                .read_to_string(&mut text)
+        })
+        .map_err(|e| format!("{what} {}: {e}", path.display()))?;
+    if text.len() as u64 > MOST_BYTES {
+        return Err(format!(
+            "{what} {}: it is larger than {MOST_BYTES} bytes",
+            path.display()
+        ));
+    }
+    Ok(text)
+}
+
 impl ModelMap {
     /// Reads a table from a file.
     pub fn read(path: &Path) -> Result<Self, String> {
-        let mut text = String::new();
-        std::fs::File::open(path)
-            .and_then(|f| {
-                f.take(MOST_BYTES.saturating_add(1))
-                    .read_to_string(&mut text)
-            })
-            .map_err(|e| format!("model map {}: {e}", path.display()))?;
-        if text.len() as u64 > MOST_BYTES {
-            return Err(format!(
-                "model map {}: it is larger than {MOST_BYTES} bytes",
-                path.display()
-            ));
-        }
+        let text = text_of(path, "model map")?;
         let folder = path.parent().unwrap_or(Path::new(""));
         Self::parse(&text, folder).map_err(|e| format!("model map {}: {e}", path.display()))
     }
@@ -518,7 +524,7 @@ pub fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn named(names: &[String]) -> String {
+pub(crate) fn named(names: &[String]) -> String {
     let mut shown: Vec<String> = names.iter().take(MOST_NAMES).cloned().collect();
     let more = names.len().saturating_sub(MOST_NAMES);
     if more > 0 {

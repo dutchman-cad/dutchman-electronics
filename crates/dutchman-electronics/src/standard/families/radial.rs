@@ -91,6 +91,7 @@ fn radial(part: &Part<'_>, at: (f64, f64), gap: f64, span: f64) -> Option<Standa
         leads: wires,
         leads_look: TIN,
         extras: vec![Extra {
+            motion: None,
             name: "top",
             solids: vec![cylinder(
                 at.0,
@@ -161,6 +162,7 @@ fn mounted(part: &Part<'_>, at: (f64, f64), gap: f64, span: f64) -> Option<Stand
         leads: vec![lead(-1.0), lead(1.0)],
         leads_look: TIN,
         extras: vec![Extra {
+            motion: None,
             name: "can",
             solids: vec![cylinder(at.0, at.1, diameter / 2.0, (base, height))],
             look: ALUMINUM,

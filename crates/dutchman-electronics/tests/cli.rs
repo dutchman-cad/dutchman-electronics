@@ -1702,6 +1702,8 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "mask_color": {"flag": "--mask-color", "values": ["green", "black", "matte black", "blue", "red", "purple", "white", "yellow"], "syntax": "#rrggbb"},
             "silk_color": {"flag": "--silk-color", "values": ["green", "black", "matte black", "blue", "red", "purple", "white", "yellow"], "syntax": "#rrggbb"},
             "model_map": {"flag": "--model-map", "format": "csv"},
+            "module_map": {"flag": "--module-map", "format": "csv"},
+            "heatsink_map": {"flag": "--heatsink-map", "format": "csv"},
             "fail_on_boxes": {"flag": "--fail-on-boxes"},
             "finish": {"flag": "--finish", "values": ["gold", "tin", "copper"]},
             "silk_from": {"flag": "--silk-from", "values": ["auto", "drawing", "made", "both"], "default": "auto"},

@@ -1393,7 +1393,7 @@ fn each_overlay_has_its_z_thickness_and_color() {
     for (name, z, thickness, color) in [
         ("Laminate top", 1.6, 0.005, "#2a2f1c"),
         ("Copper top", 1.6, 0.035, "#b87333"),
-        ("Finish top", 1.635, 0.004, "#d4af37"),
+        ("Finish top", 1.635, 0.004, "#d6bd78"),
         ("Solder mask top", 1.605, 0.01, "#1f5f3a"),
         ("Solder mask top over copper", 1.605, 0.04, "#1f5f3a"),
         ("Silkscreen top", 1.615, 0.015, "#f2f2f2"),

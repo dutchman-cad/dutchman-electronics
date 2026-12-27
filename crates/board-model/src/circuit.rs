@@ -25,6 +25,8 @@ pub struct PinFact {
 pub struct PartFacts {
     /// The names of the part's library, symbol, and device.
     pub names: Vec<String>,
+    /// Symbol names confirmed by the schematic, separate from library and device names.
+    pub symbols: BTreeSet<String>,
     /// The part's value, when this file is not the board itself.
     pub value: Option<String>,
     /// The part's package or footprint, when this file is not the board itself.
@@ -42,6 +44,8 @@ pub struct CircuitFacts {
     pub parts: BTreeMap<String, PartFacts>,
     /// Nets that the file marks as supplies.
     pub supplies: BTreeSet<String>,
+    /// Whether the file states how thick the board is. A reader may assume a thickness else.
+    pub thickness_stated: bool,
     /// What was left out.
     pub notes: Vec<crate::Note>,
 }

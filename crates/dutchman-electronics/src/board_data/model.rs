@@ -61,19 +61,20 @@ impl LedColor {
     }
 }
 
-/// Which file an answer comes from. A parts list is named by the format, but this version
-/// reads none.
+/// Where we found the evidence for an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Schematic,
+    PartsList,
     Layout,
 }
 
 impl Source {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Schematic => "schematic",
             Self::Layout => "layout",
+            Self::PartsList => "parts list",
         }
     }
 }
@@ -177,6 +178,20 @@ pub struct LedType {
     pub on: BTreeSet<LedColor>,
 }
 
+/// Optional sections kept together so LED-only files keep their original bytes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Controls {
+    pub test_points: Vec<Value>,
+    pub buttons: Vec<Value>,
+    pub jumpers: Vec<Value>,
+}
+
+impl Controls {
+    pub(super) fn is_empty(&self) -> bool {
+        self.test_points.is_empty() && self.buttons.is_empty() && self.jumpers.is_empty()
+    }
+}
+
 /// The whole file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardData {
@@ -187,10 +202,17 @@ pub struct BoardData {
     pub files: Vec<String>,
     pub led_types: BTreeMap<String, LedType>,
     pub leds: Vec<Led>,
+    /// `None` when we do not look for connectors in the board's format.
+    pub connectors: Option<Vec<super::Connector>>,
+    pub controls: Controls,
+    /// `None` without a module map, and in a format in which we do not look for sockets.
+    pub modules: Option<super::Modules>,
+    /// Where heat sinks sit; `None` when no table asks for them.
+    pub surfaces: Option<Vec<Value>>,
 }
 
 /// A coordinate, rounded to a millionth of a millimeter, without a negative zero.
-fn number(value: f64) -> Value {
+pub(super) fn number(value: f64) -> Value {
     let rounded = (value * 1e6).round() / 1e6;
     json!(if rounded == 0.0 { 0.0 } else { rounded })
 }
@@ -256,13 +278,29 @@ impl BoardData {
             .iter()
             .map(|(name, t)| (name.clone(), led_type(t)))
             .collect();
-        json!({
+        let mut data = json!({
             "schema": SCHEMA,
             "board": self.board,
             "units": "mm",
             "source": {"format": self.format, "files": self.files},
             "led_types": types,
             "leds": self.leds.iter().map(led).collect::<Vec<_>>(),
-        })
+        });
+        if let (Some(fields), Some(connectors)) = (data.as_object_mut(), &self.connectors) {
+            let list: Vec<_> = connectors.iter().map(super::Connector::to_json).collect();
+            fields.insert("connectors".into(), json!(list));
+        }
+        if let Some(fields) = data.as_object_mut().filter(|_| !self.controls.is_empty()) {
+            fields.insert("test_points".into(), json!(self.controls.test_points));
+            fields.insert("buttons".into(), json!(self.controls.buttons));
+            fields.insert("jumpers".into(), json!(self.controls.jumpers));
+        }
+        if let (Some(fields), Some(modules)) = (data.as_object_mut(), &self.modules) {
+            modules.write(fields);
+        }
+        if let (Some(fields), Some(surfaces)) = (data.as_object_mut(), &self.surfaces) {
+            fields.insert("surfaces".into(), json!(surfaces));
+        }
+        data
     }
 }

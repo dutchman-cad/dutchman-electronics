@@ -35,6 +35,21 @@ fn net_name(pad: &Node) -> Option<&str> {
     short(net.str_at(1).or_else(|| net.str_at(0)))
 }
 
+/// Whether the file says how thick the board is: `(general (thickness ..))`, or a stack-up with a
+/// dielectric that has a thickness.
+fn thickness_stated(root: &Node) -> bool {
+    let positive = |node: &Node| {
+        node.children("thickness")
+            .any(|t| t.num(0).is_some_and(|v| v > 0.0))
+    };
+    let stack = root.child("setup").and_then(|s| s.child("stackup"));
+    root.child("general").is_some_and(positive)
+        || stack.is_some_and(|s| {
+            s.children("layer")
+                .any(|l| l.str_at(0).is_some_and(|n| n.starts_with("dielectric")) && positive(l))
+        })
+}
+
 pub(crate) fn read(bytes: &[u8]) -> Result<CircuitFacts, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
@@ -42,7 +57,10 @@ pub(crate) fn read(bytes: &[u8]) -> Result<CircuitFacts, ReadError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| ReadError::Invalid("the file is not UTF-8 text".into()))?;
     let root = parse(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(ReadError::Invalid)?;
-    let mut facts = CircuitFacts::default();
+    let mut facts = CircuitFacts {
+        thickness_stated: thickness_stated(&root),
+        ..CircuitFacts::default()
+    };
     let footprints = root
         .args()
         .iter()
