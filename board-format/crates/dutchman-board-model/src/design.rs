@@ -312,6 +312,10 @@ object! {
     }
 }
 
+/// The attribute of a footprint that names the library it comes from, such as a KiCad library
+/// nickname. The footprint's name does not include it; the value may be empty.
+pub const LIBRARY_ATTRIBUTE: &str = "library";
+
 /// The attribute that says what a component holds, when it is not a part of the design.
 pub const HOLDS_ATTRIBUTE: &str = "holds";
 /// The value of [`HOLDS_ATTRIBUTE`] on a component that is there only to hold pads of no part.

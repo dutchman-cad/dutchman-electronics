@@ -7,7 +7,7 @@ use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growt
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
     copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, MarginOrder, Pad,
-    Padstack, Side, Stackup, Stratum, Transform3,
+    Padstack, Side, Stackup, Stratum, Transform3, LIBRARY_ATTRIBUTE,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -538,8 +538,17 @@ fn footprints(
             growth.report(notes)?;
             continue;
         }
+        let mut said = super::scan::footprint_value(footprint);
+        // The library is written in front of the footprint's name.
+        let attributes = said
+            .as_mut()
+            .ok()
+            .and_then(|value| value.get_mut("attributes"));
+        if let Some(attributes) = attributes.and_then(Value::as_object_mut) {
+            attributes.remove(LIBRARY_ATTRIBUTE);
+        }
         rest(
-            super::scan::footprint_value(footprint),
+            said,
             &["name", "pads", "graphics", "texts", "net_tie_pad_groups"],
             &field,
             "footprint",

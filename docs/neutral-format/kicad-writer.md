@@ -62,7 +62,10 @@ drills receive encode loss notes. Each other field of a via or its hole
 that says something, such as its fill or plating thickness, has a note of its own.
 
 We write footprint occurrences with reference, value, position, rotation, and side,
-under the footprint's name, or its neutral ID when it has no name. The drawings and texts that a
+under the footprint's name, or its neutral ID when it has no name. A footprint with the
+[`library` attribute](model.md#components-pads-and-drilling) is written as `library:name`: KiCad's
+[syntax page](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/), "Library Identifier",
+defines the ID as `"LIBRARY_NICKNAME:ENTRY_NAME"`. The drawings and texts that a
 part owns are in [its footprint](#what-a-part-owns), so they move with it.
 An empty pad number, which states that the pad has none, is written as `""`. An absent
 (unknown) one is written as `""` too, with an encode loss note. Pad shapes, holes,

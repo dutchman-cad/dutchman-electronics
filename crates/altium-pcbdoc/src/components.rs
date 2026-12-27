@@ -232,6 +232,7 @@ fn placement(record: &Properties, designator: String) -> Result<Placement, Strin
     };
     Ok(Placement {
         models_hidden: false,
+        footprint_library: None,
         hidden_models: Vec::new(),
         source_kind: String::new(),
         designator,

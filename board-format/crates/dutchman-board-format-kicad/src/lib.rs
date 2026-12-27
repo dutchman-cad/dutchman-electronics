@@ -2,7 +2,7 @@
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{
     check, check_paths, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing,
-    Point,
+    Point, LIBRARY_ATTRIBUTE,
 };
 use serde_json::Value;
 use std::borrow::Cow;
@@ -1066,9 +1066,14 @@ fn footprints(
             continue;
         };
         let from = output.len();
+        let name = footprint.name.as_ref().unwrap_or(&component.footprint);
+        let lib_id = match footprint.attributes.get(LIBRARY_ATTRIBUTE) {
+            Some(library) => format!("{library}:{name}"),
+            None => name.clone(),
+        };
         output.push_str(&format!(
             "(footprint {} (layer {}) (at {} {})\n",
-            quoted(footprint.name.as_ref().unwrap_or(&component.footprint)),
+            quoted(&lib_id),
             quoted(layer),
             point(placement.position),
             placement.rotation

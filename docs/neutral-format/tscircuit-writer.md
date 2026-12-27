@@ -254,7 +254,9 @@ must end in `F`, and an inductance in `H`. A value over 32 bytes is not read as 
 The footprint name is the source's name, as our KiCad writer also writes it. The field is
 called KiCad footprint metadata, but the name may be another program's library name. We write
 only the name in that object. A part whose document states no name, or an empty one, gets no
-`metadata`. A name over 256 bytes is not written, with a note at `footprint/name`.
+`metadata`. A name over 256 bytes is not written, with a note at `footprint/name`. We write no
+footprint library: a footprint with the `library` attribute gets a note at `footprint/attributes`
+for each part that uses it.
 
 The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so
 only the name of a part with a `source_kind` goes there too. A board without an outline, and a
