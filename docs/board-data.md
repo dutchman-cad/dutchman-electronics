@@ -249,56 +249,6 @@ The interface file names the places of the contacts. Both boards use the same on
   "positions": {
     "EN": {"at": [0, 0]},
     "MS1": {"at": [0, -2.54]}
-
-### `surfaces[]`
-
-We never guess which chip needs a heat sink. You say so in a table of your own, and we work out
-where the sink sits. Pass the table to `read` or `convert` with `--heatsink-map FILE.csv`. We do
-this for KiCad boards (`.kicad_pcb`) and Eagle and Fusion Electronics boards (`.brd`) only, and
-say so in a note for the other formats.
-
-```csv
-board,reference,footprint,value,kind
-,U3,,,copper
-old-board.brd,,*SOIC*,AMP*,chip
-```
-
-| Column | Meaning |
-|---|---|
-| `board`, `reference`, `footprint`, `value` | Which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three |
-| `kind` | `chip`: the sink sits on the chip's lid. `copper`: the chip gives its heat through vias to copper on the board's other face, and the sink sits there |
-
-The columns come in any order. The first line that matches a part decides. A line right after it
-with the same first four cells can add the other kind. A line we cannot use stops the command, and
-the error gives its number. Notes name the lines and columns that were not used.
-
-| Field | Meaning |
-|---|---|
-| `ref` | The chip's reference |
-| `label` | The name printed beside it, as for an LED; else `null` |
-| `kind` | `chip` or `copper` |
-| `body` | The name of the chip's body in the design, or `null` |
-| `at` | `[x, y, z]`: the center of the surface |
-| `normal` | The direction in which the sink stands off: `[0, 0, 1]` up or `[0, 0, -1]` down |
-| `along` | The direction of the surface's own x axis, which is the part's, as a unit vector |
-| `size` | The surface's length along that axis and across it, in mm |
-| `chip` | Only for `copper`: the chip's reference again |
-| `net` | Only for `copper`: the net of the copper, or `null` |
-| `bare` | Only for `copper`: `true` when the solder mask is open over the whole surface, `false` when it covers all of it, and `null` when it is open in part or the file does not say |
-| `beside` | Only for `copper`: the other nets with copper on that face within 1 mm of the surface, sorted. A metal sink that is larger than the surface may touch them |
-| `from` | The source of each answer by field name: `map` for `kind`, `layout` for what the board and its bodies give, and `null` for an unknown answer |
-
-For example:
-
-```json
-{
-  "ref": "U1", "label": "HOT", "kind": "copper", "body": "U1",
-  "at": [20.0, -20.0, -0.035], "normal": [0.0, 0.0, -1.0], "along": [1.0, 0.0, 0.0],
-  "size": [12.0, 8.0],
-  "chip": "U1", "net": "HEAT1", "bare": false, "beside": ["NEAR"],
-  "from": {
-    "kind": "map", "label": "layout", "at": "layout", "size": "layout",
-    "net": "layout", "bare": "layout", "beside": "layout"
   }
 }
 ```
@@ -359,6 +309,60 @@ this into `carrier/board-data.json`, here with two of the 16 pins:
   }]
 }
 ```
+
+### `surfaces[]`
+
+We never guess which chip needs a heat sink. You say so in a table of your own, and we work out
+where the sink sits. Pass the table to `read` or `convert` with `--heatsink-map FILE.csv`. We do
+this for KiCad boards (`.kicad_pcb`) and Eagle and Fusion Electronics boards (`.brd`) only, and
+say so in a note for the other formats.
+
+```csv
+board,reference,footprint,value,kind
+,U3,,,copper
+old-board.brd,,*SOIC*,AMP*,chip
+```
+
+| Column | Meaning |
+|---|---|
+| `board`, `reference`, `footprint`, `value` | Which parts a line is for. An empty cell matches every part, `*` stands for any text, and case does not count. A line needs at least one of the last three |
+| `kind` | `chip`: the sink sits on the chip's lid. `copper`: the chip gives its heat through vias to copper on the board's other face, and the sink sits there |
+
+The columns come in any order. The first line that matches a part decides. A line right after it
+with the same first four cells can add the other kind. A line we cannot use stops the command, and
+the error gives its number. Notes name the lines and columns that were not used.
+
+| Field | Meaning |
+|---|---|
+| `ref` | The chip's reference |
+| `label` | The name printed beside it, as for an LED; else `null` |
+| `kind` | `chip` or `copper` |
+| `body` | The name of the chip's body in the design, or `null` |
+| `at` | `[x, y, z]`: the center of the surface |
+| `normal` | The direction in which the sink stands off: `[0, 0, 1]` up or `[0, 0, -1]` down |
+| `along` | The direction of the surface's own x axis, which is the part's, as a unit vector |
+| `size` | The surface's length along that axis and across it, in mm |
+| `chip` | Only for `copper`: the chip's reference again |
+| `net` | Only for `copper`: the net of the copper, or `null` |
+| `bare` | Only for `copper`: `true` when the solder mask is open over the whole surface, `false` when it covers all of it, and `null` when it is open in part or the file does not say |
+| `beside` | Only for `copper`: the other nets with copper on that face within 1 mm of the surface, sorted. A metal sink that is larger than the surface may touch them |
+| `from` | The source of each answer by field name: `map` for `kind`, `layout` for what the board and its bodies give, and `null` for an unknown answer |
+
+For example:
+
+```json
+{
+  "ref": "U1", "label": "HOT", "kind": "copper", "body": "U1",
+  "at": [20.0, -20.0, -0.035], "normal": [0.0, 0.0, -1.0], "along": [1.0, 0.0, 0.0],
+  "size": [12.0, 8.0],
+  "chip": "U1", "net": "HEAT1", "bare": false, "beside": ["NEAR"],
+  "from": {
+    "kind": "map", "label": "layout", "at": "layout", "size": "layout",
+    "net": "layout", "bare": "layout", "beside": "layout"
+  }
+}
+```
+
 **On the chip.** We take the flat top of the chip's body in the design when that body is one
 simple box along the part's own axes. A standard body has the typical size of its package. For
 several bodies, any other shape, a box of an assumed height, or no body, `at` and `size` are
