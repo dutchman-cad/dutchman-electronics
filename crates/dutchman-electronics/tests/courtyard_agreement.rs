@@ -8,9 +8,8 @@
 //!   k10-one-bottom-resistor, k10-model-placements) carry no courtyard geometry in any format:
 //!   their KiCad files draw none, and the exports hold the courtyard layers empty (Gerber files
 //!   with no objects, ODB++ `F 0`, IPC-2581 layers with no features).
-//! - The ODB++ reader takes no layer mapping yet. It refuses one instead of ignoring it, which this
-//!   test pins so a silent change shows. The IPC-2581 reader's courtyards are compared with the KiCad
-//!   ones in its own `tests/mapping.rs`.
+//! - The ODB++ and IPC-2581 readers take a layer mapping too, and draw nothing for these boards. The
+//!   IPC-2581 reader's courtyards are compared with the KiCad ones in its own `tests/mapping.rs`.
 #![cfg(all(
     feature = "kicad",
     feature = "gerber",
@@ -181,23 +180,21 @@ fn exports_of_boards_with_no_courtyard_geometry_agree_with_kicad_on_none() -> Re
             courtyards(&kicad(name)?.board).is_empty(),
             "{name}: KiCad reads a courtyard"
         );
-        // The ODB++ reader takes no mapping yet: expected difference, it refuses.
-        let odb = build_selected(
-            &crates().join(format!("odbpp/tests/boards/{name}")),
-            &[],
-            &[],
-            &[],
-            &Selection {
-                layer_map: Some(&LayerMap::parse(MAPPING)?),
+        let mapping = LayerMap::parse(MAPPING)?;
+        let job = crates().join(format!("odbpp/tests/boards/{name}"));
+        let overlays = |layer_map| -> Result<_> {
+            let selection = Selection {
+                layer_map,
                 ..Selection::default()
-            },
-        );
-        assert!(
-            odb.as_ref()
-                .err()
-                .is_some_and(|e| e.contains("--layer does not apply to an ODB++ job")),
-            "{name}: {:?}",
-            odb.map(|_| ())
+            };
+            let package = build_selected(&job, &[], &[], &[], &selection)
+                .map_err(|e| format!("{name}: {e}"))?;
+            Ok(package.manifest["overlays"].clone())
+        };
+        assert_eq!(
+            overlays(Some(&mapping))?,
+            overlays(None)?,
+            "{name}: ODB++ reads a courtyard"
         );
         let path = crates().join(format!("ipc2581/tests/boards/{name}.xml"));
         let ipc = build_selected(
