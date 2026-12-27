@@ -26,7 +26,7 @@ pub const MASK_OPACITY: f64 = 0.75;
 /// reads as the dark mask color; the board edge keeps [`BOARD_COLOR`].
 pub const LAMINATE_COLOR: &str = "#2a2f1c";
 /// Bare pad copper: gold, as on an ENIG finish.
-pub const COPPER_BARE_COLOR: &str = "#d4af37";
+pub const COPPER_BARE_COLOR: &str = "#d6bd78";
 /// Pads under a tin, solder or silver finish (HASL, immersion tin or silver): a light silver.
 pub const SILVER_COLOR: &str = "#c9ccd1";
 /// Pads under no finish (OSP, bare copper): copper.
@@ -193,7 +193,7 @@ mod tests {
         let cases: [(&[&str], &str, f64); 3] = [
             (
                 &["ENIG", "ENEPIG", "Immersion Gold", "enig"],
-                "#d4af37",
+                "#d6bd78",
                 0.45,
             ),
             (
@@ -228,7 +228,7 @@ mod tests {
             }
         }
         let (look, known) = pad_look(Some(&finish("Hard Gold Flash")));
-        assert_eq!((look.color, known), ("#d4af37", false));
+        assert_eq!((look.color, known), ("#d6bd78", false));
         assert_eq!(pad_look(None), (GOLD_LOOK, true));
     }
 

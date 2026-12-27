@@ -110,6 +110,15 @@
 //!   read as no paste, not as an expansion; B has its own 0.100. A pad by the rule repeats the
 //!   rule's value there (-0.050 on A and on R1's pads). A note counts the pads with a setting of
 //!   their own, and `Board::pad_paste` has the paste of the pads without a hole (`mask.rs`).
+//! - Copper that is not centered on its hole. Right after the hole's turn, bytes 275..403 and
+//!   403..531 of block 5 are 32 `i32` each. On an openly licensed board (docs/provenance-log.md
+//!   names it) five through-hole pads have 0.750 in all 32 of the second table and 0 in the
+//!   first. The maker's Gerber files have the copper of each of them, on both sides, 0.750 from
+//!   the hole, along the pad's own y axis turned by the pad's rotation (270 there). The other
+//!   pads have 0 in both tables or no tables, and their copper lies on the pad's place. So one
+//!   value in all of the second table is read as that shift for pads with a hole. Pads without a
+//!   hole, a first table that is not 0, and tables whose entries differ appear on no board that
+//!   shows what they mean: those pads stay centered, and a note names them.
 //! - Pad holes that are not round (`pad-hole-shapes`): the hole size at byte 45 of block 4 is a
 //!   slot's width (0.800) or a square's side (1.000), and block 5 has its 651 bytes, with the
 //!   hole type at byte 262 (1 square, 2 slot; a round hole has an empty block 5), the slot's
@@ -153,7 +162,11 @@
 //!   69. So a read that keeps a design reads all of these kinds on the paste layers (35 and 36,
 //!   openings of the stencil), on Drill Guide (55), on Drill Drawing (73), and on the mechanical
 //!   layers as drawings of their layer. A pad without a hole on an overlay, drill, or mechanical
-//!   layer is a drawing of its shape there. Pads on a paste or solder mask layer stay unread.
+//!   layer is a drawing of its shape there. Pads on a paste layer stay unread.
+//! - A pad without a hole on Top Solder or Bottom Solder is an opening in that mask, of the pad's
+//!   own shape, size, and turn. No board of ours has one; on an openly licensed board the maker's
+//!   mask Gerber has such a pad's opening at the pad's own size (see `docs/provenance-log.md`). An
+//!   expansion or a shift that such a pad states is not applied, with a note.
 //! - Mechanical layer kinds (`mech-layer-kinds`, one-resistor with four Component Layer Pairs
 //!   added in View Configuration): `/Board6/Data` has `LAYERnMECHKIND` for each typed mechanical
 //!   layer, `3DBodyTop` and `3DBodyBottom` on 58 and 59 (Mechanical 2 and 3, as on one-resistor),
@@ -250,6 +263,9 @@ const LAYER_TABLE_CORNER_ENDS: (usize, usize) = (564, 595);
 const LAYER_TABLE_HOLE_TYPE: usize = 262;
 const LAYER_TABLE_SLOT_LENGTH: usize = 263;
 const LAYER_TABLE_HOLE_ROTATION: usize = 267;
+/// Two tables of 32 `i32` in that block: how far a pad's copper lies from its hole.
+const LAYER_TABLE_SHIFTS_FIRST: std::ops::Range<usize> = 275..403;
+const LAYER_TABLE_SHIFTS_SECOND: std::ops::Range<usize> = 403..531;
 const SQUARE_HOLE: u8 = 1;
 const SLOT_HOLE: u8 = 2;
 /// The most pads with a hole that is not round named one by one in the notes.
@@ -672,8 +688,9 @@ impl CopperLayers {
         layer_number::paste_side(number).filter(|_| self.mechanical)
     }
 
-    /// Whether a pad on this layer is read as a drawing. A pad on a paste or solder mask layer is
-    /// not: no board of ours shows whether Altium changes its size by an expansion.
+    /// Whether a pad on this layer is read as a drawing. A pad on a paste layer is not: no board
+    /// of ours shows whether Altium changes its size by an expansion. A pad on a solder mask
+    /// layer is an opening instead (see [`pads`]).
     fn draws_pads(&self, number: u8) -> bool {
         self.mechanical
             && !self.mapped.contains_key(&number)
@@ -1394,9 +1411,15 @@ pub(crate) fn pads(
     let mut shapes_elsewhere = 0usize;
     let mut unknown_paste = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
+    let mut below_zero: Vec<String> = Vec::new();
+    let mut shifts = Shifts::default();
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
     let mut own_masks = OwnMasks::default();
+    let mut openings = Vec::new();
+    // Pads on a solder mask layer that state what is not applied to their opening.
+    let mut opening_expansions = 0usize;
+    let mut opening_shifts = 0usize;
     // The regions that name a pad, by that pad and their layer, each list in the file's order.
     let mut regions_of: std::collections::BTreeMap<(usize, u8), Vec<(usize, &OtherRegion)>> =
         Default::default();
@@ -1461,7 +1484,10 @@ pub(crate) fn pads(
             .or_else(|| layers.copper_index(layer_number))
         else {
             // A pad with a hole stays unread there: no board of ours shows what its hole is.
-            if layers.draws_pads(layer_number) && length(g, 45).is_ok_and(|hole| hole <= 0.0) {
+            let side = layers.mask_side(layer_number);
+            if (side.is_some() || layers.draws_pads(layer_number))
+                && length(g, 45).is_ok_and(|hole| hole <= 0.0)
+            {
                 let own = regions_of.get(&(count, layer_number));
                 let areas = match own {
                     Some(own) => Some(
@@ -1473,11 +1499,28 @@ pub(crate) fn pads(
                 };
                 if let Some(areas) = areas {
                     used_regions.extend(own.into_iter().flatten().map(|(i, _)| *i));
-                    drawings.push(PadDrawing {
-                        layer: layer_number,
-                        areas,
-                        owner: components.owner(g),
-                    });
+                    let Some(side) = side else {
+                        drawings.push(PadDrawing {
+                            layer: layer_number,
+                            areas,
+                            owner: components.owner(g),
+                        });
+                        continue;
+                    };
+                    let expansion = pad_mask(g).expansion;
+                    opening_expansions +=
+                        usize::from(expansion.is_some_and(|e| e.iter().any(|&v| v != 0.0)));
+                    let mut shift = Shifts::default();
+                    shift.read(layer_table, false, point(g, 13)?);
+                    opening_shifts += shift.left.len();
+                    skipped.with_net += usize::from(net.is_some());
+                    openings.extend(areas.into_iter().map(|(contour, holes)| {
+                        board_model::MaskOpening {
+                            side,
+                            contour,
+                            holes,
+                        }
+                    }));
                     continue;
                 }
             }
@@ -1493,6 +1536,12 @@ pub(crate) fn pads(
             (length(g, 29)?, length(g, 33)?),
             (length(g, 37)?, length(g, 41)?),
         ];
+        // No copper has a size below zero, so such a pad keeps its hole and nothing else.
+        let negative = |(x, y): (f64, f64)| x < 0.0 || y < 0.0;
+        if sizes.into_iter().any(negative) {
+            below_zero.push(format!("({:.3}, {:.3})", at_point.x, at_point.y));
+        }
+        let sizes = sizes.map(|size| if negative(size) { (0.0, 0.0) } else { size });
         let hole = length(g, 45)?;
         let pad_hole = (hole > 0.0).then(|| {
             let (shaped, swapped, unread) = hole_of(layer_table, hole);
@@ -1561,6 +1610,15 @@ pub(crate) fn pads(
         let [top_code, middle_code, bottom_code] = [shapes.first(), shapes.get(1), shapes.get(2)];
         let rounded = top_corner(layer_table);
         let drawn_by_regions = regions_of.contains_key(&(count, layer_number));
+        // The hole stays at the pad's place; its copper may lie beside it.
+        let shift = if drawn_by_regions {
+            None
+        } else {
+            let through = layer_number == MULTI_LAYER && hole > 0.0 && size_x > 0.0 && size_y > 0.0;
+            shifts.read(layer_table, through, at_point)
+        };
+        let at_copper = shift.map_or(at_point, |y| along_pad(at_point, y, rotation));
+        shifts.around_hole += usize::from(shift.is_some() && own.from_hole_edge);
         let mut inner = Vec::new();
         let stack = g.get(PAD_STACK_MODE_AT);
         // A full stack's mid layers have their sizes in block 5, whatever block 4 says.
@@ -1579,7 +1637,7 @@ pub(crate) fn pads(
                 && !mid_layers.is_empty()
                 && inner_outlines.saturating_add(mid_layers.len()) <= MAX_INNER_OUTLINES;
             match read
-                .then(|| middle_copper(middle_code.copied(), middle, at_point, rotation))
+                .then(|| middle_copper(middle_code.copied(), middle, at_copper, rotation))
                 .flatten()
             {
                 Some(copper) => {
@@ -1657,7 +1715,7 @@ pub(crate) fn pads(
                     bottom: match (bottom_differs, bottom_code) {
                         (false, _) => None,
                         (true, Some(3)) => {
-                            Some(vec![octagon(at_point, bottom_x, bottom_y, rotation)])
+                            Some(vec![octagon(at_copper, bottom_x, bottom_y, rotation)])
                         }
                         (true, _) => {
                             bottom_unread += 1;
@@ -1666,7 +1724,7 @@ pub(crate) fn pads(
                     },
                     layer,
                     at: at_point,
-                    shapes: vec![octagon(at_point, size_x, size_y, rotation)],
+                    shapes: vec![octagon(at_copper, size_x, size_y, rotation)],
                     hole: polygon_hole,
                     plated,
                     owner: components.owner(g),
@@ -1687,6 +1745,30 @@ pub(crate) fn pads(
                 PadShape::Rectangle
             }
         };
+        if shift.is_some() {
+            let outline = |shape, x: f64, y: f64| {
+                if x > 0.0 && y > 0.0 {
+                    vec![board_model::pad_outline(shape, x, y, at_copper, rotation)]
+                } else {
+                    Vec::new()
+                }
+            };
+            items.push(CopperItem::PolygonPad {
+                number,
+                net: net.clone(),
+                inner,
+                bottom: bottom_shape.map(|s| outline(s, bottom_x, bottom_y)),
+                layer,
+                at: at_point,
+                shapes: outline(shape, size_x, size_y),
+                hole: polygon_hole,
+                plated,
+                owner: components.owner(g),
+                tented,
+                mask_expansion,
+            });
+            continue;
+        }
         items.push(CopperItem::Pad {
             number,
             net: net.clone(),
@@ -1753,22 +1835,23 @@ pub(crate) fn pads(
         });
     }
     if !swapped_slots.is_empty() {
-        let more = swapped_slots.len().saturating_sub(MAX_NAMED_HOLES);
-        let mut shown = swapped_slots
-            .iter()
-            .take(MAX_NAMED_HOLES)
-            .cloned()
-            .collect::<Vec<_>>();
-        if more > 0 {
-            shown.push(format!("{more} more"));
-        }
-        let at = board_model::english_list(&shown, board_model::Conjunction::And);
+        let at = some_places(&swapped_slots);
         notes.push(Note {
             severity: Severity::Info,
             message: format!(
                 "{} pad(s) have a slot hole stored shorter than it is wide, read as the same slot \
                  turned 90 degrees: at {at}",
                 swapped_slots.len()
+            ),
+        });
+    }
+    if !below_zero.is_empty() {
+        let at = some_places(&below_zero);
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{} pad(s) have a copper size below zero, which is omitted; a hole is kept: at {at}",
+                below_zero.len()
             ),
         });
     }
@@ -1789,12 +1872,33 @@ pub(crate) fn pads(
             ),
         });
     }
+    if opening_expansions > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{opening_expansions} pad(s) on a solder mask layer have a mask expansion of \
+                 their own, which is omitted: each opening has the pad's own size"
+            ),
+        });
+    }
+    if opening_shifts > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{opening_shifts} pad(s) on a solder mask layer state a shift that we cannot \
+                 read for certain; it is omitted, so each opening is centered and may be out of \
+                 place"
+            ),
+        });
+    }
     own_masks.into_note(notes);
+    shifts.into_notes(notes);
     skipped.into_notes("pad(s)", notes);
     Ok(Pads {
         items,
         paste,
         drawings,
+        openings,
     })
 }
 
@@ -1805,6 +1909,8 @@ pub(crate) struct Pads {
     pub paste: std::collections::BTreeMap<usize, PadPaste>,
     /// The pads that lie on a layer of drawings.
     pub drawings: Vec<PadDrawing>,
+    /// The openings that the pads on a solder mask layer make.
+    pub openings: Vec<board_model::MaskOpening>,
 }
 
 /// The outer edge of a filled area, and its holes.
@@ -1859,6 +1965,92 @@ pub(crate) fn draw_pads(
             message: format!("{count} pad(s) on {layer} not read yet"),
         });
     }
+}
+
+/// The pads whose copper does not lie on their hole.
+#[derive(Default)]
+struct Shifts {
+    moved: usize,
+    /// Moved pads whose mask opening is measured from the hole's edge.
+    around_hole: usize,
+    /// The places of the pads that stay centered, though their file states a shift.
+    left: Vec<String>,
+}
+impl Shifts {
+    /// How far a pad's copper lies from its hole along the pad's own y axis (see the module
+    /// notes). `through` is a pad with a hole and with copper on every layer.
+    fn read(&mut self, layer_table: &[u8], through: bool, at: Point) -> Option<f64> {
+        let stated = |table| {
+            let bytes: &[u8] = layer_table.get(table).unwrap_or_default();
+            (0..bytes.len() / 4).map(|i| length(bytes, i * 4).unwrap_or(0.0))
+        };
+        let mut first = stated(LAYER_TABLE_SHIFTS_FIRST);
+        let second: Vec<f64> = stated(LAYER_TABLE_SHIFTS_SECOND).collect();
+        let centered = first.all(|x| x == 0.0);
+        let y = second.first().copied().unwrap_or(0.0);
+        let same = second.iter().all(|&v| v == y);
+        if centered && same && y == 0.0 {
+            return None;
+        }
+        if centered && same && through {
+            self.moved += 1;
+            return Some(y);
+        }
+        self.left.push(format!("({:.3}, {:.3})", at.x, at.y));
+        None
+    }
+    fn into_notes(self, notes: &mut Vec<Note>) {
+        if self.moved > 0 {
+            notes.push(Note {
+                severity: Severity::Info,
+                message: format!(
+                    "{} pad(s) have copper that is not centered on their hole; it is read at its \
+                     own place",
+                    self.moved
+                ),
+            });
+        }
+        if self.around_hole > 0 {
+            notes.push(Note {
+                severity: Severity::Warning,
+                message: format!(
+                    "{} of the pad(s) that are not centered on their hole have a mask opening \
+                     measured from the hole's edge; it is read as an opening around the copper",
+                    self.around_hole
+                ),
+            });
+        }
+        if !self.left.is_empty() {
+            notes.push(Note {
+                severity: Severity::Warning,
+                message: format!(
+                    "{} pad(s) have a shift of their copper that we cannot read for certain; it \
+                     is omitted, so the copper is centered and may be out of place: at {}",
+                    self.left.len(),
+                    some_places(&self.left)
+                ),
+            });
+        }
+    }
+}
+
+/// The point `y` along the own y axis of a pad turned by `rotation_deg`.
+fn along_pad(at: Point, y: f64, rotation_deg: f64) -> Point {
+    let (sin, cos) = rotation_deg.to_radians().sin_cos();
+    Point {
+        x: at.x - y * sin,
+        y: at.y + y * cos,
+    }
+}
+
+/// The first few of a list of places, and how many more there are.
+fn some_places(places: &[String]) -> String {
+    let more = places.len().saturating_sub(MAX_NAMED_HOLES);
+    let mut shown: Vec<String> = places.iter().take(MAX_NAMED_HOLES).cloned().collect();
+    if more > 0 {
+        shown.push(format!("{more} more"));
+    }
+    board_model::english_list(&shown, board_model::Conjunction::And)
 }
 
 /// The corner radius of a rounded rectangle, in percent of half the shorter side, from block 5.
@@ -2754,6 +2946,210 @@ fn point(data: &[u8], at: usize) -> Result<Point, String> {
 mod tests {
     use super::*;
 
+    /// Copper beside its hole: only one shift for all layers of a pad with a hole is read.
+    #[test]
+    fn a_pad_whose_copper_lies_beside_its_hole() {
+        let l = CopperLayers::new(&board(
+            "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER1_NAME=Bottom Layer|V9_STACK_LAYER1_COPTHICK=1.4mil\
+             |V9_STACK_LAYER0_LAYERID=16777217|V9_STACK_LAYER1_LAYERID=16842751\
+             |LAYER1NAME=Top Layer|LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
+        ));
+        let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
+        // `shape` codes of the top and the bottom, and the first and second table of shifts.
+        let pad = |layer: u8, turn: f64, shape: [u8; 2], first: [f64; 32], second: [f64; 32]| {
+            let mut g = vec![0u8; 130];
+            g[0] = layer;
+            g[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+            g[7..9].copy_from_slice(&NO_COMPONENT_INDEX.to_le_bytes());
+            g[13..17].copy_from_slice(&units(20.0));
+            g[17..21].copy_from_slice(&units(15.0));
+            for at in (21..45).step_by(8) {
+                g[at..at + 4].copy_from_slice(&units(1.6));
+                g[at + 4..at + 8].copy_from_slice(&units(2.8));
+            }
+            let hole = if layer == MULTI_LAYER { 0.9 } else { 0.0 };
+            g[45..49].copy_from_slice(&units(hole));
+            g[49..52].copy_from_slice(&[shape[0], shape[0], shape[1]]);
+            g[52..60].copy_from_slice(&turn.to_le_bytes());
+            g[60] = 1;
+            g[PAD_PASTE_MODE_AT] = PASTE_BY_RULE;
+            let mut table = vec![0u8; 651];
+            for (i, (x, y)) in first.into_iter().zip(second).enumerate() {
+                table[275 + 4 * i..279 + 4 * i].copy_from_slice(&units(x));
+                table[403 + 4 * i..407 + 4 * i].copy_from_slice(&units(y));
+            }
+            let mut data = vec![PAD_RECORD];
+            for block in 0..PAD_BLOCKS {
+                let body: &[u8] = match block {
+                    PAD_GEOMETRY_BLOCK => &g,
+                    PAD_LAYER_TABLE_BLOCK => &table,
+                    _ => &[],
+                };
+                data.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+                data.extend_from_slice(body);
+            }
+            let mut notes = Vec::new();
+            let mut items = pads(
+                &data,
+                &l,
+                &Components::default(),
+                &[],
+                &mut Default::default(),
+                &mut Vec::new(),
+                &mut notes,
+            )
+            .unwrap()
+            .items;
+            assert_eq!(items.len(), 1);
+            let said = |text: &str| notes.iter().any(|n| n.message.contains(text));
+            (
+                items.remove(0),
+                said("own place"),
+                said("cannot read for certain"),
+            )
+        };
+        let middle = |contour: &Contour| {
+            let ends = contour.segments.iter().flat_map(|s| match *s {
+                Segment::Line { from, to } => vec![from, to],
+                Segment::Arc { center, .. } => vec![center],
+            });
+            let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+            for p in ends {
+                lo = [lo[0].min(p.x), lo[1].min(p.y)];
+                hi = [hi[0].max(p.x), hi[1].max(p.y)];
+            }
+            [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]
+        };
+        let same = [0.6; 32];
+        // Oval, rectangle, and octagon, at several turns.
+        for shape in 1..=3u8 {
+            for (turn, x, y) in [
+                (0.0, 20.0, 15.6),
+                (90.0, 19.4, 15.0),
+                (180.0, 20.0, 14.4),
+                (270.0, 20.6, 15.0),
+                (30.0, 19.7, 15.519_615),
+            ] {
+                let (item, moved, left) = pad(MULTI_LAYER, turn, [shape; 2], [0.0; 32], same);
+                assert!(moved && !left);
+                let CopperItem::PolygonPad {
+                    at,
+                    shapes,
+                    bottom: None,
+                    hole: Some(Hole::Round { diameter }),
+                    ..
+                } = item
+                else {
+                    panic!("{item:?}");
+                };
+                assert!((at.x - 20.0).abs() < 0.001 && (at.y - 15.0).abs() < 0.001);
+                assert!((diameter - 0.9).abs() < 0.001);
+                let [contour] = shapes.as_slice() else {
+                    panic!("{shapes:?}");
+                };
+                let [mx, my] = middle(contour);
+                assert!(
+                    (mx - x).abs() < 0.001 && (my - y).abs() < 0.001,
+                    "{shape} {turn}: {mx} {my}"
+                );
+            }
+        }
+        // The bottom has a shape of its own, at the same shift.
+        let (item, ..) = pad(MULTI_LAYER, 0.0, [2, 1], [0.0; 32], same);
+        let CopperItem::PolygonPad {
+            shapes,
+            bottom: Some(bottom),
+            ..
+        } = item
+        else {
+            panic!("{item:?}");
+        };
+        assert_ne!(shapes, bottom);
+        assert!((middle(&bottom[0])[1] - 15.6).abs() < 0.001);
+        // No shift: a plain pad, and nothing to say.
+        let (item, moved, left) = pad(MULTI_LAYER, 0.0, [1; 2], [0.0; 32], [0.0; 32]);
+        assert!(matches!(item, CopperItem::Pad { .. }) && !moved && !left);
+        // What no board shows for certain: the first table, layers that differ, and no hole.
+        let mut one = same;
+        one[31] = 0.0;
+        for (layer, first, second) in [
+            (MULTI_LAYER, same, same),
+            (MULTI_LAYER, [0.0; 32], one),
+            (1, [0.0; 32], same),
+        ] {
+            let (item, moved, left) = pad(layer, 90.0, [1; 2], first, second);
+            let CopperItem::Pad { at, .. } = item else {
+                panic!("{item:?}");
+            };
+            assert!((at.x - 20.0).abs() < 0.001 && (at.y - 15.0).abs() < 0.001);
+            assert!(!moved && left);
+        }
+    }
+
+    /// A pad whose copper has a size below zero keeps its hole, has no copper, and is named.
+    #[test]
+    fn a_pad_with_a_size_below_zero_keeps_only_its_hole() {
+        let l = CopperLayers::new(&board(
+            "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER1_NAME=Bottom Layer|V9_STACK_LAYER1_COPTHICK=1.4mil\
+             |V9_STACK_LAYER0_LAYERID=16777217|V9_STACK_LAYER1_LAYERID=16842751\
+             |LAYER1NAME=Top Layer|LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
+        ));
+        let pad = |size: f64| {
+            let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
+            let mut g = vec![0u8; 130];
+            g[0] = MULTI_LAYER;
+            g[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+            g[7..9].copy_from_slice(&NO_COMPONENT_INDEX.to_le_bytes());
+            g[13..17].copy_from_slice(&units(20.0));
+            g[17..21].copy_from_slice(&units(15.0));
+            for at in (21..45).step_by(4) {
+                g[at..at + 4].copy_from_slice(&units(size));
+            }
+            g[45..49].copy_from_slice(&units(3.0));
+            g[49..52].copy_from_slice(&[1, 1, 1]);
+            g[PAD_PASTE_MODE_AT] = PASTE_BY_RULE;
+            let mut data = vec![PAD_RECORD];
+            for block in 0..PAD_BLOCKS {
+                let body: &[u8] = if block == PAD_GEOMETRY_BLOCK { &g } else { &[] };
+                data.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+                data.extend_from_slice(body);
+            }
+            let mut notes = Vec::new();
+            let items = pads(
+                &data,
+                &l,
+                &Components::default(),
+                &[],
+                &mut Default::default(),
+                &mut Vec::new(),
+                &mut notes,
+            )
+            .unwrap()
+            .items;
+            (items, notes)
+        };
+        for (size, kept) in [(4.0, 4.0), (0.0, 0.0), (-1.0, 0.0)] {
+            let (items, notes) = pad(size);
+            let [CopperItem::Pad {
+                size_x,
+                size_y,
+                hole: Some(Hole::Round { diameter }),
+                ..
+            }] = items.as_slice()
+            else {
+                panic!("{items:?}");
+            };
+            assert!((size_x - kept).abs() < 0.001 && (size_y - kept).abs() < 0.001);
+            assert!((diameter - 3.0).abs() < 0.001);
+            let named = notes.iter().any(|n| {
+                n.message.contains("size below zero") && n.message.contains("(20.000, 15.000)")
+            });
+            assert_eq!(named, size < 0.0, "{notes:?}");
+        }
+    }
+
     #[test]
     fn a_pad_name_is_kept_as_written_or_reported() {
         assert_eq!(pad_number(b"\x021A"), Ok(Some("1A".into())));
@@ -2803,6 +3199,70 @@ mod tests {
 
     fn board(text: &str) -> Properties {
         Properties::parse(text.as_bytes())
+    }
+
+    /// A pad record written by hand: a free round pad 1.600 mm across at (20, 15), without a
+    /// hole, on layer byte `layer`.
+    fn round_pad(layer: u8) -> Vec<u8> {
+        let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
+        let mut g = vec![0u8; 130];
+        g[0] = layer;
+        g[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+        g[7..9].copy_from_slice(&NO_COMPONENT_INDEX.to_le_bytes());
+        g[13..17].copy_from_slice(&units(20.0));
+        g[17..21].copy_from_slice(&units(15.0));
+        for at in (21..45).step_by(4) {
+            g[at..at + 4].copy_from_slice(&units(1.6));
+        }
+        g[49..52].copy_from_slice(&[1, 1, 1]);
+        g[PAD_PASTE_MODE_AT] = PASTE_BY_RULE;
+        let mut data = vec![PAD_RECORD];
+        for block in 0..PAD_BLOCKS {
+            let body: &[u8] = if block == PAD_GEOMETRY_BLOCK { &g } else { &[] };
+            data.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+            data.extend_from_slice(body);
+        }
+        data
+    }
+
+    #[test]
+    fn a_pad_on_a_solder_mask_layer_is_an_opening_on_its_side() {
+        let mut data = round_pad(37);
+        data.extend(round_pad(38));
+        let mut notes = Vec::new();
+        let read = pads(
+            &data,
+            &top_only(),
+            &Components::default(),
+            &[],
+            &mut Default::default(),
+            &mut Vec::new(),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(read.items.is_empty() && read.drawings.is_empty());
+        assert!(notes.is_empty(), "{notes:?}");
+        let [top, bottom] = read.openings.as_slice() else {
+            panic!("{:?}", read.openings)
+        };
+        assert_eq!((top.side, bottom.side), (Side::Top, Side::Bottom));
+        let round = board_model::pad_outline(
+            PadShape::Round,
+            read_mm(1.6),
+            read_mm(1.6),
+            Point {
+                x: read_mm(20.0),
+                y: read_mm(15.0),
+            },
+            0.0,
+        );
+        assert_eq!(top.contour, round);
+        assert_eq!(bottom.contour, round);
+    }
+
+    /// A length as the file's whole units give it back.
+    fn read_mm(mm: f64) -> f64 {
+        f64::from((mm / MM_PER_UNIT).round() as i32) * MM_PER_UNIT
     }
 
     fn top_only() -> CopperLayers {

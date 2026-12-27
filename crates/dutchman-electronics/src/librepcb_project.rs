@@ -226,6 +226,11 @@ pub(crate) fn read(path: &Path, board: Option<&str>) -> Result<Option<ReadOutcom
     with_project(path, board, librepcb::read_project)
 }
 
+/// The selected board's name, separate from the project's name.
+pub(crate) fn board_name(path: &Path, board: Option<&str>) -> Result<Option<String>, String> {
+    with_project(path, board, librepcb::board_name)
+}
+
 /// The layers of that board, as `layers` lists them.
 pub(crate) fn layers_of(
     path: &Path,
