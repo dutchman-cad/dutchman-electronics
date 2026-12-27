@@ -20,6 +20,8 @@
 //! A pour track gets the net of its polygon, which changes the three manifests of `pour-modes`:
 //! `/connectivity/nets` gains GND with 3 islands, and `/notes` the note "OPEN: net GND has 3 copper
 //! islands", one for each pour made of tracks. STEP files stay identical.
+//! Pale gold (`#d6bd78` instead of `#d4af37`) changes 219 manifests: only 336 color fields of
+//! finishes and gold parts differ; STEP files stay identical.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh
