@@ -233,7 +233,8 @@ schematic symbol. Library names prove nothing. `display`, `screen`, `LCD`, `OLED
 and `epaper` identify screens. `motor`, `stepper`, and `servo` identify motors. `haptic`,
 `haptics`, `vibration`, `vibrator`, `ERM`, and `LRA` identify haptics; a vibration motor is a
 haptic only. Reference suffix numbers do not change a word. `motorized` and `undisplayed`
-are near misses. A display connector or motor connector remains a connector. A display
+are near misses. A display connector or motor connector remains a connector.
+A footprint named only by rows and pins, such as `1X22`, is a pin header, whatever its value says. A display
 controller or motor driver chip remains a chip. We exclude connector and chip references,
 and parts whose own text says connector, header, socket, plug, driver, controller, chip,
 IC, interface, or adapter. An explicitly named `Controller` field describes the module's
