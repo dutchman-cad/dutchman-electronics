@@ -142,7 +142,7 @@
 		(pad "1" smd rect (at -1 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net "+5V") (pinfunction "K") (pintype "passive"))
 		(pad "2" smd rect (at 1 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net "HAP_N") (pinfunction "A") (pintype "passive"))
 	)
-	(footprint "Test:Block_J1"
+	(footprint "Test:Header_J1"
 		(layer "F.Cu")
 		(at 165 138 0)
 		(property "Reference" "J1" (at 0 0 0) (layer "F.SilkS") (hide yes))
