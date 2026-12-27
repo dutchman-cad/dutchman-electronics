@@ -1,0 +1,23 @@
+P  JOB   k10-fab-set                                                            
+P  CODE  00                                                                     
+P  UNITS CUST 0                                                                 
+P  arrayDim   N                                                                 
+P  VER   IPC-D-356A                                                             
+P  IMAGE PRIMARY                                                                
+P  NNAMEM0000 /Power?stage/SUPPLY_24V_FILTERED                                  
+327GND              R2    -2          A02X+008147Y+008031X0315Y0354R330 S1      
+327GND              C1    -2          A01X+003937Y+004252X0315Y0354R270 S2      
+327GND              D1    -K          A02X+008152Y+003659X0315Y0354R045 S1      
+317GND              J1    -2    D0394PA00X+012811Y+007874X0709Y0000R000 S0      
+327M0000            D1    -A          A02X+007596Y+004215X0315Y0354R045 S1      
+317M0000            J2    -1    D0394PA00X+015748Y+003937X0787Y1181R000 S0      
+327N/C              D1    -3          A02X+007456Y+003519X0315Y0354R045 S1      
+317N/C              J1    -3    D0394PA00X+013811Y+007874X0709Y0000R000 S0      
+367N/C              H1         MD1260UA00X+018110Y+010236X1260Y0000R000 S0      
+317SIG              VIA        MD0157PA00X+005512Y+007874X0315Y0000R000 S3      
+327SIG              R1    -2          A01X+004252Y+007874X0315Y0354R000 S2      
+327SIG              R2    -1          A02X+007601Y+007717X0315Y0354R330 S1      
+327VCC              R1    -1          A01X+003622Y+007874X0315Y0354R000 S2      
+327VCC              C1    -1          A01X+003937Y+003622X0315Y0354R270 S2      
+317VCC              J1    -1    D0394PA00X+011811Y+007874X0709Y0000R000 S0      
+999                                                                             

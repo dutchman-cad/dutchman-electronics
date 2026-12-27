@@ -1161,8 +1161,9 @@ A mechanical layer with the name of one of KiCad's own layers of notes (`Dwgs.Us
 `Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, or `User.1` to `User.45`) is that layer, with
 the name in its `shown_name` attribute. Their numbers are 17, 19, 21, 23, 27, and 39, 41, and so
 on, as the layer tables of our KiCad 10 boards give them. A fabrication or courtyard layer also
-keeps its `shown_name`. Any other mechanical layer becomes a free user layer, in the order of the
-layer IDs that hold a drawing. KiCad 10.0.9 opened and saved a board of ours with all 45. The
+keeps its `shown_name`. The first mechanical layer with the role `adhesive` on a side
+is `F.Adhes` (9) or `B.Adhes` (11), as our boards list them. Any other mechanical layer becomes a
+free user layer, in the order of the layer IDs that hold a drawing. KiCad 10.0.9 opened and saved a board of ours with all 45. The
 layer table gives such a user layer the name of its mechanical layer, unless the name is empty,
 is taken, or is one that KiCad uses itself. Our reader brings these layers back as the same kind
 when it reads for a design file. An unclassified layer

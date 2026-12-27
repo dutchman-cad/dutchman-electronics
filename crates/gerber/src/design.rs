@@ -1,19 +1,23 @@
-//! What a design file keeps and the solid of a board does not show: the solder paste openings
-//! and the fabrication and assembly drawings. Only [`crate::read_set_for_design`] adds them, on
-//! layers after all others, so no earlier layer index changes.
+//! What a design file keeps and the solid of a board does not show: the solder paste openings,
+//! the glue, the drawings, and the outlines and pins of the component layers. Only
+//! [`crate::read_set_for_design`] adds them, on layers after all others, so no earlier layer index
+//! changes.
 //!
 //! A pad whose own shape is a paste opening says it has paste ([`PadPaste::Own`] of 0) and the
 //! opening is not drawn a second time; the other pads of a side with a paste file say they have
 //! none, and every opening that is not a pad's shape stays a filled area of its own.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{
-    Board, Contour, CopperItem, Graphic, Layer, LayerKind, LayerPurpose, PadPaste, Severity, Side,
+    Board, Contour, CopperItem, Graphic, HorizontalAnchor, Layer, LayerKind, LayerPurpose,
+    PadPaste, Severity, Side, StrokeFont, Text, TextAnchor, TextFont, VerticalAnchor,
+    KICAD_LINE_PITCH,
 };
 
 use crate::assemble::{areas_of, Notes};
-use crate::layer::LayerFile;
+use crate::component::listed;
+use crate::layer::{Fields, LayerFile, OutlineDraw};
 use crate::shape::{self, Area, Bounds};
 
 /// The most areas the paste and drawing layers of one set add together.
@@ -30,6 +34,14 @@ const MAX_COMPARED: usize = 4_096;
 const MAX_COMPARED_TOTAL: usize = 8_000_000;
 /// The most sampled points of one object's areas that are merged into one outline.
 const MAX_MERGED: usize = 20_000;
+/// The height of the letters that name a pin, in mm, and their pen. A component layer has only the
+/// place of a pin; both sizes are ours.
+const PIN_TEXT: f64 = 0.3;
+const PIN_PEN: f64 = 0.05;
+/// Ends of an outline's draws this close (mm) meet: an arc's ends are rounded with its center.
+const JOINED: f64 = 1e-3;
+/// The most letters of a pin's number and function that are written beside it.
+const MAX_PIN_TEXT: usize = 64;
 
 /// What an extra layer is in the board model.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +49,8 @@ pub(crate) struct Meaning {
     pub kind: LayerKind,
     pub side: Option<Side>,
     pub purpose: Option<LayerPurpose>,
+    /// What the file tells the fabricator to do to the board, which a drawing does not do.
+    pub work: Option<&'static str>,
 }
 
 /// A file whose role the solid of a board has no use for, and a design file keeps.
@@ -47,31 +61,107 @@ pub(crate) struct Extra<'a> {
     pub negative: bool,
 }
 
-/// What a `.FileFunction` means to a design file, when it is one of those kept: `Paste` of a side,
-/// `AssemblyDrawing` of a side, or `FabricationDrawing` (Layer Format 5.6.3).
+/// What a `.FileFunction` means to a design file, when it is one of those kept (Layer Format
+/// 5.6.3; docs/support/gerber.md lists them all). Only a file that says so itself is a courtyard:
+/// the format has no function for one, and what KiCad writes for its courtyard layers is
+/// `Other,User`, as for its user layers.
 pub(crate) fn meaning(function: &[String]) -> Option<Meaning> {
     let side = match function.get(1).map(|f| f.to_ascii_lowercase()).as_deref() {
         Some("top") => Some(Side::Top),
         Some("bot") => Some(Side::Bottom),
         _ => None,
     };
-    let meaning = |kind, side, purpose| {
+    let drawing = |side, purpose| {
         Some(Meaning {
-            kind,
+            kind: LayerKind::Other,
             side,
-            purpose,
+            purpose: Some(purpose),
+            work: None,
         })
     };
+    let other = |words: &str| LayerPurpose::Other(words.to_string());
+    let mask = |words: &str| drawing(Some(side?), other(words));
+    let work = |side, words: &str, work| {
+        drawing(side, other(words)).map(|m| Meaning {
+            work: Some(work),
+            ..m
+        })
+    };
+    // The field in which `Other` and `OtherDrawing` say in their own words what they are.
+    let own = || {
+        let words = function.get(1)?.trim().to_lowercase();
+        (!words.is_empty()).then_some(words)
+    };
     match function.first()?.to_ascii_lowercase().as_str() {
-        "paste" | "solderpaste" => meaning(LayerKind::Paste, Some(side?), None),
-        "assemblydrawing" => meaning(LayerKind::Other, Some(side?), Some(LayerPurpose::Assembly)),
-        "fabricationdrawing" => meaning(
-            LayerKind::Other,
-            None,
-            Some(LayerPurpose::Other("fabrication drawing".into())),
-        ),
+        "paste" | "solderpaste" => Some(Meaning {
+            kind: LayerKind::Paste,
+            side: Some(side?),
+            purpose: None,
+            work: None,
+        }),
+        "glue" => drawing(Some(side?), LayerPurpose::GluePoints),
+        "carbonmask" => mask("carbon mask"),
+        "goldmask" => mask("gold mask"),
+        "heatsinkmask" => mask("heatsink mask"),
+        "peelablemask" => mask("peelable mask"),
+        "silvermask" => mask("silver mask"),
+        "tinmask" => mask("tin mask"),
+        "depthrout" => work(Some(side?), "depth rout", "routing to a depth"),
+        "vcut" => work(side, "v-cut", "v-cuts"),
+        "viafill" => work(None, "via fill", "filling of vias"),
+        "assemblydrawing" => drawing(Some(side?), LayerPurpose::Assembly),
+        "fabricationdrawing" => drawing(None, other("fabrication drawing")),
+        "drillmap" => drawing(None, other("drill map")),
+        "vcutmap" => drawing(None, other("v-cut map")),
+        "arraydrawing" => drawing(None, other("array drawing")),
+        "other" | "otherdrawing" => {
+            let words = own()?;
+            let purpose = if words == "courtyard" {
+                LayerPurpose::Courtyard
+            } else {
+                LayerPurpose::Other(words)
+            };
+            drawing(None, purpose)
+        }
         _ => None,
     }
+}
+
+/// The file function of a drawing without attributes, by its name: the functions KiCad 10.0.9
+/// writes into the files of these names (`tests/fab-set/full`), of which `tests/fab-set/plain` has
+/// the same without attributes.
+pub(crate) fn name_function(name: &str) -> Option<Vec<String>> {
+    let lower = name.to_ascii_lowercase();
+    let (stem, extension) = lower.rsplit_once('.')?;
+    let function: &[&str] = match extension {
+        "gta" => &["Glue", "Top"],
+        "gba" => &["Glue", "Bot"],
+        "gbr" => {
+            let rules: [(&str, &[&str]); 9] = [
+                ("-f_adhesive", &["Glue", "Top"]),
+                ("-b_adhesive", &["Glue", "Bot"]),
+                ("-f_fab", &["AssemblyDrawing", "Top"]),
+                ("-b_fab", &["AssemblyDrawing", "Bot"]),
+                ("-f_courtyard", &["Other", "User"]),
+                ("-b_courtyard", &["Other", "User"]),
+                ("-margin", &["Other", "User"]),
+                ("-user_comments", &["Other", "Comment"]),
+                ("-user_drawings", &["OtherDrawing", "Comment"]),
+            ];
+            let user = |stem: &str| {
+                stem.rsplit_once("-user_").is_some_and(|(_, n)| {
+                    !n.is_empty() && n.len() <= 2 && n.bytes().all(|b| b.is_ascii_digit())
+                })
+            };
+            match rules.into_iter().find(|(end, _)| stem.ends_with(end)) {
+                Some((_, function)) => function,
+                None if user(stem) => &["Other", "User"],
+                None => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some(function.iter().map(ToString::to_string).collect())
 }
 
 /// One object's areas as the outlines it covers: a macro aperture (a rounded rectangle, say) is
@@ -296,6 +386,15 @@ pub(crate) fn add(
         if let (true, Some(side)) = (paste, pasted.get_mut(at)) {
             *side = true;
         }
+        if let Some(work) = extra.meaning.work.filter(|_| !groups.is_empty()) {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{name} asks for {work}; it is kept as a drawing, and the board itself was \
+                     read without it, so that was omitted there"
+                ),
+            );
+        }
         let layer = board.layers.len();
         board.layers.push(Layer {
             name: name.to_string(),
@@ -345,6 +444,290 @@ pub(crate) fn add(
             format!(
                 "{over} area(s) of the paste and drawing layers past the first {MAX_DRAWN} were \
                  omitted"
+            ),
+        );
+    }
+}
+
+/// The outline types of a component layer (5.6.10), the purpose of the layer each is drawn on, and
+/// the words added to the file's name for it.
+fn outline_types() -> [(&'static str, LayerPurpose, &'static str); 4] {
+    [
+        ("Courtyard", LayerPurpose::Courtyard, "courtyards"),
+        ("Body", LayerPurpose::Body3D, "bodies"),
+        ("Lead2Lead", LayerPurpose::ComponentOutline, "lead to lead"),
+        ("Footprint", LayerPurpose::ComponentOutline, "footprints"),
+    ]
+}
+
+/// The parts of a board, by designator: the place in [`Board::components`] of each that has the
+/// designator alone, with its side.
+fn parts_by_name(board: &Board) -> HashMap<String, Option<(usize, Side)>> {
+    let mut found: HashMap<String, Option<(usize, Side)>> = HashMap::new();
+    for (i, p) in board.components.iter().enumerate() {
+        found
+            .entry(p.designator.clone())
+            .and_modify(|one| *one = None)
+            .or_insert(Some((i, p.side)));
+    }
+    found
+}
+
+/// The draws of one outline: those that follow each other in the file, are of one type and part,
+/// and each start where the last one ended.
+struct Chain<'a> {
+    first: &'a OutlineDraw,
+    contour: Contour,
+}
+
+impl Chain<'_> {
+    fn closed(&self) -> bool {
+        match (self.contour.segments.first(), self.contour.segments.last()) {
+            (Some(first), Some(last)) => {
+                shape::dist(shape::ends(first).0, shape::ends(last).1) <= JOINED
+            }
+            _ => false,
+        }
+    }
+
+    fn takes(&self, draw: &OutlineDraw) -> bool {
+        self.first.function == draw.function
+            && self.first.part == draw.part
+            && self.first.width == draw.width
+            && !self.closed()
+            && self.contour.segments.last().is_some_and(|last| {
+                shape::dist(shape::ends(last).1, shape::ends(&draw.segment).0) <= JOINED
+            })
+    }
+}
+
+fn chains(draws: &[OutlineDraw]) -> Vec<Chain<'_>> {
+    let mut chains: Vec<Chain<'_>> = Vec::new();
+    for draw in draws {
+        match chains.last_mut() {
+            Some(chain) if chain.takes(draw) => chain.contour.segments.push(draw.segment.clone()),
+            _ => chains.push(Chain {
+                first: draw,
+                contour: Contour {
+                    segments: vec![draw.segment.clone()],
+                },
+            }),
+        }
+    }
+    chains
+}
+
+/// What a pin is called on its drawing: its number, and its function when it has one. Characters
+/// that are no letters of a line become spaces.
+fn pin_text(pin: &Fields) -> (String, bool) {
+    let words: Vec<&str> = pin
+        .iter()
+        .skip(1)
+        .take(2)
+        .map(|w| w.trim())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let clean = |c: char| if c.is_control() { ' ' } else { c };
+    let text = words.join(" ");
+    let shortened = text.chars().count() > MAX_PIN_TEXT;
+    (
+        text.chars().take(MAX_PIN_TEXT).map(clean).collect(),
+        shortened,
+    )
+}
+
+/// Draws the outlines and the pins of the component layers (6.9), each kind on a layer of its own.
+/// A pin is only a place with a name here: it does not make the copper there a pad of the part,
+/// which only the copper file's own `.P` does.
+pub(crate) fn add_components(
+    board: &mut Board,
+    files: &[(&str, Side, &LayerFile)],
+    notes: &mut Notes,
+) {
+    let parts = parts_by_name(board);
+    let (mut outlines, mut pins, mut over, mut shortened) = (0usize, 0usize, 0usize, 0usize);
+    let mut open: Vec<String> = Vec::new();
+    let mut unowned: BTreeSet<String> = BTreeSet::new();
+    let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
+    let add_layer = |board: &mut Board, name: String, side, purpose| {
+        let layer = board.layers.len();
+        board.layers.push(Layer {
+            name,
+            kind: LayerKind::Other,
+            side: Some(side),
+            position: None,
+            purpose: Some(purpose),
+            pair: None,
+            counts: None,
+        });
+        layer
+    };
+    for (name, side, file) in files {
+        // The part an object names, when the board has one such part, on this side.
+        let mut part = |fields: Option<&Fields>| {
+            let refdes = fields.and_then(|f| f.first()).filter(|r| !r.is_empty());
+            let found = refdes
+                .and_then(|r| parts.get(r.as_str()).copied().flatten())
+                .filter(|(_, s)| s == side);
+            if found.is_none() {
+                let shown = refdes.map_or("(no designator)", String::as_str);
+                unowned.insert(shown.to_string());
+            }
+            found.map(|(i, _)| i).zip(refdes.cloned())
+        };
+        let chains = chains(&file.outlines);
+        let kind = |chain: &Chain<'_>| chain.first.function.get(1).cloned().unwrap_or_default();
+        let types = outline_types();
+        for (word, purpose, words) in &types {
+            let mut layer = None;
+            for chain in chains.iter().filter(|c| kind(c) == *word) {
+                if outlines.saturating_add(pins) >= MAX_DRAWN {
+                    over = over.saturating_add(1);
+                    continue;
+                }
+                let layer = *layer.get_or_insert_with(|| {
+                    add_layer(board, format!("{name} ({words})"), *side, purpose.clone())
+                });
+                let owner = part(chain.first.part.as_ref()).map(|(_, refdes)| refdes);
+                if !chain.closed() {
+                    open.push(owner.clone().unwrap_or_else(|| "(no part)".into()));
+                }
+                outlines = outlines.saturating_add(1);
+                board.graphics.push(Graphic::Path {
+                    layer,
+                    contour: chain.contour.clone(),
+                    width: chain.first.width,
+                    owner,
+                });
+            }
+        }
+        for chain in &chains {
+            let kind = kind(chain);
+            if !types.iter().any(|(word, _, _)| kind == *word) {
+                let n = unknown.entry(kind).or_default();
+                *n = n.saturating_add(1);
+            }
+        }
+        let mut layer = None;
+        for pad in &file.pads {
+            let function = pad.function.as_ref().and_then(|f| f.first());
+            if function.is_none_or(|f| f != "ComponentPin") {
+                continue;
+            }
+            if outlines.saturating_add(pins) >= MAX_DRAWN {
+                over = over.saturating_add(1);
+                continue;
+            }
+            let layer = *layer.get_or_insert_with(|| {
+                let purpose = LayerPurpose::Other("component pins".into());
+                add_layer(board, format!("{name} (pins)"), *side, purpose)
+            });
+            pins = pins.saturating_add(1);
+            let owner = part(pad.pin.as_ref());
+            for area in file
+                .objects
+                .get(pad.object)
+                .into_iter()
+                .flat_map(|o| &o.areas)
+            {
+                board.graphics.push(Graphic::Area {
+                    layer,
+                    contour: area.outer.clone(),
+                    holes: area.holes.clone(),
+                    owner: owner.as_ref().map(|(_, refdes)| refdes.clone()),
+                });
+            }
+            let (content, cut) = pad.pin.as_ref().map(pin_text).unwrap_or_default();
+            shortened = shortened.saturating_add(usize::from(cut));
+            if content.trim().is_empty() {
+                continue;
+            }
+            let mirrored = *side == Side::Bottom;
+            let beside = if mirrored { -PIN_TEXT } else { PIN_TEXT };
+            board.texts.push(Text {
+                knockout: false,
+                knockout_margin: None,
+                knockout_shape: None,
+                knockout_frame: None,
+                layer,
+                at: shape::pt(pad.at.x + beside, pad.at.y),
+                content,
+                height: PIN_TEXT,
+                width: None,
+                rotation_deg: 0.0,
+                mirrored,
+                anchor: TextAnchor {
+                    horizontal: HorizontalAnchor::Left,
+                    vertical: VerticalAnchor::Center,
+                },
+                line_pitch: Some(KICAD_LINE_PITCH),
+                wrap_width: None,
+                font: TextFont::Stroke {
+                    width: PIN_PEN,
+                    font: StrokeFont::KiCad,
+                },
+                component: owner.map(|(i, _)| i),
+            });
+        }
+    }
+    if outlines > 0 || pins > 0 {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{outlines} outline(s) and {pins} pin(s) of the component layers are drawn on \
+                 layers of their own; a pin's number and function stand beside it in letters of \
+                 {PIN_TEXT} mm, and its copper is no pad of the part unless the copper file says so"
+            ),
+        );
+    }
+    if shortened > 0 {
+        notes.add(
+            Severity::Dropped,
+            format!(
+                "{shortened} component pin label(s) were shortened to {MAX_PIN_TEXT} characters; \
+                 the rest of their number and function was omitted"
+            ),
+        );
+    }
+    if !open.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "component outline(s) that do not end where they start, kept as they are drawn: {}",
+                listed(&open)
+            ),
+        );
+    }
+    if !unowned.is_empty() {
+        let names: Vec<String> = unowned.into_iter().collect();
+        notes.add(
+            Severity::Warning,
+            format!(
+                "outlines or pins of the component layers name no part, or none that is there \
+                 once and on that side, so their tie to a part was omitted: {}",
+                listed(&names)
+            ),
+        );
+    }
+    if !unknown.is_empty() {
+        let kinds: Vec<String> = unknown
+            .into_iter()
+            .map(|(kind, n)| format!("\"{kind}\" ({n})"))
+            .collect();
+        notes.add(
+            Severity::Dropped,
+            format!(
+                "component outline(s) of a type the Layer Format does not define were omitted: {}",
+                listed(&kinds)
+            ),
+        );
+    }
+    if over > 0 {
+        notes.add(
+            Severity::Dropped,
+            format!(
+                "{over} outline(s) and pin(s) of the component layers past the first {MAX_DRAWN} \
+                 were omitted"
             ),
         );
     }

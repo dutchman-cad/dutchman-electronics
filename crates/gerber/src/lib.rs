@@ -17,6 +17,10 @@
 //! copper with a pad, via, or hole is a net (`Net-1` and on). Flashes under a mask opening are
 //! pads, and without component layers the `.P` attributes give the parts.
 //!
+//! A test netlist beside the set (IPC-D-356, see `netlist.rs`) gives the real net names, and the
+//! pads of parts, of a set whose Gerber files state none. A placement file (`placement.rs`) gives
+//! the parts of a set without component layers.
+//!
 //! What is read: the outline from the profile; each copper layer as filled areas
 //! ([`board_model::CopperItem::Region`]), inner layers in `L` order; the legend as silkscreen
 //! areas; the solder mask as mask openings; the holes from the drill files, round and slotted,
@@ -53,6 +57,8 @@ mod job;
 mod lands;
 mod layer;
 mod net_index;
+mod netlist;
+mod placement;
 mod region_net;
 mod shape;
 
@@ -68,8 +74,8 @@ pub struct SetFile {
     pub bytes: Vec<u8>,
 }
 
-/// Whether a file's first bytes look like one of a set's files (a job, layer or drill file),
-/// so a caller gathering a folder can leave the others unread.
+/// Whether a file's first bytes look like one of a set's files (a job, layer, or drill file, a
+/// test netlist, or a placement file), so a caller gathering a folder can leave the others unread.
 pub fn is_set_file(head: &[u8]) -> bool {
     assemble::looks(head) != assemble::Looks::Other
 }
@@ -83,6 +89,10 @@ pub enum SetFileKind {
     Layer { function: bool },
     /// A drill file.
     Drill,
+    /// A test netlist (IPC-D-356), which names the nets of a set without net attributes.
+    Netlist,
+    /// A placement file (`.pos` or `.csv`), which has the parts of a set without component layers.
+    Placement,
 }
 
 /// What a file is by its first bytes, for a caller that has to pick a set's entry itself (a
@@ -94,6 +104,8 @@ pub fn set_file_kind(head: &[u8]) -> Option<SetFileKind> {
             function: assemble::states_function(head),
         }),
         assemble::Looks::Drill => Some(SetFileKind::Drill),
+        assemble::Looks::Netlist => Some(SetFileKind::Netlist),
+        assemble::Looks::Placement => Some(SetFileKind::Placement),
         assemble::Looks::Other => None,
     }
 }
@@ -117,7 +129,7 @@ pub fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError
 
 /// Reads a set as [`read_set`] does, and also what a design file keeps and the solid of a board
 /// does not show: the solder paste (on pads where an opening is the pad's shape, else drawn), the
-/// assembly and fabrication drawings, and the parts' data fields from the component layers
+/// glue, the drawings, and from the component layers the parts' outlines, pins, and data fields
 /// (manufacturer, part number, mount type, and the like).
 pub fn read_set_for_design(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
     check_set(files)?;

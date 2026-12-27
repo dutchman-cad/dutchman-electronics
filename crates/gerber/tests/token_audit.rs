@@ -184,6 +184,10 @@ fn the_audit_names_exactly_the_kinds_on_our_boards() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards"),
         &mut observed,
     );
+    walk(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fab-set/full"),
+        &mut observed,
+    );
     let documented: Kinds = DOC
         .lines()
         .filter(|line| line.starts_with("| "))
