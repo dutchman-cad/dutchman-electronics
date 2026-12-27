@@ -380,8 +380,9 @@ pub(super) fn merge<'e>(
         if let Some(port) = text(e, "pcb_port_id").filter(|id| !id.is_empty()) {
             return Some(Shared::Port(port, part));
         }
-        let number = e.get("port_hints")?.as_array()?.first()?.as_str()?;
-        Some(Shared::Number(number, part?)).filter(|_| !number.is_empty())
+        let hint = e.get("port_hints")?.as_array()?.first()?.as_str();
+        let number = hint.filter(|number| !number.is_empty())?;
+        Some(Shared::Number(number, part?))
     };
     for d in drawn.iter().filter(|d| !d.surface) {
         let own = copper.get(d.index).and_then(face);
