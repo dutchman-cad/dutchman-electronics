@@ -362,17 +362,17 @@ impl Turn {
                 code.angle += 180.0;
             }
         }
-        for table in &mut board.kept.tables {
-            self.layer(&mut table.layer);
-            for cell in &mut table.cells {
-                self.point(&mut cell.from);
-                self.point(&mut cell.to);
-                self.angle(&mut cell.angle);
-                if over {
-                    cell.angle += 180.0;
-                    cell.mirrored = !cell.mirrored;
+        // A table is columns and rows, with its header line below the first row. Turned or
+        // turned over it is none, so the board has its lines and texts, which go along.
+        if self.change == Change::Moved {
+            for table in &mut board.kept.tables {
+                for cell in &mut table.cells {
+                    self.point(&mut cell.from);
+                    self.point(&mut cell.to);
                 }
             }
+        } else {
+            board.kept.tables.clear();
         }
     }
 
