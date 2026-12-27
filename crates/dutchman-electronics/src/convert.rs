@@ -29,6 +29,7 @@ pub const USAGE: &str =
     "usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
@@ -76,6 +77,10 @@ options:
                    a .kicad_pro to take the net classes and minimums from as well.
                    A file named here that cannot be read stops the command
   --entry NAME     which file of a ZIP of Gerber files to start from
+  --layer NAME=ROLE
+                   for an ODB++ job: move a layer, such as F.FAB=silkscreen-top, or leave it
+                   out, such as USER.1=none. Repeat for more layers; `layers` lists the names
+  --layer-map FILE a text file with one NAME = ROLE on each line
   --mask-color COLOR
                    the solder mask's color, whatever the board file says: green, black,
                    matte-black, blue, red, purple, white, yellow, or numbers such as #101010
@@ -161,6 +166,8 @@ pub struct Request {
     pub board: Option<String>,
     pub project: Option<PathBuf>,
     pub entry: Option<String>,
+    /// The roles that `--layer` and `--layer-map` give layers of an ODB++ job.
+    pub layer_map: board_model::LayerMap,
     /// The colors that win over the file's.
     pub look: crate::look::Look,
     /// The person's own table of the parts' 3D models.
@@ -178,6 +185,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
     let (mut input, mut target, mut out) = (None, None, None);
     let (mut notes, mut strict, mut force) = (false, false, false);
     let (mut board, mut project, mut entry) = (None, None, None);
+    let mut layer_map = board_model::LayerMap::default();
     let mut look = crate::look::Look::default();
     let (mut model_map, mut module_map, mut heatsink_map) = (None, None, None);
     let mut rest = words.iter();
@@ -219,6 +227,13 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
                     .ok_or("--entry needs a file name inside the ZIP")?;
                 entry = Some(name.to_string());
             }
+            "--layer" => layer_map.push(rest.next().ok_or("--layer needs layer=role")?)?,
+            "--layer-map" => {
+                add_layer_map(
+                    &mut layer_map,
+                    rest.next().ok_or("--layer-map needs a file")?,
+                )?;
+            }
             flag if !matches!(flag, "--part-text" | "--silk-from")
                 && look.option(flag, || rest.next().copied())? => {}
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
@@ -245,11 +260,28 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
         board,
         project,
         entry,
+        layer_map,
         look,
         model_map,
         module_map,
         heatsink_map,
     })
+}
+
+/// Adds the entries of a `--layer-map` file to `map`.
+pub fn add_layer_map(map: &mut board_model::LayerMap, path: &str) -> Result<(), String> {
+    use std::io::Read as _;
+    // One byte more than a mapping may have, so that a longer file is refused, not cut.
+    const MOST: u64 = 64 * 1024 + 1;
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MOST).read_to_string(&mut text))
+        .map_err(|e| format!("layer map {path}: {e}"))?;
+    let entries = board_model::LayerMap::parse(&text)?;
+    for (name, role) in entries.0 {
+        map.push(&format!("{name}={role}"))?;
+    }
+    Ok(())
 }
 
 /// How a conversion went.
@@ -313,8 +345,12 @@ fn convert(
     if request.notes {
         check_source(&beside, opened())?;
     }
-    let (format, mut outcome) =
-        package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
+    let (format, mut outcome) = package::read_design_mapped(
+        &input,
+        request.board.as_deref(),
+        request.entry.as_deref(),
+        &request.layer_map,
+    )?;
     request.look.apply(&mut outcome);
     let mut colors = request
         .model_map
@@ -1771,6 +1807,8 @@ mod tests {
                 "q.PrjPcb",
                 "--entry",
                 "a.gbr",
+                "--layer",
+                "F.CU=copper-2",
                 "--force",
                 "--to",
                 "kicad",
@@ -1786,6 +1824,7 @@ mod tests {
                 board: Some("main".into()),
                 project: Some("q.PrjPcb".into()),
                 entry: Some("a.gbr".into()),
+                layer_map: board_model::LayerMap::parse("F.CU=copper-2").unwrap(),
                 look: crate::look::Look::default(),
                 model_map: None,
                 module_map: None,

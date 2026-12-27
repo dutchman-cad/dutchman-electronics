@@ -14,7 +14,9 @@
 pub mod circuit;
 pub mod connectivity;
 
+mod board_mapping;
 mod english_list;
+pub use board_mapping::{map_board, settle_layers, MappedBoard};
 pub use english_list::{english_list, Conjunction};
 
 mod layer_list;

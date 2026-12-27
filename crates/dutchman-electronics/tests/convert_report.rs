@@ -61,6 +61,7 @@ fn the_report_has_every_note_of_the_document_and_of_the_writer() {
             board: None,
             project: None,
             entry: None,
+            layer_map: Default::default(),
             look: Default::default(),
             model_map: None,
             module_map: None,

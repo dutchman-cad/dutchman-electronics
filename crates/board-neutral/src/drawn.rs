@@ -54,27 +54,47 @@ impl<'a> Drawings<'a> {
     }
 }
 
-/// The layer of a drilled plain pad, and all that its drawings have in common.
+/// The layer of a drilled pad, and all that its drawings have in common.
 fn drilled(item: &b::CopperItem) -> Option<(usize, String)> {
-    let b::CopperItem::Pad {
-        number,
-        net,
-        inner,
-        layer,
-        at,
-        bottom: None,
-        rotation_deg,
-        hole: Some(hole),
-        plated,
-        owner,
-        tented,
-        mask_expansion,
-        ..
-    } = item
-    else {
-        return None;
-    };
-    let settings = (tented, mask_expansion);
-    let key = (at, rotation_deg, hole, plated, owner, number, net, settings);
-    inner.is_empty().then(|| (*layer, format!("{key:?}")))
+    match item {
+        b::CopperItem::Pad {
+            number,
+            net,
+            inner,
+            layer,
+            at,
+            bottom: None,
+            rotation_deg,
+            hole: Some(hole),
+            plated,
+            owner,
+            tented,
+            mask_expansion,
+            ..
+        } => {
+            let settings = (tented, mask_expansion);
+            let key = (at, rotation_deg, hole, plated, owner, number, net, settings);
+            inner.is_empty().then(|| (*layer, format!("{key:?}")))
+        }
+        // Drawn in board coordinates, so it has no turn; the word keeps it apart from a plain pad.
+        b::CopperItem::PolygonPad {
+            number,
+            net,
+            inner,
+            layer,
+            at,
+            bottom: None,
+            hole: Some(hole),
+            plated,
+            owner,
+            tented,
+            mask_expansion,
+            ..
+        } => {
+            let settings = (tented, mask_expansion);
+            let key = (at, "drawn", hole, plated, owner, number, net, settings);
+            inner.is_empty().then(|| (*layer, format!("{key:?}")))
+        }
+        _ => None,
+    }
 }

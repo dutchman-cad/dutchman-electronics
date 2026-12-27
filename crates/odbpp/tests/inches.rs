@@ -26,14 +26,16 @@ impl Tree for Folder {
 }
 
 /// Each export in inches, and the folder of its twin.
-const PAIRS: [(&str, &str); 9] = [
+const PAIRS: [(&str, &str); 11] = [
     ("k10-four-layer-stackup", "boards"),
     ("k10-model-placements", "boards"),
     ("k10-one-track-arc-via", "boards"),
     ("k10-one-zone", "boards"),
     ("k10-outline-shapes", "boards"),
     ("k10-oval-drills", "cases"),
+    ("k10-pad-corners", "cases"),
     ("k10-pad-shapes-turned", "cases"),
+    ("k10-part-marks", "cases"),
     ("k10-silkscreen", "boards"),
     ("k10-via-tenting-spans", "boards"),
 ];

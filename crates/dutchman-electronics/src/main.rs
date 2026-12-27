@@ -58,10 +58,12 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--fail-on-boxes] [--part-text all|names|none]
                                 [--silk-from auto|drawing|made|both]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
        dutchman-electronics schematic <schematic.kicad_sch> [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
@@ -322,16 +324,8 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 .layer_map
                 .push(rest.next().ok_or("--layer needs layer=role")?)?,
             "--layer-map" => {
-                use std::io::Read;
                 let path = rest.next().ok_or("--layer-map needs a file")?;
-                let mut text = String::new();
-                std::fs::File::open(path)
-                    .and_then(|f| f.take(65537).read_to_string(&mut text))
-                    .map_err(|e| format!("layer map {path}: {e}"))?;
-                let map = board_model::LayerMap::parse(&text)?;
-                for (name, role) in map.0 {
-                    args.layer_map.push(&format!("{name}={role}"))?;
-                }
+                dutchman_electronics::convert::add_layer_map(&mut args.layer_map, path)?;
             }
             "--out" => out = Some(rest.next().ok_or("--out needs a folder")?.to_string()),
             "--board" => {
@@ -587,12 +581,13 @@ fn boxes_message(parts: &[serde_json::Value]) -> String {
     )
 }
 
-/// What `layers` was asked for: the file, `--board` and `--json`.
+/// What `layers` was asked for: the file, board, JSON, and layer roles.
 #[derive(Debug, Default, PartialEq)]
 struct LayersArgs {
     path: String,
     board: Option<String>,
     json: bool,
+    layer_map: board_model::LayerMap,
 }
 
 /// Parses the words after `layers`, or says what is wrong.
@@ -605,6 +600,13 @@ fn layers_args(words: &[&str]) -> Result<LayersArgs, String> {
             "--json" => args.json = true,
             "--board" => {
                 args.board = Some(rest.next().ok_or("--board needs a name")?.to_string());
+            }
+            "--layer" => args
+                .layer_map
+                .push(rest.next().ok_or("--layer needs layer=role")?)?,
+            "--layer-map" => {
+                let path = rest.next().ok_or("--layer-map needs a file")?;
+                dutchman_electronics::convert::add_layer_map(&mut args.layer_map, path)?;
             }
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if path.is_none() => path = Some(file.to_string()),
@@ -692,9 +694,10 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
 
 /// Lists the layers of a board file, or of the board of an Altium project.
 fn layers(args: &LayersArgs) -> ExitCode {
-    let listed = dutchman_electronics::package::list_layers(
+    let listed = dutchman_electronics::package::list_layers_mapped(
         std::path::Path::new(&args.path),
         args.board.as_deref(),
+        &args.layer_map,
     );
     match (listed, args.json) {
         (Ok((format, listed)), true) => print_json(&module::layers(format, &listed)),
@@ -1125,13 +1128,18 @@ mod layers_command_tests {
                 path: "p.PrjPcb".into(),
                 board: Some("b2".into()),
                 json: true,
+                layer_map: board_model::LayerMap::default(),
             })
         );
+        let mapped = layers_args(&["job", "--layer", "F.CU=copper-2", "--layer", "B.CU=none"]);
+        assert_eq!(mapped.map(|a| a.layer_map.0.len()), Ok(2));
         for words in [
             &[][..],
             &["a", "b"],
             &["a", "--board"],
             &["a", "--out", "d"],
+            &["a", "--layer"],
+            &["a", "--layer", "F.CU=paint"],
         ] {
             assert!(layers_args(words).is_err(), "{words:?}");
         }

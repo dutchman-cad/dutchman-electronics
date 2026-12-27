@@ -68,6 +68,12 @@ pub(super) fn read(
                     holes: Vec::new(),
                     owner: None,
                 },
+                Shape::Outline { points, .. } => Graphic::Area {
+                    layer: index,
+                    contour: contour(&points),
+                    holes: Vec::new(),
+                    owner: None,
+                },
                 Shape::Region { outer, holes } => Graphic::Area {
                     layer: index,
                     contour: contour(&outer),

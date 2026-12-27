@@ -35,7 +35,8 @@ A `left-out` listing alone does not mean all information on that layer is lost.
 | IPC-2581 | XML layer names, including `F.Cu`, `In1.Cu`, `In2.Cu`, `B.Cu`, silk, mask, and drill layers | Read by declared function and side: copper, silk, mask, outline, and drills. Other functions list as `left-out`; unsupported features are noted. Paste openings and stack information are read separately. |
 | GenCAD | `TOP`, `BOTTOM`, and the inner names that pads and tracks use (`INNER1` or `INNER-1`, for example, from KiCad); `BOARD` for the outline | Read copper and outline. The file has no other layers, and a layer mapping (`--layer`) does not apply to it. |
 | ODB++ | Matrix layer names, including signal, drill, solder mask, silkscreen, and `EDGE.CUTS` document layers | Read by matrix type and side; `EDGE.CUTS` supplies outline. Unknown mask side is noted and skipped. |
-| ODB++ | Paste, component, dielectric, and other matrix names | Listing says `left-out`. Read paste openings, parts, and dielectric thickness separately; other features are counted and noted rather than drawn. |
+| ODB++ | Paste and document matrix names, such as `F.PASTE`, `F.FAB`, `F.COURTYARD`, and `USER.1` | Listing says `left-out`. Noted and skipped unless mapped; [`convert`](../README.md#convert-a-board-to-another-programs-file) keeps paste openings and drawings. |
+| ODB++ | Component, dielectric, and drill matrix names, and `EDGE.CUTS` | Read as parts, stack, holes, and outline. They keep their roles: a mapping of one is an error. |
 
 We derive these groups from the readers' layer-listing code and the existing
 CC0 fixtures: Altium's shared boards README, KiCad's `k10-feature-sweep`,
@@ -58,6 +59,7 @@ We can instead pass `--layer-map FILE`, a UTF-8 file containing one
 For example, a file containing `Mechanical 1 = silkscreen-top` replaces the
 inline option in the second example. Limits are 64 KiB and 1024 entries.
 Options and file entries apply in order; the last entry for a source wins.
+For an ODB++ job, `layers` and `convert` take both options too; for other formats, only `read` does.
 Exact names are case-sensitive; KiCad also accepts unique custom layer names.
 `purpose:CourtyardTop` selects layers by purpose and side; purpose matching is
 case-insensitive. Exact-name mappings override purpose mappings. Unknown names

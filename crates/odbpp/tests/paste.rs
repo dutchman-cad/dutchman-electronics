@@ -155,7 +155,7 @@ fn each_export_notes_only_its_documentation_layers() -> Result<(), Failure> {
         ("k10-one-zone", vec![]),
         ("k10-outline-shapes", vec![]),
         ("k10-silkscreen", vec![]),
-        ("k10-via-tenting-spans", documentation(4, 2)),
+        ("k10-via-tenting-spans", vec![]),
     ] {
         let found: Vec<String> = read(board)?
             .notes

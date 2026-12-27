@@ -430,6 +430,7 @@ fn convert_writes_the_same_sections_and_never_over_the_table() {
         board: None,
         project: None,
         entry: None,
+        layer_map: Default::default(),
         look: Default::default(),
         model_map: None,
         heatsink_map: None,

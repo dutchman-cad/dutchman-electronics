@@ -1,0 +1,25 @@
+UNITS=MM
+#
+#Num Features
+#
+F 4
+
+#
+#Feature symbol names
+#
+$0 r100.0
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+L 0.0 0.0 60.0 0.0 0 P 0 
+L 60.0 0.0 60.0 -40.0 0 P 0 
+L 60.0 -40.0 0.0 -40.0 0 P 0 
+L 0.0 -40.0 0.0 0.0 0 P 0 

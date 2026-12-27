@@ -1,0 +1,34 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board k10-part-marks.kicad_pcb, which is next to this file.
+
+The source is a 50 x 30 mm two-layer board written by hand: twelve parts of one footprint with two
+1 x 1 mm pads each, which differ only in KiCad's marks (the `attr` line of the footprint). The last
+two are on the back. No part has a net.
+
+  part  marks                         .comp_mount_type   .no_pop
+  R1    smd                           1
+  R2    through_hole                  2
+  R3    (none)                        0
+  R4    smd dnp                       1                  yes
+  R5    through_hole dnp              2                  yes
+  R6    dnp                           0                  yes
+  R7    smd exclude_from_bom          1
+  R8    smd exclude_from_pos_files    1
+  R9    smd board_only                1
+  R10   smd exclude_from_bom dnp      1                  yes
+  R11   smd (back)                    1
+  R12   smd dnp (back)                1                  yes
+
+So `.no_pop` is KiCad's "do not populate", and the job does not say which parts the source keeps out
+of the bill of materials or the placement file.
+
+Source:   k10-part-marks.kicad_pcb
+Source SHA-256: c811902dd1aaeae1423614a4778f9e9aaa900b7b5232ddedba4d87dfb1d6b072
+Output:   k10-part-marks/ (42 files, 35864 bytes, not counting fonts/standard)
+Output tree SHA-256: 8cfbe4e60d5615939154585ab3ec56359e1086c936215f58ac172252531e9d8f
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-part-marks k10-part-marks.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.
