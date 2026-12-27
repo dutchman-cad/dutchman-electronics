@@ -354,6 +354,7 @@ const SAYS_WHAT: &[&str] = &[
     "other words",
     "replace",
     "straight",
+    "become one",
     "becomes",
     "unconnected",
     "unknown",
