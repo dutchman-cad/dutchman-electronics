@@ -16,6 +16,7 @@ mod gerber_set;
 pub mod heatsink_map;
 #[cfg(feature = "kicad")]
 mod kicad_project;
+pub mod layer_roles;
 #[cfg(feature = "librepcb")]
 mod librepcb_project;
 pub mod linked;

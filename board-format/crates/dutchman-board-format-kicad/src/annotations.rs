@@ -299,6 +299,14 @@ fn note_layer_number(name: &str) -> Option<usize> {
     Some(number)
 }
 
+/// The names under which KiCad shows its layers of notes. Its IPC-2581 files have only these.
+const SHOWN_NOTE_LAYERS: [(&str, &str); 4] = [
+    ("Dwgs.User", "User.Drawings"),
+    ("Cmts.User", "User.Comments"),
+    ("Eco1.User", "User.Eco1"),
+    ("Eco2.User", "User.Eco2"),
+];
+
 /// The KiCad layer of each mechanical layer that holds a drawing. A layer with the name of one of
 /// KiCad's own layers of notes is that layer, with the name it shows there. The others become
 /// user layers in ID order; a layer's own name goes into the table when it cannot be taken for
@@ -314,15 +322,23 @@ fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id,
     let mut kicad = BTreeSet::new();
     let mut taken = BTreeSet::new();
     let mut users = BTreeMap::new();
-    for (id, layer) in &mechanical {
+    let named = mechanical.iter().map(|(id, layer)| {
         let name = layer.name.as_deref().unwrap_or_default();
+        let shown = layer.attributes.get("shown_name").map(String::as_str);
+        (id, name, shown)
+    });
+    // A layer with KiCad's own name comes before one with the name that KiCad shows for it.
+    let shown_only = named.clone().filter_map(|(id, name, _)| {
+        let (kicad, shown) = (SHOWN_NOTE_LAYERS.into_iter()).find(|(_, shown)| *shown == name)?;
+        Some((id, kicad, Some(shown)))
+    });
+    for (id, name, shown) in named.chain(shown_only) {
         let Some(number) = note_layer_number(name) else {
             continue;
         };
         if !kicad.insert(name.to_string()) {
             continue;
         }
-        let shown = layer.attributes.get("shown_name").map(String::as_str);
         let own = match shown {
             Some(own)
                 if !own.is_empty()

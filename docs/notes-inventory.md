@@ -9,6 +9,16 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/ipc2581/src/copper.rs` | {count} dictionary shapes with a cutout omitted |
+| `crates/ipc2581/src/copper.rs` | {count} drawn features with a place or turn that cannot be read omitted |
+| `crates/ipc2581/src/copper.rs` | {count} drawn features with a place or turn that cannot be read (copper is missing, which can open a net) omitted |
+| `crates/ipc2581/src/copper.rs` | {count} drawn features past the limit of 500000 points, lines, and shapes on  drawing layers omitted |
+| `crates/ipc2581/src/copper.rs` | {count} line patterns ({other}) of lines drawn solid omitted |
+| `crates/ipc2581/src/lib.rs` | {count} package assembly drawings (only those on the file's own layers are read) omitted |
+| `crates/ipc2581/src/outlines.rs` | {count} package outlines that cannot be read omitted |
+| `crates/ipc2581/src/outlines.rs` | {count} package outlines of parts past the drawing limit omitted |
+| `crates/ipc2581/src/mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
+| `crates/ipc2581/src/mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
+| `crates/dutchman-electronics/src/package.rs` | With --layer, drawings on layers that have no role in `read` and none in the  mapping are omitted from the new file. |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavity Xform settings other than rotation omitted |
 | `crates/ipc2581/src/copper.rs` | {count} repeated slot cavities (the first is kept) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavities at the center of another one (the first is kept; a slot is  missing, which can open a net) omitted |
@@ -102,7 +112,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/lib.rs:788` | {} open or unreadable outline pieces |
 | `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
-| `crates/eagle-brd/src/mapping.rs:85` | {unmapped} pads or vias omitted: their copper layer is mapped to a non-copper role |
+| `crates/board-model/src/copper_mapping.rs` | {count} pads or vias omitted: their copper layer is mapped to a non-copper role |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
 | `crates/eagle-brd/src/pour.rs:624` | Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free |
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
@@ -117,7 +127,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
 | `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
-| `crates/eagle-brd/src/mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/board-model/src/copper_mapping.rs` | {count} pad(s) that the layer mapping changes: their solder paste was omitted |
 | `crates/eagle-brd/src/lib.rs` | Core or prepreg of each dielectric is omitted: the layerSetup design rule {setup} does not say a build that can be made |
 | `crates/eagle-brd/src/dimensions.rs` | 1 dimension annotation on layer {layer}: reference points {points} mm; type {dtype}; omitted: {why} |
 | `crates/eagle-brd/src/dimensions.rs` | {more} dimension(s) have settings that our sources do not explain, which are omitted: {names} |

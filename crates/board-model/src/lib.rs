@@ -14,6 +14,9 @@
 pub mod circuit;
 pub mod connectivity;
 
+mod copper_mapping;
+pub use copper_mapping::map_copper_roles;
+
 mod english_list;
 pub use english_list::{english_list, Conjunction};
 

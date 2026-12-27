@@ -276,13 +276,26 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     Ok(input)
 }
 
-/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
-/// one as `read --board` does): the format's id and every layer the file defines. A format that
-/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built.
+/// Lists the file's layers with their original roles.
 pub fn list_layers(
     path: &Path,
     board: Option<&str>,
 ) -> Result<(&'static str, Vec<board_model::LayerListing>), String> {
+    list_layers_mapped(path, board, &board_model::LayerMap::default())
+}
+
+/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
+/// one as `read --board` does): the format's id and every layer the file defines. A format that
+/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built. With a
+/// `mapping`, each layer it names shows its new role.
+pub fn list_layers_mapped(
+    path: &Path,
+    board: Option<&str>,
+    mapping: &board_model::LayerMap,
+) -> Result<(&'static str, Vec<board_model::LayerListing>), String> {
+    let mapped = |(format, listed): (&'static str, Vec<board_model::LayerListing>)| {
+        crate::layer_roles::mapped(listed, mapping).map(|listed| (format, listed))
+    };
     let format_of = |path: &Path, head: &[u8]| {
         let extension =
             crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
@@ -291,10 +304,16 @@ pub fn list_layers(
     };
     #[cfg(feature = "odbpp")]
     if let Some(listed) = crate::odb_job::layers_of(path)? {
+        if !mapping.0.is_empty() {
+            return Err(ODB_MAPPING.into());
+        }
         return Ok(("odbpp", listed));
     }
     #[cfg(feature = "librepcb")]
     if let Some(listed) = crate::librepcb_project::layers_of(path, board)? {
+        if !mapping.0.is_empty() {
+            return Err("--layer does not apply to a LibrePCB project yet".into());
+        }
         return Ok(("librepcb", listed));
     }
     let input = open(
@@ -311,17 +330,24 @@ pub fn list_layers(
     let format = format_of(&input.path, head)?;
     #[cfg(feature = "gerber")]
     if format.id() == "gerber_x2" {
-        return crate::gerber_set::layers(&input.path, &input.bytes).map(|l| (format.id(), l));
+        return crate::gerber_set::layers(&input.path, &input.bytes)
+            .and_then(|l| mapped((format.id(), l)));
     }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
             .layers_of_board(&input.bytes, board)
-            .map(|l| (format.id(), l))
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string())
+            .and_then(|l| mapped((format.id(), l)));
     }
     let listed = format.layers(&input.bytes).map_err(|e| e.to_string())?;
-    Ok((format.id(), listed))
+    // A role that `read` refuses for a layer is refused here in the same words.
+    if matches!(format.id(), "ipc2581" | "gencad") && !mapping.0.is_empty() {
+        format
+            .read_mapped(&input.bytes, mapping)
+            .map_err(|e| e.to_string())?;
+    }
+    mapped((format.id(), listed))
 }
 
 /// Project data passed to the package, without learning format details here.
@@ -884,6 +910,9 @@ pub struct Selection<'a> {
     pub downloads: Option<&'a crate::download::Downloader>,
 }
 
+#[cfg(feature = "odbpp")]
+const ODB_MAPPING: &str = "--layer does not apply to an ODB++ job yet";
+
 /// The board of the ODB++ job `path` holds, when it holds one and this build reads them.
 /// Its files are read from the folder or ZIP itself, so no layer mapping or ZIP entry applies.
 fn odb_board(
@@ -893,7 +922,7 @@ fn odb_board(
     #[cfg(feature = "odbpp")]
     if let Some(outcome) = crate::odb_job::read(path)? {
         if selection.layer_map.is_some() {
-            return Err("--layer does not apply to an ODB++ job yet".into());
+            return Err(ODB_MAPPING.into());
         }
         if let Some(name) = selection.entry {
             return Err(format!(
@@ -928,17 +957,29 @@ fn tree_board(
     Ok(crate::odbpp().zip(odb_board(path, selection)?))
 }
 
-/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
-/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
-/// and the board, with the notes on how it was opened.
+/// Reads the original design without a layer mapping.
 pub fn read_design(
     input: &Input,
     board: Option<&str>,
     entry: Option<&str>,
 ) -> Result<(String, board_model::ReadOutcome), String> {
+    read_design_mapped(input, board, entry, &board_model::LayerMap::default())
+}
+
+/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
+/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
+/// and the board, with the notes on how it was opened. The layers a `mapping` names have the roles it
+/// gives them.
+pub fn read_design_mapped(
+    input: &Input,
+    board: Option<&str>,
+    entry: Option<&str>,
+    mapping: &board_model::LayerMap,
+) -> Result<(String, board_model::ReadOutcome), String> {
     let selection = Selection {
         board,
         entry,
+        layer_map: (!mapping.0.is_empty()).then_some(mapping),
         ..Selection::default()
     };
     let head = input
@@ -1022,6 +1063,33 @@ fn read_design_board(
     input: &Input,
     selection: &Selection<'_>,
 ) -> Result<board_model::ReadOutcome, String> {
+    // A design file also keeps the courtyards, drawings, and package outlines of an IPC-2581 board,
+    // with a mapping too.
+    #[cfg(feature = "ipc2581")]
+    if format.id() == board_model::InputFormat::id(&ipc2581::Ipc2581) {
+        let none = board_model::LayerMap::default();
+        return ipc2581::Ipc2581
+            .read_for_design(&input.bytes, selection.layer_map.unwrap_or(&none))
+            .map_err(|e| e.to_string());
+    }
+    if let Some(mapping) = selection.layer_map {
+        #[cfg(feature = "tscircuit")]
+        if format.id() == "tscircuit_circuit_json" {
+            return tscircuit_json::CircuitJson
+                .read_board_mapped(&input.bytes, selection.board, mapping)
+                .map_err(|e| e.to_string());
+        }
+        let mut outcome =
+            read_mapped_board(format, &input.path, &input.bytes, selection.entry, mapping)?;
+        outcome.notes.push(Note {
+            severity: Severity::Dropped,
+            message:
+                "With --layer, drawings on layers that have no role in `read` and none in the \
+                      mapping are omitted from the new file."
+                    .into(),
+        });
+        return Ok(outcome);
+    }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
