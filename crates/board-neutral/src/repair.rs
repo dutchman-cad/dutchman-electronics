@@ -870,6 +870,7 @@ fn search_work(doc: &n::Document, object: &Object) -> u64 {
             [
                 board.graphics.len(),
                 board.texts.len(),
+                board.keepouts.len(),
                 board.variants.len(),
             ]
             .into_iter()
