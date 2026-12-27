@@ -741,6 +741,12 @@ fn a_layer_with_the_name_of_one_of_kicads_stays_that_layer() {
     ] {
         assert_eq!(written.matches(entry).count(), 1, "{entry}\n{written}");
     }
+    // In the order of KiCad's numbers, not of our IDs.
+    let places = ["(17 ", "(27 ", "(39 ", "(41 ", "(43 "].map(|number| written.find(number));
+    assert!(
+        places.is_sorted() && places.iter().all(Option::is_some),
+        "{written}"
+    );
     for id in ["m1", "m2", "m3", "m4", "m5"] {
         assert!(!any_note(&encoded, &format!("layers/{id}")), "{id}");
     }
