@@ -46,6 +46,11 @@ fn ink(objects: &[Object]) -> (Vec<Area>, usize) {
         let Graphic::Path { contour, width, .. } = graphic else {
             panic!("{graphic:?}");
         };
+        // A path does not jump: each segment starts where the one before it ended.
+        for pair in contour.segments.windows(2) {
+            let gap = shape::dist(shape::ends(&pair[0]).1, shape::ends(&pair[1]).0);
+            assert!(gap <= TOLERANCE, "{gap}: {pair:?}");
+        }
         for segment in contour.segments {
             for chord in course(vec![segment]).windows(2) {
                 let pen = shape::stadium(chord[0], chord[1], width / 2.0);

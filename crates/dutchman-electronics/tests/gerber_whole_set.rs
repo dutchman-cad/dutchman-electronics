@@ -322,7 +322,8 @@ fn circuit_json_keeps_the_drawings_it_can_or_names_the_layer() {
     }
     for (list, pen) in [(&assembly, 0.05), (&dots, 0.2)] {
         for e in list {
-            assert!((width(e).unwrap() - pen).abs() < 1e-9, "{e}");
+            // The glue dot of D1 has a pen of 0.199999.
+            assert!((width(e).unwrap() - pen).abs() < 0.001, "{e}");
             assert!(!field(e, "pcb_component_id").is_empty(), "{e}");
         }
     }
