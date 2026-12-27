@@ -11,6 +11,8 @@ use crate::standard::{chip_led, seen_from_above, Standard};
 const MAX_STANDOFF: f64 = 0.5;
 /// A generous plausibility guard, not a manufacturer's package tolerance.
 const MAX_HEIGHT_RATIO: f64 = 4.0;
+/// Half of the last digit that the report shows, in millimeters.
+const SAME_HEIGHT: f64 = 0.000_5;
 
 pub(super) fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     // LEDs retain their separate rule, including several blocks for a base and lens.
@@ -33,8 +35,9 @@ pub(super) fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>)
         found.with_height(height).map(|resized| (height, resized))
     });
     match result {
-        // Heights equal within 1 nm change neither geometry nor notes.
-        Ok((height, _)) if (height - found.height()).abs() <= 1e-6 => (found, None),
+        // Heights that the report would show as the same change neither geometry nor notes: a file
+        // in mils gives 0.49999 mm for 0.5 mm.
+        Ok((height, _)) if (height - found.height()).abs() < SAME_HEIGHT => (found, None),
         Ok((height, resized)) => {
             let message = format!(
                 "height {height:.3} mm, as the file's own body of this part gives it, in place \

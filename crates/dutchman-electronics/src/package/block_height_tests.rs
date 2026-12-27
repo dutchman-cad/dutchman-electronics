@@ -144,6 +144,10 @@ fn no_height_and_an_equal_height_keep_geometry_and_notes_unchanged() {
     let (found, note) = chosen(&board);
     assert_eq!(found, original);
     assert!(note.is_none());
+    // The rounding of a file in mils is no other height.
+    let (found, note) = chosen(&self::board("R_0603", Side::Top, 0.449_99));
+    assert_eq!(found, original);
+    assert!(note.is_none());
     board.components[0].models.clear();
     let (found, note, _) =
         standard_body(&Recognizer::new(&board), &board.components[0], false).unwrap();
