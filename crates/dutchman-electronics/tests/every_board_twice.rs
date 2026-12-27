@@ -28,13 +28,27 @@ use std::path::{Path, PathBuf};
 #[path = "support/every_board.rs"]
 mod every_board;
 
+/// The board data names the file that it was made from, and the second reading has another one.
+fn without_input_name(bytes: &[u8]) -> Vec<u8> {
+    let mut data: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    if let Some(data) = data.as_object_mut() {
+        data.remove("board");
+        data.remove("source");
+    }
+    serde_json::to_vec_pretty(&data).unwrap()
+}
+
 /// The bytes of each written file, by its path from the folder of the board.
 fn contents(folder: &Path, written: &[PathBuf]) -> BTreeMap<PathBuf, Vec<u8>> {
     written
         .iter()
         .map(|path| {
             let name = path.strip_prefix(folder).unwrap_or(path).to_path_buf();
-            (name, std::fs::read(path).unwrap())
+            let mut bytes = std::fs::read(path).unwrap();
+            if name.to_string_lossy().ends_with(".board-data.json") {
+                bytes = without_input_name(&bytes);
+            }
+            (name, bytes)
         })
         .collect()
 }
@@ -102,6 +116,10 @@ fn check(source: &Source, target: Target) -> Vec<String> {
     let mut first = first;
     // A KiCad board brings its own rules file, so the command writes none for one and says so.
     first.retain(|name, _| name.extension() != Some(OsStr::new("kicad_dru")));
+    // A neutral document is one file: what stands beside it is made from the source board.
+    if target == Target::Neutral {
+        first.retain(|name, _| name.as_os_str() == every_board::file_name(target));
+    }
     let again = match target {
         Target::Neutral => neutral_again(board),
         _ => run(board, "again").map(|(again, _)| again),
