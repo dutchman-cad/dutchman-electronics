@@ -362,17 +362,17 @@ impl Turn {
                 code.angle += 180.0;
             }
         }
-        for table in &mut board.kept.tables {
-            self.layer(&mut table.layer);
-            for cell in &mut table.cells {
-                self.point(&mut cell.from);
-                self.point(&mut cell.to);
-                self.angle(&mut cell.angle);
-                if over {
-                    cell.angle += 180.0;
-                    cell.mirrored = !cell.mirrored;
+        // A table is columns and rows, with its header line below the first row. Turned or
+        // turned over it is none, so the board has its lines and texts, which go along.
+        if self.change == Change::Moved {
+            for table in &mut board.kept.tables {
+                for cell in &mut table.cells {
+                    self.point(&mut cell.from);
+                    self.point(&mut cell.to);
                 }
             }
+        } else {
+            board.kept.tables.clear();
         }
     }
 
@@ -485,8 +485,8 @@ fn say_inner_shapes(board: &mut Board) {
 ///
 /// A copper layer goes to the row of the layer that is as far from the bottom as it is from the
 /// top, so that a table in the order of the stack stays in that order. Every other layer keeps
-/// its row and changes its side. The name of a copper row stays, as it says the place in the
-/// stack.
+/// its row and changes its side. The names of a copper row and of a sheet of the stack stay, as
+/// they say the place in the stack.
 fn turn_layers_over(board: &mut Board) -> Vec<usize> {
     let old = board.layers.clone();
     let mut mates: Vec<usize> = (0..old.len()).collect();
@@ -546,7 +546,16 @@ fn turn_layers_over(board: &mut Board) -> Vec<usize> {
     for sheet in &mut board.strata {
         sheet.layer = sheet.layer.map(|l| mates.get(l).copied().unwrap_or(l));
     }
+    // The name of a sheet says its place too, as "dielectric 1" does, so the names stay.
+    let names: Vec<String> = board
+        .strata
+        .iter()
+        .map(|sheet| sheet.name.clone())
+        .collect();
     board.strata.reverse();
+    for (sheet, name) in board.strata.iter_mut().zip(names) {
+        sheet.name = name;
+    }
     if let Some(stack) = &mut board.stack {
         stack.copper.reverse();
         stack.mask.reverse();
@@ -632,6 +641,24 @@ pub fn reordered(board: &Board) -> Board {
             .for_each(|i| *i = at(&graphics, *i));
         size.text = size.text.map(|text| at(&texts, text));
     }
+    for table in &mut board.kept.tables {
+        table
+            .graphics
+            .iter_mut()
+            .for_each(|i| *i = at(&graphics, *i));
+        table.texts.iter_mut().for_each(|i| *i = at(&texts, *i));
+        table.graphics.sort_unstable();
+        table.texts.sort_unstable();
+    }
+    for picture in &mut board.kept.pictures {
+        picture.component = picture.component.map(|part| at(&parts, part));
+    }
+    for code in &mut board.kept.barcodes {
+        code.component = code.component.map(|part| at(&parts, part));
+    }
+    for variant in board.kept.variants.values_mut() {
+        rekey(&mut variant.parts, &parts);
+    }
     rekey(&mut board.pad_paste, &copper);
     rekey(&mut board.hole_paste, &copper);
     rekey(&mut board.zone_settings.pads, &copper);
@@ -641,6 +668,7 @@ pub fn reordered(board: &Board) -> Board {
         &mut board.footprint_mask,
         &mut board.footprint_paste,
         &mut board.further_layers,
+        &mut board.outer_pads,
     ] {
         *own = own.iter().map(|&i| at(&copper, i)).collect();
     }

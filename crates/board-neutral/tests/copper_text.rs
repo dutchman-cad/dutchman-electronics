@@ -496,3 +496,12 @@ fn the_letters_of_one_board_have_a_limit() {
     assert_eq!(refusal.kind, RefusalKind::Budget);
     assert_eq!(refusal.code, "budget.max_work_units");
 }
+
+#[test]
+fn a_text_that_only_looks_different_is_not_called_lost() {
+    let doc = convert_read(&kicad("embedded-font-probe")).unwrap();
+    let here = |n: &&Note| n.message.contains("but does not include it");
+    let notes: Vec<&Note> = doc.notes.iter().filter(here).collect();
+    assert!(!notes.is_empty());
+    assert!(notes.iter().all(|n| n.code == "geometry.approximated"));
+}

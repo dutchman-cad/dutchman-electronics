@@ -56,6 +56,8 @@ pub(crate) fn note(
         note.count = lone.count as u64;
         let pours: BTreeSet<&String> = lone.shapes.iter().filter_map(|i| shapes.get(*i)).collect();
         note.field_paths = pours.into_iter().cloned().collect();
+        // The pours are fewer than the pieces that lie in them.
+        note.omitted_examples = note.count.saturating_sub(note.field_paths.len() as u64);
         notes.push(note);
     }
 }

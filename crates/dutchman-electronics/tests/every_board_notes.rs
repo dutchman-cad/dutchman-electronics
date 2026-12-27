@@ -66,6 +66,7 @@ const FIELDS: &[&str] = &[
     "models",
     "not_fitted",
     "number",
+    "opacity",
     "outline",
     "owner",
     "pad_paste",
@@ -152,12 +153,49 @@ fn followed(schema: &'static Value) -> Vec<&'static Value> {
     found
 }
 
+/// A path names a pad, and all that a footprint holds, by the part that has it, so that a note
+/// leads to one object on the board. The document holds them in the footprint of the part. A pad
+/// there also has a net, paste, and mask on a face, which the document says elsewhere or not at
+/// all, so a path ends at the pad.
+fn in_footprint(parts: &[String], document: &Value) -> Vec<String> {
+    let [boards, board, components, id, rest @ ..] = parts else {
+        return parts.to_vec();
+    };
+    let below = rest.first().map(String::as_str);
+    if components != "components" || !matches!(below, Some("pads" | "footprint")) {
+        return parts.to_vec();
+    }
+    let part = document.get(boards).and_then(|b| b.get(board));
+    let part = part.and_then(|b| b.get(components)?.get(id));
+    // A part that was left out is not there: its footprint has its number.
+    let footprint = part.and_then(|part| part.get("footprint")?.as_str());
+    let footprint = footprint.map_or_else(
+        || id.replace("component-", "footprint-"),
+        ToString::to_string,
+    );
+    let mut rest = rest;
+    if below == Some("footprint") {
+        rest = &rest[1..];
+    } else if let [_, _, field @ ..] = rest {
+        let own = match field {
+            [name] => matches!(name.as_str(), "net" | "paste"),
+            [name, face] => name == "mask" && matches!(face.as_str(), "top" | "bottom"),
+            _ => false,
+        };
+        if own {
+            rest = &rest[..2];
+        }
+    }
+    let start = [boards, board, &"footprints".to_string(), &footprint];
+    start.into_iter().chain(rest).cloned().collect()
+}
+
 /// Whether a path of the document names something in it. A field that the document leaves unset
 /// is there when the schema knows it; an entry of a map or a list is there only when it is.
 fn is_in_document(parts: &[String], document: &Value, board: &Board) -> bool {
     let mut schemas = followed(schema());
     let mut value = Some(document);
-    for part in parts {
+    for part in &in_footprint(parts, document) {
         let field = schemas
             .iter()
             .find_map(|s| s.get("properties").and_then(|p| p.get(part)));
@@ -277,6 +315,8 @@ fn is_there(object: Object, source: &ReadOutcome, back: &ReadOutcome, all: &[Pie
 /// Words that say that something is lost, changed, or for the reader to do. The list is ours: it
 /// holds what the sentences of the two writers say, and a new sentence may need a new word.
 const SAYS_WHAT: &[&str] = &[
+    "already",
+    "another size",
     "approximat",
     "broken",
     "cannot",
@@ -284,22 +324,38 @@ const SAYS_WHAT: &[&str] = &[
     "different",
     "do not",
     "does not",
+    "drawn as",
+    "draws them",
     "flattened",
+    "gets the size",
+    "gone",
+    "has no net",
+    "has none",
+    "higher or lower",
+    "holds each as",
     "instead",
     "is now",
+    "is used",
     "left out",
     "less",
     "lose",
     "lost",
+    "lower than",
     "missing",
     "no longer",
+    "no place for",
     "not ",
     "omitted",
     "only",
+    "other letters",
+    "other words",
     "replace",
     "straight",
+    "becomes",
+    "unconnected",
     "unknown",
     "without",
+    "written as",
 ];
 
 /// What is wrong with the sentence of a note about a loss.
@@ -346,8 +402,32 @@ fn kind_of(path: &str) -> String {
 /// the objects, or their names with one path to the list that holds all of them.
 fn counts_what_it_names(note: &Note) -> bool {
     let counts = |listed: usize| (listed as u64).saturating_add(note.omitted_examples);
+    let objects: BTreeSet<Vec<String>> = note.field_paths.iter().map(|p| object_of(p)).collect();
+    // One thing may be said of several fields of one object.
+    let fields_of_one = note.count == 1 && note.omitted_examples == 0 && objects.len() == 1;
     note.count == counts(note.field_paths.len())
         || (!note.objects.is_empty() && note.count == counts(note.objects.len()))
+        || fields_of_one
+}
+
+/// The path of the object that a path leads into: up to the first ID or place in a list after the
+/// board, with that of the pad when it is one of a part.
+fn object_of(path: &str) -> Vec<String> {
+    let parts = parts(path);
+    let start = if parts.first().is_some_and(|p| p == "boards") {
+        2
+    } else {
+        0
+    };
+    let is_id = |part: &String| part.chars().any(|c| c.is_ascii_digit());
+    let mut end = parts.len();
+    if let Some(at) = parts.iter().skip(start).position(is_id) {
+        end = start + at + 1;
+        if parts.get(end).is_some_and(|p| p == "pads") {
+            end = parts.len().min(end + 2);
+        }
+    }
+    parts.into_iter().take(end).collect()
 }
 
 fn compare(shown: &Shown, back: Option<&ReadOutcome>) -> Vec<String> {
