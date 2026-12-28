@@ -19,6 +19,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
 | `crates/ipc2581/src/mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
 | `crates/dutchman-electronics/src/package.rs` | With --layer, drawings on layers that have no role in `read` and none in the  mapping are omitted from the new file. |
+| `crates/dutchman-electronics/src/package.rs` | via covers are not modeled |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavity Xform settings other than rotation omitted |
 | `crates/ipc2581/src/copper.rs` | {count} repeated slot cavities (the first is kept) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavities at the center of another one (the first is kept; a slot is  missing, which can open a net) omitted |
@@ -39,6 +40,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
 | `crates/kicad-pcb/src/reader.rs` | drawing item(s) of zero width on the {side} solder mask omitted |
+| `crates/kicad-pcb/src/reader.rs` | track(s) and track arc(s) of zero width omitted: KiCad plots no copper for them |
+| `crates/kicad-pcb/src/reader.rs` | track arc(s) with all three points on one line were read as straight tracks |
+| `crates/board-model/src/connectivity.rs` | {flat} track(s) and track arc(s) of zero width are no copper; the connectivity check omitted them |
 | `crates/board-neutral/src/models/links.rs` | A link to the 3D model file {name:?} is omitted: the board has a different  link that ends in the same name, and without its folder, which can name a  person or a computer, the two would be one. Add the right model here. |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width of zero, so it is omitted from  the new file. Draw it there by hand if the board needs it. |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width that is not a number, so it is  omitted from the new file. Draw it there by hand if the board needs it. |

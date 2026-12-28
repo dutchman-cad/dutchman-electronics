@@ -1,0 +1,15 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-copper-polygons: filled polygons drawn on copper, with a net and without one, on both sides, with and without an outline stroke. The board was written as text by fixtures/kicad/build_k10_own_cases.py, then loaded and saved by KiCad 10.0.9 (kicad-cli pcb upgrade --force; file version 20260206). All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 40 x 20, two copper layers, 1.6 thick, with KiCad's default stackup. No parts.
+
+| Layer | Net | Stroke | Corners |
+|---|---|---|---|
+| F.Cu | GND | 0 | (4, 4), (12, 4), (12, 7), (8, 7), (8, 12), (4, 12) |
+| F.Cu | none | 0 | (16, 4), (24, 4), (20, 10) |
+| B.Cu | GND | 0.2 | (4, 4), (10, 4), (10, 9), (4, 9) |
+| B.Cu | none | 0.3 | (28, 4), (36, 4), (36, 12), (32, 14), (28, 12) |
+
+A stroke lies half inside and half outside the corners, so the copper of the two back polygons reaches 0.1 and 0.15 past them, with round corners.
+KiCad 10.0.9 keeps a width of 0 on a filled polygon when it saves.

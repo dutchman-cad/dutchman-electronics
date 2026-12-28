@@ -1,0 +1,17 @@
+UNITS=MM
+#
+#Num Features
+#
+F 1
+#
+#Layer features
+#
+S P 0 
+OB 150.0 -100.0 I
+OS 150.0 -100.0
+OS 150.0 -130.0
+OS 100.0 -130.0
+OS 100.0 -100.0
+OS 150.0 -100.0
+OE
+SE

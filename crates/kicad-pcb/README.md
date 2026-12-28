@@ -255,10 +255,10 @@ properties, remain in grouped Info notes when geometry cannot use them.
 
 ### Via protection
 
-We read per-via `(filling)`, `(capping)`, and front/back `(plugging)` settings
-from our original `k10-via-fill` board saved by KiCad 10.0.8. Unknown or absent
-settings remain unknown. Covering remains unknown, including explicit `no`;
-we report an Info note when a via enables covering. Tenting remains separate.
+We read per-via `(filling)`, `(capping)`, and front/back `(plugging)` and `(covering)`
+settings from our original boards `k10-via-fill`, saved by KiCad 10.0.8, and
+`k10-via-protection`, saved by KiCad 10.0.9. Unknown or absent settings remain
+unknown, and an explicit `no` reads as no. Tenting remains separate.
 We have not established inherited board defaults for these protection settings.
 
 Filled vias produce solid cylinders in the Plating part over their drilled

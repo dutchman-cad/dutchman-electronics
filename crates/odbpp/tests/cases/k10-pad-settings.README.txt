@@ -1,0 +1,25 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board
+../../../kicad-pcb/tests/boards/k10-pad-settings.kicad_pcb.
+
+The source is a 50 x 20 mm two-layer board with twenty rounded pads, ten on each side, each with one
+setting of its own.
+
+What the export says, beside the numbers of the board's README.txt (Y is written negated):
+  - Mask openings: 3.2 x 2.2 for pad 1, 3 x 2 for the others.
+  - Paste openings: 2.9 x 1.9 for pad 2, 2.4 x 1.6 for pad 3, 2.3 x 1.5 for pad 4, 3 x 2 for the
+    others.
+  - Every opening has the pad's own corner radius of 0.5. KiCad's Gerber plots grow or shrink it with
+    the opening: the sizes agree, the corners do not.
+  - The clearance and the thermal settings are not in the file.
+
+Source:   ../../../kicad-pcb/tests/boards/k10-pad-settings.kicad_pcb
+Source SHA-256: abdaffb13328c63e166e2dffb01672786321f34687bf06270b024948f572ff8c
+Output:   k10-pad-settings/ (50 files, 17180 bytes, not counting fonts/standard)
+Output tree SHA-256: 0d0bae201dfba9a6925a9f4aace3cb7cab73b46f26b35a3348b597c3f575177c
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-pad-settings k10-pad-settings.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.

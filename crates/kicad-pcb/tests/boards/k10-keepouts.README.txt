@@ -1,0 +1,12 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-keepouts: rule areas that keep out one kind of thing each: tracks, vias, pads, copper pours (copperpour), and footprints, in this order from left to right. The board was written as text by fixtures/kicad/build_k10_own_cases.py, then loaded and saved by KiCad 10.0.9 (kicad-cli pcb upgrade --force; file version 20260206). All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 50 x 40, four copper layers (F.Cu, In1.Cu, In2.Cu, B.Cu), 1.6 thick, with KiCad's default stackup. No copper.
+
+For the kinds i = 0 to 4, with x = 4 + 9 i:
+  on In1.Cu alone:            the square (x, 4) to (x + 6, 10)
+  on all four copper layers:  the square (x, 15) to (x + 6, 21)
+  in the footprint U1, on B.Cu alone: the triangle (x, 28), (x + 6, 28), (x + 3, 36)
+
+U1 is at (25, 32) on the top, turned 90 degrees. A rule area in a footprint has board coordinates in the file, so U1's place and turn do not move the triangles. KiCad 10.0.9 saves "all copper layers" as the list "F.Cu" "B.Cu" "In1.Cu" "In2.Cu".
