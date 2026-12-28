@@ -218,7 +218,7 @@ A stroke font is named. A TrueType font is named too, with no resource: the adap
 font files in the document. Validation says so with `resource.unresolved` at the font, and a
 note at the font of the text names it. A TrueType font whose name is empty is not stated at all.
 
-A text that is in the document has no note that calls it lost. A `target.intent_flattened` note is
+A text that is in the document has no note on the whole text. A `target.feature_dropped` note is
 at the detail that changed, below `/boards/board/texts/text-<index>`:
 
 | Path | What changed |

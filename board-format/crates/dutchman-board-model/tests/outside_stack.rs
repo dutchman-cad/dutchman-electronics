@@ -32,16 +32,17 @@ fn board() -> Value {
     })
 }
 
-/// The layers outside the stack, and each of them that has copper, with the paths of that.
-fn outside(value: Value) -> (Vec<String>, Vec<(String, Vec<String>)>) {
+/// The layers outside the stack, and each of them that has copper, with the count and the paths.
+fn outside(value: Value) -> (Vec<String>, Vec<(String, u64, Vec<String>)>) {
     let doc: Document = serde_json::from_value(value).unwrap();
     let board = &doc.boards["b"];
     let layers = layers_outside_stack(board);
     let copper = copper_outside_stack(board, "/boards/b");
     let paths = copper.into_iter().map(|(id, listed)| {
         let note = listed.note(Note::new("target.feature_dropped", Stage::Encode, "x"));
-        assert_eq!(note.count, note.field_paths.len() as u64);
-        (id.to_string(), note.field_paths)
+        let listed = note.field_paths.len() as u64;
+        assert_eq!(note.count, listed + note.omitted_examples);
+        (id.to_string(), note.count, note.field_paths)
     });
     let layers = layers.into_iter().map(String::from).collect();
     (layers, paths.collect())
@@ -64,7 +65,7 @@ fn a_stack_without_copper_leaves_no_layer_out() {
 }
 
 #[test]
-fn every_object_with_copper_there_counts_once() {
+fn every_object_with_copper_there_is_counted_and_listed_once() {
     let ring = json!({"state":"shape","shape":{"type":"circle","diameter":0.8}});
     let bare = json!({"state":"no_copper"});
     let drill = json!([{"id":"d","profile":{"type":"round","diameter":0.4},"plating":"plated",
@@ -91,10 +92,10 @@ fn every_object_with_copper_there_counts_once() {
     b["components"] = json!({"r1": part(1), "r2": part(2)});
     // One track, one via, and the pad that two parts have.
     let (_, copper) = outside(value);
-    let [(layer, paths)] = copper.as_slice() else {
+    let [(layer, count, paths)] = copper.as_slice() else {
         panic!("{copper:?}")
     };
-    assert_eq!(layer, "spare");
+    assert_eq!((layer.as_str(), *count), ("spare", 4));
     assert_eq!(
         paths,
         &[

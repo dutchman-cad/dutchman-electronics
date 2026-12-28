@@ -43,16 +43,17 @@ pub fn layers_outside_stack(board: &Board) -> BTreeSet<&str> {
 /// their own path, and a zone, a via, or a pad by the path of its copper there. A layer without
 /// copper is not in the list. `path` is the path of the board.
 ///
-/// A pad is in its footprint, so it counts once, however many components have it.
+/// A pad, a drawing, or a text of a footprint counts once for each component that has it, and is
+/// listed once, in its footprint.
 pub fn copper_outside_stack<'a>(board: &'a Board, path: &str) -> BTreeMap<&'a str, Listed> {
     let outside = layers_outside_stack(board);
     let mut found: BTreeMap<&str, Listed> = BTreeMap::new();
     if outside.is_empty() {
         return found;
     }
-    let mut add = |layer: &str, path: &dyn Fn() -> String| {
+    let mut add = |layer: &str, times: u64, path: &dyn Fn() -> String| {
         if let Some(&layer) = outside.get(layer) {
-            found.entry(layer).or_default().add(path());
+            found.entry(layer).or_default().add_times(path(), times);
         }
     };
     let ring = |object: &str, layer: &str| object_path(object, "padstack/layers", layer);
@@ -78,23 +79,28 @@ pub fn copper_outside_stack<'a>(board: &'a Board, path: &str) -> BTreeMap<&'a st
             add(layer, &|| ring(&object_path(path, "vias", id), layer));
         }
     }
-    let placed: BTreeSet<&Id> = board.components.values().map(|c| &c.footprint).collect();
-    for id in placed {
+    // Each footprint is looked at once, however many components have it.
+    let mut placed: BTreeMap<&Id, u64> = BTreeMap::new();
+    for component in board.components.values() {
+        let times = placed.entry(&component.footprint).or_default();
+        *times = times.saturating_add(1);
+    }
+    for (id, times) in placed {
         let Some(footprint) = board.footprints.get(id) else {
             continue;
         };
         for (pad_id, pad) in &footprint.pads {
             for layer in drawn(&pad.padstack) {
-                add(layer, &|| ring(&pad_path(path, id, pad_id), layer));
+                add(layer, times, &|| ring(&pad_path(path, id, pad_id), layer));
             }
         }
         let own =
             |list: &str, item: &str| object_path(&object_path(path, "footprints", id), list, item);
         for (item, graphic) in &footprint.graphics {
-            add(&graphic.layer, &|| own("graphics", item));
+            add(&graphic.layer, times, &|| own("graphics", item));
         }
         for (item, text) in &footprint.texts {
-            add(&text.layer, &|| own("texts", item));
+            add(&text.layer, times, &|| own("texts", item));
         }
     }
     found
