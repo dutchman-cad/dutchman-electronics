@@ -181,6 +181,8 @@ fn only_files_in_the_boards_folder_are_read() {
         "3dmodels\\back.step".to_string(),
         "3dmodels/two%20words.step".to_string(),
     ];
+    // Links that only a Unix system can make join them below.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut refused = vec![
         "../outside.step".to_string(),
         "3dmodels/../../outside.step".to_string(),
