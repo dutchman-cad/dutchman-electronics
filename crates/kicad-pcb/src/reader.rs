@@ -105,7 +105,7 @@ impl Tally {
     /// when there are more.
     fn named(&mut self, severity: Severity, category: &str, name: String) {
         self.add(severity, category);
-        let names = self.details.entry(category.into()).or_default();
+        let (names, _) = self.details.entry(category.into()).or_default();
         if names.len() < MAX_NAMED {
             names.insert(name);
         } else if !names.contains(&name) {
