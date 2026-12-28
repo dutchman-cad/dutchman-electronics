@@ -19,10 +19,13 @@ mod board_mapping;
 mod english_list;
 pub mod kept;
 pub use board_mapping::{
-    apply_roles, map_board, settle_layers, unsay_drawn_over, MappedBoard, RoleRules,
+    apply_roles, map_board, move_layers, settle_layers, unsay_drawn_over, MappedBoard, RoleRules,
 };
+mod design_mapping;
+pub use design_mapping::{map_design, DesignMapping};
 pub use english_list::{english_list, Conjunction};
 
+mod item_places;
 mod layer_list;
 mod layer_mapping;
 mod marks;

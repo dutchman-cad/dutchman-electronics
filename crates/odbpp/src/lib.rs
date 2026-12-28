@@ -383,7 +383,7 @@ impl Job {
     /// Like [`Job::read_mapped`], for a design file: also the drawings on the documentation layers
     /// and the outlines of the packages, on layers of the kind [`board_model::LayerKind::Other`].
     /// Each copper layer keeps its place in the stack, and what the mapping moves goes to the
-    /// layer with that role.
+    /// layer with that role ([`board_model::settle_layers`]).
     pub fn read_for_design(
         &self,
         tree: &dyn Tree,
@@ -533,7 +533,7 @@ impl Job {
         if !map.0.is_empty() {
             let mapped = self.map_layers(&mut board, map, &mut notes)?;
             if design {
-                board_model::settle_layers(&mut board, &mapped);
+                board_model::settle_layers(&mut board, &mapped, &mut notes)?;
             }
         }
         // The lists grew item by item, which leaves room for up to as many items again.

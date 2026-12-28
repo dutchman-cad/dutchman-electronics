@@ -5911,7 +5911,7 @@ pub(crate) fn read(
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
         // paste belongs. Pads that stay as they are keep it.
-        let board_model::MappedItems { kept, moved } =
+        let board_model::MappedItems { kept, moved, .. } =
             board_model::map_pad_roles_tracked_with_unplaced(
                 &mut r.copper,
                 &mut r.graphics,
