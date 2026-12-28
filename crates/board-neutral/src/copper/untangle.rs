@@ -8,13 +8,17 @@
 //! What a contour that crosses itself encloses depends on a fill rule, and the source gives none.
 //! Where the contour goes around no point more than once, the even-odd rule and the nonzero rule
 //! enclose the same area, so the answer is known without one: a figure eight is two areas. Where
-//! it goes around a point twice, the two rules differ, and we do not choose.
+//! it goes around a point twice, the two rules differ, and we do not choose. Where all that it goes
+//! around twice is a sliver, the rules agree but for that sliver, and the caller may have it count
+//! once: a sliver is no reason to lose an area.
 use super::*;
 
 /// The most places at which one contour may meet itself. Beyond it we do not take it apart.
 const MAX_PLACES: usize = 1000;
 /// The equal parts an arc is cut into where only its sampled points cross.
 const ARC_PARTS: u32 = 8;
+/// The widest piece, on average and in mm, that is a sliver. No tool cuts a board that finely.
+pub(crate) const SLIVER: f64 = 0.01;
 
 pub(crate) enum Untangled {
     /// What the contour encloses under either fill rule.
@@ -23,6 +27,8 @@ pub(crate) enum Untangled {
         areas: Vec<(n::Path, Vec<n::Path>)>,
         /// How many loops and edges that enclose nothing were left out.
         left_out: usize,
+        /// How many slivers that the contour goes around twice count once, and their area in all.
+        overlaps: (usize, f64),
         /// The first place where the contour crosses itself. `None` when only the points
         /// sampled along its arcs do.
         place: Option<Point>,
@@ -138,6 +144,22 @@ impl Places {
 
 /// What a search among the [`Places`] costs: one look into each cell.
 const SEARCH: u64 = 9;
+
+/// Whether a loop is a sliver: no wider than [`SLIVER`] on average.
+fn is_sliver(edges: &[Edge]) -> bool {
+    loop_area(edges).abs() <= SLIVER * edges.iter().map(Edge::length).sum::<f64>()
+}
+
+/// Whether the area of a loop is on one side of its edge and nothing is on the other.
+fn is_clear(turns: Option<f64>) -> bool {
+    turns == Some(1.0) || turns == Some(0.0)
+}
+
+/// How often the loops go around the points left of each loop ([`Turns::left_of`]).
+fn turns_of(loops: &[Vec<Edge>], work: &mut WorkMeter) -> Result<Vec<Option<f64>>, BudgetExceeded> {
+    let turns = Turns::new(loops, work)?;
+    (0..loops.len()).map(|i| turns.left_of(i, work)).collect()
+}
 
 /// The places where the edges of a contour meet, besides the joints between neighbors, and where
 /// each edge is cut. `None` when there are too many of them.
@@ -259,9 +281,11 @@ impl<'a> Turns<'a> {
 
 /// Takes a closed contour that crosses itself apart. `None` when we cannot: it has other curves
 /// than lines and arcs, a number that is not finite, only edges that are too short, or too many
-/// crossings.
+/// crossings. With `slivers`, a sliver that the contour goes around twice counts once, and does
+/// not make the answer [`Untangled::Unclear`].
 pub(crate) fn untangle(
     path: &[n::CurveUse],
+    slivers: bool,
     work: &mut WorkMeter,
 ) -> Result<Option<Untangled>, BudgetExceeded> {
     let Some(mut edges) = edges_of(path) else {
@@ -295,6 +319,7 @@ pub(crate) fn untangle(
         return Ok(Some(Untangled::Areas {
             areas: vec![(path_of(&finer), Vec::new())],
             left_out,
+            overlaps: (0, 0.0),
             place: None,
         }));
     }
@@ -309,11 +334,28 @@ pub(crate) fn untangle(
     let all = loops.len();
     loops.retain(|edges| !encloses_nothing(edges));
     left_out = left_out.saturating_add(all.saturating_sub(loops.len()));
+    let mut turns = turns_of(&loops, work)?;
+    let mut overlaps = (0_usize, 0.0);
+    if slivers {
+        let all = loops.len();
+        let mut kept = Vec::new();
+        for (edges, turns) in loops.into_iter().zip(&turns) {
+            if !is_clear(*turns) && is_sliver(&edges) {
+                overlaps.1 += loop_area(&edges).abs() / 2.0;
+            } else {
+                kept.push(edges);
+            }
+        }
+        loops = kept;
+        overlaps.0 = all.saturating_sub(loops.len());
+        if overlaps.0 > 0 {
+            turns = turns_of(&loops, work)?;
+        }
+    }
     let mut sized = Vec::new();
-    let turns = Turns::new(&loops, work)?;
-    for (i, edges) in loops.iter().enumerate() {
+    for (edges, turns) in loops.iter().zip(turns) {
         // The area is on the left of an edge or on its right, and nothing on the other side.
-        let edges = match turns.left_of(i, work)? {
+        let edges = match turns {
             Some(1.0) => edges.clone(),
             Some(0.0) => turned(edges),
             _ => return Ok(Some(Untangled::Unclear(place))),
@@ -326,6 +368,7 @@ pub(crate) fn untangle(
             .map(|(outer, holes)| (path_of(outer), holes.iter().map(|h| path_of(h)).collect()))
             .collect(),
         left_out,
+        overlaps,
         place: Some(place),
     }))
 }
@@ -360,7 +403,7 @@ mod tests {
 
     fn apart(path: &[n::CurveUse]) -> Option<Untangled> {
         let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
-        untangle(path, &mut work).unwrap()
+        untangle(path, true, &mut work).unwrap()
     }
 
     fn area(path: &[n::CurveUse]) -> f64 {
@@ -378,6 +421,7 @@ mod tests {
             areas,
             left_out,
             place,
+            ..
         }) = apart(&eight)
         else {
             panic!("no areas");
@@ -407,6 +451,39 @@ mod tests {
             panic!("not unclear");
         };
         assert!(gap(place, p(3.0, 3.0)) <= 1e-6, "{place:?}");
+    }
+
+    #[test]
+    fn a_sliver_that_it_goes_around_twice_counts_once() {
+        // The square from (2, 2.996) to (3, 3) is inside both turns: 0.004 mm². The contour goes
+        // around 12 mm² below y = 3 and 3 mm² above it, and the sliver lies in the first of them.
+        let twice = closed(&[
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 3.0),
+            (2.0, 3.0),
+            (2.0, 2.996),
+            (3.0, 2.996),
+            (3.0, 4.0),
+            (0.0, 4.0),
+        ]);
+        let Some(Untangled::Areas {
+            areas,
+            overlaps: (count, lost),
+            ..
+        }) = apart(&twice)
+        else {
+            panic!("no areas");
+        };
+        assert_eq!((areas.len(), count), (1, 1));
+        near(lost, 0.004);
+        // What was filled before: all of it, the sliver once.
+        near(area(&areas[0].0), 15.0);
+        assert!(areas[0].1.is_empty());
+        // Without the leave to drop it, the answer stays open.
+        let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+        let strict = untangle(&twice, false, &mut work).unwrap();
+        assert!(matches!(strict, Some(Untangled::Unclear(_))));
     }
 
     #[test]
@@ -571,7 +648,7 @@ mod tests {
         let back: Vec<(f64, f64)> = there.iter().rev().map(|(x, y)| (*x, -y)).collect();
         there.extend(back);
         let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
-        let found = untangle(&closed(&there), &mut work).unwrap();
+        let found = untangle(&closed(&there), true, &mut work).unwrap();
         let Some(Untangled::Areas {
             areas, left_out, ..
         }) = found

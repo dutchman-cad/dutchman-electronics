@@ -390,6 +390,31 @@ fn an_area_that_overlaps_itself_is_left_out_with_a_note() {
     says(&doc, COPPER, DROPPED, &words);
 }
 
+/// The contour of [`twice`] with the square that it goes around twice 0.004 mm high.
+fn barely_twice() -> Contour {
+    polygon(&[
+        (2.0, 2.0),
+        (6.0, 2.0),
+        (6.0, 5.0),
+        (4.0, 5.0),
+        (4.0, 4.996),
+        (5.0, 4.996),
+        (5.0, 6.0),
+        (2.0, 6.0),
+    ])
+}
+
+#[test]
+fn a_sliver_that_is_gone_around_twice_does_not_cost_the_area() {
+    let doc = converted(&board(vec![region(barely_twice(), Vec::new())]));
+    let regions = &doc.boards["board"].copper_regions["copper-0"].regions;
+    // 4 x 3 below y = 5 and 3 x 1 above it, as the nonzero rule filled it before.
+    near(regions.iter().map(|r| areas(r).0).sum(), 15.0);
+    let named = format!("{COPPER}/regions/0");
+    let words = [CROSSES, "1 sliver(s) of 0.004000 mm2", "count once"];
+    says(&doc, &named, REPAIRED, &words);
+}
+
 #[test]
 fn a_crossing_drawing_becomes_one_drawing_for_each_area() {
     let mut source = board(Vec::new());

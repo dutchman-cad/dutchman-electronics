@@ -14,7 +14,7 @@ use std::f64::consts::{PI, TAU};
 mod course;
 mod untangle;
 use course::Course;
-pub(crate) use untangle::{contour_of, untangle, Untangled};
+pub(crate) use untangle::{contour_of, untangle, Untangled, SLIVER};
 
 /// Millimeters: points and edges this close are the same.
 const SAME: f64 = 1e-6;
