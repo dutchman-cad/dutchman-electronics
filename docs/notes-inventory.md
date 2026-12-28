@@ -364,6 +364,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/eagle-brd/src/rules.rs` | Net class width, drill, and clearance values omitted for {} |
 | `crates/altium-pcbdoc/src/components.rs` | {libraries} component(s) name the library their footprint came from: omitted, since we have no test board that shows what the field holds |
 | `crates/altium-pcbdoc/src/appearance.rs:280` | {unreadable} solder mask or silkscreen color(s) in 3DCONFIGURATION could not be  read; left out |
 | `crates/altium-pcbdoc/src/components.rs:118` | {label} was not read: {why} |
@@ -515,6 +516,10 @@ The adapter and the writers say these at the detail, not at the object: the obje
 | `board-format/crates/dutchman-board-core/src/listed.rs` | This note lists only the first {MAX_LISTED} of them |
 
 ## Retained information
+
+| Source | Message or fragment |
+|---|---|
+| `crates/board-model/src/layer_mapping.rs` | {name} drawn as {description} ({why}) |
 
 Printed Eagle part layers are a choice of ours, rather than an export setting saved in the file.
 The selection note appears once when something leaves; hidden or empty texts do not count.

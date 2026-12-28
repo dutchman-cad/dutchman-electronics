@@ -12,6 +12,10 @@ pub(crate) fn mapped(
         let Some((_, role)) = checked.0.iter().rev().find(|(name, _)| name == &row.name) else {
             continue;
         };
+        // A courtyard is no file role; `courtyard_mapping` lists it.
+        if LayerMap::courtyard_side(role).is_some() {
+            continue;
+        }
         if row.kind.as_deref() == Some("drill") {
             row.drawn_as = match role.as_str() {
                 "plated-holes" => DrawnAs::PlatedHoles,
