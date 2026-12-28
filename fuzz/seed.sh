@@ -25,6 +25,11 @@ done
 for f in "$root"/crates/kicad-pcb/tests/boards/*.kicad_pcb \
          "$root"/crates/kicad-pcb/tests/open-hardware/*/*.kicad_pcb; do
     put kicad_pcb "$f"
+    # A small file, but its 168 QR codes come close to our work limit on purpose: with the fuzzer's
+    # memory checks, drawing it twice takes longer than the 10 seconds that count as a hang.
+    case "$f" in
+        */k10-qr-encoder.kicad_pcb) continue ;;
+    esac
     put package_build "$f"
 done
 
