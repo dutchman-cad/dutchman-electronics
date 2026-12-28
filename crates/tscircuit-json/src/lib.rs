@@ -73,6 +73,8 @@ const MAX_KINDS: usize = 1000;
 /// The most characters of a name, and of an error's text, that a note repeats.
 const MAX_NOTE_NAME: usize = 200;
 const MAX_NOTE_TEXT: usize = 2000;
+/// The note that counts the characters of silkscreen texts that we cannot draw.
+const NO_GLYPH: &str = "text characters tscircuit's alphabet has no glyph for (left blank)";
 /// Lengths larger than this (mm) are refused as not a real board.
 const MAX_LENGTH: f64 = 100_000.0;
 
@@ -1164,10 +1166,7 @@ impl Reader {
                                 self.skip("knockout silkscreen texts (drawn as plain ink)");
                             }
                             set_owner(&mut self.copied, &mut silk.graphics, part)?;
-                            self.skip_many(
-"text characters tscircuit's alphabet has no glyph for (left blank)",
-missing,
-);
+                            self.skip_many(NO_GLYPH, missing);
                             text_strokes = text_strokes.saturating_add(silk.graphics.len());
                             if text_strokes > MAX_TEXT_STROKES {
                                 self.skip("silkscreen texts past the stroke budget");
