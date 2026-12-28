@@ -1601,6 +1601,51 @@
     "manifest.json": "a79db3268945f285749b1617b4c0acdce35d79f037480a58d0dcdb8dea35b5c4",
     "plating.step": "6b1a43b6c1dba3b6baebbe41959692c6c7a87a4c0678134572340e17b9ea96b2"
   },
+  "pour-clearances-a.PcbDoc/default": {
+    "board.step": "263dee34a3c2f9d526eb0beb1357f02235be808e3aa45e70d4d8de0488e3a633",
+    "manifest.json": "fbd7c71551b03a59d545944e6670074927b86830405f3790292348edd22b2e5f",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-a.PcbDoc/laminate-all-conformal": {
+    "board.step": "263dee34a3c2f9d526eb0beb1357f02235be808e3aa45e70d4d8de0488e3a633",
+    "manifest.json": "ed20ace00762c82b3b8f046d956952fdade48f1a82ffd090a2ef20c6677806f4",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-a.PcbDoc/laminate-all-flat": {
+    "board.step": "263dee34a3c2f9d526eb0beb1357f02235be808e3aa45e70d4d8de0488e3a633",
+    "manifest.json": "5eec7ddfd465f70652f20ed6edfef56cbca058542a6202cf332e43b4cca9992f",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-b.PcbDoc/default": {
+    "board.step": "47e410b47902e1011e7c9a055d887b8e8d5808237b76641ab0ce5b7f1d120134",
+    "manifest.json": "e765a19f2113e5878d9f6b5c13260f20239f41599543ef79a1bdf0b21397d87a",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-b.PcbDoc/laminate-all-conformal": {
+    "board.step": "47e410b47902e1011e7c9a055d887b8e8d5808237b76641ab0ce5b7f1d120134",
+    "manifest.json": "85ba8601dfe7eba0fcfb1581bc8776f5fc5ba1bd913b324bdb4b0866db42a73a",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-b.PcbDoc/laminate-all-flat": {
+    "board.step": "47e410b47902e1011e7c9a055d887b8e8d5808237b76641ab0ce5b7f1d120134",
+    "manifest.json": "d617ce3aa416a4d3eec5aa76593f90f518f7f3e6ce23d5bef25b32d851c5b1ea",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-c.PcbDoc/default": {
+    "board.step": "691e9c886da4bbaedf984730349644cefd11abd85e87d6ad7d8f933fceb6b3ce",
+    "manifest.json": "875f2b8b1a7cedd8961b8d8916271fc5fde4d0e9da26559ea6cb089870202567",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-c.PcbDoc/laminate-all-conformal": {
+    "board.step": "691e9c886da4bbaedf984730349644cefd11abd85e87d6ad7d8f933fceb6b3ce",
+    "manifest.json": "b82d2d2bee43b6ba1af78180729463a62bdf7f24639731efde8f527dac0cb0ab",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
+  "pour-clearances-c.PcbDoc/laminate-all-flat": {
+    "board.step": "691e9c886da4bbaedf984730349644cefd11abd85e87d6ad7d8f933fceb6b3ce",
+    "manifest.json": "2138440cbe1fac73c91e528ecdc8f480d87021fc5afb8ac4accae3cc6090783c",
+    "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
+  },
   "pour-modes.PcbDoc/default": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
     "manifest.json": "cab51c4ea837d1cbf7b3ce9a6c50348b268bd46cd69a8c0be11889fb469c528f"
