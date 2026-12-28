@@ -2865,9 +2865,12 @@ M30
                     json.dumps({'boards': {'b': board()}}))
                 (boards / f'{name}.notes.json').write_text(
                     json.dumps({'document': [], 'kicad': [], 'circuit_json': []}))
+            # The real list names boards that are not here.
+            known = folder / 'known.json'
+            known.write_text('[]')
             out = folder / 'out'
             argv = [str(SCRIPT), str(boards), str(out), '--kicad-cli', str(program),
-                    '--kicad-python', str(python), *options]
+                    '--kicad-python', str(python), '--known', str(known), *options]
             with mock.patch.object(sys, 'argv', argv), \
                     contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
