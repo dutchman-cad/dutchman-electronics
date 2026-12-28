@@ -650,8 +650,8 @@ pub(crate) fn read_set(
                 };
                 if let Some((_, other, _)) = by_role.get(&key) {
                     return Err(ReadError::Invalid(format!(
-                        "{} are both the {key}: the folder holds more than one \
-                         board's files, and nothing in them tells the boards apart; put each \
+                        "{} are both the {key}; run layers to list the files, then choose \
+                         their roles with --layer FILE=ROLE or --layer-map FILE, or put each \
                          board's files in a folder of their own",
                         board_model::english_list(
                             &[*other, r.name.as_str()],

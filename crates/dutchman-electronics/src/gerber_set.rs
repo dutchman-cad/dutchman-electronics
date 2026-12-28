@@ -948,18 +948,12 @@ pub(crate) fn layers(
     mapping: &board_model::LayerMap,
 ) -> Result<Vec<board_model::LayerListing>, String> {
     let listed = std::cell::RefCell::new(Vec::new());
-    let read = read_with(path, bytes, None, &|entry, files| {
-        // Also the drill files that the mapping names, which `read` and `convert` take.
+    read_with(path, bytes, None, &|_, files| {
+        // Listing needs only attributes and counts, not a successfully assembled board.
         *listed.borrow_mut() = gerber::set_layers_mapped(files, mapping)?;
-        gerber::read_set(entry, files)
-    });
-    let listed = listed.into_inner();
-    match read {
-        // A set whose layers cannot be told is refused, but its files are still listed: the
-        // list is what a `--layer` mapping is written from.
-        Err(e) if listed.is_empty() || !e.contains("cannot tell which layers") => Err(e),
-        _ => Ok(listed),
-    }
+        Ok(ReadOutcome::default())
+    })?;
+    Ok(listed.into_inner())
 }
 
 /// Reads a set for a design file with the roles that `mapping` gives its files: what the mapping
