@@ -735,7 +735,10 @@ fn fill(
             note(
                 &mut out.notes,
                 Severity::Dropped,
-                format!("Polygon net {net} on unavailable layer {id} omitted"),
+                format!(
+                    "Polygon net {} on unavailable layer {id} omitted",
+                    short(&net)
+                ),
             );
             continue;
         };
@@ -761,7 +764,7 @@ fn fill(
             "hatch" => note(
                 &mut out.notes,
                 Severity::Warning,
-                format!("Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn"),
+                format!("Polygon net {}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn", short(&net)),
             ),
             "cutout" => {
                 note(
@@ -775,7 +778,7 @@ fn fill(
                 note(
                     &mut out.notes,
                     Severity::Dropped,
-                    format!("Polygon net {net}: unsupported pour style omitted"),
+                    format!("Polygon net {}: unsupported pour style omitted", short(&net)),
                 );
                 continue;
             }
@@ -970,6 +973,7 @@ fn fill(
             };
             if remove_islands {
                 let anchors = batch(anchors)?;
+                let anchors = with_bounds(&anchors);
                 let earlier: Vec<_> = earlier
                     .into_iter()
                     .flat_map(|fill| &fill.0)
@@ -977,7 +981,7 @@ fn fill(
                     .collect();
                 let before = result.0.len();
                 for p in std::mem::take(&mut result.0) {
-                    if p.intersects(&anchors) || meets_any(&p, &earlier, &checks)? {
+                    if meets_any(&p, &anchors, &checks)? || meets_any(&p, &earlier, &checks)? {
                         result.0.push(p);
                     }
                 }
@@ -1001,10 +1005,7 @@ fn fill(
             }
             // Check the final fill: clipping, clearances, priorities, and orphan
             // removal can eliminate a contact. Tracks do not request pad reliefs.
-            if thermal_contacts
-                .iter()
-                .any(|shape| result.intersects(shape))
-            {
+            if any_meets(&result, &thermal_contacts, &checks) {
                 note(&mut out.notes,Severity::Warning,format!("Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid"));
             }
             Ok((result, pen, boundary, before_pen))
@@ -1019,7 +1020,10 @@ fn fill(
                 note(
                     &mut out.notes,
                     Severity::Dropped,
-                    format!("Polygon net {net} on layer {id} omitted: {reason}"),
+                    format!(
+                        "Polygon net {} on layer {id} omitted: {reason}",
+                        short(&net)
+                    ),
                 );
                 continue;
             }
@@ -1238,9 +1242,12 @@ fn meetings(
                 continue;
             }
             // A fill lies within its pen, so only pens that meet can hold shared copper.
-            let outlines = catch_unwind(AssertUnwindSafe(|| a.pen.intersects(&b.pen)));
-            let outlines = outlines.unwrap_or(true);
+            let outlines = pens_meet(&a.pen, &b.pen, work);
             let compared = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
+                if outlines {
+                    // Taking the shared area reads every vertex of both fills.
+                    work.overlap(vertex_count(&a.fill).saturating_add(vertex_count(&b.fill)))?;
+                }
                 let pieces =
                     pieces.get_or_insert_with(|| a.fill.0.iter().filter_map(Piece::new).collect());
                 let meets = (outlines && a.fill.intersection(&b.fill).unsigned_area() > SHARED)
@@ -1525,10 +1532,14 @@ fn sharp_edge(c: &Contour, radius: f64) -> Result<Option<Contour>, ReadError> {
 
 /// Polygons of two nets with one rank that overlap have no fill order, so neither is a zone.
 fn equal_ranks(drawn: &mut [Drawn]) {
+    let work = Work::new();
     let mut tied = BTreeSet::new();
     for (i, a) in drawn.iter().enumerate() {
         for (j, b) in drawn.iter().enumerate().skip(i.saturating_add(1)) {
-            if a.layer == b.layer && a.rank == b.rank && a.net != b.net && a.pen.intersects(&b.pen)
+            if a.layer == b.layer
+                && a.rank == b.rank
+                && a.net != b.net
+                && pens_meet(&a.pen, &b.pen, &work)
             {
                 tied.extend([i, j]);
             }
@@ -1610,6 +1621,8 @@ struct Piece<'a> {
 
 /// The most cells along one side of a piece's grid.
 const CELLS: f64 = 128.0;
+/// The most cells that the edges of a piece go into, on average.
+const CELLS_PER_EDGE: usize = 16;
 
 impl<'a> Piece<'a> {
     fn new(polygon: &'a Polygon<f64>) -> Option<Self> {
@@ -1621,6 +1634,29 @@ impl<'a> Piece<'a> {
             cell,
             edges: BTreeMap::new(),
         };
+        // An edge goes into every cell of its box, and that of a slanted one across the whole
+        // piece holds them all. Larger cells keep the grid in proportion to the edges; with one
+        // cell each edge is in it once.
+        let lines = || {
+            std::iter::once(polygon.exterior())
+                .chain(polygon.interiors())
+                .flat_map(LineString::lines)
+        };
+        let most = lines().count().saturating_mul(CELLS_PER_EDGE);
+        for _ in 0..8 {
+            let entries = lines().fold(0usize, |n, line| {
+                let ((x0, x1), (y0, y1)) = piece.span(line.bounding_rect());
+                let (wide, high) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+                let cells = usize::from(wide)
+                    .saturating_add(1)
+                    .saturating_mul(usize::from(high).saturating_add(1));
+                n.saturating_add(cells)
+            });
+            if entries <= most {
+                break;
+            }
+            piece.cell *= 2.0;
+        }
         for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
             for line in ring.lines() {
                 for key in piece.cells(line.bounding_rect()) {
@@ -1631,12 +1667,19 @@ impl<'a> Piece<'a> {
         Some(piece)
     }
 
-    /// The cells of the grid that `area` reaches.
-    fn cells(&self, area: Rect<f64>) -> impl Iterator<Item = (u16, u16)> {
+    /// The first and last cell that `area` reaches along each side of the grid.
+    fn span(&self, area: Rect<f64>) -> ((u16, u16), (u16, u16)) {
         let (low, cell) = (self.bounds.min(), self.cell);
         let at = move |v: f64| (v / cell).floor().clamp(0.0, CELLS) as u16;
-        let (x0, x1) = (at(area.min().x - low.x), at(area.max().x - low.x));
-        let (y0, y1) = (at(area.min().y - low.y), at(area.max().y - low.y));
+        (
+            (at(area.min().x - low.x), at(area.max().x - low.x)),
+            (at(area.min().y - low.y), at(area.max().y - low.y)),
+        )
+    }
+
+    /// The cells of the grid that `area` reaches.
+    fn cells(&self, area: Rect<f64>) -> impl Iterator<Item = (u16, u16)> {
+        let ((x0, x1), (y0, y1)) = self.span(area);
         (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
     }
 
@@ -1691,6 +1734,45 @@ impl<'a> Piece<'a> {
         };
         Ok(starts(other, self.polygon) || starts(self.polygon, other))
     }
+}
+
+/// The pieces of an area, each with its bounds.
+fn with_bounds(area: &Area) -> Vec<(&Polygon<f64>, Rect<f64>)> {
+    area.0
+        .iter()
+        .filter_map(|p| Some((p, p.bounding_rect()?)))
+        .collect()
+}
+
+fn vertex_count(area: &Area) -> usize {
+    area.0
+        .iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .fold(0usize, |n, ring| n.saturating_add(ring.0.len()))
+}
+
+/// Whether one of the `shapes` touches or overlaps a fill. True also when that takes too many
+/// comparisons, since the answer only adds a warning.
+fn any_meets(fill: &Area, shapes: &[Area], work: &Work) -> bool {
+    let shapes: Vec<_> = shapes.iter().flat_map(with_bounds).collect();
+    fill.0
+        .iter()
+        .any(|p| meets_any(p, &shapes, work).unwrap_or(true))
+}
+
+/// Whether the edges of two polygons touch or overlap. True also when that cannot be told, or
+/// takes too many comparisons: polygons that may meet are checked further and get no zones.
+fn pens_meet(a: &Area, b: &Area, work: &Work) -> bool {
+    let met = catch_unwind(AssertUnwindSafe(|| -> Result<bool, ReadError> {
+        let others = with_bounds(b);
+        for polygon in &a.0 {
+            if meets_any(polygon, &others, work)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }));
+    !matches!(met, Ok(Ok(false)))
 }
 
 /// Whether a polygon touches or overlaps one of the `others`, each given with its bounds.
@@ -1822,6 +1904,8 @@ impl<'a> Contacts<'a> {
     fn under(&self, layer: usize, fill: &Area) -> Result<Vec<Vec<usize>>, ReadError> {
         let mut all = Vec::new();
         for polygon in &fill.0 {
+            // A shape on another layer is passed over many times faster than two edges compare.
+            self.work.overlap(self.shapes.len() / 16)?;
             let mut items = Vec::new();
             if let Some(piece) = Piece::new(polygon) {
                 for s in self.shapes.iter().filter(|s| s.1 == layer) {

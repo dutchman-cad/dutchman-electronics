@@ -6,7 +6,7 @@
 //! wildcard (`*.Cu`, `F&B.Cu`) counts on every layer of the table it names. Dimensions,
 //! images, tables and barcodes are not counted.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use board_model::{
     copper_number, DrawnAs, Layer, LayerCounts, LayerKind, LayerListing, LayerPurpose,
@@ -33,7 +33,7 @@ pub(crate) fn list(root: &Node) -> Vec<LayerListing> {
         }
     }
     let names: Vec<&str> = layers.iter().map(|l| l.name.as_str()).collect();
-    let mut counts: HashMap<String, LayerCounts> = HashMap::new();
+    let mut counts: HashMap<&str, LayerCounts> = HashMap::new();
     for item in root.args() {
         match item.head() {
             Some("footprint" | "module") => {
@@ -44,16 +44,20 @@ pub(crate) fn list(root: &Node) -> Vec<LayerListing> {
             _ => count(item, &names, &mut counts),
         }
     }
+    // How many vias go through each layer: counted by place, since a board may have many of both.
+    let mut vias = vec![0_usize; layers.len()];
     for item in root.args().iter().filter(|n| n.head() == Some("via")) {
         let span = via_span(item, &layers);
-        for (index, layer) in layers.iter().enumerate() {
-            if layer.kind == LayerKind::Copper
-                && layer.name != super::ALL_COPPER
-                && span.is_none_or(|(a, b)| (a..=b).contains(&index))
-            {
-                let count = &mut counts.entry(layer.name.clone()).or_default().vias;
+        for (index, count) in vias.iter_mut().enumerate() {
+            if span.is_none_or(|(a, b)| (a..=b).contains(&index)) {
                 *count = count.saturating_add(1);
             }
+        }
+    }
+    for (layer, vias) in layers.iter().zip(vias) {
+        if vias > 0 && layer.kind == LayerKind::Copper && layer.name != super::ALL_COPPER {
+            let count = &mut counts.entry(layer.name.as_str()).or_default().vias;
+            *count = count.saturating_add(vias);
         }
     }
     let mut listed: Vec<LayerListing> = Vec::new();
@@ -81,7 +85,7 @@ pub(crate) fn list(root: &Node) -> Vec<LayerListing> {
             user_name: user_name.map(str::to_string),
             purpose: purpose(&layer.name),
             role_source: None,
-            counts: counts.get(&layer.name).copied().unwrap_or_default(),
+            counts: counts.get(layer.name.as_str()).copied().unwrap_or_default(),
         });
     }
     listed
@@ -165,7 +169,7 @@ fn expand<'a>(name: &str, names: &[&'a str]) -> Vec<&'a str> {
 }
 
 /// Counts one board or footprint item on the layers it names.
-fn count(item: &Node, names: &[&str], counts: &mut HashMap<String, LayerCounts>) {
+fn count<'a>(item: &Node, names: &[&'a str], counts: &mut HashMap<&'a str, LayerCounts>) {
     let Some(head) = item.head() else { return };
     let filled = item
         .child("fill")
@@ -187,19 +191,18 @@ fn count(item: &Node, names: &[&str], counts: &mut HashMap<String, LayerCounts>)
         "pad" => |c| &mut c.pads,
         _ => return,
     };
-    let mut on: Vec<&str> = Vec::new();
-    if let Some(layer) = item.child("layer").and_then(|l| l.str_at(0)) {
-        on.extend(expand(layer, names));
-    }
+    // Each name once, before the wildcards are spelled out: a list may repeat `*.Cu` at will.
+    let mut named: BTreeSet<&str> = BTreeSet::new();
+    named.extend(item.child("layer").and_then(|l| l.str_at(0)));
     if let Some(list) = item.child("layers") {
-        for layer in list.args().iter().filter_map(Node::text) {
-            on.extend(expand(layer, names));
-        }
+        named.extend(list.args().iter().filter_map(Node::text));
     }
-    on.sort_unstable();
-    on.dedup();
+    let on: BTreeSet<&'a str> = named
+        .into_iter()
+        .flat_map(|name| expand(name, names))
+        .collect();
     for layer in on {
-        let count = what(counts.entry(layer.to_string()).or_default());
+        let count = what(counts.entry(layer).or_default());
         *count = count.saturating_add(1);
     }
 }
@@ -210,6 +213,9 @@ pub(super) fn via_span(n: &Node, layers: &[Layer]) -> Option<(usize, usize)> {
         return None;
     }
     let ends = n.child("layers").map(Node::args).unwrap_or(&[]);
+    if ends.len() != 2 {
+        return None;
+    }
     let found: Vec<usize> = ends
         .iter()
         .filter_map(|e| {
@@ -219,8 +225,8 @@ pub(super) fn via_span(n: &Node, layers: &[Layer]) -> Option<(usize, usize)> {
             })
         })
         .collect();
-    match (ends.len(), found.as_slice()) {
-        (2, [a, b]) if a != b => Some(((*a).min(*b), (*a).max(*b))),
+    match found.as_slice() {
+        [a, b] if a != b => Some(((*a).min(*b), (*a).max(*b))),
         _ => None,
     }
 }

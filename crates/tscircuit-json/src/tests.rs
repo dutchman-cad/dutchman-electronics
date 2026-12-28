@@ -1771,3 +1771,85 @@ fn models_past_the_first_64_of_a_part_are_counted() {
     let note = "2 3D models past the first 64 of a part omitted";
     assert!(o.notes.iter().any(|n| n.message == note), "{:?}", o.notes);
 }
+
+// ---- Small files whose records multiply each other --------------------------------------------
+
+/// `count` elements, each made from its number.
+fn many(count: usize, element: impl Fn(usize) -> String) -> String {
+    (0..count).map(element).collect::<Vec<_>>().join(",")
+}
+
+#[test]
+fn many_unresolved_nets_and_errors_give_few_notes() {
+    // Each error looked at all notes before it, and each pad without its net gave one.
+    let pads = many(50_000, |i| {
+        format!(
+            r#"{{"type":"pcb_smtpad","shape":"circle","x":{i},"y":0,"radius":0.1,"layer":"top","source_net_id":"none"}},{{"type":"pcb_some_error","message":"m"}}"#
+        )
+    });
+    let read = with(&pads);
+    assert!(has_note(
+        &read,
+        "50000 copper item(s) whose net link could not be resolved"
+    ));
+    assert!(has_note(&read, "49980 more errors tscircuit reported"));
+    assert!(read.notes.len() < 100, "{}", read.notes.len());
+}
+
+#[test]
+fn a_trace_looks_up_its_net_once_for_all_vias_of_its_route() {
+    // 60,000 ports, and 60,000 route vias that each stand for one explicit via.
+    let ports = many(60_000, |_| r#""p""#.into());
+    let route = many(60_000, |_| {
+        r#"{"route_type":"via","x":1,"y":1,"to_layer":"bottom"}"#.into()
+    });
+    let read = with(&format!(
+        r#"{{"type":"source_net","source_net_id":"n","name":"GND"}},
+        {{"type":"source_trace","source_trace_id":"t","connected_source_port_ids":["s"],"connected_source_net_ids":["n"]}},
+        {{"type":"pcb_port","pcb_port_id":"p","source_port_id":"s"}},
+        {{"type":"pcb_via","x":1,"y":1,"outer_diameter":0.6,"hole_diameter":0.3}},
+        {{"type":"pcb_trace","pcb_port_ids":[{ports}],"route":[{route}]}}"#
+    ));
+    let nets: Vec<_> = read.board.copper.iter().map(CopperItem::net).collect();
+    assert_eq!(nets, [Some("GND")]);
+}
+
+#[test]
+fn names_of_unknown_elements_and_fields_are_short_and_few_in_notes() {
+    // One element with a long type and many fields repeated the type for each field.
+    let fields = many(50_000, |i| format!(r#""min_{i}":1"#));
+    let long = "x".repeat(100_000);
+    let read = with(&format!(r#"{{"type":"{long}",{fields}}}"#));
+    assert!(read.notes.len() < 1_100, "{}", read.notes.len());
+    assert!(read.notes.iter().all(|n| n.message.len() < 3_000));
+    assert!(has_note(&read, "49000 other element(s) or field(s)"));
+    // Many types.
+    let read = with(&many(3_000, |i| format!(r#"{{"type":"odd_{i}"}}"#)));
+    assert!(read.notes.len() < 1_100, "{}", read.notes.len());
+    assert!(has_note(&read, "2000 elements of other types omitted"));
+}
+
+#[test]
+fn texts_past_the_limit_are_counted_and_not_drawn() {
+    let words = format!("A{}", " ".repeat(79_999));
+    let text = |kind: &str| {
+        format!(
+            r#"{{"type":"{kind}","text":"{words}","layer":"top","anchor_position":{{"x":0,"y":0}}}}"#
+        )
+    };
+    // 80,000 bytes each: 50 fit in 4,000,000. Their few strokes stay below the stroke budget.
+    let read = with(&many(60, |_| text("pcb_silkscreen_text")));
+    assert!(has_note(
+        &read,
+        "10 silkscreen texts past the stroke budget"
+    ));
+    let json = format!(
+        r#"[{{"type":"pcb_board","pcb_board_id":"b","center":{{"x":0,"y":0}},"width":10,"height":10,"num_layers":2}},{}]"#,
+        many(60, |_| text("pcb_note_text"))
+    );
+    let read = CircuitJson.read_design(json.as_bytes(), None).unwrap();
+    assert!(has_note(
+        &read,
+        "10 texts on copper or in notes past the stroke budget, omitted"
+    ));
+}

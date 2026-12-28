@@ -9,7 +9,7 @@ mod mutations;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gerber::{read_set, SetFile};
+use gerber::{read_set, read_set_for_design, SetFile};
 
 /// A generous limit for one read, for a slow debug build on a busy runner.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -724,4 +724,116 @@ fn garbage_is_an_error() {
         "long word",
         format!("%FSLAX46Y46*%{}", "X".repeat(5_000_000)).as_bytes(),
     );
+}
+
+// The boards below are original hand-written CC0 text.
+
+fn file(name: &str, text: String) -> SetFile {
+    SetFile {
+        name: name.into(),
+        bytes: text.into_bytes(),
+    }
+}
+
+const MM: &str = "%FSLAX46Y46*%\n%MOMM*%\n";
+
+#[test]
+fn a_net_name_given_once_for_very_many_flashes_is_an_error() {
+    // 300,000 flashes from one command, each on a net of 1,000 letters: 300 MB of names from a
+    // file of 1 kB.
+    let net = "n".repeat(1_000);
+    let text = format!(
+        "%TF.FileFunction,Copper,L1,Top*%\n{MM}%ADD10R,0.1X0.1*%\n%TO.N,{net}*%\nD10*\n\
+         %SRX600Y500I1J1*%\nX0Y0D03*\n%SR*%\nM02*\n"
+    );
+    let error = read_set("top.gbr", &[file("top.gbr", text)]).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("the names of nets, parts, and pins"));
+}
+
+#[test]
+fn part_attributes_given_once_for_very_many_parts_are_an_error() {
+    let value = "v".repeat(1_000);
+    let attributes: String = (0..40).map(|i| format!("%TO.CX{i},{value}*%\n")).collect();
+    let text = format!(
+        "%TF.FileFunction,Component,L1,Top*%\n{MM}%TA.AperFunction,ComponentMain*%\n\
+         %ADD10C,0.1*%\n%TO.C,U1*%\n{attributes}D10*\n{}M02*\n",
+        "X0Y0D03*\n".repeat(10_000)
+    );
+    let error = read_set_for_design("parts.gbr", &[file("parts.gbr", text)]).unwrap_err();
+    assert!(error.to_string().contains("the attributes of the parts"));
+}
+
+#[test]
+fn holes_times_copper_layers_stop_at_a_limit() {
+    // 10,100 through-hole pads on a board that says it has 1,000 copper layers. Each pad would
+    // hold an entry for each of its 998 inner layers.
+    let flashes: String = (0..10_100).map(|i| format!("X{i}000000Y0D03*\n")).collect();
+    let copper = |function: &str| {
+        format!(
+            "%TF.FileFunction,{function}*%\n{MM}%TA.AperFunction,ComponentPad*%\n\
+             %ADD10R,0.1X0.1*%\n%TD*%\nD10*\n{flashes}M02*\n"
+        )
+    };
+    let hits: String = (0..10_100).map(|i| format!("X{i}.0Y0.0\n")).collect();
+    let files = [
+        file("top.gbr", copper("Copper,L1,Top")),
+        file("bottom.gbr", copper("Copper,L1000,Bot")),
+        file(
+            "holes.drl",
+            format!(
+                "M48\n; #@! TF.FileFunction,Plated,1,1000,PTH\nMETRIC\nT1C0.01\n%\nT1\n{hits}M30\n"
+            ),
+        ),
+    ];
+    let out = read_set("top.gbr", &files).unwrap();
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("checks for the lands of holes")));
+}
+
+#[test]
+fn notes_of_unmatched_squares_and_unknown_colors_are_counted() {
+    let flashes: String = (0..50).map(|i| format!("X{i}000000Y0D03*\n")).collect();
+    let colors: Vec<String> = (0..50)
+        .map(|i| format!(r#"{{"Type":"SolderMask","Color":"Hue{i}"}}"#))
+        .collect();
+    let files = [
+        file(
+            "drill.gbr",
+            format!(
+                "%TF.FileFunction,Plated,1,2,PTH,Drill*%\n{MM}%ADD10R,1X1*%\nD10*\n{flashes}M02*\n"
+            ),
+        ),
+        file(
+            "board.gbrjob",
+            format!(
+                r#"{{"Header":{{}},"MaterialStackup":[{}]}}"#,
+                colors.join(",")
+            ),
+        ),
+    ];
+    let out = read_set("board.gbrjob", &files).unwrap();
+    let with = |words: &str| {
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains(words))
+            .count()
+    };
+    assert_eq!(with("matches no plated round hole"), 20);
+    assert_eq!(with("30 more rectangle(s)"), 1);
+    assert_eq!(with("is not one the Job Format names"), 20);
+    assert_eq!(with("30 more color(s)"), 1);
+}
+
+#[test]
+fn repeating_nothing_very_often_costs_nothing() {
+    // 20,000 commands that each repeat an empty statement 2,000,000 times.
+    let text = format!(
+        "%TF.FileFunction,Copper,L1,Top*%\n{MM}%ADD10C,1*%\nD10*\nX0Y0D03*\n{}M02*\n",
+        "%SRX2000Y1000I1J1*%\n%SR*%\n".repeat(20_000)
+    );
+    layer("empty step and repeat", text.as_bytes());
 }

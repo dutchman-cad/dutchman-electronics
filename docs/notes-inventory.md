@@ -589,7 +589,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/kicad-pcb/src/reader.rs:867` | text(s) on layer {layer_name} (only silkscreen and copper texts are read) |
 | `crates/kicad-pcb/src/reader.rs:971` | barcode(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:976` | barcode(s) on an unknown layer |
-| `crates/kicad-pcb/src/reader.rs:1087` | table(s) without a layer |
+| `crates/kicad-pcb/src/reader.rs:1087` | table(s) without a layer of the board (omitted) |
 | `crates/kicad-pcb/src/reader.rs:1091` | table(s) without cells |
 | `crates/kicad-pcb/src/reader.rs:1135` | table stroke(s) with a non-solid style were drawn solid |
 | `crates/kicad-pcb/src/reader.rs` | table(s) with a setting that we do not know, or on a layer without drawings, are now single lines and texts: their columns, rows, and merged cells are omitted |
@@ -695,7 +695,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/tscircuit-json/src/lib.rs:1130` | {modelled} component(s) have no 3D model in the Circuit JSON (tscircuit  builds them only when it exports); placed without models |
 | `crates/tscircuit-json/src/lib.rs:1138` | {count} {what} |
 | `crates/tscircuit-json/src/loss.rs:55` | {n} {what} |
-| `crates/tscircuit-json/src/nets.rs:55` | A copper pour's net link could not be resolved to one named source net; its net was left unset. |
+| `crates/tscircuit-json/src/nets.rs:55` | copper item(s) whose net link could not be resolved to one named source net: the net is omitted |
 | `crates/eagle-brd/src/copper.rs:231` | content |
 | `crates/eagle-brd/src/copper.rs:282` | {count} {message} |
 | `crates/eagle-brd/src/copper.rs:373` | {count} signal wires on unstacked/noncopper layer {id} |
@@ -1075,6 +1075,7 @@ The new notes are below; each reason names references together, up to the existi
 | `crates/gerber/src/design.rs` | {bodies} body outline(s) of parts in the component layers are drawn on the assembly drawing of their side |
 | `crates/gerber/src/design.rs` | draws on the silkscreen and drawing layers that are kept as filled areas, not as lines: {} |
 | `crates/gerber/src/design.rs` | {} draw(s) on the silkscreen and drawing layers with a round aperture of size zero leave no ink and were omitted |
+| `crates/gerber/src/design.rs` | {long} part(s) have a name longer than {MAX_OWNER_NAME} bytes: the tie of drawings to them is omitted |
 | `crates/gerber/src/design.rs` | {} drawing(s) of parts are combined with others by clear objects or a negative layer: what they draw is kept, and their tie to a part was omitted |
 | `crates/gerber/src/design.rs` | {strays} drawing(s) name a part that the board does not have, or has more than once, so their tie to it was omitted: {} |
 

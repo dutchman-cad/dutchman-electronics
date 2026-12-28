@@ -117,6 +117,9 @@ fn is_sublayer(node: &Node) -> bool {
     matches!(node, Node::Atom(word) if word == "addsublayer")
 }
 
+/// The most sheets of a stack-up that are listed. KiCad has 32 copper layers.
+const MAX_SHEETS: usize = 1_000;
+
 /// Every sheet of the stack-up, top first. Empty when we cannot list all of them.
 pub(crate) fn sheets(root: &Node, layers: &[Layer]) -> Vec<Stratum> {
     list(root, layers).unwrap_or_default()
@@ -181,6 +184,10 @@ fn list(root: &Node, layers: &[Layer]) -> Option<Vec<Stratum>> {
                 }
                 return None;
             };
+            // The name and the type are repeated for each sheet.
+            if strata.len() >= MAX_SHEETS {
+                return None;
+            }
             strata.push(Stratum {
                 kind,
                 name: name.to_string(),
@@ -283,6 +290,7 @@ pub(crate) fn read(root: &Node, strata: &[Stratum], tally: &mut Tally) {
     }
     let mut finish_seen = false;
     let mut colors = BTreeSet::new();
+    let listed: BTreeSet<&str> = strata.iter().map(|s| s.name.as_str()).collect();
     for entry in stack.args() {
         if entry.head() == Some("copper_finish") {
             if finish_seen || entry.str_at(0).is_none_or(str::is_empty) {
@@ -310,7 +318,7 @@ pub(crate) fn read(root: &Node, strata: &[Stratum], tally: &mut Tally) {
                     .skip(usize::from(entry.str_at(0).is_some())),
                 name,
                 physical,
-                strata.iter().any(|s| s.name == name),
+                listed.contains(name),
                 colors.contains(name),
                 tally,
             );

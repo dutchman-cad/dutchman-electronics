@@ -249,7 +249,8 @@ impl<'a> CopperNets<'a> {
         }
     }
 
-    pub(super) fn resolve(&self, e: &Value, notes: &mut Vec<Note>) -> Option<String> {
+    /// The net of a copper element, and whether the element links to a net that cannot be named.
+    pub(super) fn resolve(&self, e: &Value) -> (Option<String>, bool) {
         let direct = text(e, "source_net_id").and_then(|id| self.names.get(id).copied());
         let traced =
             text(e, "source_trace_id").and_then(|id| self.traces.get(id).copied().flatten());
@@ -272,12 +273,6 @@ impl<'a> CopperNets<'a> {
             .iter()
             .any(|key| e.get(*key).is_some_and(|v| !v.is_null()))
             || text(e, "pcb_port_id").is_some_and(|id| self.unresolved.contains(id));
-        if linked && name.is_none() {
-            notes.push(Note {
-                severity: Severity::Dropped,
-                message: "A copper item's net link could not be resolved to one named source net; its net was left unset.".into(),
-            });
-        }
-        name.map(str::to_owned)
+        (name.map(str::to_owned), linked && name.is_none())
     }
 }

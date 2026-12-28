@@ -16,6 +16,9 @@ use crate::shape::{self, Area, Bounds};
 
 /// Two diameters this close (mm) are one.
 const SAME_SIZE: f64 = 1e-6;
+/// The most points of lands and holes that are worked into the faces of pads, over all holes of a
+/// set. 100,000 holes with 200 points on each of 4 layers need 80 million.
+const MAX_FACE_POINTS: usize = 100_000_000;
 
 /// One flash that may be the land of a hole.
 pub(crate) struct Land<'a> {
@@ -132,8 +135,23 @@ fn circle(land: &Land<'_>) -> Option<f64> {
 /// The one outline of the lands together, when the whole hole lies in it: the face a pad with
 /// that hole can have. A land of several primitives (a macro aperture) becomes their union, so
 /// that no shape of the pad crosses the hole. `None` when the hole reaches outside the lands.
-fn face(lands: &[&Land<'_>], hole: &Contour) -> Option<Vec<Contour>> {
+///
+/// The points it works on are added to `checks`; past [`MAX_FACE_POINTS`] there is no face.
+fn face(lands: &[&Land<'_>], hole: &Contour, checks: &mut Checks) -> Option<Vec<Contour>> {
     let areas: Vec<&Area> = lands.iter().flat_map(|l| &l.object.areas).collect();
+    if areas.is_empty() {
+        return None;
+    }
+    checks.faces = areas
+        .iter()
+        .map(|a| &a.outer)
+        .chain([hole])
+        .fold(checks.faces, |n, c| {
+            n.saturating_add(shape::flattened_points(c))
+        });
+    if checks.faces > MAX_FACE_POINTS {
+        return None;
+    }
     let outline = match areas.as_slice() {
         [] => return None,
         [only] => only.outer.clone(),
@@ -192,6 +210,8 @@ pub(crate) struct Join<'l, 'a> {
 struct Checks {
     lands: usize,
     openings: usize,
+    /// Points worked into the faces of pads.
+    faces: usize,
 }
 
 impl Join<'_, '_> {
@@ -234,6 +254,9 @@ impl Join<'_, '_> {
             if let Some(new) = new {
                 *item = new;
             }
+            if checks.faces > MAX_FACE_POINTS {
+                joined.over_limit = true;
+            }
             if joined.over_limit {
                 break;
             }
@@ -248,7 +271,8 @@ impl Join<'_, '_> {
             .map(|(n, _)| *n)
     }
 
-    /// The lands of copper layer `number` at a hole; empty for a layer that gives none.
+    /// The lands of copper layer `number` at a hole; empty for a layer that gives none. Looking at
+    /// a layer without lands there is a check too: a pad holds something for each inner layer.
     fn at(
         &self,
         number: u32,
@@ -256,13 +280,22 @@ impl Join<'_, '_> {
         joined: &mut Joined,
         checks: &mut Checks,
     ) -> Vec<&Land<'_>> {
-        let Some(lands) = self.lands.get(&number) else {
-            return Vec::new();
+        let before = checks.lands;
+        let found = match self.lands.get(&number) {
+            Some(lands) => centered(lands, at, self.tolerance, &mut checks.lands),
+            None => Some(Vec::new()),
         };
-        centered(lands, at, self.tolerance, &mut checks.lands).unwrap_or_else(|| {
-            joined.over_limit = true;
-            Vec::new()
-        })
+        // A layer whose lands were compared has paid already.
+        if checks.lands == before {
+            checks.lands = checks.lands.saturating_add(1);
+        }
+        match found {
+            Some(found) if checks.lands <= MAX_PAD_CHECKS => found,
+            _ => {
+                joined.over_limit = true;
+                Vec::new()
+            }
+        }
     }
 
     /// The diameter and net of a via whose lands, the same circle on every layer it spans, leave
@@ -325,9 +358,9 @@ impl Join<'_, '_> {
         } else {
             Vec::new()
         };
-        let shapes = face(&top, &outline)?;
+        let shapes = face(&top, &outline, checks)?;
         let back = if self.count > 1 {
-            face(&bottom, &outline)?
+            face(&bottom, &outline, checks)?
         } else {
             Vec::new()
         };
@@ -361,8 +394,12 @@ impl Join<'_, '_> {
         let mut inner = Vec::new();
         for number in 2..self.count {
             let mut lands = self.at(number, at, joined, checks);
-            let found =
-                face(&lands, &outline).filter(|_| lands.iter().all(|l| l.kind != FlashKind::Smd));
+            // Nothing is made of this hole then, so the layers left are not looked at.
+            if joined.over_limit || checks.faces > MAX_FACE_POINTS {
+                return None;
+            }
+            let found = face(&lands, &outline, checks)
+                .filter(|_| lands.iter().all(|l| l.kind != FlashKind::Smd));
             if found.is_none() {
                 lands.clear();
             }
@@ -384,7 +421,7 @@ impl Join<'_, '_> {
         let again = taken
             .iter()
             .any(|(n, l)| joined.taken.get(n).is_some_and(|t| t.contains(&l.index)));
-        if again || joined.over_limit {
+        if again || joined.over_limit || checks.faces > MAX_FACE_POINTS {
             return None;
         }
         let all: Vec<&Land<'_>> = taken.iter().map(|(_, l)| *l).collect();
@@ -414,5 +451,56 @@ impl Join<'_, '_> {
             tented: [Some(true); 2],
             mask_expansion: [None; 2],
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_at_a_layer_costs_what_it_compares_and_at_least_one() {
+        let object = Object {
+            dark: true,
+            areas: Vec::new(),
+            path: None,
+            net: None,
+            pen: None,
+            part: None,
+        };
+        let land = |x: f64| Land {
+            at: Point { x, y: 0.0 },
+            index: 0,
+            object: &object,
+            kind: FlashKind::Plain,
+            refdes: None,
+            number: None,
+        };
+        let lands = BTreeMap::from([(1, vec![land(0.0), land(0.0), land(5.0)])]);
+        let copper_index = BTreeMap::new();
+        let join = Join {
+            lands: &lands,
+            openings: Exposure::new(&[], Vec::new()),
+            copper_index: &copper_index,
+            layers: &[],
+            count: 3,
+            drills_layer: 0,
+            tolerance: 0.01,
+        };
+        let mut joined = Joined::default();
+        let mut checks = Checks::default();
+        let mut look = |number: u32, x: f64, checks: &mut Checks| {
+            let found = join.at(number, Point { x, y: 0.0 }, &mut joined, checks);
+            (found.len(), checks.lands, joined.over_limit)
+        };
+        // Two lands are compared here, and the look itself adds nothing.
+        assert_eq!(look(1, 0.0, &mut checks), (2, 2, false));
+        // Nothing is near, and layer 2 has no lands at all.
+        assert_eq!(look(1, 9.0, &mut checks), (0, 3, false));
+        assert_eq!(look(2, 0.0, &mut checks), (0, 4, false));
+        // The last look that fits, and the first that does not.
+        checks.lands = MAX_PAD_CHECKS - 1;
+        assert_eq!(look(2, 0.0, &mut checks), (0, MAX_PAD_CHECKS, false));
+        assert_eq!(look(2, 0.0, &mut checks), (0, MAX_PAD_CHECKS + 1, true));
     }
 }

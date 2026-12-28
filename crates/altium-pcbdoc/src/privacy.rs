@@ -34,7 +34,7 @@
 //! folder (`project.rs`) and each printer name Altium wrote into it (`TargetPrinter=`, which on
 //! `param-project` was the PC's default printer).
 
-use std::io::{Cursor, Read};
+use std::io::Read;
 
 use board_model::{ReadError, MAX_INPUT_BYTES};
 
@@ -129,8 +129,7 @@ fn check_within(bytes: &[u8], options: &Options, stream_limit: u64) -> Result<Re
         }
     }
     let (bytes, _) = crate::container::normalized(bytes);
-    let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
-        .map_err(|e| ReadError::Invalid(e.to_string()))?;
+    let mut container = crate::container::open(bytes.as_ref())?;
     let mut paths = Vec::new();
     let mut stream_bytes = 0u64;
     for (seen, entry) in container.walk().enumerate() {
@@ -701,7 +700,7 @@ fn looks_like_email(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
 
     fn utf16(s: &str) -> Vec<u8> {
         s.encode_utf16().flat_map(u16::to_le_bytes).collect()

@@ -617,6 +617,20 @@ pub(crate) fn add(
     notes: &mut Notes,
 ) {
     let parts = parts_by_name(board);
+    let long = board
+        .components
+        .iter()
+        .filter(|p| p.designator.len() > MAX_OWNER_NAME)
+        .count();
+    if long > 0 {
+        notes.add(
+            Severity::Dropped,
+            format!(
+                "{long} part(s) have a name longer than {MAX_OWNER_NAME} bytes: the tie of \
+                 drawings to them is omitted"
+            ),
+        );
+    }
     let mut kept = legends.kept;
     // The drawings whose part is not there, or there more than once, and the names of those parts.
     let mut strays = 0usize;
@@ -801,9 +815,17 @@ fn outline_types() -> [(&'static str, LayerPurpose, &'static str); 4] {
 
 /// The parts of a board, by designator: the place in [`Board::components`] of each that has the
 /// designator alone, with its side.
+/// The longest part name that drawings are tied to. Each drawing of a part gets a copy of the name,
+/// and there can be [`MAX_DRAWN`] of them.
+const MAX_OWNER_NAME: usize = 1024;
+
 fn parts_by_name(board: &Board) -> HashMap<String, Option<(usize, Side)>> {
     let mut found: HashMap<String, Option<(usize, Side)>> = HashMap::new();
+    let tied = |name: &str| name.len() <= MAX_OWNER_NAME;
     for (i, p) in board.components.iter().enumerate() {
+        if !tied(&p.designator) {
+            continue;
+        }
         found
             .entry(p.designator.clone())
             .and_modify(|one| *one = None)

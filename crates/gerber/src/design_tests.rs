@@ -134,3 +134,23 @@ fn many_short_draws_are_one_path() {
     }
     assert_eq!(graphics.len(), 1);
 }
+
+/// A drawing copies the name of its part, so a part with a very long name has none tied to it.
+#[test]
+fn a_very_long_part_name_is_not_tied_to() {
+    let long = "R".repeat(MAX_OWNER_NAME + 1);
+    let at = Bounds {
+        min: Point { x: 0.0, y: 0.0 },
+        max: Point { x: 1.0, y: 1.0 },
+    };
+    let made = BTreeMap::from([
+        (long.clone(), (Side::Top, at)),
+        ("R1".into(), (Side::Top, at)),
+    ]);
+    let board = Board {
+        components: crate::component::from_pads(&made),
+        ..Board::default()
+    };
+    let parts = parts_by_name(&board);
+    assert!(parts.contains_key("R1") && !parts.contains_key(&long));
+}

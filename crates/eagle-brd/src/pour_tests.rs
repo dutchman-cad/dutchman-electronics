@@ -92,3 +92,38 @@ fn a_grown_shape_is_made_once_for_each_distance() {
     }
     assert_eq!(made, 4);
 }
+
+#[test]
+fn a_grid_stays_in_proportion_to_its_edges() {
+    // A comb whose 400 long edges all run from one corner of the piece to the other.
+    let mut points = Vec::new();
+    for i in 0..200 {
+        let low = f64::from(i);
+        points.push((low, 0.0));
+        points.push((low + 1000.0, 1000.0));
+    }
+    points.push((2000.0, 0.0));
+    let comb = Polygon::new(LineString::from(points), vec![]);
+    let edges = comb.exterior().lines().count();
+    let piece = Piece::new(&comb).unwrap();
+    let entries: usize = piece.edges.values().map(Vec::len).sum();
+    assert!(entries >= edges);
+    assert!(entries <= edges * CELLS_PER_EDGE, "{entries} of {edges}");
+    // The larger cells change no answer.
+    let far = Polygon::new(square(-9.0, -5.0), vec![]);
+    assert!(!piece.meets(&far, &Work::new()).unwrap());
+    let on = Polygon::new(square(499.0, 501.0), vec![]);
+    assert!(piece.meets(&on, &Work::new()).unwrap());
+}
+
+#[test]
+fn pens_that_take_too_long_to_compare_count_as_meeting() {
+    let area = |low, high| MultiPolygon(vec![solid(low, high)]);
+    assert!(pens_meet(&area(0.0, 2.0), &area(1.0, 3.0), &Work::new()));
+    assert!(!pens_meet(&area(0.0, 2.0), &area(5.0, 6.0), &Work::new()));
+    let spent = Work::new();
+    spent.overlaps.set(0);
+    assert!(pens_meet(&area(0.0, 2.0), &area(5.0, 6.0), &spent));
+    assert!(any_meets(&area(0.0, 2.0), &[area(5.0, 6.0)], &spent));
+    assert!(!any_meets(&area(0.0, 2.0), &[], &spent));
+}

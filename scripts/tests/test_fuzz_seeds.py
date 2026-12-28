@@ -11,6 +11,7 @@ import struct
 import tempfile
 import unittest
 import tarfile
+from xml.etree import ElementTree
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,6 +39,10 @@ class FuzzSeeds(unittest.TestCase):
                 "odbpp/tests/boards/archive.tgz": b"archive bytes",
                 "librepcb/tests/boards/one/.librepcb-project": b"2",
                 "librepcb/tests/boards/one/boards/a/board.lp": b"(librepcb_board)",
+                "tscircuit-json/tests/boards/outline-only.circuit.json": b'[{"type": "pcb_board"}]',
+                "gerber/tests/boards/set/README.txt": b"not in the archive",
+                "gerber/tests/boards/set/a.gtl": b"top",
+                "gerber/tests/boards/set/b.drl": b"holes",
             }
             for name, data in fixtures.items():
                 path = root / "crates" / name
@@ -77,6 +82,16 @@ class FuzzSeeds(unittest.TestCase):
             with zipfile.ZipFile(out / "librepcb/one.lppz") as packed:
                 self.assertEqual({name: packed.read(name) for name in packed.namelist()},
                                  {".librepcb-project": b"2", "boards/a/board.lp": b"(librepcb_board)"})
+            elements = json.loads((out / "tscircuit_json/design-elements.json").read_bytes())
+            self.assertEqual(elements, [{"type": "pcb_board"}] + SEEDS.circuit_json_extras())
+            members = {"a.gtl": b"top", "b.drl": b"holes"}
+            packed = (out / "design_archive/boards_set.zip").read_bytes()
+            with zipfile.ZipFile(io.BytesIO(packed)) as archive:
+                self.assertEqual({name: archive.read(name) for name in archive.namelist()}, members)
+            packed = (out / "design_archive/boards_set.tar.gz").read_bytes()
+            self.assertEqual(gzip.decompress(packed), (out / "design_archive/boards_set.tar").read_bytes())
+            with tarfile.open(fileobj=io.BytesIO(packed)) as archive:
+                self.assertEqual({entry.name: archive.extractfile(entry).read() for entry in archive}, members)
             # The framing overhead counts toward the cap; skip a whole job,
             # rather than silently omitting files or truncating their bytes.
             small = root / "small"
@@ -86,6 +101,51 @@ class FuzzSeeds(unittest.TestCase):
             exact = root / "exact"
             SEEDS.seed(root, exact, len(frame))
             self.assertEqual((exact / "odbpp/boards_job.files").read_bytes(), frame)
+
+    def test_altium_streams_and_frame(self):
+        boards = ROOT / "crates/altium-pcbdoc/tests/boards"
+        streams = SEEDS.altium_streams((boards / "small-board.PcbDoc").read_bytes())
+        # The nets of small-board, by its README.txt.
+        names = set(re.findall(rb"\|NAME=([^|\0]+)", streams["/Nets6/Data"]))
+        self.assertEqual(names, {b"GND", b"SIG", b"N2"})
+        linked = SEEDS.altium_streams(
+            (boards / "linked-model/one-linked-step-resistor.PcbDoc").read_bytes())
+        self.assertIn(b"EMBED=FALSE", linked["/ModelsNoEmbed/Data"])
+        extras = SEEDS.altium_extras(streams)
+        for name, path in (("differential-pair", "/DifferentialPairs6/Data"), ("dimension", "/Dimensions6/Data")):
+            self.assertEqual(streams[path], b"", "a board holds one now: use it as the seed")
+            frame = SEEDS.altium_frame(extras[name])
+            found, offset = {}, 0
+            while offset < len(frame):
+                number, size = struct.unpack_from("<BI", frame, offset)
+                offset += 5
+                found[SEEDS.ALTIUM_STREAMS[number]] = frame[offset:offset + size]
+                offset += size
+            self.assertEqual(offset, len(frame))
+            self.assertEqual(found[path], extras[name][path])
+            self.assertEqual(found["/Board6/Data"], streams["/Board6/Data"])
+            # The seeds reach the fuzzer: the default cap keeps them.
+            self.assertLessEqual(len(frame), 200000)
+
+    def test_the_ipc2581_and_gerber_seeds_hold_the_records_no_board_has(self):
+        boards = ROOT / "crates/ipc2581/tests/boards"
+        extras = SEEDS.ipc2581_extras(boards)
+        for name, tags in (("vendor-list", {"AvlVmpn": 2, "AvlMpn": 2, "AvlVendor": 2}),
+                           ("curved-steps", {"PolyStepCurve": 2, "Polyline": 1})):
+            found = [node.tag.rpartition("}")[2] for node in ElementTree.fromstring(extras[name].encode()).iter()]
+            for tag, count in tags.items():
+                self.assertEqual(found.count(tag), count, f"{tag} in {name}")
+                self.assertLessEqual(len(extras[name]), 200000)
+        frame = SEEDS.gerber_step_and_repeat()
+        # The last file of a set: its name after the length at byte 5, then all bytes left.
+        self.assertEqual(frame[:5], b"\0\x09\0\0\0")
+        self.assertEqual(frame[6:6 + frame[5]], b"x-F_Cu.gtl")
+        self.assertTrue(frame[6 + frame[5]:].startswith(b"%FSLAX24Y24*%\n"))
+        self.assertIn(b"%SRX3Y2I5J4*%", frame)
+        # `gerber_set` counts its own names from 0, so 9 stands for a name in the input.
+        target = (ROOT / "fuzz/fuzz_targets/gerber_set.rs").read_text()
+        names = target.split("const NAMES", 1)[1].split("];", 1)[0]
+        self.assertEqual(len(re.findall(r'"[^"]+"', names)), 9)
 
     def test_neutral_seeds(self):
         seeded = {}
@@ -208,6 +268,9 @@ class FuzzSeeds(unittest.TestCase):
         run = set(re.search(r"target: \[([^\]]+)\]", workflow).group(1).split(", "))
         self.assertEqual(built, sources)
         self.assertEqual(run, sources)
+        records = (ROOT / "fuzz/fuzz_targets/altium_records.rs").read_text(encoding="utf-8")
+        listed = records.split("const STREAMS", 1)[1].split("];", 1)[0]
+        self.assertEqual(tuple(re.findall(r'"(/[^"]+)"', listed)), SEEDS.ALTIUM_STREAMS)
 
 
 if __name__ == "__main__":

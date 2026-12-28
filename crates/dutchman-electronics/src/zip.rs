@@ -366,6 +366,10 @@ impl Archive<'_> {
     /// An entry's whole data, at most `limit` bytes of it, checked against the size and the
     /// CRC-32 the central directory states.
     pub fn read(&self, entry: &Entry, limit: usize) -> Result<Vec<u8>, Fail> {
+        // What it holds must be what the directory says, so it need not be inflated to know.
+        if entry.size > u64::try_from(limit).unwrap_or(u64::MAX) {
+            return Err(Fail::TooLarge);
+        }
         let raw = self.raw(entry);
         let out = match entry.method {
             STORED if raw.len() > limit => return Err(Fail::TooLarge),
