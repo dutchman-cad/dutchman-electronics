@@ -33,6 +33,11 @@ const SAME_PATH: f64 = 0.05;
 /// The most comparisons of corners and edges that naming the nets of a set's copper areas gets. A
 /// board of 100,000 copper objects needs far fewer: an area looks only at what is near it.
 const MAX_REGION_NET_CHECKS: usize = 2_000_000_000;
+/// The bytes of net, part, and pin names that the copper of a set may copy. A file gives a name once
+/// for all the objects after it, so a megabyte could ask for a hundred times as much.
+const MAX_COPIED_NAMES: usize = board_model::MAX_INPUT_BYTES;
+/// The most flashes, and the most colors, of one kind that get a note of their own.
+const MAX_NAMED: usize = 20;
 /// Copper thickness when the job file gives none, in mm.
 const DEFAULT_COPPER: f64 = 0.035;
 /// Board thickness when the job file gives none, in mm (as board-step assumes).
@@ -415,6 +420,7 @@ pub(crate) fn read_set(
     // Read every layer and drill file, by its content. A layer file's attributes come first: one
     // the board does not use is not drawn, so it costs neither time nor memory.
     let mut set_budget = layer::SetBudget::default();
+    let mut set_holes = 0usize;
     // Each file with its place among `files`. A design read's paste and drawing files are read
     // after all others, so that they never use up the set's limits before a copper file.
     let mut kinds: Vec<(usize, &str, Result<Kind, String>)> = Vec::new();
@@ -441,7 +447,10 @@ pub(crate) fn read_set(
                     layer::read_in_set(&f.bytes, &mut set_budget).map(Some)
                 })
                 .map(|l| l.map(|l| Kind::Layer(Box::new(l)))),
-            Looks::Drill => drill::read(&f.bytes).map(|d| Some(Kind::Drill(d))),
+            Looks::Drill => drill::read(&f.bytes).and_then(|d| {
+                set_holes = drill::in_set(set_holes, d.holes.len())?;
+                Ok(Some(Kind::Drill(d)))
+            }),
             Looks::Netlist => netlist::read(&f.bytes).map(|n| Some(Kind::Netlist(n))),
             Looks::Placement => placement::read(&f.bytes).map(|p| Some(Kind::Placement(p))),
             Looks::Job | Looks::Other => continue,
@@ -1023,6 +1032,12 @@ pub(crate) fn read_set(
             continue;
         }
         let parts = component::read(name, *side, file, &mut tally, design);
+        if tally.copied > component::MAX_COPIED_VALUES {
+            return Err(ReadError::Invalid(format!(
+                "the attributes of the parts take more than {} bytes together",
+                component::MAX_COPIED_VALUES
+            )));
+        }
         component_files.push((*name, *side, *file));
         owners
             .entry(*layer)
@@ -1033,6 +1048,14 @@ pub(crate) fn read_set(
     component::notes(&tally, &board.components, design, &mut notes);
     let mut refused_pads: Vec<String> = Vec::new();
     let mut pad_checks_over: Vec<String> = Vec::new();
+
+    let copied = by_role
+        .values()
+        .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
+        .fold(0usize, |n, (_, _, file)| n.saturating_add(name_bytes(file)));
+    if copied > MAX_COPIED_NAMES {
+        return Err(too_many_names());
+    }
 
     let is_negative = |role: &Role, name: &str, file: &LayerFile| {
         file.polarity
@@ -1467,6 +1490,7 @@ pub(crate) fn read_set(
             }),
     );
     let mut net_checks_left = MAX_OVERLAP_CHECKS;
+    let mut copied_nets = 0usize;
     for item in &mut board.copper {
         let (at, net) = match item {
             CopperItem::Via { at, net, .. } => (at, net),
@@ -1484,6 +1508,10 @@ pub(crate) fn read_set(
         }
         let hit = net_index.at(*at, &mut net_checks_left);
         if !hit.ambiguous {
+            copied_nets = copied_nets.saturating_add(hit.net.map_or(0, str::len));
+            if copied_nets > MAX_COPIED_NAMES {
+                return Err(too_many_names());
+            }
             *net = hit.net.map(str::to_string);
         }
         if net_checks_left == 0 {
@@ -1782,6 +1810,27 @@ fn name_nets(
             ),
         );
     }
+}
+
+/// The bytes of names that the board copies from a copper layer's objects, at most: the net of each
+/// of an object's areas, and the part and pin of each pad.
+fn name_bytes(file: &LayerFile) -> usize {
+    let nets = file.objects.iter().fold(0usize, |n, o| {
+        let net = o.net.as_ref().map_or(0, |net| net.len());
+        n.saturating_add(net.saturating_mul(o.areas.len()))
+    });
+    file.pads.iter().fold(nets, |n, p| {
+        let pin = p.pin.as_ref().and_then(|fields| fields.get(1));
+        n.saturating_add(p.refdes.len())
+            .saturating_add(pin.map_or(0, String::len))
+    })
+}
+
+fn too_many_names() -> ReadError {
+    ReadError::Invalid(format!(
+        "the names of nets, parts, and pins take more than {MAX_COPIED_NAMES} bytes on the copper \
+         objects that carry them"
+    ))
 }
 
 fn stem(name: &str) -> String {
@@ -2317,10 +2366,14 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
         .stackup
         .iter()
         .position(|m| m.kind.eq_ignore_ascii_case("copper"));
+    let (mut unnamed, mut worded) = (0usize, 0usize);
     for (i, m) in job.stackup.iter().enumerate() {
         let top = first_copper.is_none_or(|c| i < c);
         let Some((r, g, b)) = m.color.as_deref().and_then(job::color) else {
             if m.color.is_some() {
+                unnamed = unnamed.saturating_add(1);
+            }
+            if m.color.is_some() && unnamed <= MAX_NAMED {
                 notes.add(
                     Severity::Info,
                     format!(
@@ -2339,6 +2392,9 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
         });
         let text = m.color.as_deref().unwrap_or("");
         if text.contains(',') {
+            worded = worded.saturating_add(1);
+        }
+        if text.contains(',') && worded <= MAX_NAMED {
             notes.add(
                 Severity::Info,
                 format!("the words after the comma in the job file's color {text} are omitted"),
@@ -2360,6 +2416,15 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
         if let Some(flag) = words.names_only.get_mut(slot) {
             *flag = only;
         }
+    }
+    let more = unnamed
+        .saturating_sub(MAX_NAMED)
+        .saturating_add(worded.saturating_sub(MAX_NAMED));
+    if more > 0 {
+        notes.add(
+            Severity::Info,
+            format!("{more} more color(s) of the job file, or words in them, are omitted"),
+        );
     }
     if let Some(f) = &job.finish {
         // The Job Format's own names; "None" is bare copper.
@@ -2457,18 +2522,14 @@ fn holes(
                 }
             }
         });
+        let mut unsaid = false;
         for h in &file.holes {
             let Some(plated) = (if file.mixed() {
                 h.plated
             } else {
                 Some(plating.is_some_and(|p| p.0))
             }) else {
-                notes.add(
-                    Severity::Warning,
-                    format!(
-                        "{name}: a hole was omitted: its tool does not say whether it is plated"
-                    ),
-                );
+                unsaid = true;
                 continue;
             };
             let slot = h.to.filter(|to| shape::dist(h.at, *to) > shape::SAME);
@@ -2522,6 +2583,12 @@ fn holes(
                     mask_expansion: [None; 2],
                 });
             }
+        }
+        if unsaid {
+            notes.add(
+                Severity::Warning,
+                format!("{name}: a hole was omitted: its tool does not say whether it is plated"),
+            );
         }
     }
     if !from_comment.is_empty() {
@@ -2648,10 +2715,22 @@ impl<'a> SquareFlashes<'a> {
             );
             return;
         }
-        for ((name, plated, f, _), matched) in self.flashes.iter().zip(&self.matched) {
-            if *matched {
-                continue;
-            }
+        let unmatched = || {
+            let all = self.flashes.iter().zip(&self.matched);
+            all.filter(|(_, matched)| !**matched)
+                .map(|(flash, _)| flash)
+        };
+        let more = unmatched().skip(MAX_NAMED).count();
+        if more > 0 {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "{more} more rectangle(s) of the drill files in Gerber form match no round hole \
+                     of the same size either; holes there stay round"
+                ),
+            );
+        }
+        for (name, plated, f, _) in unmatched().take(MAX_NAMED) {
             let kind = if *plated { "plated" } else { "non-plated" };
             notes.add(
                 Severity::Info,

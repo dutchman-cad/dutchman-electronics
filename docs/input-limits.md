@@ -101,6 +101,12 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Notes about Eagle parts and pads that are left out, each with the names of the part and its package | `MAX_NAMED` (100) of each kind, then one count; names in them stop at 200 characters | 300 parts of a package with two unread pads (`eagle-brd/tests/copper.rs`) |
 | Grid cells that the slanted edges of an Eagle pour go into, up to 16,000 for one edge | `CELLS_PER_EDGE` (16) on average; the cells grow until they fit, and no answer changes | A comb of 400 long edges (`eagle-brd/src/pour_tests.rs`) |
 | Comparisons of the edges of Eagle pours with each other, their pads, and their anchors | `OVERLAPS` (200,000,000) for each check; a pair that is not compared counts as meeting, and a pour whose islands are not checked is omitted with a note | A pair with the budget spent (`eagle-brd/src/pour_tests.rs`) |
+| Holes of all drill files of a Gerber set | `drill.rs:MAX_SET_HOLES` (2,000,000), beside the limit of each file; a file past it is omitted with a warning | The count at its edge (`gerber/src/drill.rs`) |
+| Points of the arcs and lines of all layer files of a Gerber set | `layer.rs:MAX_SET_POINTS` (160,000,000), beside the limit of each file; a file past it is omitted with a warning | Two files under a budget for one (`gerber/src/layer.rs`) |
+| Net, part, and pin names of a Gerber set, given once for many copper objects | `assemble.rs:MAX_COPIED_NAMES` (`MAX_INPUT_BYTES`), checked before the copies are made; `ReadError::Invalid` | 300,000 flashes of one net with a long name (`gerber/tests/hostile.rs`) |
+| Attribute values of a Gerber component layer, given once for many parts | `component.rs:MAX_COPIED_VALUES` (`MAX_INPUT_BYTES`); `ReadError::Invalid` | 10,000 parts with 40 long attributes (`gerber/tests/hostile.rs`) |
+| Lands of Gerber holes, looked for on every copper layer the job file claims | Each layer looked at counts toward `MAX_PAD_CHECKS`, and the worked points toward `lands.rs:MAX_FACE_POINTS` (100,000,000); a warning says that the holes left stay bare | 10,100 pads through 1,000 layers (`gerber/tests/hostile.rs`) |
+| Notes about unmatched rectangles and unknown colors of a Gerber set, each compared with all notes before it | `assemble.rs:MAX_NAMED` (20) of each kind, then one count | 50 of each (`gerber/tests/hostile.rs`) |
 
 We preserve all preexisting Altium note strings. A new warning reports the new
 substitution-limit case. The separate first-pass branch owns Gerber job JSON

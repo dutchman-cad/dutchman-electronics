@@ -16,6 +16,9 @@ use crate::shape::{self, Area, Bounds};
 
 /// Two diameters this close (mm) are one.
 const SAME_SIZE: f64 = 1e-6;
+/// The most points of lands and holes that are worked into the faces of pads, over all holes of a
+/// set. 100,000 holes with 200 points on each of 4 layers need 80 million.
+const MAX_FACE_POINTS: usize = 100_000_000;
 
 /// One flash that may be the land of a hole.
 pub(crate) struct Land<'a> {
@@ -132,8 +135,23 @@ fn circle(land: &Land<'_>) -> Option<f64> {
 /// The one outline of the lands together, when the whole hole lies in it: the face a pad with
 /// that hole can have. A land of several primitives (a macro aperture) becomes their union, so
 /// that no shape of the pad crosses the hole. `None` when the hole reaches outside the lands.
-fn face(lands: &[&Land<'_>], hole: &Contour) -> Option<Vec<Contour>> {
+///
+/// The points it works on are added to `checks`; past [`MAX_FACE_POINTS`] there is no face.
+fn face(lands: &[&Land<'_>], hole: &Contour, checks: &mut Checks) -> Option<Vec<Contour>> {
     let areas: Vec<&Area> = lands.iter().flat_map(|l| &l.object.areas).collect();
+    if areas.is_empty() {
+        return None;
+    }
+    checks.faces = areas
+        .iter()
+        .map(|a| &a.outer)
+        .chain([hole])
+        .fold(checks.faces, |n, c| {
+            n.saturating_add(shape::flattened_points(c))
+        });
+    if checks.faces > MAX_FACE_POINTS {
+        return None;
+    }
     let outline = match areas.as_slice() {
         [] => return None,
         [only] => only.outer.clone(),
@@ -192,6 +210,8 @@ pub(crate) struct Join<'l, 'a> {
 struct Checks {
     lands: usize,
     openings: usize,
+    /// Points worked into the faces of pads.
+    faces: usize,
 }
 
 impl Join<'_, '_> {
@@ -234,6 +254,9 @@ impl Join<'_, '_> {
             if let Some(new) = new {
                 *item = new;
             }
+            if checks.faces > MAX_FACE_POINTS {
+                joined.over_limit = true;
+            }
             if joined.over_limit {
                 break;
             }
@@ -248,7 +271,8 @@ impl Join<'_, '_> {
             .map(|(n, _)| *n)
     }
 
-    /// The lands of copper layer `number` at a hole; empty for a layer that gives none.
+    /// The lands of copper layer `number` at a hole; empty for a layer that gives none. Looking at
+    /// a layer is a check too: a pad holds something for each inner layer.
     fn at(
         &self,
         number: u32,
@@ -256,6 +280,11 @@ impl Join<'_, '_> {
         joined: &mut Joined,
         checks: &mut Checks,
     ) -> Vec<&Land<'_>> {
+        checks.lands = checks.lands.saturating_add(1);
+        if checks.lands > MAX_PAD_CHECKS {
+            joined.over_limit = true;
+            return Vec::new();
+        }
         let Some(lands) = self.lands.get(&number) else {
             return Vec::new();
         };
@@ -325,9 +354,9 @@ impl Join<'_, '_> {
         } else {
             Vec::new()
         };
-        let shapes = face(&top, &outline)?;
+        let shapes = face(&top, &outline, checks)?;
         let back = if self.count > 1 {
-            face(&bottom, &outline)?
+            face(&bottom, &outline, checks)?
         } else {
             Vec::new()
         };
@@ -361,8 +390,12 @@ impl Join<'_, '_> {
         let mut inner = Vec::new();
         for number in 2..self.count {
             let mut lands = self.at(number, at, joined, checks);
-            let found =
-                face(&lands, &outline).filter(|_| lands.iter().all(|l| l.kind != FlashKind::Smd));
+            // Nothing is made of this hole then, so the layers left are not looked at.
+            if joined.over_limit || checks.faces > MAX_FACE_POINTS {
+                return None;
+            }
+            let found = face(&lands, &outline, checks)
+                .filter(|_| lands.iter().all(|l| l.kind != FlashKind::Smd));
             if found.is_none() {
                 lands.clear();
             }
@@ -384,7 +417,7 @@ impl Join<'_, '_> {
         let again = taken
             .iter()
             .any(|(n, l)| joined.taken.get(n).is_some_and(|t| t.contains(&l.index)));
-        if again || joined.over_limit {
+        if again || joined.over_limit || checks.faces > MAX_FACE_POINTS {
             return None;
         }
         let all: Vec<&Land<'_>> = taken.iter().map(|(_, l)| *l).collect();
