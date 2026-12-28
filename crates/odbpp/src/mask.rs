@@ -276,6 +276,8 @@ pub(super) fn read(
             ReadError::Invalid(s) => bad(format!("{}: {s}", layer.name)),
             other => other,
         })?;
+        // The records hold copies of all they need from the file.
+        drop(bytes);
         if let Some(seen) = present.get_mut(index(side)) {
             *seen = true;
         }

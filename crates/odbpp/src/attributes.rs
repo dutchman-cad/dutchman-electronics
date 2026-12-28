@@ -42,7 +42,7 @@ pub(super) fn read(
             };
             let mut names = BTreeMap::new();
             let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-            for line in &lines {
+            for line in lines.clone() {
                 if let Some(table) = line.strip_prefix('@') {
                     let mut words = table.split_whitespace();
                     if let (Some(id), Some(name)) = (words.next(), words.next()) {
@@ -53,7 +53,7 @@ pub(super) fn read(
                     }
                 }
             }
-            for line in &lines {
+            for line in lines {
                 if line.starts_with('#') {
                     continue;
                 }

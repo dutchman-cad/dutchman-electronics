@@ -143,6 +143,8 @@ pub(super) fn read(
                 ReadError::Invalid(s) => bad(format!("{}: {s}", matrix_layer.name)),
                 other => other,
             })?;
+        // The records hold copies of all they need from the file.
+        drop(bytes);
         let index = board.layers.len();
         board.layers.push(Layer {
             name: matrix_layer.name.clone(),
