@@ -114,6 +114,32 @@ fn on_one_line(contour: &Contour) -> bool {
         })
 }
 
+/// Whether an item is a track or a track arc with a negative width, or with a width, coordinate,
+/// radius, or angle that is no finite number. Nobody can say where its copper is, so it is left out
+/// of the check, and the rest is still checked.
+fn without_place(item: &CopperItem) -> bool {
+    let (width, numbers) = match item {
+        CopperItem::Track {
+            from, to, width, ..
+        } => (*width, [from.x, from.y, to.x, to.y, 0.0]),
+        CopperItem::TrackArc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            width,
+            ..
+        } => (*width, [center.x, center.y, *radius, *start_deg, *end_deg]),
+        _ => return false,
+    };
+    width < 0.0 || !width.is_finite() || numbers.iter().any(|n| !n.is_finite())
+}
+
+/// Whether the check leaves an item out: it is no copper, or nobody can say where its copper is.
+fn left_out(item: &CopperItem) -> bool {
+    no_copper(item) || without_place(item)
+}
+
 /// Checks all copper, independent of the rendering policy. Findings are advisory.
 /// Resource limits leave out affected nets with a note, keeping findings for other nets.
 /// Unusable geometry or an excessive source item or layer count withholds the check.
@@ -162,6 +188,20 @@ pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
                          design program, save, and read the file again",
                         waiting.len(),
                         first_names(&waiting)
+                    ),
+                });
+            }
+            // An item of width 0 is no copper wherever it is, so it is in the note above only.
+            let lost = (board.copper.iter())
+                .filter(|c| !no_copper(c) && without_place(c))
+                .count();
+            if lost > 0 {
+                notes.push(Note {
+                    severity: Severity::Warning,
+                    message: format!(
+                        "{lost} track(s) and track arc(s) have a negative width or a number that \
+                         cannot be read; the connectivity check omitted them, so an open or a \
+                         short may be missed"
                     ),
                 });
             }
@@ -670,7 +710,7 @@ fn contacts(
     let mut labels = Vec::new();
     let mut barrels = BTreeMap::new();
     for (item_id, item) in board.copper.iter().enumerate() {
-        if no_copper(item) {
+        if left_out(item) {
             continue;
         }
         let shapes = geometry(board, item, &layers, &mut budget)?;
@@ -1171,10 +1211,105 @@ mod tests {
         assert!(check(&board).0.shorts.is_empty());
     }
 
+    /// A track with a negative width, or with a number that is none, is left out with a note.
+    #[test]
+    fn a_track_with_a_bad_number_does_not_stop_the_check() {
+        let straight = |x: f64, width: f64| CopperItem::Track {
+            layer: 0,
+            // It would join the two others if its numbers were good.
+            from: Point { x, y: 0.0 },
+            to: Point { x: 11.0, y: 0.0 },
+            width,
+            net: Some("A".into()),
+        };
+        let arc = |radius: f64, end_deg: f64, width: f64| CopperItem::TrackArc {
+            layer: 0,
+            center: Point { x: 5.0, y: 5.0 },
+            radius,
+            start_deg: 0.0,
+            end_deg,
+            width,
+            net: Some("B".into()),
+        };
+        let bad = [
+            straight(1.0, -0.2),
+            straight(f64::NAN, 0.2),
+            straight(f64::INFINITY, 0.2),
+            straight(1.0, f64::NAN),
+            arc(2.0, 90.0, -0.2),
+            arc(f64::NAN, 90.0, 0.2),
+            arc(2.0, f64::NAN, 0.2),
+        ];
+        for item in &bad {
+            let mut board = board();
+            board.copper = vec![
+                track(Some("A"), 0.0, 0.0),
+                item.clone(),
+                track(Some("A"), 10.0, 0.0),
+            ];
+            let (result, notes) = check(&board);
+            assert!(result.complete, "{item:?}");
+            assert_eq!(result.nets.get("A"), Some(&2), "{item:?}");
+            assert_eq!(result.nets.get("B"), None);
+            let messages: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
+            assert_eq!(
+                messages,
+                [
+                    "1 track(s) and track arc(s) have a negative width or a number that cannot be \
+                     read; the connectivity check omitted them, so an open or a short may be \
+                     missed",
+                    "OPEN: net A has 2 copper islands",
+                ],
+                "{item:?}"
+            );
+            assert_eq!(notes.first().map(|n| n.severity), Some(Severity::Warning));
+            assert_eq!(islands(&board), Ok(vec![vec![0], vec![2]]));
+        }
+        // One of width 0 is in the note for those, wherever it lies.
+        let mut board = board();
+        board.copper = bad.to_vec();
+        board.copper.push(straight(f64::NAN, 0.0));
+        let (result, notes) = check(&board);
+        assert!(result.complete);
+        assert_eq!(notes.len(), 2);
+        assert!(notes.iter().any(|n| n.message.starts_with("7 track(s)")));
+        assert!(notes.iter().any(|n| n.message.starts_with("1 track(s)")));
+    }
+
+    /// A track of no length is a dot of its width.
+    #[test]
+    fn a_track_of_no_length_joins_what_it_touches() {
+        let mut board = board();
+        let at = Point { x: 2.3, y: 0.0 };
+        let dot = CopperItem::Track {
+            layer: 0,
+            from: at,
+            to: at,
+            width: 0.4,
+            net: Some("A".into()),
+        };
+        board.copper = vec![track(Some("A"), 0.0, 0.0), dot];
+        let (result, notes) = check(&board);
+        assert!(result.complete);
+        assert_eq!(result.nets.get("A"), Some(&1));
+        assert!(notes.is_empty());
+    }
+
     #[test]
     fn invalid_geometry_and_limits_have_no_partial_findings() {
         let mut board = board();
-        board.copper.push(track(Some("A"), f64::NAN, 0.0));
+        board.copper.push(CopperItem::Region {
+            layer: 0,
+            contour: Hole::Round { diameter: 1.0 }.outline(
+                Point {
+                    x: f64::NAN,
+                    y: 0.0,
+                },
+                0.0,
+            ),
+            holes: vec![],
+            net: Some("A".into()),
+        });
         let (result, notes) = check(&board);
         assert!(!result.complete);
         assert!(result.nets.is_empty());
