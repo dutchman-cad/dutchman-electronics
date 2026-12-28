@@ -1140,6 +1140,8 @@ A netlist or placement file that cannot be parsed uses the existing `{name} was 
 | `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a picture or barcode on a layer with no KiCad equivalent is missing from the new file. |
 | `board-format/crates/dutchman-board-format-kicad/src/annotations.rs` | `target.feature_dropped`: a table cell's font is named but not embedded; its letters require that installed font. |
 | `board-format/crates/dutchman-board-format-kicad/src/pad_shapes.rs` | `target.feature_dropped`: KiCad reads a pad's lock but drops it when saving the file. |
+| `board-format/crates/dutchman-board-format-kicad/src/lib.rs` | `target.feature_dropped`: The original does not say which net this copper is on, so it has no net in the KiCad board. Set one there if it needs one. One counted note with the path of each pad, track, via, and copper area. |
+| `crates/dutchman-electronics/src/convert.rs` | Info, `target.setting_derived`: The original does not say which net this pad is on, and the new file says the same (a KiCad board that becomes a KiCad board). |
 
 The source's title block, variant, picture, table, and barcode notes remain for outputs without
 these features. The KiCad writer answers a source note only when it preserves everything counted
