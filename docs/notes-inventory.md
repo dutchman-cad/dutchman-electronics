@@ -521,6 +521,8 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/altium-pcbdoc/src/copper.rs:1138` | {} pad(s) have a slot hole stored shorter than it is wide, read as the same slot  turned 90 degrees: at {at} |
 | `crates/altium-pcbdoc/src/copper.rs:1260` | {} pad(s) measure their solder mask expansion from the hole's edge, which  leaves the opening smaller than the pad; read as the matching negative  expansion from the pad's edge |
 | `crates/altium-pcbdoc/src/copper.rs:1271` | {} pad(s) have a paste mask expansion of their own; the paste mask is not  drawn |
+| `crates/altium-pcbdoc/src/copper.rs` | {} pad(s) have copper that is not centered on their hole; it is read at its  own place |
+| `crates/altium-pcbdoc/src/copper.rs` | {} pad(s) without a hole have copper that is not centered on their position;  they are read at the place of their copper |
 | `crates/altium-pcbdoc/src/copper.rs:1281` | {} pad(s) have their paste turned off; the paste mask is not drawn |
 | `crates/altium-pcbdoc/src/mask.rs:124` | {} pad(s) follow a solder paste rule that is not the board-wide one; whether  they get paste is unknown |
 | `crates/altium-pcbdoc/src/copper.rs:1439` | {spans} blind or buried via(s) read with the copper layers they join |
@@ -1049,7 +1051,6 @@ The new notes are below; each reason names references together, up to the existi
 | `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
-
 ## Gerber whole sets: retained information
 
 | `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
