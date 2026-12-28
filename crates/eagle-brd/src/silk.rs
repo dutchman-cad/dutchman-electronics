@@ -106,7 +106,7 @@ pub(super) fn layer(
         if out.board.layers.get(i).is_some_and(|l| {
             (l.kind == LayerKind::Other && !drawings.contains(&i))
                 || l.kind == LayerKind::Outline
-                || (l.kind == LayerKind::Copper && l.position.is_none())
+                || (l.kind == LayerKind::Copper && l.position.is_none() && !drawings.contains(&i))
         }) {
             return Err(invalid("omitted layer role"));
         }
