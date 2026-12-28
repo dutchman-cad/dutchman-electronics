@@ -120,7 +120,7 @@ fn yes(head: &str) -> Node {
 fn point(head: &str, (x, y): (f64, f64)) -> Node {
     list(
         head,
-        vec![Node::Atom(x.to_string()), Node::Atom(y.to_string())],
+        [x, y].map(|v| Node::Atom(v.to_string().into())).to_vec(),
     )
 }
 
@@ -332,7 +332,7 @@ fn model(node: &mut Node) {
             continue;
         }
         if let Some(at) = item.triple() {
-            let xyz = at.map(|v| Node::Atom((v * MM_PER_INCH).to_string()));
+            let xyz = at.map(|v| Node::Atom((v * MM_PER_INCH).to_string().into()));
             *item = list("offset", vec![list("xyz", xyz.to_vec())]);
         }
     }
