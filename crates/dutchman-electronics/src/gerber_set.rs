@@ -985,7 +985,7 @@ mod plain_tests {
             .join("../gerber/tests/boards/kicad-all-features-plain");
         let path = dir.join("k10-all-features-F_Cu.gtl");
         let bytes = std::fs::read(&path).expect("fixture");
-        let listed = layers(&path, &bytes).expect("layers");
+        let listed = layers(&path, &bytes, &Default::default()).expect("layers");
         let top = listed
             .iter()
             .find(|l| l.name.ends_with("F_Cu.gtl"))
