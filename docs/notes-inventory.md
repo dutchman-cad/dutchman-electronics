@@ -217,6 +217,14 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the end of {count} data field(s) of parts, or all of it: we keep 100 fields of a part, with 200 letters each |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the printed name of {count} part(s): no sketch shows where it stands |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count} pad(s) have copper on the bottom only, because the board has one copper layer: the copper on the top is omitted, and the holes are not plated |
+| `crates/gerber/src/layer.rs` | a {region or clearing region}{of net} around {place} mm with {count} edges was omitted: its outline crosses itself too many times, or has too many edges in one place |
+| `crates/gerber/src/layer.rs` | {count} more region(s) whose outline crosses itself too many times were omitted |
+| `crates/gerber/src/assemble.rs` | {name}: {count} region(s) of the profile that cross themselves into equal parts were omitted: they are no edge of a board |
+| `crates/board-neutral/src/repair.rs` | {count} sliver(s) of {area} mm2 in all, no wider than 0.01 mm on average, still crossed themselves after the contour was taken apart and were left out. (region.self_intersecting at {path}) |
+| `crates/board-neutral/src/repair.rs` | A piece of this shape still crosses itself{place} after it was taken apart, {what is lost}: about {area} mm2. (region.self_intersecting at {path}) |
+| `crates/board-neutral/src/repair.rs` | This outline crosses itself{place}. It was taken apart into {count} contour(s) that enclose the same area{what was left out}. {count} sliver(s) of {area} mm2 in all, no wider than 0.01 mm on average, that it goes around twice count once. (region.self_intersecting at {path}) |
+| `crates/board-neutral/src/repair.rs` | This {object} was left out{reason}. It crosses itself{place}, and the source does not say which part is filled. Its contour measures about {area} mm2.{besides} |
+| `crates/board-neutral/src/repair.rs` | This hole crosses itself{place}, and we cannot tell which part of it is open. It was left out, so {what that does}. Its contour measures about {area} mm2. (region.self_intersecting at {path}) |
 
 ## Assumed values
 
@@ -498,6 +506,10 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/odbpp/src/copper.rs` | ODB++: {part_cut} pad(s) with cut corners have their other corners drawn sharp; the file does not say whether those are rounded |
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
 | `crates/eagle-brd/src/pour.rs` | Polygon fill pen behavior is unmeasured for saved Eagle version {version}; we assume a round pen of the polygon's own width, as in measured versions |
+| `crates/eagle-brd/src/pour.rs` | Polygon net {net} on layer {id}: its outline crosses itself near {place} mm, so every area it goes around is filled. How EAGLE fills such an outline is not known to us: check the copper there |
+| `crates/gerber/src/layer.rs` | {count} region contour(s) cross themselves, the first at {place} mm, which the Layer Format does not allow (4.10.3); every area they go around was taken as inside |
+| `crates/gerber/src/layer.rs` | {count} outline(s) of macro apertures (primitive 4) cross themselves, the first in aperture D{number}, which the Layer Format does not allow (4.5.1.6); every area they go around was taken as inside |
+| `crates/gerber/src/assemble.rs` | {name}: the board's edge follows the contour as it is drawn, so check the outline where it crosses itself |
 | `crates/eagle-brd/src/pour.rs` | Polygon net {net} on layer {id}: {area} mm2 omitted where the {width} mm fill pen does not fit |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} use the polygon fill pen width, {width} mm, as minimum width; computed copper excludes places where that pen does not fit; KiCad leaves out copper narrower than that when it fills them again |
 | `crates/board-model/src/source_shorts.rs` | Nets {a} and {b} touch on {layer} at ({x}, {y}) mm{and at {n} more places} in  the source file itself; kept as it is. Please check this place before making the board |

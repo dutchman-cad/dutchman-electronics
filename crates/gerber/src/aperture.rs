@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use board_model::crossings::CrossingBudget;
 use board_model::Point;
 
 use crate::shape::{self, pt, Area, Transform};
@@ -24,6 +25,9 @@ const MAX_EXPRESSION_DEPTH: usize = 64;
 const MAX_EXPRESSION_OPERATORS: usize = 256;
 /// The most vertices an outline primitive may have (the Layer Format's own limit, 4.5.1.6).
 const MAX_OUTLINE_VERTICES: usize = 5000;
+/// The most crossings that the outline primitives of all files of a set may have. One outline of
+/// 5,000 vertices could cross itself 12 million times, and each flash would repeat them.
+const MAX_OUTLINE_CROSSINGS: usize = 1000;
 /// The highest macro variable number.
 const MAX_VARIABLE: u32 = 10_000;
 /// The most rings a moiré primitive may draw.
@@ -381,6 +385,31 @@ pub(crate) struct Macro {
 pub(crate) struct MacroWork {
     text: usize,
     points: usize,
+    crossings: CrossingBudget,
+    /// How many outline primitives cross themselves and were taken apart.
+    crossed: usize,
+}
+
+impl MacroWork {
+    pub(crate) fn crossed(&self) -> usize {
+        self.crossed
+    }
+
+    /// An outline primitive as the areas it fills. One that does not cross itself, as the Layer
+    /// Format asks (4.5.1.6), stays as it is.
+    fn outline(&mut self, outline: Area) -> Result<Vec<Area>, String> {
+        let crossing = shape::crossings(&mut self.crossings, &outline.outer)
+            .ok_or("primitive 4: its outline crosses itself too many times")?;
+        if crossing.is_some() {
+            let lobes = shape::every_lobe(&outline.outer)
+                .map_err(|_| "a macro's shape could not be worked out")?;
+            if let Some(areas) = lobes {
+                self.crossed = self.crossed.saturating_add(1);
+                return Ok(areas);
+            }
+        }
+        Ok(vec![outline])
+    }
 }
 
 impl Default for MacroWork {
@@ -388,6 +417,8 @@ impl Default for MacroWork {
         MacroWork {
             text: MAX_MACRO_TEXT,
             points: MAX_MACRO_POINTS,
+            crossings: CrossingBudget::of(MAX_OUTLINE_CROSSINGS),
+            crossed: 0,
         }
     }
 }
@@ -474,7 +505,15 @@ impl Macro {
                     if values.iter().any(|v| !v.is_finite()) {
                         return Err(format!("primitive {code} has a value that is not a number"));
                     }
-                    let generated = primitive(*code, &values)?;
+                    let mut generated = primitive(*code, &values)?;
+                    // Only the outline primitive takes its corners from the file.
+                    if *code == 4 {
+                        let mut outlines = Vec::new();
+                        for (on, area) in generated {
+                            outlines.extend(work.outline(area)?.into_iter().map(|a| (on, a)));
+                        }
+                        generated = outlines;
+                    }
                     let cost = generated.iter().fold(0usize, |n, (_, area)| {
                         std::iter::once(&area.outer)
                             .chain(&area.holes)
@@ -773,6 +812,8 @@ mod tests {
         let mut work = MacroWork {
             text: 20,
             points: 1_000_000,
+            crossings: CrossingBudget::default(),
+            ..MacroWork::default()
         };
         assert!(empty.instantiate(&[], &mut work).is_ok());
         assert!(empty.instantiate(&[], &mut work).is_ok());

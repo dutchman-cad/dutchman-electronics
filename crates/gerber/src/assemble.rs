@@ -975,6 +975,18 @@ pub(crate) fn read_set(
 
     // The profile first: negative layers need it.
     if let Some((_, name, file)) = by_role.get("profile") {
+        for w in &file.warnings {
+            notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        if file.crossed {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{name}: the board's edge follows the contour as it is drawn, so check the \
+                     outline where it crosses itself"
+                ),
+            );
+        }
         let outline = profile(file, name, &mut notes);
         if let Some(mut o) = outline {
             if edge_alone {
@@ -2082,8 +2094,13 @@ fn runs_around(file: &LayerFile, copper: &Bounds) -> Option<usize> {
 fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     let mut closed: Vec<Contour> = Vec::new();
     let mut open: Vec<Segment> = Vec::new();
+    let mut cancelled = 0usize;
     for o in &file.objects {
         match &o.path {
+            // Its lobes run both ways and add up to no area, so it is the edge of nothing.
+            Some(Path::Region(c)) if shape::contour_area(c).abs() <= 1e-12 => {
+                cancelled = cancelled.saturating_add(1);
+            }
             Some(Path::Region(c)) => closed.push(c.clone()),
             Some(Path::Stroke(s)) => {
                 let (a, b) = shape::ends(s);
@@ -2108,6 +2125,15 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
                 "{name}: more than {MAX_PROFILE_CHECKS} comparisons to join the profile's lines \
                  and arcs; the {} left were omitted",
                 joined.skipped
+            ),
+        );
+    }
+    if cancelled > 0 {
+        notes.add(
+            Severity::Dropped,
+            format!(
+                "{name}: {cancelled} region(s) of the profile that cross themselves into equal \
+                 parts were omitted: they are no edge of a board"
             ),
         );
     }

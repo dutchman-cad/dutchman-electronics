@@ -6,7 +6,7 @@
 //! the layers, and the stack can refuse a board, and a valid document passes unchanged.
 mod steps;
 
-use super::copper::{contour_of, separate, untangle, Untangled};
+use super::copper::{contour_of, separate, untangle, Untangled, SLIVER};
 use super::pours::unzone;
 use super::{invalid, Limits, MAX_NAMED_FINDINGS, SOURCE_RULES};
 use board_model as b;
@@ -130,6 +130,17 @@ struct Stuck {
     /// The path of the contour that validation names.
     path: String,
     place: Option<b::Point>,
+    /// How large an area the contour measures, in mm².
+    size: Option<f64>,
+}
+
+impl Stuck {
+    /// ` It measures about 2.0000 mm².`, or nothing.
+    fn measures(&self) -> String {
+        self.size.map_or(String::new(), |size| {
+            format!(" Its contour measures about {size:.4} mm2.")
+        })
+    }
 }
 
 /// A repair, or why there is none.
@@ -271,6 +282,7 @@ fn outline_refusal(
             Stuck {
                 path: finding.path.clone(),
                 place,
+                size: None,
             }
         }
         (None, None) => return Ok(refused(found)),
@@ -303,6 +315,7 @@ fn mend(
         added: match object {
             Object::Graphic(_) => "the drawing is filled there",
             Object::Zone(_) => "the pour covers it",
+            Object::Keepout(_) => "the keepout covers it",
             _ => "copper was added there",
         },
         frame: match object {
@@ -347,8 +360,13 @@ fn mend(
             None => Err(None),
         },
         Object::Graphic(id) => repair.graphic(&mut board.graphics, id, &path)?,
+        // The outline of a pour, and a keepout, may have several areas.
         Object::Zone(id) => match board.zones.get_mut(id) {
-            Some(zone) => repair.zone(zone, &path)?,
+            Some(zone) => repair.several(&mut zone.boundary, &format!("{path}/boundary"))?,
+            None => Err(None),
+        },
+        Object::Keepout(id) => match board.keepouts.get_mut(id) {
+            Some(keepout) => repair.several(&mut keepout.regions, &format!("{path}/regions"))?,
             None => Err(None),
         },
         Object::Pad(footprint, id) => {
@@ -443,21 +461,26 @@ impl Repair<'_> {
     /// Whether validation would find that a contour of the region crosses itself.
     fn still_crosses(&mut self, region: &n::Region) -> Result<bool, BudgetExceeded> {
         for contour in std::iter::once(&region.outer).chain(&region.holes) {
-            let points = self.sampled(contour)?;
-            if n::crossing_place(&points, self.work)?.is_none() {
-                continue;
-            }
-            // The last point repeats the first one, and the short edge between them may seem
-            // to cross a neighbor.
-            let open = match (points.first(), points.split_last()) {
-                (Some(first), Some((last, open))) if first.distance(*last) <= CLOSED => open,
-                _ => return Ok(true),
-            };
-            if n::crossing_place(open, self.work)?.is_some() {
+            if self.contour_crosses(contour)? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Whether validation would find that the contour crosses itself.
+    fn contour_crosses(&mut self, contour: &[n::CurveUse]) -> Result<bool, BudgetExceeded> {
+        let points = self.sampled(contour)?;
+        if n::crossing_place(&points, self.work)?.is_none() {
+            return Ok(false);
+        }
+        // The last point repeats the first one, and the short edge between them may seem to cross
+        // a neighbor.
+        let open = match (points.first(), points.split_last()) {
+            (Some(first), Some((last, open))) if first.distance(*last) <= CLOSED => open,
+            _ => return Ok(true),
+        };
+        Ok(n::crossing_place(open, self.work)?.is_some())
     }
 
     /// Takes the tiniest steps out of each contour of the board that crosses itself, when it does
@@ -527,7 +550,8 @@ impl Repair<'_> {
         source: Option<&b::CopperItem>,
     ) -> Result<Attempt<()>, BudgetExceeded> {
         let Some(b::CopperItem::Region { contour, holes, .. }) = source else {
-            return Ok(Err(None));
+            // Copper that the source holds in another form, such as a letter of a copper text.
+            return self.several(&mut item.regions, &format!("{path}/regions"));
         };
         let read = super::region(contour, holes);
         let base = if item.regions.as_slice() == std::slice::from_ref(&read) {
@@ -553,9 +577,16 @@ impl Repair<'_> {
                 Some((outer, holes)) => separate(&outer, &holes, self.work)?,
                 None => None,
             };
+            let joined: Option<Vec<n::Region>> =
+                joined.map(|areas| areas.iter().map(|(c, h)| super::region(c, h)).collect());
+            // Joining the holes must not bring back a crossing.
+            let mut sound = joined.is_some();
+            for region in joined.iter().flatten() {
+                sound = sound && !self.still_crosses(region)?;
+            }
             match joined {
-                Some(areas) => regions.extend(areas.iter().map(|(c, h)| super::region(c, h))),
-                None => regions.push(part),
+                Some(joined) if sound => regions.extend(joined),
+                _ => regions.push(part),
             }
         }
         if regions.is_empty() {
@@ -631,19 +662,23 @@ impl Repair<'_> {
         Ok(Ok(()))
     }
 
-    /// The outline of a pour may have several areas.
-    fn zone(&mut self, zone: &mut n::Zone, path: &str) -> Result<Attempt<()>, BudgetExceeded> {
-        let mut boundary = Vec::new();
-        for (i, region) in zone.boundary.iter().enumerate() {
-            match self.region(region, &format!("{path}/boundary/{i}"))? {
-                Ok(parts) => boundary.extend(parts),
+    /// Regions that are a union, each of which may become several.
+    fn several(
+        &mut self,
+        regions: &mut Vec<n::Region>,
+        path: &str,
+    ) -> Result<Attempt<()>, BudgetExceeded> {
+        let mut all = Vec::new();
+        for (i, region) in regions.iter().enumerate() {
+            match self.region(region, &format!("{path}/{i}"))? {
+                Ok(parts) => all.extend(parts),
                 Err(stuck) => return Ok(Err(stuck)),
             }
         }
-        if boundary.is_empty() {
+        if all.is_empty() {
             return Ok(Err(None));
         }
-        zone.boundary = boundary;
+        *regions = all;
         Ok(Ok(()))
     }
 
@@ -767,10 +802,11 @@ impl Repair<'_> {
             Err(Some(stuck)) if !self.outline => {
                 let message = format!(
                     "This hole crosses itself{}{}, and we cannot tell which part of it \
-                     is open. It was left out, so {}. ({CROSSES} at {path})",
+                     is open. It was left out, so {}.{} ({CROSSES} at {path})",
                     near(stuck.place),
                     self.frame,
-                    self.added
+                    self.added,
+                    stuck.measures()
                 );
                 self.left_out(path, message);
                 Ok(Vec::new())
@@ -786,22 +822,27 @@ impl Repair<'_> {
         path: &str,
         accepts: impl Fn(&[Area]) -> bool,
     ) -> Result<Attempt<Vec<Area>>, BudgetExceeded> {
-        let (areas, left_out, place) = match untangle(contour, self.work)? {
+        // The board outline has its own way with slivers ([`Repair::outline`]).
+        let (areas, left_out, overlaps, place) = match untangle(contour, !self.outline, self.work)?
+        {
             Some(Untangled::Areas {
                 areas,
                 left_out,
+                overlaps,
                 place,
-            }) => (Some(areas), left_out, place),
-            Some(Untangled::Unclear(place)) => (None, 0, Some(place)),
-            None => (None, 0, None),
+            }) => (Some(areas), left_out, overlaps, place),
+            Some(Untangled::Unclear(place)) => (None, 0, (0, 0.0), Some(place)),
+            None => (None, 0, (0, 0.0), None),
         };
         let place = match place {
             Some(place) => Some(place),
             None => sampled_place(contour, self.work)?,
         };
-        let Some(areas) = areas.filter(|areas| accepts(areas)) else {
+        let Some(mut areas) = areas.filter(|areas| accepts(areas)) else {
+            let size = n::signed_area(&self.sampled(contour)?).abs();
             let path = path.to_string();
-            return Ok(Err(Some(Stuck { path, place })));
+            let size = Some(size);
+            return Ok(Err(Some(Stuck { path, place, size })));
         };
         let at = format!("{}{}", near(place), self.frame);
         if areas.is_empty() {
@@ -812,14 +853,27 @@ impl Repair<'_> {
             self.left_out(path, message);
             return Ok(Ok(areas));
         }
+        if !self.outline {
+            areas = self.without_crossing(areas, path)?;
+            if areas.is_empty() {
+                return Ok(Ok(areas));
+            }
+        }
         let contours = areas.iter().map(|(_, holes)| holes.len().saturating_add(1));
         let contours = contours.fold(0_usize, usize::saturating_add);
         // One contour with nothing left out is the same contour: only its sampled points cross.
-        if contours > 1 || left_out > 0 {
-            let rest = match left_out {
+        if contours > 1 || left_out > 0 || overlaps.0 > 0 {
+            let mut rest = match left_out {
                 0 => String::new(),
                 _ => format!(", and {left_out} piece(s) that enclose nothing were left out"),
             };
+            if overlaps.0 > 0 {
+                rest.push_str(&format!(
+                    ". {} sliver(s) of {:.6} mm2 in all, no wider than {SLIVER} mm on average, \
+                     that it goes around twice count once",
+                    overlaps.0, overlaps.1
+                ));
+            }
             let message = format!(
                 "This outline crosses itself{at}. It was taken apart into {contours} contour(s) \
                  that enclose the same area{rest}. ({CROSSES} at {path})"
@@ -828,6 +882,84 @@ impl Repair<'_> {
             self.notes.push(note.with_path(path));
         }
         Ok(Ok(areas))
+    }
+
+    /// The areas without the pieces that validation would still find crossing themselves, so that
+    /// such a piece does not cost the whole object. Says what went, with its size.
+    fn without_crossing(
+        &mut self,
+        areas: Vec<Area>,
+        path: &str,
+    ) -> Result<Vec<Area>, BudgetExceeded> {
+        // The slivers, and their area in all.
+        let mut slivers = (0_usize, 0.0);
+        let mut kept = Vec::new();
+        for (outer, holes) in areas {
+            if self.contour_crosses(&outer)? {
+                let lost = "so that part was left out";
+                self.lose(&outer, path, lost, &mut slivers)?;
+                continue;
+            }
+            let mut cut = Vec::new();
+            for hole in holes {
+                if self.contour_crosses(&hole)? {
+                    let lost = format!("so it is not open, and {}", self.added);
+                    self.lose(&hole, path, &lost, &mut slivers)?;
+                } else {
+                    cut.push(hole);
+                }
+            }
+            kept.push((outer, cut));
+        }
+        if slivers.0 > 0 {
+            let message = format!(
+                "{} sliver(s) of {:.6} mm2 in all, no wider than {SLIVER} mm on average, still \
+                 crossed themselves after the contour was taken apart and were left out. \
+                 ({CROSSES} at {path})",
+                slivers.0, slivers.1
+            );
+            let note = Note::new("source.recovery_applied", Stage::Encode, message);
+            self.notes.push(note.with_path(path));
+        }
+        Ok(kept)
+    }
+
+    /// One piece that still crosses itself: counted when it is a sliver, and named when not.
+    fn lose(
+        &mut self,
+        piece: &[n::CurveUse],
+        path: &str,
+        lost: &str,
+        slivers: &mut (usize, f64),
+    ) -> Result<(), BudgetExceeded> {
+        let points = self.sampled(piece)?;
+        // The lobes of what crosses itself cancel in its signed area, so we add them up.
+        let size = match untangle(piece, true, self.work)? {
+            Some(Untangled::Areas { areas, .. }) => {
+                let mut size = 0.0;
+                for (outer, _) in &areas {
+                    size += n::signed_area(&self.sampled(outer)?).abs();
+                }
+                size
+            }
+            _ => n::signed_area(&points).abs(),
+        };
+        let next = points.iter().cycle().skip(1);
+        let length: f64 = points.iter().zip(next).map(|(a, b)| a.distance(*b)).sum();
+        if 2.0 * size <= SLIVER * length {
+            slivers.0 = slivers.0.saturating_add(1);
+            slivers.1 += size;
+            return Ok(());
+        }
+        let place = sampled_place(piece, self.work)?;
+        let message = format!(
+            "A piece of this shape still crosses itself{}{} after it was taken apart, {lost}: \
+             about {size:.4} mm2. ({CROSSES} at {path})",
+            near(place),
+            self.frame
+        );
+        self.left_out(path, message);
+        Ok(())
     }
 
     /// Regions of these areas. With more than one, each of `holes` has to lie in one of them
@@ -969,8 +1101,9 @@ fn leave_out(doc: &mut n::Document, object: &Object, found: &[&Finding], stuck: 
             _ => "",
         };
         format!(
-            " It crosses itself{}{frame}, and the source does not say which part is filled.",
-            near(stuck.place)
+            " It crosses itself{}{frame}, and the source does not say which part is filled.{}",
+            near(stuck.place),
+            stuck.measures()
         )
     });
     let message = format!("This {what} was left out{reason}.{crossing}{besides}");
@@ -1040,7 +1173,50 @@ fn remove(board: &mut n::Board, object: &Object) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
     use super::*;
+
+    fn closed(corners: &[(f64, f64)]) -> n::Path {
+        let next = corners.iter().cycle().skip(1);
+        corners
+            .iter()
+            .zip(next)
+            .map(|(a, b)| {
+                n::CurveUse::new(n::Curve::Line {
+                    start: n::Point::new(a.0, a.1),
+                    end: n::Point::new(b.0, b.1),
+                })
+            })
+            .collect()
+    }
+
+    /// A piece that still crosses itself costs itself alone, and is named with its size.
+    #[test]
+    fn a_piece_that_still_crosses_itself_does_not_cost_the_others() {
+        let square = closed(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]);
+        // Two lobes of 2 x 0.002 / 2 = 0.002 mm² each, and two of 1 mm² each.
+        let sliver = closed(&[(5.0, 0.0), (9.0, 0.002), (9.0, 0.0), (5.0, 0.002)]);
+        let eight = closed(&[(10.0, 0.0), (12.0, 2.0), (12.0, 0.0), (10.0, 2.0)]);
+        let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+        let mut repair = Repair {
+            crossing: BTreeSet::new(),
+            empty: BTreeSet::new(),
+            outside: BTreeSet::new(),
+            outline: false,
+            added: "copper was added there",
+            frame: "",
+            notes: Vec::new(),
+            work: &mut work,
+        };
+        let areas = [square.clone(), sliver, eight].map(|outer| (outer, Vec::new()));
+        let kept = repair.without_crossing(areas.into(), "/shape").unwrap();
+        assert_eq!(kept, vec![(square, Vec::new())]);
+        let said: Vec<&str> = repair.notes.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].contains("about 2.0000 mm2"), "{said:?}");
+        assert!(said[1].contains("1 sliver(s) of 0.004000 mm2"), "{said:?}");
+    }
 
     #[test]
     fn leaving_out_a_rule_costs_a_look_at_every_record() {

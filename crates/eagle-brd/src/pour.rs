@@ -7,7 +7,9 @@ use super::{
     copper::{Attrs, Islands},
     *,
 };
+use board_model::crossings::{CrossingBudget, Edge};
 use board_model::source_shorts::printable;
+use geo::algorithm::bool_ops::FillRule;
 use geo::buffer::{BufferStyle, LineJoin};
 use geo::Area as _;
 use geo::{
@@ -29,6 +31,8 @@ const TOLERANCE: f64 = 0.001;
 const SHARED: f64 = 1e-6;
 /// Points closer than this are one point: an arc's computed end and the saved vertex there.
 const SAME_POINT: f64 = 1e-6;
+/// The smallest place, in mm, in which edges that lie close together are counted as a crowd.
+const CROWDED_PLACE: f64 = 0.1;
 type Area = MultiPolygon<f64>;
 
 // A zone is only written when filling it again in KiCad loses no connection. These are the
@@ -257,6 +261,45 @@ fn area(c: &Contour, holes: &[Contour]) -> Result<Area, ReadError> {
         ring(c)?,
         holes.iter().map(ring).collect::<Result<_, _>>()?,
     )]))
+}
+/// Whether the geometry engine may widen this area by `by`. The outline of a pour can cross itself
+/// half a million times with 2,000 edges, and the engine then takes minutes or longer, so what
+/// crosses too often is left out by name before the engine sees it.
+fn check_crossings(
+    area: &Area,
+    by: f64,
+    left: &mut CrossingBudget,
+    what: &str,
+) -> Result<Option<Point>, ReadError> {
+    let edges: Vec<Edge> = area
+        .0
+        .iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .flat_map(LineString::lines)
+        .map(|line| {
+            let at = |c: Coord<f64>| Point { x: c.x, y: c.y };
+            (at(line.start), at(line.end))
+        })
+        .collect();
+    left.find(&edges, (2.0 * by.abs()).max(CROWDED_PLACE))
+        .ok_or_else(|| {
+            invalid(format!(
+                "{what} crosses itself too many times, or has too many edges in one place"
+            ))
+        })
+}
+/// Every point that the outlines of an area go around, whichever way and however often (the nonzero
+/// rule). Widening the outline as it is can lose a lobe that runs against the others.
+fn every_lobe(area: &Area) -> Result<Area, ReadError> {
+    let mut all = MultiPolygon(Vec::new());
+    for polygon in &area.0 {
+        let lobes = catch_unwind(AssertUnwindSafe(|| {
+            polygon.union_with_fill_rule(&MultiPolygon::new(Vec::new()), FillRule::NonZero)
+        }));
+        let lobes = lobes.map_err(|_| invalid("polygon geometry engine panicked"))?;
+        all.0.extend(checked(lobes)?);
+    }
+    Ok(all)
 }
 fn contour(r: &LineString<f64>) -> Contour {
     Contour {
@@ -724,6 +767,9 @@ fn fill(
     let checks = Work::new();
     // Only polygons that we try to fill count against the limit, not those left out by style.
     let mut attempted = 0usize;
+    let mut crossings = CrossingBudget::default();
+    // The board's outline clips every pour, and its crossings are counted once.
+    let mut outline_checked = false;
     for (net, a, vertices) in saved {
         let get = |k: &str| {
             a.get(k)
@@ -785,6 +831,8 @@ fn fill(
         }
         let pour_index = attempted;
         attempted = attempted.saturating_add(1);
+        // Where the pour's outline crosses itself.
+        let mut crossed = None;
         let computed = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
             if pour_index >= 256 {
                 return Err(invalid("pour count limit exceeded"));
@@ -802,8 +850,16 @@ fn fill(
             let Some(Graphic::Area { contour: c, .. }) = shapes.first() else {
                 return Err(invalid("polygon has no area"));
             };
-            let pen = checked(area(c, &[])?.buffer(width / 2.0))?;
-            let boundary = if width >= MIN_ZONE_WIDTH {
+            let mut shape = area(c, &[])?;
+            // What other pours lose to this one is widened by up to its isolation.
+            let widest = (width / 2.0).max(isolate);
+            crossed = check_crossings(&shape, widest, &mut crossings, "its outline")?;
+            if crossed.is_some() {
+                shape = every_lobe(&shape)?;
+            }
+            let pen = checked(shape.buffer(width / 2.0))?;
+            // A zone has one outline that does not cross itself.
+            let boundary = if width >= MIN_ZONE_WIDTH && crossed.is_none() {
                 sharp_edge(c, width / 2.0).ok().flatten()
             } else {
                 None
@@ -813,8 +869,14 @@ fn fill(
                 return Err(invalid("empty polygon geometry"));
             };
             if !out.board.outline.outer.segments.is_empty() {
-                let board = area(&out.board.outline.outer, &out.board.outline.cutouts)?
-                    .buffer(-edge.unwrap_or(0.0));
+                let board = area(&out.board.outline.outer, &out.board.outline.cutouts)?;
+                let margin = edge.unwrap_or(0.0);
+                if !outline_checked {
+                    let what = "the board outline, which clips it,";
+                    check_crossings(&board, margin, &mut crossings, what)?;
+                    outline_checked = true;
+                }
+                let board = board.buffer(-margin);
                 result = checked(result.intersection(&board))?;
             }
             let mut work = 0usize;
@@ -848,8 +910,12 @@ fn fill(
                         ..
                     } if *l == layer => {
                         count()?;
-                        grown_shapes
-                            .get(key, || Ok(Some(expanded(area(contour, holes)?, isolate)?)))?
+                        grown_shapes.get(key, || {
+                            let shape = area(contour, holes)?;
+                            let what = "a copper area in it";
+                            check_crossings(&shape, isolate, &mut crossings, what)?;
+                            Ok(Some(expanded(shape, isolate)?))
+                        })?
                     }
                     Graphic::Path {
                         layer: l,
@@ -1028,6 +1094,20 @@ fn fill(
                 continue;
             }
         };
+        if let Some(at) = crossed {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "Polygon net {} on layer {id}: its outline crosses itself near ({:.3}, {:.3}) \
+                     mm, so every area it goes around is filled. How EAGLE fills such an outline \
+                     is not known to us: check the copper there",
+                    short(&net),
+                    at.x,
+                    at.y
+                ),
+            );
+        }
         // Reserve earlier copper for any neck the connection safeguard may retain.
         previous.push((
             layer,

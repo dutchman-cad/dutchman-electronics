@@ -480,7 +480,14 @@ contour wherever it meets itself, and count how often it goes around each part:
 |---|---|
 | Goes around no point more than once, like a figure eight | One area for each part. The even-odd rule and the nonzero rule agree here, so no rule is needed. The lines and arcs stay exact |
 | Holds a part that encloses nothing, like a small step back at a corner | The same contour without that part. A part encloses nothing when it is no wider than 0.00001 mm on average |
-| Goes around some points twice | Nothing: the two rules differ, and we do not choose. The object is left out with a note |
+| Goes around a sliver twice, a part no wider than 0.01 mm on average | The areas, with the sliver counted once. The rules differ only in the sliver, and the note gives its area |
+| Goes around a larger part twice | Nothing: the two rules differ, and we do not choose. The object is left out with a note that gives the size of its contour |
+
+A piece that still crosses itself after this step, as validation sees it, is left out alone, and
+the other pieces stay. Its note gives its size: a `source.recovery_applied` note for slivers, and a
+`target.feature_dropped` note for anything wider. This repair serves filled copper areas, pads,
+drawings (mask and paste openings with them), pour outlines, and keepouts. The board outline has its
+own rule, below.
 
 A repaired contour gets a `source.recovery_applied` note with the place of the crossing in
 millimeters. For a filled area, we join its holes after this step, and a hole goes to the part it
