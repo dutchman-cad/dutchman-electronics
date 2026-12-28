@@ -1,0 +1,25 @@
+UNITS=INCH
+#
+#Num Features
+#
+F 4
+
+#
+#Feature symbol names
+#
+$0 r3.937008
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+L 3.937008 -3.937008 5.905512 -3.937008 0 P 0 
+L 5.905512 -3.937008 5.905512 -5.118110 0 P 0 
+L 5.905512 -5.118110 3.937008 -5.118110 0 P 0 
+L 3.937008 -5.118110 3.937008 -3.937008 0 P 0 

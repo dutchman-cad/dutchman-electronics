@@ -198,18 +198,15 @@ fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
     assert_eq!(v["source"]["format"], "odbpp");
     assert_eq!(v["name"], "PCB");
     assert!(step.is_ok_and(|n| n > 0));
-    // Nothing is left out silently: what is not read is counted in notes.
+    // The separate netlist is read, and it says nothing else than the layout.
     let notes = notes_of(&v);
-    assert!(
-        notes
-            .iter()
-            .any(|n| n.contains("nets are omitted (not supported yet)")),
-        "{notes:?}"
-    );
+    assert!(!notes.iter().any(|n| n.contains("cadnet")), "{notes:?}");
     // A board with content says how much.
     let (ok, v, stderr) = read_json(&board("k10-one-track-arc-via"), &out_dir)?;
     assert!(ok, "{stderr}");
     let notes = notes_of(&v);
+    // Nothing is left out silently: what is not read is counted in notes.
+    assert!(notes.iter().any(|n| n.contains(".geometry")), "{notes:?}");
     // Copper and drills are read: the via pads are matched to the drill hit.
     assert!(
         !notes.iter().any(|n| n.contains("copper feature(s)")),
@@ -221,10 +218,25 @@ fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
         "{notes:?}"
     );
     // The four-layer export reads with its four copper layers in the stack.
-    let (ok, v, stderr) = read_json(&board("k10-four-layer-stackup"), &out_dir)?;
-    assert!(ok, "{stderr}");
-    let text = v.to_string();
-    assert!(text.contains("IN1.CU") || text.contains("copper"), "{text}");
+    let job = board("k10-four-layer-stackup");
+    let written = out_dir.join("four-layer.json");
+    let (from, to) = (job.to_string_lossy(), written.to_string_lossy());
+    let out = command(&["convert", &from, "--to", "neutral", "--out", &to])?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let document: serde_json::Value = serde_json::from_slice(&std::fs::read(&written)?)?;
+    let board = &document["boards"]["board"];
+    let strata = board["stackup"]["strata"].as_array().ok_or("no stack")?;
+    let copper: Vec<&str> = (strata.iter())
+        .filter_map(|s| s["layer"].as_str())
+        .map(|id| &board["layers"][id])
+        .filter(|l| l["kind"] == "copper")
+        .filter_map(|l| l["name"].as_str())
+        .collect();
+    assert_eq!(copper, ["F.CU", "IN1.CU", "IN2.CU", "B.CU"]);
     let _ = std::fs::remove_dir_all(&out_dir);
     Ok(())
 }
@@ -249,7 +261,7 @@ fn a_damaged_or_odd_job_is_refused_with_a_reason() -> Result<()> {
     let (ok, _, stderr) = read_json(&broken, &out_dir)?;
     assert!(!ok);
     assert!(stderr.contains("not closed"), "{stderr}");
-    // `--layer` does not apply yet, and a job takes no `--board`.
+    // A job takes no `--board`.
     let out = command(&[
         "read",
         &board("k10-empty-outline").to_string_lossy(),

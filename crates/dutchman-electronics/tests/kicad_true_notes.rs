@@ -45,11 +45,11 @@ fn notes(text: &str, name: &str) -> Vec<Note> {
         board: None,
         project: None,
         entry: None,
+        layer_map: Default::default(),
         look: Default::default(),
         model_map: None,
         module_map: None,
         heatsink_map: None,
-        layer_map: Default::default(),
     };
     let mut seen = Vec::new();
     let outcome = convert::run_seen(&request, &mut |made| seen = made.notes.to_vec());

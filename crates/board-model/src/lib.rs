@@ -14,6 +14,8 @@
 pub mod circuit;
 pub mod connectivity;
 
+mod board_mapping;
+pub use board_mapping::{map_board, settle_layers, MappedBoard};
 mod copper_mapping;
 pub use copper_mapping::map_copper_roles;
 

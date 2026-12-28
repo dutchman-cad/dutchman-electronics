@@ -202,7 +202,7 @@ pub(super) fn read(
 /// A cap on how many distinct texts we keep for a note.
 const MAX_SHOWN_SET: usize = 1024;
 
-fn graphic(layer: usize, shape: &Shape, owner: Option<String>) -> Graphic {
+pub(super) fn graphic(layer: usize, shape: &Shape, owner: Option<String>) -> Graphic {
     match shape {
         Shape::Track { from, to, width } => Graphic::Line {
             layer,
@@ -253,6 +253,12 @@ fn graphic(layer: usize, shape: &Shape, owner: Option<String>) -> Graphic {
                 0.0,
             ),
             width: (outer - inner) / 2.0,
+            owner,
+        },
+        Shape::Outline { points, .. } => Graphic::Area {
+            layer,
+            contour: contour(points),
+            holes: Vec::new(),
             owner,
         },
         Shape::Region { outer, holes } => Graphic::Area {

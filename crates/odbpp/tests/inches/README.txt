@@ -40,10 +40,22 @@ k10-oval-drills/ (68 files, 19816 bytes)
   Source SHA-256: 83374e97c6ee5ce25eaf63b2f61a98df5bc017ad95cee42e540911e3cd9be5c0
   Tree SHA-256:   3858030054b3c6b67745bd7576073fd4ac04d0ce670e948b385276af178f6420
 
+k10-pad-corners/ (38 files, 17455 bytes)
+  Twin:           ../cases/k10-pad-corners/
+  Source:         ../cases/k10-pad-corners.kicad_pcb
+  Source SHA-256: 76fe21c9f7dc79ce9e3d39a8082bce9e8e2f4ddc2f468f0e845d38d39a74858e
+  Tree SHA-256:   5d4c71eba07e2275592812cf17cec4237fa4159275b7a8218079be9a9ad0f0bc
+
 k10-pad-shapes-turned/ (62 files, 24579 bytes)
   Twin:           ../cases/k10-pad-shapes-turned/
   Source SHA-256: bdd8fa162aa1e9ef38e6106edbcdf5c2ccfc9064cb163b35f7af574bc185de16
   Tree SHA-256:   349818951bc6fc8faa107116a4a0320217acbaddeda3c181e7b70bfe726caf05
+
+k10-part-marks/ (42 files, 34222 bytes)
+  Twin:           ../cases/k10-part-marks/
+  Source:         ../cases/k10-part-marks.kicad_pcb
+  Source SHA-256: c811902dd1aaeae1423614a4778f9e9aaa900b7b5232ddedba4d87dfb1d6b072
+  Tree SHA-256:   ba64d4a5e6b2c6bb32417758c603c738627cd68cdba88b756fb87a49cfab2bba
 
 k10-silkscreen/ (58 files, 7427 bytes)
   Twin:           ../boards/k10-silkscreen/

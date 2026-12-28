@@ -408,6 +408,7 @@ fn a_stack_that_cannot_be_read_gets_the_default_with_a_warning() {
     let (job, t) = good();
     let ok = job.read(&t).expect("reads");
     assert!(!ok.notes.iter().any(|n| n.message.contains("no stack-up")));
+    assert!(!ok.board.thickness_assumed);
     assert_eq!(ok.board.stack.map(|s| s.mask), Some([0.01; 2]));
     for (path, content, why) in [
         (
@@ -594,13 +595,102 @@ OB 2 2 H\nOS 2 2\nOS 4 2\nOS 4 4\nOS 2 4\nOS 2 2\nOE\nSE\n"
         .all(|h| (signed_area(h).abs() - 4.0).abs() < 1e-9));
 }
 
+/// A cut as long as half the shorter side leaves no straight end there; a longer one, a corner
+/// that does not exist, and one named twice are no pad we know.
+#[test]
+fn a_pad_with_cut_corners_is_its_outline() {
+    let read = |name: &str| copper_of(&format!("UNITS=MM\n$0 {name}\nP 5 5 0 P 0 9 90.0\n"));
+    for (name, corners) in [
+        ("rect3000.0x2000.0xc500.0x1", 5),
+        ("rect3000.0x2000.0xc500.0x1234", 8),
+        ("rect3000.0x2000.0xc1000.0x14", 5),
+        ("rect3000.0x2000.0xc1000.0x4321", 6),
+    ] {
+        let copper = read(name);
+        let [CopperItem::PolygonPad { at, shapes, .. }] = copper.as_slice() else {
+            panic!("{name}: {copper:?}");
+        };
+        assert_eq!((at.x, at.y, shapes.len()), (5.0, 5.0, 1), "{name}");
+        assert_eq!(shapes[0].segments.len(), corners, "{name}");
+    }
+    let area: f64 = match read("rect3000.0x2000.0xc500.0x13").as_slice() {
+        [CopperItem::PolygonPad { shapes, .. }] => signed_area(&shapes[0]),
+        other => panic!("{other:?}"),
+    };
+    assert!((area - 5.75).abs() < 1e-9, "{area}");
+    for name in [
+        "rect3000.0x2000.0xc1100.0x1",
+        "rect3000.0x2000.0xc500.0x5",
+        "rect3000.0x2000.0xc500.0x0",
+        "rect3000.0x2000.0xc500.0x11",
+        "rect3000.0x2000.0xc500.0x",
+        "rect3000.0x2000.0xc500.0x1x2",
+        "rect3000.0x2000.0xcNaNx1",
+    ] {
+        assert!(read(name).is_empty(), "{name}");
+    }
+}
+
+/// A pad of a part drawn as an area: the islands of one surface are one pad, at its pin. One with a
+/// hole in its copper stays an area, which the pad's outline cannot say, with a note.
+#[test]
+fn a_surface_of_a_pin_is_its_pad() {
+    let (job, mut t) = part_job("R1");
+    let island = |x: u32| {
+        format!(
+            "OB {x} 0 I\nOS {x} 0\nOS {x} 1\nOS {} 0\nOS {x} 0\nOE\n",
+            x + 1
+        )
+    };
+    let hole = "OB 0.1 0.1 H\nOS 0.1 0.1\nOS 0.1 0.2\nOS 0.2 0.1\nOS 0.1 0.1\nOE\n";
+    t.0.insert(
+        "steps/pcb/eda/data".into(),
+        b"LYR f.cu\nNET A\nSNT TOP T 0 0\nFID C 0 1\n".to_vec(),
+    );
+    let mut read = |last: &str| {
+        let front = format!(
+            "UNITS=MM\nS P 0\n{}SE\nS P 0\n{}{}{last}SE\n",
+            island(8),
+            island(0),
+            island(4)
+        );
+        t.0.insert("steps/pcb/layers/f.cu/features".into(), front.into_bytes());
+        job.read(&t).expect("reads")
+    };
+    let copper = read("").board.copper;
+    let [CopperItem::Region { .. }, CopperItem::PolygonPad {
+        number,
+        owner,
+        net,
+        shapes,
+        ..
+    }] = copper.as_slice()
+    else {
+        panic!("{copper:?}");
+    };
+    assert_eq!(shapes.len(), 2);
+    assert_eq!(
+        [number, owner, net].map(|s| s.as_deref()),
+        [Some("1"), Some("R1"), Some("A")]
+    );
+    let out = read(hole);
+    let nets: Vec<Option<&str>> = (out.board.copper.iter())
+        .filter(|c| matches!(c, CopperItem::Region { .. }))
+        .map(CopperItem::net)
+        .collect();
+    assert_eq!(nets, [None, Some("A"), Some("A")]);
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .starts_with("ODB++: 1 pad(s) of parts with a hole inside their copper")));
+}
+
 #[test]
 fn copper_that_is_not_understood_is_counted_never_guessed() {
     let (job, t) = copper_job(&format!(
         "{SYMBOLS}$4 donut_r3100.0x2900.0\n$5 rect1.0x2.0xc0.5\n\
 L 1 2 3 4 1 P 0\nL 1 2 3 4 4 P 0\nL 1 2 3 4 0 N 0\nL 1 2 x 4 0 P 0\n\
 A 5 0 0 5 0 0 0 P 0 N\nA 5 0 0 6 0 0 0 P 0 Y\n\
-P 1 1 4 P 0 8 0.0\nP 1 1 3 N 0 8 0.0\nP 1 1 1 P 0 9 45.0\nP 1 1 1 P 0 7 0.0\n\
+P 1 1 4 P 0 8 0.0\nP 1 1 3 N 0 8 0.0\nP 1 1 1 P 0 7 0.0\n\
 P 1 1 3 P 0 8 0.0 ;0=2\nP 1 1 9 P 0 8 0.0\nT 1 1 x\n\
 S N 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n\
 S P 0\nOB 0 0 I\nOS 0 0\nOC 1 0 0 1\nOE\nSE\n"
@@ -624,7 +714,6 @@ S P 0\nOB 0 0 I\nOS 0 0\nOC 1 0 0 1\nOE\nSE\n"
         find("not `Y`").is_some_and(|n| n.contains("2 copper")),
         "{notes:?}"
     );
-    assert!(find("not a multiple of 90").is_some_and(|n| n.contains("1 copper")));
     assert!(find("other than 8 and 9").is_some());
     assert!(find("usage other than").is_some());
     assert!(find("numbers that could not").is_some());
@@ -907,6 +996,136 @@ fn many_vias_and_protection_records_at_one_position_are_refused() {
     assert_eq!(board.copper.len(), 3);
     assert!(board.copper.iter().all(|c| matches!(c,
         CopperItem::Via { protection, .. } if protection.plugged == [Some(true), None])));
+}
+
+/// `TENTING_FRONT` and `TENTING_BACK` say which vias are covered. A solder mask layer says it of
+/// every via, so it has the last word; without one, the mark is all there is.
+#[test]
+fn tenting_marks_count_where_no_mask_says_otherwise() {
+    let drills = with_layer(7, "DRILL", "DRILLS", "START_NAME=F.CU\nEND_NAME=B.CU\n");
+    let marks = with_layer(8, "DOCUMENT", "TENTING_FRONT", "")
+        + &with_layer(9, "DOCUMENT", "TENTING_BACK", "");
+    let (_, files) = drilled_job(1);
+    let read = |matrix: &str, front: Option<&str>| {
+        let job = read_job(INFO, format!("{matrix}{drills}{marks}").as_bytes()).expect("matrix");
+        let mut t = MemTree(files.0.clone());
+        for (layer, text) in [
+            ("tenting_front", Some("P 5 5 0 P 0 8 0.0\n")),
+            ("tenting_back", Some("")),
+            ("f.mask", front),
+            ("b.mask", front.map(|_| "")),
+        ] {
+            if let Some(text) = text {
+                let path = format!("steps/pcb/layers/{layer}/features");
+                t.0.insert(path, format!("UNITS=MM\n$0 r800.0\n{text}").into_bytes());
+            }
+        }
+        let out = job.read(&t).expect("reads");
+        let tented = out.board.copper.iter().find_map(|c| match c {
+            CopperItem::Via { tented, .. } => Some(*tented),
+            _ => None,
+        });
+        let notes: Vec<String> = out.notes.into_iter().map(|n| n.message).collect();
+        (tented.expect("a via"), notes.join("\n"))
+    };
+    let bare = STACK_MATRIX.replace("SOLDER_MASK", "SILK_SCREEN");
+    let (tented, notes) = read(&bare, None);
+    assert_eq!(tented, [Some(true), None]);
+    assert!(notes.contains("1 via tenting sides unavailable"), "{notes}");
+    assert!(!notes.contains("documentation feature(s)"), "{notes}");
+    let (tented, notes) = read(STACK_MATRIX, Some(""));
+    assert_eq!(tented, [Some(true); 2]);
+    assert!(!notes.contains("tenting mark"), "{notes}");
+    let (tented, notes) = read(STACK_MATRIX, Some("P 5 5 0 P 0 8 0.0\n"));
+    assert_eq!(tented, [Some(false), Some(true)]);
+    assert!(notes.contains("1 via tenting mark(s) omitted"), "{notes}");
+}
+
+/// The separate netlist against the nets of the layout.
+#[test]
+fn the_cadnet_netlist_is_compared_and_fills_what_the_layout_does_not_say() {
+    let front = "UNITS=MM\n$0 r500.0\nP 1 1 0 P 0 8 0.0\nP 2 1 0 P 0 8 0.0\nP 3 1 0 P 0 8 0.0\n";
+    let (job, t) = copper_job(front);
+    let read = |eda: &str, points: &str| {
+        let mut t = MemTree(t.0.clone());
+        t.0.insert("steps/pcb/eda/data".into(), eda.as_bytes().to_vec());
+        let list = format!("H optimize n staggered n\n$0 $NONE$\n$1 A\n$2 B\n#\n{points}");
+        t.0.insert(
+            "steps/pcb/netlists/cadnet/netlist".into(),
+            list.into_bytes(),
+        );
+        let out = job.read(&t).expect("reads");
+        let nets: Vec<Option<String>> = (out.board.copper.iter())
+            .map(|c| c.net().map(str::to_string))
+            .collect();
+        let notes: Vec<String> = out.notes.into_iter().map(|n| n.message).collect();
+        let said: Vec<String> = notes.into_iter().filter(|n| n.contains("cadnet")).collect();
+        (nets, said)
+    };
+    let name = |n: &str| Some(n.to_string());
+    let eda = "LYR f.cu\nNET $NONE$\nFID C 0 2\nNET A\nFID C 0 0\nNET B\nFID C 0 1\n";
+    let points = "1 0 1 1 T 0.5 0.5 e s\n2 0 2 1 T 0.5 0.5 e s\n0 0 3 1 T 0.5 0.5 e s\n";
+    // Both say the same, so there is nothing to say.
+    let nets = vec![name("A"), name("B"), None];
+    assert_eq!(read(eda, points), (nets.clone(), vec![]));
+    // Another net, a place without a pad, the bottom side, and a line that is no point.
+    let (kept, said) = read(
+        eda,
+        "2 0 1 1 T\n1 0 9 9 T\n1 0 1 1 D\n7 0 1 1 T\nx\n1 0 3 1 T\n",
+    );
+    assert_eq!(kept, nets);
+    assert_eq!(said.len(), 3, "{said:?}");
+    for (count, what) in [
+        ("2 record(s)", "cannot be read"),
+        ("2 point(s)", "no pad or via"),
+        ("2 point(s)", "another net"),
+    ] {
+        let found = said.iter().any(|n| n.contains(count) && n.contains(what));
+        assert!(found, "{count} {what}: {said:?}");
+    }
+    // The layout does not name the second pad, so its net comes from here.
+    let (filled, said) = read("LYR f.cu\nNET A\nFID C 0 0\n", points);
+    assert_eq!(filled, nets);
+    assert!(
+        matches!(said.as_slice(), [one] if one.contains("1 pad(s) and via(s) have their net")),
+        "{said:?}"
+    );
+}
+
+/// A sheet without a thickness leaves a gap, so no sheets are given and what is said of them is
+/// counted; a copper weight that is not the thickness is counted too.
+#[test]
+fn a_stack_with_a_gap_lists_no_sheets() {
+    let (job, t) = good();
+    let read = |path: &str, text: &str| {
+        let mut t = MemTree(t.0.clone());
+        let path = format!("steps/pcb/layers/{path}/attrlist");
+        t.0.insert(path, text.as_bytes().to_vec());
+        let out = job.read(&t).expect("reads");
+        let said = (out.notes.iter())
+            .find(|n| n.message.contains("stack attribute(s)"))
+            .map(|n| n.message.clone());
+        (out.board.strata, said)
+    };
+    let (sheets, said) = read("f.cu", ".layer_dielectric=0.035\n.copper_weight=35.0\n");
+    assert_eq!(sheets.len(), 5);
+    assert_eq!(sheets[2].material.as_deref(), Some("x"));
+    assert_eq!(said, None);
+    let (sheets, said) = read("f.cu", ".layer_dielectric=0.035\n.copper_weight=70.0\n");
+    assert_eq!(sheets.len(), 5);
+    assert!(said.is_some_and(|n| n.starts_with("ODB++: 1 stack")));
+    for weight in ["unknown", "NaN", "inf", "-35.0"] {
+        let text = format!(".layer_dielectric=0.035\n.copper_weight={weight}\n");
+        let (sheets, said) = read("f.cu", &text);
+        assert_eq!(sheets.len(), 5);
+        assert!(said.is_some_and(|n| n.starts_with("ODB++: 1 stack")));
+    }
+    let (sheets, said) = read("dielectric_1", ".layer_dielectric=0\n.loss_tangent=0.02\n");
+    assert!(sheets.is_empty());
+    // The material of the four others, and the loss tangent.
+    assert!(said.is_some_and(|n| n.starts_with("ODB++: 5 stack")));
+    // A mask without a thickness is no gap.
+    assert_eq!(read("f.mask", ".layer_dielectric=0\n").0.len(), 4);
 }
 
 #[test]
@@ -1276,7 +1495,7 @@ fn an_unreadable_netlist_or_document_layer_does_not_refuse_the_board() {
     t.0.insert("steps/pcb/layers/notes/features".into(), vec![255]);
     let notes = notes_of(&job, &t);
     for what in [
-        "the cadnet netlist cannot be counted",
+        "the cadnet netlist cannot be read",
         "the feature attributes on NOTES (features) cannot be counted",
     ] {
         assert!(notes.iter().any(|n| n.contains(what)), "{notes:?}");

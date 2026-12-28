@@ -304,10 +304,7 @@ pub fn list_layers_mapped(
             .ok_or_else(|| "not a board file this module reads".to_string())
     };
     #[cfg(feature = "odbpp")]
-    if let Some(listed) = crate::odb_job::layers_of(path)? {
-        if !mapping.0.is_empty() {
-            return Err(ODB_MAPPING.into());
-        }
+    if let Some(listed) = crate::odb_job::layers_of(path, mapping)? {
         return Ok(("odbpp", listed));
     }
     #[cfg(feature = "librepcb")]
@@ -911,20 +908,26 @@ pub struct Selection<'a> {
     pub downloads: Option<&'a crate::download::Downloader>,
 }
 
-#[cfg(feature = "odbpp")]
-const ODB_MAPPING: &str = "--layer does not apply to an ODB++ job yet";
-
 /// The board of the ODB++ job `path` holds, when it holds one and this build reads them.
-/// Its files are read from the folder or ZIP itself, so no layer mapping or ZIP entry applies.
+/// Its files are read from the folder or ZIP itself, so no ZIP entry applies. `design` is true for
+/// a conversion, which keeps drawings that a package does not show.
 fn odb_board(
     path: &Path,
     selection: &Selection<'_>,
+    design: bool,
 ) -> Result<Option<board_model::ReadOutcome>, String> {
     #[cfg(feature = "odbpp")]
-    if let Some(outcome) = crate::odb_job::read(path)? {
-        if selection.layer_map.is_some() {
-            return Err(ODB_MAPPING.into());
-        }
+    let none = board_model::LayerMap::default();
+    #[cfg(feature = "odbpp")]
+    let map = selection.layer_map.unwrap_or(&none);
+    #[cfg(feature = "odbpp")]
+    let what_for = if design {
+        crate::odb_job::For::Design
+    } else {
+        crate::odb_job::For::Package
+    };
+    #[cfg(feature = "odbpp")]
+    if let Some(outcome) = crate::odb_job::read(path, map, what_for)? {
         if let Some(name) = selection.entry {
             return Err(format!(
                 "--entry {name} picks a file inside a ZIP of Gerber files, not of an ODB++ job"
@@ -932,7 +935,7 @@ fn odb_board(
         }
         return Ok(Some(outcome));
     }
-    let _ = (path, selection);
+    let _ = (path, selection, design);
     Ok(None)
 }
 
@@ -942,6 +945,7 @@ fn odb_board(
 fn tree_board(
     path: &Path,
     selection: &Selection<'_>,
+    design: bool,
 ) -> Result<Option<(Box<dyn board_model::InputFormat>, board_model::ReadOutcome)>, String> {
     #[cfg(feature = "librepcb")]
     if let Some(outcome) = crate::librepcb_project::read(path, selection.board)? {
@@ -955,7 +959,7 @@ fn tree_board(
         }
         return Ok(crate::librepcb().map(|format| (format, outcome)));
     }
-    Ok(crate::odbpp().zip(odb_board(path, selection)?))
+    Ok(crate::odbpp().zip(odb_board(path, selection, design)?))
 }
 
 /// Reads the original design without a layer mapping.
@@ -987,7 +991,7 @@ pub fn read_design_mapped(
         .bytes
         .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let (tree_format, tree) = tree_board(&input.path, &selection)?.unzip();
+    let (tree_format, tree) = tree_board(&input.path, &selection, true)?.unzip();
     let format = match tree_format {
         Some(format) => format,
         None => {
@@ -1150,7 +1154,7 @@ pub fn build_selected(
     let head = bytes
         .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let (tree_format, tree) = tree_board(path, selection)?.unzip();
+    let (tree_format, tree) = tree_board(path, selection, false)?.unzip();
     let format = match tree_format {
         Some(format) => format,
         None => crate::detect(head, extension.as_deref())
@@ -1188,7 +1192,7 @@ pub fn build_selected(
     };
     let mut body_artwork = (Vec::new(), Vec::new());
     let mut outcome = if let Some(outcome) = tree {
-        without_paste(outcome, format.as_ref())
+        without_paste(outcome, format.as_ref(), selection.layer_map)
     } else if let Some(outcome) = selected_tscircuit {
         outcome
     } else if let Some(outcome) = crate::part_text::read(format.as_ref(), bytes, selection) {
@@ -1355,10 +1359,14 @@ pub fn build_selected(
 fn without_paste(
     outcome: board_model::ReadOutcome,
     format: &dyn board_model::InputFormat,
+    map: Option<&board_model::LayerMap>,
 ) -> board_model::ReadOutcome {
+    let _ = map;
     match format.id() {
         #[cfg(feature = "odbpp")]
-        "odbpp" => crate::odb_job::without_paste(outcome),
+        "odbpp" => {
+            crate::odb_job::without_paste(outcome, map.unwrap_or(&board_model::LayerMap::default()))
+        }
         #[cfg(feature = "librepcb")]
         "librepcb" => crate::librepcb_project::without_paste(outcome),
         _ => outcome,
@@ -1375,7 +1383,7 @@ pub fn build_outcome(
     bodies: Bodies,
     accept: Accept,
 ) -> Result<Package, String> {
-    let outcome = without_paste(outcome, format);
+    let outcome = without_paste(outcome, format, None);
     build_outcome_selected(
         outcome,
         format,

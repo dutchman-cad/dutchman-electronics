@@ -140,7 +140,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/mask.rs:374` | {NOTE} {unplaced} solder mask layer(s) have no file or lie between copper  layers (or the job has one copper layer) and are not read |
 | `crates/odbpp/src/paste.rs:100` | ODB++: {unplaced} solder paste layer(s) have no file or lie between copper  layers (or the job has one copper layer) and are not read |
 | `crates/odbpp/src/silk.rs:265` | ODB++: {} silkscreen stroke(s) spell text ({}); they are kept as strokes, and  the text's font, height, and anchor are not read |
-| `crates/odbpp/src/stack.rs:176` | ODB++: {other} stack attribute(s) (dielectric constant, loss tangent, material,  copper weight) are not read |
+| `crates/odbpp/src/stack.rs` | ODB++: {other} stack attribute(s) (dielectric constant, loss tangent, material,  copper weight, or others) are omitted |
 | `crates/kicad-pcb/src/reader.rs:2853` | {count} pad(s) with a solder paste margin ratio: their paste size was omitted |
 | `crates/kicad-pcb/src/reader.rs:2893` | {count} pad(s) with solder paste on the side without their copper: that paste was omitted |
 | `crates/altium-pcbdoc/src/mask.rs:120` | {drilled} pad(s) with a hole have a solder paste expansion of their own; their  paste was omitted, as whether they get any (pin in paste) is unknown |
@@ -405,7 +405,22 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/lib.rs:241` | its side is unknown, so its openings are counted, not read |
 | `crates/odbpp/src/lib.rs:416` | ODB++: {unknown} key(s) or block(s) of the job information and matrix are not understood |
 | `crates/odbpp/src/lib.rs:497` | ODB++: {features} {what} feature(s) on {layers} layer(s) are not read yet |
-| `crates/odbpp/src/lib.rs:521` | ODB++: {count} cadnet records describing nets are not read yet |
+| `crates/board-model/src/board_mapping.rs` | {omitted} drawing(s) on layers left out were omitted (mapping) |
+| `crates/board-model/src/board_mapping.rs` | the nets of {nets} track(s) and filled area(s) were omitted: their layer is no longer copper (mapping) |
+| `crates/odbpp/src/copper.rs` | ODB++: {} pad(s) of parts with a hole inside their copper are copper areas; their pad number and part are omitted |
+| `crates/odbpp/src/documents.rs` | ODB++: the drawings on {layer} cannot be read and are omitted: {e} |
+| `crates/odbpp/src/documents.rs` | ODB++: the {count} drawing(s) on {layer} are omitted: the documentation layers hold more than {MAX_DRAWN} drawings and points |
+| `crates/odbpp/src/documents.rs` | ODB++: {strokes} stroke(s) on documentation layers spell text ({texts}); they are kept as strokes, and the text's font, height, and anchor are omitted |
+| `crates/odbpp/src/documents.rs` | ODB++: {n} record(s) on documentation layers are omitted: {why} |
+| `crates/odbpp/src/packages.rs` | ODB++: the outlines of the packages are omitted: {e} |
+| `crates/odbpp/src/packages.rs` | ODB++: {without} part(s) have no package outline that we read; it is omitted |
+| `crates/odbpp/src/packages.rs` | ODB++: the package outlines of {over} part(s) are omitted: the outlines hold more than {MAX_DRAWN} points |
+| `crates/odbpp/src/parts.rs` | ODB++: {bare} pin(s) of parts have no copper pad; their names and places are omitted |
+| `crates/odbpp/src/mask.rs` | ODB++: {opened} via tenting mark(s) omitted: the solder mask has an opening at the via |
+| `crates/odbpp/src/netlist.rs` | ODB++: the cadnet netlist cannot be read and is omitted |
+| `crates/odbpp/src/netlist.rs` | ODB++: {count} record(s) of the cadnet netlist cannot be read and are omitted |
+| `crates/odbpp/src/netlist.rs` | ODB++: {count} point(s) of the cadnet netlist lie at no pad or via and are omitted |
+| `crates/odbpp/src/netlist.rs` | ODB++: {count} point(s) of the cadnet netlist name another net than the layout; the net of the  layout is kept and the other one is omitted |
 | `crates/odbpp/src/mask.rs:382` | {NOTE} {n} solder mask record(s) are not read: {why} |
 | `crates/odbpp/src/outline.rs:169` | profile: the record \`{}\` is not understood |
 | `crates/odbpp/src/parts.rs:186` | ODB++: {n} {what} are not read |
@@ -744,6 +759,8 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/odbpp/src/lib.rs:391` | ODB++: the job has {} steps; only the first is read |
 | `crates/odbpp/src/lib.rs:405` | ODB++: {negative} layer(s) are not of positive polarity |
 | `crates/odbpp/src/lib.rs:505` | ODB++: {unknown} layer(s) declare no feature count, so what they hold is not counted |
+| `crates/odbpp/src/packages.rs` | ODB++: the package outlines of {drawn} part(s) are drawn with lines {LINE_WIDTH} mm wide; the job states no width |
+| `crates/odbpp/src/netlist.rs` | ODB++: {} pad(s) and via(s) have their net from the cadnet netlist, since the  layout does not say it |
 | `crates/odbpp/src/mask.rs:282` | {NOTE} {unknown} via tenting sides unavailable without a solder-mask layer |
 | `crates/odbpp/src/parts.rs:200` | No 3D body available for package {package} |
 | `crates/odbpp/src/silk.rs:293` | ODB++: {} silkscreen layer(s) lie between copper layers or the job has fewer  than two, so they have no side and are not placed on a face |

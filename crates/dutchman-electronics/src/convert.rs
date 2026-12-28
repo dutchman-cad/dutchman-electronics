@@ -29,6 +29,7 @@ pub const USAGE: &str =
     "usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
@@ -77,6 +78,10 @@ options:
                    a .kicad_pro to take the net classes and minimums from as well.
                    A file named here that cannot be read stops the command
   --entry NAME     which file of a ZIP of Gerber files to start from
+  --layer NAME=ROLE
+                   for an ODB++ job: move a layer, such as F.FAB=silkscreen-top, or leave it
+                   out, such as USER.1=none. Repeat for more layers; `layers` lists the names
+  --layer-map FILE a text file with one NAME = ROLE on each line
   --mask-color COLOR
                    the solder mask's color, whatever the board file says: green, black,
                    matte-black, blue, red, purple, white, yellow, or numbers such as #101010
@@ -186,9 +191,9 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
     let (mut input, mut target, mut out) = (None, None, None);
     let (mut notes, mut strict, mut force) = (false, false, false);
     let (mut board, mut project, mut entry) = (None, None, None);
+    let mut layer_map = board_model::LayerMap::default();
     let mut look = crate::look::Look::default();
     let (mut model_map, mut module_map, mut heatsink_map) = (None, None, None);
-    let mut layer_map = board_model::LayerMap::default();
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match *word {

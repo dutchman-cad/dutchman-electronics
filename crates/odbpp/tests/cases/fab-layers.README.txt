@@ -1,0 +1,15 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board crates/kicad-pcb/tests/boards/fab-layers.kicad_pcb: lines,
+shapes, and texts on the fabrication, courtyard, comment, drawing, eco, margin, and user layers, two
+of which have a name of their own. Its numbers are in that board's README.
+
+Source:   ../../../kicad-pcb/tests/boards/fab-layers.kicad_pcb
+Source SHA-256: feb5d7b750de2d6742cf92ceeede895ae710001edcdc56b67ba37ae0f831d93a
+Output:   fab-layers/ (52 files, 93815 bytes, not counting fonts/standard)
+Output tree SHA-256: e254b1005f110da2212c8cd179a874b72fbc93425d8f0db43ab9cc30bdcc2352
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o fab-layers fab-layers.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.
