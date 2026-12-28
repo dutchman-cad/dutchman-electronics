@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use rstar::{RTree, RTreeObject, AABB};
 
 use super::round::{Body, TOUCH};
-use super::{layered, without_width, Budget};
+use super::{layered, no_copper, Budget};
 use crate::{Board, CopperItem, Segment};
 
 struct Drill {
@@ -60,7 +60,7 @@ pub(super) fn items(board: &Board, budget: &mut Budget) -> Result<BTreeSet<usize
     let mut drilled = BTreeSet::new();
     for (id, item) in board.copper.iter().enumerate() {
         budget.work(1)?;
-        if without_width(item) {
+        if no_copper(item) {
             continue;
         }
         let (layer, segment, width) = match *item {
