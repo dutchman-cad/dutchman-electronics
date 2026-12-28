@@ -3,7 +3,7 @@
 //! the mapped layers go to the layers that hold their new roles ([`settle_layers`]).
 use crate::{
     board_mapping::map_board_by, item_places::each_layer, settle_layers, DrawnAs, Layer, LayerKind,
-    LayerListing, LayerMap, ReadError, ReadOutcome, RoleRules, Side,
+    LayerListing, LayerMap, Note, ReadError, ReadOutcome, RoleRules, Severity, Side,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,15 +33,29 @@ fn drawn_role(drawn_as: DrawnAs) -> Option<(LayerKind, Option<Side>)> {
 /// on a layer of the kind [`LayerKind::Other`].
 ///
 /// The layers of the board stay as they are, in their order; only a role that none of them has adds
-/// one, after all others. The mapping is refused as [`LayerMap::checked`], [`LayerMap::resolve`],
-/// and [`settle_layers`] say.
+/// one, after all others. The mapping is refused as [`LayerMap::checked`] and [`LayerMap::resolve`]
+/// say. The layer of the outline keeps its role here, with a note: the board edge is not artwork.
 pub fn map_design(
     out: &mut ReadOutcome,
     listed: &[LayerListing],
     map: &LayerMap,
     how: DesignMapping,
 ) -> Result<(), ReadError> {
-    let map = map.checked(listed)?;
+    let mut map = map.checked(listed)?;
+    map.0.retain(|(name, _)| {
+        let edge = listed
+            .iter()
+            .any(|row| row.name == *name && row.drawn_as == DrawnAs::Outline);
+        if edge {
+            out.notes.push(Note {
+                severity: Severity::Info,
+                message: format!(
+                    "layer mapping: {name} is the board edge and keeps its role in the new file"
+                ),
+            });
+        }
+        !edge
+    });
     if map.0.is_empty() {
         return Ok(());
     }
@@ -132,7 +146,7 @@ mod tests {
     use crate::{
         Board, Contour, CopperItem, Graphic, Keepout, LayerCounts, MarkedItem, MaskOpening,
         PadConnection, PadPaste, PadShape, PadZone, Point, Pour, PourFill, PourSettings, Segment,
-        Severity, StackPosition, StrokeFont, Text, TextAnchor, TextFont,
+        StackPosition, StrokeFont, Text, TextAnchor, TextFont,
     };
 
     const NAMES: [&str; 8] = [
@@ -177,7 +191,6 @@ mod tests {
             user_name: None,
             purpose: None,
             role_source: None,
-            holds: None,
             counts: LayerCounts::default(),
         };
         NAMES.iter().enumerate().map(row).collect()
@@ -444,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn two_copper_layers_join_unless_that_shorts_two_nets() {
+    fn two_copper_layers_join_and_a_short_between_two_nets_is_named() {
         // Track A and track B lie apart, and the zone's copper is alone there.
         let out = mapped(board(), "In1.Cu=copper-1").unwrap();
         assert_eq!(out.board.pours[0].layers, BTreeSet::from([0, 2]));
@@ -459,20 +472,19 @@ mod tests {
 
         let mut crossing = board();
         crossing.copper[1] = track(1, "B", 0.05);
-        let why = mapped(crossing.clone(), "In1.Cu=copper-1").unwrap_err();
-        assert!(
-            why.contains(
-                "layer mapping: F.Cu and In1.Cu cannot be one copper layer: copper of the nets A \
-                 and B would touch"
-            ),
-            "{why}"
-        );
+        let shorted = mapped(crossing.clone(), "In1.Cu=copper-1").unwrap();
+        let named = "layer mapping: F.Cu and In1.Cu are one copper layer now, and copper of the \
+                     nets A and B touches there";
+        assert!(shorted
+            .notes
+            .iter()
+            .any(|n| n.severity == Severity::Warning && n.message.starts_with(named)));
         // One net may touch itself, and a layer that is left out is not in the way.
         crossing.copper[1] = track(1, "A", 0.05);
         mapped(crossing.clone(), "In1.Cu=copper-1").unwrap();
         crossing.copper[1] = track(1, "B", 0.05);
         mapped(crossing.clone(), "F.Cu=none\nIn1.Cu=copper-1").unwrap();
-        // Two nets that the source itself shorts are no reason to refuse.
+        // Two nets that the source itself shorts are not said again.
         crossing.copper.push(track(0, "B", 0.1));
         mapped(crossing, "In1.Cu=copper-1").unwrap();
     }

@@ -119,6 +119,37 @@ impl LayerMap {
             .is_some_and(|role| !matches!(role_kind(role), Some((LayerKind::Other, _))))
     }
 
+    /// The entries with the file's own name where the user's name for a layer was given, and only
+    /// the last entry for each layer. An unknown name is an error. `listed` is the listing without
+    /// a mapping.
+    pub fn checked(&self, listed: &[crate::LayerListing]) -> Result<LayerMap, ReadError> {
+        let mut checked = LayerMap::default();
+        for (name, role) in &self.0 {
+            if purpose_source(name).is_some() {
+                checked.0.push((name.clone(), role.clone()));
+                continue;
+            }
+            // A name the user gave a layer counts when one layer alone has it.
+            let mut shown = listed
+                .iter()
+                .filter(|row| row.user_name.as_ref() == Some(name));
+            let own = match (shown.next(), shown.next()) {
+                _ if listed.iter().any(|row| row.name == *name) => name,
+                (Some(row), None) => &row.name,
+                _ => {
+                    let all: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
+                    return Err(ReadError::Invalid(format!(
+                        "layer mapping: no layer named {name}; available layers: {}",
+                        all.join(", ")
+                    )));
+                }
+            };
+            checked.0.retain(|(earlier, _)| earlier != own);
+            checked.0.push((own.clone(), role.clone()));
+        }
+        Ok(checked)
+    }
+
     /// Resolves every override before objects are read. Copper numbers are one-based stack order.
     /// Purpose entries apply first, in order, to every layer of that purpose (and side) that no
     /// entry names by name; then name entries, in order. So a name entry wins over a purpose

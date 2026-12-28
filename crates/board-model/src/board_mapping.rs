@@ -625,7 +625,7 @@ fn sift_graphics(
 ///   are copper no more, and one without any other layer is omitted, with a note that names it.
 /// - The texts of a layer that is left out are omitted, with a note.
 /// - Two copper layers may come to one place, and are then one layer. When copper of two nets
-///   would touch there, the mapping is refused.
+///   touches there, a warning names them.
 pub fn settle_layers(
     board: &mut Board,
     mapped: &MappedBoard,
@@ -839,7 +839,8 @@ fn move_keepouts(board: &mut Board, ends: &[Option<usize>], notes: &mut Vec<Note
 }
 
 /// Moves everything on the layers that `home` names, by index, to the layers it gives. Where copper
-/// of several layers comes to one place, nets that touch there and did not before are refused.
+/// of several layers comes to one place, a warning names two nets that touch there and did not
+/// before.
 /// `gone` holds the layers whose copper a mapping took away.
 pub fn move_layers(
     board: &mut Board,
@@ -878,7 +879,7 @@ pub fn move_layers(
         complete &= whole;
         let short = after.iter().find(|(nets, _)| !before.contains_key(nets));
         if let Some(((first, second), (_, at))) = short {
-            return Err(joined_short(board, &from, [first, second], *at));
+            notes.push(joined_short(board, &from, [first, second], *at));
         }
     }
     if any && !complete {
@@ -893,23 +894,26 @@ pub fn move_layers(
     Ok(())
 }
 
-/// The refusal of copper layers that cannot be one.
-fn joined_short(board: &Board, from: &BTreeSet<usize>, nets: [&str; 2], at: Point) -> ReadError {
+/// The warning for copper layers that are one now and short two nets.
+fn joined_short(board: &Board, from: &BTreeSet<usize>, nets: [&str; 2], at: Point) -> Note {
     let names: Vec<String> = from
         .iter()
         .filter_map(|l| board.layers.get(*l))
         .map(|l| printable(&l.name))
         .collect();
     let nets = nets.map(printable);
-    ReadError::Invalid(format!(
-        "layer mapping: {} cannot be one copper layer: copper of the nets {} would touch, at \
-         X {:.3} mm and Y {:.3} mm (Y up), and short them. Give one of these layers another role, \
-         or `none`",
-        english_list(&names, Conjunction::And),
-        english_list(&nets, Conjunction::And),
-        at.x,
-        at.y
-    ))
+    Note {
+        severity: Severity::Warning,
+        message: format!(
+            "layer mapping: {} are one copper layer now, and copper of the nets {} touches there, \
+             at X {:.3} mm and Y {:.3} mm (Y up), which shorts them. Give one of these layers \
+             another role, or `none`",
+            english_list(&names, Conjunction::And),
+            english_list(&nets, Conjunction::And),
+            at.x,
+            at.y
+        ),
+    }
 }
 
 /// The name of a layer made for a role, as a mapping writes the role.
