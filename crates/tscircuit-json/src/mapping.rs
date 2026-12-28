@@ -37,9 +37,7 @@ pub(super) fn apply(
         }
     }
     if map.names_by_name("outline") {
-        return Err(ReadError::Invalid(
-            "layer mapping: outline is the board edge and keeps its role".into(),
-        ));
+        return Err(outline_keeps_its_role());
     }
     let mut canonical = map.clone();
     for (name, role) in &mut canonical.0 {
@@ -92,4 +90,9 @@ pub(super) fn apply(
             .is_some_and(|l| l.kind != LayerKind::Other)
     });
     Ok(())
+}
+
+/// The refusal of an entry for the outline, the same for a package and a design.
+pub(crate) fn outline_keeps_its_role() -> ReadError {
+    ReadError::Invalid("layer mapping: outline is the board edge and keeps its role".into())
 }

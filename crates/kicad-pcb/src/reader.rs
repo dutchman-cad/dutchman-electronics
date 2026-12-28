@@ -4723,13 +4723,18 @@ impl Reader {
                 );
                 shape.contours()
             });
+            // These count with the pieces of the pads, as each pad can name many layers.
+            if !self.pad_room(piece_count(&contours)) {
+                self.tally.add(Severity::Dropped, PAD_PIECES_SPENT);
+                break;
+            }
             for contour in contours {
                 drawn = true;
                 self.graphics.push(Graphic::Area {
                     layer,
                     contour: padshape::placed(&contour, at, rotation_deg),
                     holes: Vec::new(),
-                    owner: owner.map(str::to_string),
+                    owner: self.copies.some(owner),
                 });
             }
         }

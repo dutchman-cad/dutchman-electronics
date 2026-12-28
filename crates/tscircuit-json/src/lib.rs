@@ -208,6 +208,9 @@ impl CircuitJson {
     ) -> Result<ReadOutcome, ReadError> {
         let mut result = self.read_design(bytes, board)?;
         if !mapping.0.is_empty() {
+            if mapping.names_by_name("outline") {
+                return Err(mapping::outline_keeps_its_role());
+            }
             let listed = self.layers_of_board(bytes, board)?;
             let names = mapping::SILKSCREEN.map(|(read, listed)| (read.into(), listed.into()));
             let how = board_model::DesignMapping {

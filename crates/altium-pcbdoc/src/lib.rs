@@ -209,6 +209,39 @@ impl InputFormat for Altium {
     }
 }
 
+/// The rows for the names of `mapping` that the file has for a layer it neither uses nor switches
+/// on, which the listing leaves out. A read takes such a name, so a design read does too.
+fn unlisted_layers(
+    bytes: &[u8],
+    listed: &[board_model::LayerListing],
+    mapping: &board_model::LayerMap,
+) -> Result<Vec<board_model::LayerListing>, ReadError> {
+    list_streams(bytes)?;
+    let (bytes, _) = container::normalized(bytes);
+    let mut container = container::Opened::new(bytes.as_ref())?;
+    let board6 = read_stream(&mut container, "/Board6/Data")?
+        .ok_or_else(|| ReadError::Invalid("no /Board6/Data stream".into()))?;
+    let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
+    let layers = copper::CopperLayers::new(&record);
+    let names: std::collections::BTreeSet<&String> = mapping.0.iter().map(|(n, _)| n).collect();
+    Ok(names
+        .into_iter()
+        .filter(|name| !listed.iter().any(|row| row.name == **name))
+        .filter(|name| layers.has_layer_named(name))
+        .map(|name| board_model::LayerListing {
+            name: name.clone(),
+            drawn_as: board_model::DrawnAs::LeftOut,
+            side: None,
+            kind: None,
+            pair: None,
+            user_name: None,
+            purpose: None,
+            role_source: None,
+            counts: Default::default(),
+        })
+        .collect())
+}
+
 impl Altium {
     /// Reads a board as [`InputFormat::read`] does, and also the drawings and texts on its
     /// mechanical and drill layers: courtyards, assembly drawings, and whatever else the designer
@@ -233,7 +266,8 @@ impl Altium {
         if mapping.0.is_empty() {
             return self.read_with_mechanical(bytes);
         }
-        let listed = self.layers(bytes)?;
+        let mut listed = self.layers(bytes)?;
+        listed.extend(unlisted_layers(bytes, &listed, mapping)?);
         let named = mapping.checked(&listed)?;
         let none = board_model::LayerMap::default();
         let mut out = self.read_board(bytes, &none, Some(&named))?;

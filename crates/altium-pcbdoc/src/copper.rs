@@ -678,6 +678,11 @@ impl CopperLayers {
         self.mechanical = true;
     }
 
+    /// Whether the file has a layer of this name, used or not.
+    pub(crate) fn has_layer_named(&self, name: &str) -> bool {
+        self.names.iter().flatten().any(|n| n == name)
+    }
+
     /// Reads the objects on the layers that `mapping` draws and that a design leaves out: copper that
     /// the stack does not have, and the pads on a paste layer that gets another role. Each is on its
     /// own layer, and the mapping moves it once the board is read. What is on a solder mask is an

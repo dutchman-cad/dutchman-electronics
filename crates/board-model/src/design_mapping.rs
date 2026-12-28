@@ -76,12 +76,7 @@ pub fn map_design(
     let extra: Vec<Layer> = listed
         .iter()
         .filter(|row| !board.layers.iter().any(|layer| layer.name == row.name))
-        .filter(|row| {
-            !matches!(
-                row.drawn_as,
-                DrawnAs::Copper(_) | DrawnAs::AllCopper | DrawnAs::Outline
-            )
-        })
+        .filter(|row| !matches!(row.drawn_as, DrawnAs::Copper(_) | DrawnAs::Outline))
         .map(|row| {
             let (kind, side) = drawn_role(row.drawn_as).unwrap_or((LayerKind::Other, row.side));
             Layer {
