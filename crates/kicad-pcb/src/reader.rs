@@ -6213,7 +6213,7 @@ pub(crate) fn read(
     // Drawings of one width need no list. A drawing that states none gets the commonest one.
     let outline_segment_widths: Vec<Vec<f64>> = if r.edge_widths.len() > 1 {
         let common = outline_width.unwrap_or(0.0);
-        joined
+        let widths: Vec<Vec<f64>> = joined
             .widths
             .into_iter()
             .map(|contour| {
@@ -6222,7 +6222,13 @@ pub(crate) fn read(
                     .map(|w| if w > 0.0 { w } else { common })
                     .collect()
             })
-            .collect()
+            .collect();
+        // The other widths may all be of lines that are not in the outline.
+        if widths.iter().flatten().all(|w| (w - common).abs() < 1e-9) {
+            Vec::new()
+        } else {
+            widths
+        }
     } else {
         Vec::new()
     };

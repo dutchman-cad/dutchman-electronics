@@ -783,8 +783,9 @@ pub(crate) fn build(
             super::connectors::collect(request, &own, &facts, &shared, body, &mut notes);
         // A board without connectors keeps the file it had before we looked in its format.
         let list = Some(connected).filter(|l| !l.is_empty() || formats::is_first(request.format));
-        // We have no test boards with encoders, switches, relays, and buzzers in the other formats.
-        let knobs = if formats::is_first(request.format) {
+        // We have no test boards with encoders, switches, relays, and buzzers in the other formats,
+        // but for the switches that a Circuit JSON file names as such.
+        let knobs = if formats::finds_switches(request.format) {
             knobs::read(request, body, &facts, &pads, &shared, &found, &mut notes)
         } else {
             Default::default()

@@ -132,6 +132,8 @@ fn words(text: &str) -> Vec<String> {
 }
 
 const SWITCH: [&str; 2] = ["switch", "sw"];
+/// The `ftype` that a Circuit JSON file gives a switch.
+pub(super) const SWITCH_KIND: &str = "simple_switch";
 const PRESS: [&str; 5] = ["switch", "sw", "push", "button", "pushbutton"];
 
 /// The words of a name without its sizes, counts, and poles, which may stand between two words
@@ -274,6 +276,9 @@ impl Description {
         let mut d = Self::default();
         d.scan(&part.designator, Source::Layout);
         d.scan(&part.footprint, Source::Layout);
+        if part.source_kind == SWITCH_KIND {
+            d.family.add(Family::Switch, Source::Layout);
+        }
         let found = part_facts(facts, &part.designator);
         let known = || {
             found

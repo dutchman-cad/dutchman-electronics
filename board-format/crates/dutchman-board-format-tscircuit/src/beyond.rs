@@ -97,7 +97,7 @@ impl<'a> Tally<'a> {
         if let Some(NetRef::Net { id }) = net {
             self.nets.insert(id);
         }
-        self.lost.entry(what).or_default().add(path);
+        self.lost.entry(what).or_default().add_times(path, 1);
     }
 
     /// Counts a surface pad that has copper on no layer of the file.

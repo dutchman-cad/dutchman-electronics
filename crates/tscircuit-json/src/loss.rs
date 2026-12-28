@@ -37,6 +37,13 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                 if kind == "pcb_component" && *key == "do_not_place" {
                     return false;
                 }
+                // The preferred width becomes a design rule.
+                if kind == "pcb_board"
+                    && *key == "default_nominal_trace_width"
+                    && crate::size(e, key).is_some()
+                {
+                    return false;
+                }
                 // Its part number becomes a field of the part.
                 if kind == "source_component"
                     && *key == "manufacturer_part_number"

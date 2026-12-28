@@ -28,6 +28,8 @@ struct Row {
     /// A board with something on the front solder mask, and that layer.
     masked: &'static str,
     front_mask: &'static str,
+    /// The words for a name that no layer has. The Gerber reader has its own.
+    unknown: &'static str,
     /// The layer of the outline where an entry for it is refused, and whether `layers` refuses it
     /// too. The other formats take the entry, or have no layer for the outline.
     edge: Option<(&'static str, bool)>,
@@ -51,6 +53,7 @@ const ROWS: [Row; 7] = [
         back_silk: "B.SilkS",
         masked: "kicad-pcb/tests/boards/k10-mask-shapes.kicad_pcb",
         front_mask: "F.Mask",
+        unknown: "layer mapping: no layer named No Such Layer",
         edge: None,
         always: "",
         one_file_per_role: false,
@@ -65,6 +68,7 @@ const ROWS: [Row; 7] = [
         back_silk: "Bottom Overlay",
         masked: "altium-pcbdoc/tests/boards/solder-mask-region.PcbDoc",
         front_mask: "Top Solder",
+        unknown: "layer mapping: no layer named No Such Layer",
         edge: None,
         always: "",
         one_file_per_role: false,
@@ -79,6 +83,7 @@ const ROWS: [Row; 7] = [
         back_silk: "k10-all-features-B_Silkscreen.gbo",
         masked: GERBER,
         front_mask: "k10-all-features-F_Mask.gts",
+        unknown: "unknown layer No Such Layer",
         edge: None,
         // Without the drill files, the lands of the holes are copper of each layer.
         always: "k10-all-features-PTH.drl=none\nk10-all-features-NPTH.drl=none\n\
@@ -95,6 +100,7 @@ const ROWS: [Row; 7] = [
         back_silk: "silkscreen-bottom",
         masked: "tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json",
         front_mask: "mask-top",
+        unknown: "layer mapping: no layer named No Such Layer",
         edge: Some(("outline", false)),
         always: "",
         one_file_per_role: false,
@@ -109,6 +115,7 @@ const ROWS: [Row; 7] = [
         back_silk: "bPlace",
         masked: "eagle-brd/tests/boards/fusion/f03-smd/f03-smd.brd",
         front_mask: "tStop",
+        unknown: "layer mapping: no layer named No Such Layer",
         edge: None,
         always: "",
         one_file_per_role: false,
@@ -123,6 +130,7 @@ const ROWS: [Row; 7] = [
         back_silk: "B.Silkscreen",
         masked: "ipc2581/tests/boards/k10-one-resistor.xml",
         front_mask: "F.Mask",
+        unknown: "layer mapping: no layer named No Such Layer",
         edge: Some(("Edge.Cuts", true)),
         always: "",
         one_file_per_role: false,
@@ -137,6 +145,7 @@ const ROWS: [Row; 7] = [
         back_silk: "B.SILKSCREEN",
         masked: "odbpp/tests/boards/k10-one-resistor",
         front_mask: "F.MASK",
+        unknown: "layer mapping: no layer named No Such Layer",
         edge: Some(("EDGE.CUTS", true)),
         always: "",
         one_file_per_role: false,
@@ -380,13 +389,11 @@ fn a_layer_left_out_takes_only_its_own_objects() {
 fn an_unknown_name_and_a_refused_outline_are_errors() {
     for row in &ROWS {
         let unknown = "No Such Layer=none";
+        let why = read(row, row.board, unknown).unwrap_err();
+        assert!(why.contains(row.unknown), "{}: {why}", row.format);
+        let why = drawn_as(row, unknown, row.front).unwrap_err();
         let words = "layer mapping: no layer named No Such Layer";
-        for why in [
-            read(row, row.board, unknown).unwrap_err(),
-            drawn_as(row, unknown, row.front).unwrap_err(),
-        ] {
-            assert!(why.contains(words), "{}: {why}", row.format);
-        }
+        assert!(why.contains(words), "{}: {why}", row.format);
         let Some((edge, listing_too)) = row.edge else {
             continue;
         };

@@ -10,12 +10,15 @@ the note's severity (`Dropped`, `Warning`, or `Info`).
 | Assumed values | We substitute a default or approximate a value or shape. | `no stack-up: default stack-up assumed; inner copper placed evenly` |
 | Unsupported records | We omit records or fields we do not support. | `3 pcb_example elements omitted (not supported yet)` |
 | Limits reached | We stop at a stated resource limit and report the remainder. | `embedded file(s) past the first 64 were omitted` |
-| Retained information | We describe retained metadata, appearance, or interpretation. | `Circuit JSON board material: FR4; substrate uses the default FR4 appearance` |
+| Retained information | We describe retained metadata, appearance, or interpretation. | `Circuit JSON board material: FR4; substrate uses the default FR4 appearance, and the name is not kept: a file without a material means fr4` |
 
 We use **omitted** for data excluded from the result, retain the count and reason,
 and say when a feature is not supported yet. Approximations and assumed values
 keep their specific explanation: an approximation does not necessarily omit the
-whole object. We preserve the existing Altium messages because their text is
+whole object. A counted note of the neutral
+formats counts every time the same is said, such as for a pad of a footprint
+that two parts use. It lists each path once, and `omitted_examples` has the
+rest. We preserve the existing Altium messages because their text is
 part of the frozen package manifests.
 
 The [baseline inventory](notes-inventory.md) lists messages and dynamic fragments

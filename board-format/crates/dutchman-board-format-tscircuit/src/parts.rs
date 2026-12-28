@@ -120,7 +120,24 @@ pub(super) fn describe(component: &Component, element: &mut Value) -> Vec<&'stat
     if typed(component, fields) {
         written.push(KIND);
     }
+    written.extend(control(component, fields));
     written
+}
+
+/// The property that says which kind of control a part is, when the board data of a conversion's
+/// source lists it as one.
+const CONTROL: &str = "board_data_kind";
+
+/// Makes a `source_component` a push button or a switch, when a property of the part says so
+/// (`source_simple_push_button.ts` and `source_simple_switch.ts` add no other field). Returns the
+/// property it wrote.
+fn control(component: &Component, fields: &mut Map<String, Value>) -> Option<&'static str> {
+    [CONTROL, KIND].into_iter().find(|name| {
+        let kind = component.properties.get(*name);
+        kind.filter(|k| matches!(k.as_str(), "simple_push_button" | "simple_switch"))
+            .map(|kind| fields.insert("ftype".into(), json!(kind)))
+            .is_some()
+    })
 }
 
 /// Makes a `source_component` a resistor, a capacitor, or an inductor when the part states that

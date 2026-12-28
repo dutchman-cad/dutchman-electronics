@@ -39,7 +39,7 @@ fn changed(doc: &Document, path: &str) -> Vec<(String, String)> {
     for note in &doc.notes {
         for at in &note.field_paths {
             let detail = at.strip_prefix(path).filter(|d| d.starts_with('/'));
-            if let Some(detail) = detail.filter(|_| note.code == "target.intent_flattened") {
+            if let Some(detail) = detail.filter(|_| note.code == "target.feature_dropped") {
                 found.push((detail.to_string(), note.message.clone()));
             }
         }
@@ -157,7 +157,7 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
         .iter()
         .position(|t| t.content == "R1")
         .unwrap();
-    // The text is in the document, so each note is on its detail, and none calls the text lost.
+    // The text is in the document, so each note is on its detail, and none is on the whole text.
     let path = format!("/boards/board/texts/text-{i}");
     let says = |source: &ReadOutcome| {
         let doc = converted(source);

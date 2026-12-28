@@ -215,12 +215,14 @@ fn many_pads_with_a_surface_pad_over_the_hole_have_each_mask_note_once() {
             .filter(|p| p.contains("/pads/plated/"));
         said.extend(paths.map(|p| (note.message.as_str(), p.as_str())));
     }
+    // The pad is in its footprint: each note names it once and counts it for every part.
     for field in ["/padstack/tenting", "/padstack/margins"] {
-        let count = said
-            .iter()
-            .filter(|(_, path)| path.ends_with(field))
-            .count();
-        assert!(count >= PARTS && count % PARTS == 0, "{field}: {count}");
+        let of_field = |path: &String| path.contains("/pads/plated/") && path.ends_with(field);
+        let about = notes.iter().filter(|n| n.field_paths.iter().any(of_field));
+        let count: u64 = about.map(|n| n.count).sum();
+        let parts = PARTS as u64;
+        let each = count >= parts && count.is_multiple_of(parts);
+        assert!(each, "{field}: {count}");
     }
     let all = said.len();
     said.sort_unstable();

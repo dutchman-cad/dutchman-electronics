@@ -161,9 +161,8 @@ struct Says {
 }
 
 /// Makes one counted note of the notes that say the same about different objects. It holds every
-/// path of each, and stands where the first one stood. An object that several of them name, such as
-/// a pad of a footprint that more than one part uses, is there and counted once. A note that counts
-/// more objects than it has paths, or that names objects in another way, stays as it is.
+/// path of each, and stands where the first one stood. A note that counts more objects than it has
+/// paths, or that names objects in another way, stays as it is.
 pub fn gather(notes: Vec<Note>) -> Vec<Note> {
     let mut out: Vec<Note> = Vec::with_capacity(notes.len());
     let mut places: HashMap<Says, usize> = HashMap::new();
@@ -212,24 +211,7 @@ pub fn gather(notes: Vec<Note>) -> Vec<Note> {
             }
         }
     }
-    for place in places.into_values() {
-        if let Some(note) = out.get_mut(place) {
-            once_each(note);
-        }
-    }
     out
-}
-
-/// Leaves out the paths that the note has already.
-fn once_each(note: &mut Note) {
-    let new: Vec<bool> = {
-        let mut known = HashSet::with_capacity(note.field_paths.len());
-        let paths = note.field_paths.iter();
-        paths.map(|path| known.insert(path.as_str())).collect()
-    };
-    let mut new = new.into_iter();
-    note.field_paths.retain(|_| new.next().unwrap_or(true));
-    note.count = note.field_paths.len() as u64;
 }
 
 /// Merges notes with the same code, severity, stage, and disposition. Counts stay exact; the

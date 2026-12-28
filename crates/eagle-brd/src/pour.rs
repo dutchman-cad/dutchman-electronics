@@ -23,6 +23,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 // Edge has 10,395 wires, vias, and contacts: nearly 4x item headroom per pour.
 // The vertex budget fits nearly 3x that item count at 100 vertices each.
 const VERTICES: usize = 3_000_000;
+/// The least area, in square millimeters, that the two fill rules must differ by before an outline
+/// counts as going around a place twice. Less is what rounding leaves along a slit.
+const TWICE_AREA: f64 = 0.001;
 const OPERATIONS: usize = 40_000;
 /// The obstacle and anchor vertices all pours of a board may use together.
 const TOTAL_VERTICES: usize = 10 * VERTICES;
@@ -300,6 +303,43 @@ fn every_lobe(area: &Area) -> Result<Area, ReadError> {
         all.0.extend(checked(lobes)?);
     }
     Ok(all)
+}
+/// What a drawn area covers that goes around some place twice, such as a hole drawn the same way
+/// as the outline around it: everything that it goes around (the nonzero rule, as for a pour).
+/// Each piece is an outline with its holes. `None` for any other area, which keeps its own edges,
+/// and for one that is beyond what is left for crossings.
+pub(super) fn twice_around(
+    outline: &Contour,
+    holes: &[Contour],
+    left: &mut CrossingBudget,
+) -> Option<Vec<(Contour, Vec<Contour>)>> {
+    // A single edge, such as a whole circle, goes around nothing twice.
+    if outline.segments.len() < 2 {
+        return None;
+    }
+    let drawn = area(outline, holes).ok()?;
+    checked(drawn.clone()).ok()?;
+    check_crossings(&drawn, 0.0, left, "a mask opening").ok()?;
+    let nonzero = every_lobe(&drawn).ok()?;
+    let empty = MultiPolygon::new(Vec::new());
+    let mut odd = 0.0;
+    for polygon in &drawn.0 {
+        let union = catch_unwind(AssertUnwindSafe(|| {
+            polygon.union_with_fill_rule(&empty, FillRule::EvenOdd)
+        }));
+        odd += union.ok()?.unsigned_area();
+    }
+    if nonzero.unsigned_area() - odd <= TWICE_AREA {
+        return None;
+    }
+    // A slit leaves slivers that are no larger than the rounding: they are no part of the drawing.
+    let real =
+        |r: &LineString<f64>| Polygon::new(r.clone(), Vec::new()).unsigned_area() > TWICE_AREA;
+    let pieces = nonzero.0.iter().filter(|p| real(p.exterior())).map(|p| {
+        let holes = p.interiors().iter().filter(|r| real(r)).map(contour);
+        (contour(p.exterior()), holes.collect())
+    });
+    Some(pieces.collect())
 }
 fn contour(r: &LineString<f64>) -> Contour {
     Contour {

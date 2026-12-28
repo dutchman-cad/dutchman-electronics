@@ -138,6 +138,9 @@ fn remapping_a_named_pour_keeps_its_artwork_and_notes_the_lost_net() {
     assert!(out.board.graphics.iter().any(|g| matches!(g,
         board_model::Graphic::Area { layer, .. } if out.board.layers[*layer].name == "inner1")));
     assert!(out.notes.iter().any(|note| {
-        note.severity == Severity::Dropped && note.message.contains("net was omitted")
+        note.severity == Severity::Dropped
+            && note
+                .message
+                .contains("the nets of 1 track(s) and filled area(s) were omitted")
     }));
 }

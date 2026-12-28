@@ -210,9 +210,15 @@ fn every_board_is_the_same_after_a_second_conversion() {
         }
         // A curve drawn on copper comes back as short lines, and the next conversion takes a line on
         // copper as a track, like any other. The copper is the same.
-        if name == "k10-feature-sweep.kicad_pcb" {
+        let curves = match name.as_str() {
+            "k10-feature-sweep.kicad_pcb" => Some(40),
+            "k10-zero-strokes-everywhere.kicad_pcb"
+            | "k10-zero-strokes-everywhere-written.kicad_pcb" => Some(20),
+            _ => None,
+        };
+        if let Some(more_than) = curves {
             let drawn = copper_ends(&once, "gr_line");
-            assert!(drawn.len() > 40, "{}", drawn.len());
+            assert!(drawn.len() > more_than, "{}", drawn.len());
             once = converted(&once);
             let tracks = copper_ends(&once, "segment");
             assert!(drawn.iter().all(|ends| tracks.contains(ends)));

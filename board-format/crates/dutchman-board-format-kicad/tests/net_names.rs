@@ -187,7 +187,8 @@ fn odd_ids() -> Value {
             {"id":"s1","layer":"top/~"},{"id":"s2","layer":"bot/~"}]},
         "nets":{"n/~":{"net_name":"GND","aliases":["GROUND"]}},
         "footprints":{"f/~":{"name":"Mark","pads":{"p/~":{"number":"1","position":{"x":0,"y":0},
-            "attributes":{"note":"x"},
+            "attributes":{"note":"x"},"padstack":{"layers":{"top/~":copper}}},
+            "q/~":{"number":"2","position":{"x":2,"y":0},
             "padstack":{"layers":{"top/~":copper,"none/~":copper}}}}}},
         "components":{"c/~":part(5.0, "H1", &on),
             "d/~":part(9.0, "H2", &json!({"state":"unknown"}))},
@@ -217,6 +218,7 @@ fn every_note_names_an_object_of_the_document_whatever_its_id_holds() {
         "/boards/b~1~0/routes/r~1~0",
         "/boards/b~1~0/components/d~1~0/pad_nets/p~1~0",
         "/boards/b~1~0/footprints/f~1~0/pads/p~1~0/attributes",
+        "/boards/b~1~0/footprints/f~1~0/pads/q~1~0",
     ] {
         assert!(paths.contains(&path), "{path}: {paths:?}");
     }

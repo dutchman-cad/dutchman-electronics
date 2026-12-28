@@ -125,7 +125,8 @@ fn a_kicad_board_comes_back_with_its_footprint_ids() {
         .join("../kicad-pcb/tests/boards/k10-one-resistor.kicad_pcb");
     let (text, notes) = convert(&scratch, &ours, "kicad", "r.kicad_pcb");
     assert_eq!(ids(&text), ["test:R_0603"]);
-    assert!(!notes.to_string().contains("footprint/attributes"));
+    let library_note = "/boards/board/footprints/footprint-0/attributes";
+    assert!(!notes.to_string().contains(library_note));
 }
 
 #[test]
@@ -145,7 +146,7 @@ fn the_neutral_document_holds_the_library_and_circuit_json_says_it_does_not() {
     assert!(!text.contains("a:b"));
     let notes = notes.to_string();
     for (i, (_, library, _)) in FORMS.iter().enumerate() {
-        let path = format!("/boards/board/components/component-{i}/footprint/attributes");
+        let path = format!("/boards/board/footprints/footprint-{i}/attributes");
         assert_eq!(notes.contains(&path), library.is_some(), "{path}");
     }
 }
