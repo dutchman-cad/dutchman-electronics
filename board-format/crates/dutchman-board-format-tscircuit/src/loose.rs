@@ -4,7 +4,7 @@
 use super::areas::Copper;
 use super::beyond::{Lost, Tally};
 use super::drawings::{Counted, Sink, UNKNOWN_FILL};
-use super::{loss, serialized, SAME_POINT};
+use super::{bare_graphic, loss, SAME_POINT};
 use dutchman_board_core::Refusal;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -95,7 +95,7 @@ pub(super) fn traces(
         }
         counted.fields(
             (g.layer.as_str(), "a drawing"),
-            &serialized(g),
+            &bare_graphic(g),
             &["layer", "geometry", "stroke", "filled", "owner"],
             &path,
         );

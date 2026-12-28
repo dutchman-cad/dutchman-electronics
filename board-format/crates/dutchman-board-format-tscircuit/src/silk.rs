@@ -4,7 +4,7 @@
 //! where all edges are square to one another, and thin parallel strips elsewhere.
 use super::drawings::{self, Counted, Sheet, Sink};
 use super::growth::Growth;
-use super::{arc_points, extras, full_circle, loss, polygon, serialized, side, SAME_POINT};
+use super::{arc_points, bare_graphic, extras, full_circle, loss, polygon, side, SAME_POINT};
 use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::json;
@@ -154,7 +154,7 @@ pub(super) fn graphics(
             growth.report(notes)?;
         }
         extras(
-            &serialized(g),
+            &bare_graphic(g),
             &["layer", "geometry", "stroke", "filled", "owner"],
             &path,
             notes,

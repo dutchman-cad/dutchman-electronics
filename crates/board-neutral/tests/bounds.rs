@@ -27,47 +27,57 @@ fn rectangle() -> Contour {
 #[test]
 fn a_non_finite_shape_leaves_only_that_shape_out_with_a_note() {
     for number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let drawing = |x: f64| Graphic::Line {
+        let drawing = |x: f64, width: f64| Graphic::Line {
             layer: 0,
             from: Point { x, y: 1.0 },
             to: Point { x: 5.0, y: 1.0 },
-            width: 0.2,
+            width,
             owner: None,
         };
-        let source = Board {
-            outline: Outline {
-                outer: rectangle(),
-                cutouts: Vec::new(),
-            },
-            layers: vec![Layer {
-                name: "drawing".into(),
-                kind: LayerKind::Other,
-                side: None,
-                position: None,
-                purpose: None,
-                pair: None,
-                counts: None,
-            }],
-            graphics: vec![drawing(1.0), drawing(number), drawing(2.0)],
-            ..Board::default()
-        };
-        let document = convert(&source, &[]).unwrap();
-        assert!(validate(&document, &Budget::default()).unwrap().is_empty());
-        let board = &document.boards["board"];
-        assert_eq!(board.graphics.len(), 2);
-        assert!(board.graphics.contains_key("graphic-0"));
-        assert!(board.graphics.contains_key("graphic-2"));
-        let notes: Vec<_> = document
-            .notes
-            .iter()
-            .filter(|n| {
-                n.field_paths
-                    .iter()
-                    .any(|p| p == "/boards/board/graphics/graphic-1")
-            })
-            .collect();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].code, "target.feature_dropped");
-        assert!(notes[0].message.contains("number.not_finite"));
+        // The bad number is a place in one drawing, and the width in another.
+        for (path, reason, bad) in [
+            (
+                "/boards/board/graphics/graphic-1",
+                "number.not_finite",
+                [drawing(1.0, 0.2), drawing(number, 0.2), drawing(2.0, 0.2)],
+            ),
+            (
+                "/graphics/1",
+                "a width that is not a number",
+                [drawing(1.0, 0.2), drawing(1.5, number), drawing(2.0, 0.2)],
+            ),
+        ] {
+            let source = Board {
+                outline: Outline {
+                    outer: rectangle(),
+                    cutouts: Vec::new(),
+                },
+                layers: vec![Layer {
+                    name: "drawing".into(),
+                    kind: LayerKind::Other,
+                    side: None,
+                    position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
+                }],
+                graphics: bad.to_vec(),
+                ..Board::default()
+            };
+            let document = convert(&source, &[]).unwrap();
+            assert!(validate(&document, &Budget::default()).unwrap().is_empty());
+            let board = &document.boards["board"];
+            assert_eq!(board.graphics.len(), 2);
+            assert!(board.graphics.contains_key("graphic-0"));
+            assert!(board.graphics.contains_key("graphic-2"));
+            let notes: Vec<_> = document
+                .notes
+                .iter()
+                .filter(|n| n.field_paths.iter().any(|p| p == path))
+                .collect();
+            assert_eq!(notes.len(), 1);
+            assert_eq!(notes[0].code, "target.feature_dropped");
+            assert!(notes[0].message.contains(reason));
+        }
     }
 }

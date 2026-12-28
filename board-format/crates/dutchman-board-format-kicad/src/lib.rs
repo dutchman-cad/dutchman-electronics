@@ -24,6 +24,7 @@ mod net_rules;
 mod numbers;
 mod pad_shapes;
 mod project;
+mod scan;
 mod sizes;
 mod track_ends;
 mod unused_layers;
@@ -788,7 +789,7 @@ fn routes(
             marks.stamp(output, from, kind, id, route.locked == Some(true));
         }
         // Report metadata and stroke semantics separately from preserved geometry.
-        let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
+        let mut value = scan::route(route).map_err(|_| refuse("Cannot inspect route"))?;
         if let Some(fields) = value.as_object_mut() {
             for key in ["net", "layer", "path", "width", "locked"] {
                 fields.remove(key);
@@ -1218,100 +1219,31 @@ fn write_board(
         held: Vec::new(),
     };
     // Report every excluded field, including metadata; no native opaque data is replayed.
-    // A tree of JSON values takes many times the memory of what it holds, so what is skipped
-    // here is emptied first.
-    let mut said = Document::clone(document);
-    said.boards.clear();
-    said.resources.clear();
-    said.extensions.clear();
-    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect document"))?;
-    if let Some(fields) = value.as_object() {
-        for (key, v) in fields {
-            if !matches!(
-                key.as_str(),
-                "format"
-                    | "format_version"
-                    | "units"
-                    | "tolerances"
-                    | "boards"
-                    | "notes"
-                    | "project"
-                    | "extensions"
-                    // The models account for every resource.
-                    | "resources"
-            ) && meaningful(v)
-            {
-                dropped(&mut notes, &format!("/{key}"));
-            }
-        }
-    }
+    scan::document(document, &mut notes);
     losses::document(document, &mut growth, &mut notes)?;
     let copper = copper_names(board);
-    let mut said = board.clone();
-    said.boundary.clear();
-    said.routes.clear();
-    said.vias.clear();
-    said.zones.clear();
-    said.copper_regions.clear();
-    said.keepouts.clear();
-    said.drills.clear();
-    said.graphics.clear();
-    said.texts.clear();
-    said.variants.clear();
-    said.nets.clear();
-    said.rules.clear();
-    said.footprints.clear();
-    said.components.clear();
-    // The footprints hold their classes.
-    said.groups
-        .retain(|_, group| group.component_class().is_none());
-    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect board"))?;
-    if let Some(fields) = value.as_object() {
-        for (key, v) in fields {
-            if !matches!(
-                key.as_str(),
-                "boundary"
-                    | "routes"
-                    | "vias"
-                    | "zones"
-                    | "copper_regions"
-                    | "keepouts"
-                    | "drills"
-                    | "graphics"
-                    | "texts"
-                    | "variants"
-                    | "groups"
-                    // Noted field by field, and the colors one by one.
-                    | "appearance"
-                    | "name"
-                    | "frame"
-                    | "layers"
-                    | "stackup"
-                    | "nets"
-                    | "rules"
-                    | "footprints"
-                    | "components"
-            ) && meaningful(v)
-            {
-                let path = format!("/boards/{id}/{key}");
-                dropped(&mut notes, &path);
-                // Whole objects left out are named one by one.
-                match v {
-                    Value::Object(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
-                        for object in objects.keys() {
-                            dropped(&mut notes, &format!("{path}/{object}"));
-                            growth.report(&notes)?;
-                        }
-                    }
-                    Value::Array(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
-                        for i in 0..objects.len() {
-                            dropped(&mut notes, &format!("{path}/{i}"));
-                            growth.report(&notes)?;
-                        }
-                    }
-                    _ => {}
+    for (key, value) in scan::unwritten(board) {
+        let value = value.map_err(|_| refuse("Cannot inspect board"))?;
+        if !meaningful(&value) {
+            continue;
+        }
+        let path = format!("/boards/{id}/{key}");
+        dropped(&mut notes, &path);
+        // Whole objects left out are named one by one.
+        match &value {
+            Value::Object(objects) if NOT_WRITTEN.contains(&key) => {
+                for object in objects.keys() {
+                    dropped(&mut notes, &format!("{path}/{object}"));
+                    growth.report(&notes)?;
                 }
             }
+            Value::Array(objects) if NOT_WRITTEN.contains(&key) => {
+                for i in 0..objects.len() {
+                    dropped(&mut notes, &format!("{path}/{i}"));
+                    growth.report(&notes)?;
+                }
+            }
+            _ => {}
         }
     }
     outside_stack(board, &copper, &format!("/boards/{id}"), &mut notes);

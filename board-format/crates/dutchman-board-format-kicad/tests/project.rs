@@ -1081,3 +1081,21 @@ fn a_rule_left_out_later_still_blocks_the_rules_below_it() {
     assert!(found("mid").contains("cannot name"));
     assert!(found("low").contains("is left out too"));
 }
+
+/// Writing the board checks the document once, and the project file relies on that check.
+#[test]
+fn an_invalid_document_or_a_bad_name_is_refused_for_the_project_too() {
+    let mut value = example();
+    value["boards"]["b1"]["netclasses"] = json!({"x":{"clearance":-1.0}});
+    let invalid = document(value);
+    let budget = Budget::default();
+    let code = |refused: Refusal| refused.code;
+    let alone = encode_project(&invalid, NAME, &budget, false).unwrap_err();
+    assert_eq!(code(alone), "check.invalid");
+    let both = encode_with_project(&invalid, NAME, &budget, false).unwrap_err();
+    assert_eq!(code(both), "check.invalid");
+    let name = encode_project(&invalid, "rules.txt", &budget, false).unwrap_err();
+    assert_eq!(code(name), "kicad.project_name");
+    let name = encode_with_project(&document(example()), "rules.txt", &budget, false).unwrap_err();
+    assert_eq!(code(name), "kicad.project_name");
+}

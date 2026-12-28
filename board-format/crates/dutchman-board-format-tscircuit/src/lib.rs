@@ -23,12 +23,14 @@ mod pieces;
 mod plated;
 mod ports;
 mod reach;
+mod scan;
 mod shapes;
 mod silk;
 mod spans;
 mod surface;
 mod union;
 use growth::{least_bytes, Growth, POINT_BYTES};
+use scan::bare_graphic;
 
 pub use dutchman_board_model::{ModelFile, MODEL_FOLDER};
 
@@ -1134,27 +1136,7 @@ fn write(
             &mut notes,
         );
     }
-    let mut kept = vec![
-        "format",
-        "format_version",
-        "units",
-        "tolerances",
-        "boards",
-        "notes",
-        "project",
-        "extensions",
-    ];
-    let pictures = envelope::picture_files(doc);
-    if models.is_some()
-        || doc
-            .resources
-            .keys()
-            .all(|id| pictures.contains(id.as_str()))
-    {
-        // Noted once we know which files go with the array.
-        kept.push("resources");
-    }
-    extras(&serialized(doc), &kept, "", &mut notes);
+    scan::unheld_document(doc, models.is_some(), &mut notes);
     envelope::document(doc, &mut notes, &mut growth)?;
     if doc.boards.len() > 1 {
         return Err(Refusal::new(
@@ -1172,34 +1154,8 @@ fn write(
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
         let mut elements = ports::Elements::default();
-        let mut said = serialized(b);
-        envelope::component_classes(b, &bp, &mut said, &mut notes, &mut growth)?;
-        extras(
-            &said,
-            &[
-                "boundary",
-                "stackup",
-                "layers",
-                "components",
-                "footprints",
-                "routes",
-                "vias",
-                "drills",
-                "copper_regions",
-                "zones",
-                "keepouts",
-                "graphics",
-                "texts",
-                "nets",
-                "variants",
-                "name",
-                "frame",
-                "appearance",
-                "rules",
-            ],
-            &bp,
-            &mut notes,
-        );
+        envelope::component_classes(b, &bp, &mut notes, &mut growth)?;
+        scan::unheld_board(b, &bp, &mut notes);
         fit::variants(b, &bp, &mut notes, &mut growth)?;
         let fields = envelope::Fields::of(b);
         // The thickness of a written board, which places a part's body on its face.
