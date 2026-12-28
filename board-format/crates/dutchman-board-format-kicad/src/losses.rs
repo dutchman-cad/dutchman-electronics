@@ -6,8 +6,8 @@
 use super::{annotations, layer_label, meaningful, quoted, refuse, via_protection, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, object_path, path_step, used_nets, Board, Document, Footprint, Id, Layer,
-    LayerKind, MarginOrder, Pad, Padstack, Side, Stackup, Stratum, Transform3, LIBRARY_ATTRIBUTE,
+    copper_outside_stack, object_path, path_step, used_nets, Board, Document, Id, Layer, LayerKind,
+    MarginOrder, Pad, Padstack, Side, Stackup, Stratum, Transform3, LIBRARY_ATTRIBUTE,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

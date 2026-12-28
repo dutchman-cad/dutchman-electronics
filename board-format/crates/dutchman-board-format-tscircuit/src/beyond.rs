@@ -2,7 +2,7 @@
 //! to `inner8`. One note says which layers are left out, and what was on them is counted, so the
 //! report does not grow with the number of objects.
 use super::areas::{Copper, INNER};
-use super::envelope::{listed, step};
+use super::envelope::listed;
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::*;
 use std::collections::{BTreeMap, BTreeSet};

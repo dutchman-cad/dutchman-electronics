@@ -15,8 +15,8 @@ use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
 use dutchman_board_model::{
-    board_path, check, name_net_classes, name_nets, path_step, Board, BoardMinimum, Constraint,
-    Document, NetClass, Selector,
+    board_path, name_net_classes, name_nets, path_step, Board, BoardMinimum, Constraint, Document,
+    NetClass, Selector,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};

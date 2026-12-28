@@ -1254,7 +1254,6 @@ fn nets_apart(document: &Document) -> Cow<'_, Document> {
 
 /// The paths of the net and layer names that hold a NUL.
 fn paths_of_nul_names(document: &Document) -> Vec<String> {
-    let escaped = |id: &str| id.replace('~', "~0").replace('/', "~1");
     let mut paths = Vec::new();
     for (id, board) in &document.boards {
         let id = path_step(id);
