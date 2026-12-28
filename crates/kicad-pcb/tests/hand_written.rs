@@ -1156,15 +1156,19 @@ fn zero_width_drawing(shape: &str, layer: &str) -> board_model::ReadOutcome {
     .unwrap()
 }
 
-/// Our board `k10-zero-strokes` proves KiCad's width of 0.1 for F.Mask, not for B.Mask.
+/// Our board `k10-zero-strokes-everywhere` proves KiCad's width of 0.1. No board of ours has a
+/// fill with another word than `yes`, `no`, `none`, or `solid`, so such a shape keeps its 0.
 #[test]
 fn a_mask_line_of_width_zero_opens_or_is_noted() {
     let line = "gr_line (start 1 1) (end 5 1) (stroke (width 0) (type solid))";
-    let front = zero_width_drawing(line, "F.Mask");
-    assert_eq!(front.board.mask_openings.len(), 1);
-    assert!(!front.notes.iter().any(|n| n.message.contains("zero width")));
+    for layer in ["F.Mask", "B.Mask"] {
+        let out = zero_width_drawing(line, layer);
+        assert_eq!(out.board.mask_openings.len(), 1);
+        assert!(!out.notes.iter().any(|n| n.message.contains("zero width")));
+    }
 
-    let back = zero_width_drawing(line, "B.Mask");
+    let ring = "gr_circle (center 5 5) (end 6 5) (stroke (width 0) (type solid)) (fill other)";
+    let back = zero_width_drawing(ring, "B.Mask");
     assert!(back.board.mask_openings.is_empty());
     let note = "1 drawing item(s) of zero width on the Bottom solder mask omitted";
     assert!(
@@ -1176,8 +1180,7 @@ fn a_mask_line_of_width_zero_opens_or_is_noted() {
     );
 }
 
-/// The width that KiCad gives goes only to the kinds and layers that our board proves, and to a
-/// circle only when it says that it is not filled.
+/// The width that KiCad gives goes to what is not filled. A circle that says nothing of a fill is.
 #[test]
 fn a_drawing_of_width_zero_gets_the_width_that_kicad_gives() {
     let width = |shape: &str, layer: &str| {
@@ -1194,8 +1197,12 @@ fn a_drawing_of_width_zero_gets_the_width_that_kicad_gives() {
     assert_eq!(width(&line, "F.SilkS"), 0.1);
     assert_eq!(width(&arc, "F.SilkS"), 0.1);
     assert_eq!(width(&format!("{circle} (fill no)"), "F.SilkS"), 0.1);
-    assert_eq!(width(&circle, "F.SilkS"), 0.0);
-    assert_eq!(width(&line, "B.SilkS"), 0.0);
+    assert_eq!(width(&line, "B.SilkS"), 0.1);
+    let disc = zero_width_drawing(&circle, "F.SilkS").board.graphics;
+    assert!(matches!(disc.as_slice(), [Graphic::Area { .. }]));
+    // A stated width is kept, and so is what it says of the fill.
+    let wide = circle.replace("(width 0)", "(width 0.3)");
+    assert_eq!(width(&wide, "F.SilkS"), 0.3);
 }
 
 /// The board's own outline is drawn 0.1 wide too.
@@ -1203,5 +1210,33 @@ fn a_drawing_of_width_zero_gets_the_width_that_kicad_gives() {
 fn an_outline_of_width_zero_is_drawn_as_kicad_draws_it() {
     let shape = "gr_rect (start 0 0) (end 9 5) (stroke (width 0) (type solid)) (fill no)";
     let out = zero_width_drawing(shape, "Edge.Cuts");
+    assert_eq!(out.board.outline_width, Some(0.1));
+    // KiCad fills a rectangle that says nothing of a fill, and then its line has no width.
+    let out = zero_width_drawing(&shape.replace(" (fill no)", ""), "Edge.Cuts");
+    assert_eq!(out.board.outline_width, None);
+}
+
+/// KiCad 10.0.9, run on such a file, gives an old line and arc a width of 0.1 too, and an old
+/// polygon on the outline, which it does not fill.
+#[test]
+fn drawings_of_kicad_5_without_a_width_are_read_as_kicad_loads_them() {
+    let out = read(
+        "(kicad_pcb (version 20171130) (host pcbnew \"(5.1.9)\")\n\
+         (general (thickness 1.6))\n\
+         (layers (0 F.Cu signal) (31 B.Cu signal) (37 F.SilkS user) (44 Edge.Cuts user))\n\
+         (gr_line (start 1 1) (end 5 1) (layer F.SilkS) (width 0))\n\
+         (gr_arc (start 5 5) (end 7 5) (angle 90) (layer F.SilkS) (width 0))\n\
+         (gr_circle (center 15 5) (end 16 5) (layer F.SilkS) (width 0))\n\
+         (gr_poly (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)) (layer Edge.Cuts) (width 0)))",
+    )
+    .unwrap();
+    assert!(matches!(
+        out.board.graphics.as_slice(),
+        [
+            Graphic::Line { width: 0.1, .. },
+            Graphic::Arc { width: 0.1, .. },
+            Graphic::Area { .. }
+        ]
+    ));
     assert_eq!(out.board.outline_width, Some(0.1));
 }
