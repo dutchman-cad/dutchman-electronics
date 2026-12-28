@@ -175,7 +175,7 @@ fn read(row: &Row, board: &str, entries: &str) -> Result<Board, String> {
 
 fn drawn_as(row: &Row, entries: &str, name: &str) -> Result<DrawnAs, String> {
     let map = LayerMap::parse(&format!("{}{entries}", row.always))?;
-    let (_, listed) = package::list_layers(&path(row.board), None, &map)?;
+    let (_, listed) = package::list_layers_mapped(&path(row.board), None, &map)?;
     let found = listed.iter().find(|l| l.name == name);
     Ok(found.unwrap().drawn_as)
 }
