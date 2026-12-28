@@ -493,8 +493,10 @@ fn a_nul_in_a_name_does_not_cut_it_off() {
     assert!(!text.contains('\0'), "{text}");
     assert!(text.contains("(net \"G\u{fffd}D\")"), "{text}");
     let note = notes.iter().find(|n| n.message.contains("NUL character"));
-    // One on the track and one on the via.
-    assert_eq!(note.map(|n| n.count), Some(2), "{notes:?}");
+    // It is on a track and on a via, and one net has the name.
+    let note = note.unwrap();
+    assert_eq!(note.count, 1);
+    assert_eq!(note.field_paths, ["/boards/b/nets/n/net_name"]);
 }
 
 #[test]
@@ -639,4 +641,35 @@ fn route_metadata_changes_only_the_notes() {
     );
     assert_eq!(message(&notes, "routes/r/cap"),
         "A track loses the shape of its ends in the KiCad board. They can look different, such as round in place of square.");
+}
+
+/// KiCad reads `library:name`, so a name with a colon is written whole and noted once, for every
+/// part that uses the footprint.
+#[test]
+fn a_footprint_name_with_a_colon_has_one_note() {
+    let (text, notes) = changed(|board| {
+        board["footprints"]["f"]["name"] = "power:SOT/23".into();
+        let mut second = board["components"]["c"].clone();
+        second["designator"] = "H2".into();
+        board["components"]["d"] = second;
+    });
+    assert_eq!(text.matches("(footprint \"power:SOT/23\"").count(), 2);
+    let own: Vec<&Note> = notes
+        .iter()
+        .filter(|n| n.field_paths == ["/boards/b/footprints/f/name"])
+        .collect();
+    let [note] = own[..] else {
+        panic!("{notes:?}");
+    };
+    assert_eq!(note.code, "target.intent_flattened");
+    assert!(note.message.contains("name of a library"), "{note:?}");
+    let (_, notes) = changed(|_| {});
+    assert!(notes.is_empty(), "{notes:?}");
+    // With a library of its own, the name stays whole.
+    let (text, notes) = changed(|board| {
+        board["footprints"]["f"]["name"] = "SOT:23".into();
+        board["footprints"]["f"]["attributes"] = json!({"library":"power"});
+    });
+    assert!(text.contains("(footprint \"power:SOT:23\""), "{text}");
+    assert!(notes.is_empty(), "{notes:?}");
 }

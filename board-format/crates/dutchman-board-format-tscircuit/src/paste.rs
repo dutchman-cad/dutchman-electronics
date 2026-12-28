@@ -4,7 +4,7 @@
 use super::growth::Growth;
 use super::surface::{self, Face};
 use super::{corners, loss, one_turn, pieces, polygon, shapes, SAME_POINT};
-use dutchman_board_core::{Note, Refusal, WorkMeter};
+use dutchman_board_core::{not_written, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 
@@ -139,7 +139,7 @@ pub(super) fn holed(
             _ => None,
         });
         let Some((id, shape, offset, rotation)) = copper else {
-            loss(notes, &format!("{path}/paste"));
+            lost(notes, path);
             continue;
         };
         let layer = if (side == Side::Top) != mirrored {
@@ -188,10 +188,20 @@ pub(super) fn holed(
         });
         // The rule of the board says nothing about such a layer.
         if beside && margin.inherited_from != Some(Inheritance::BoardRule) {
-            loss(notes, &format!("{path}/padstack/margins/{id}"));
+            loss(notes, &object_path(path, "padstack/margins", id));
         }
     }
     Ok(())
+}
+
+/// Notes that the paste of a pad is not written. What the document says about paste is among the
+/// layers and the margins of the padstack.
+fn lost(notes: &mut Vec<Note>, path: &str) {
+    let message = not_written("the Circuit JSON file", &format!("{path}/paste"));
+    notes.push(
+        Note::new("target.feature_dropped", Stage::Encode, message)
+            .with_path(format!("{path}/padstack")),
+    );
 }
 
 /// What the document says about the paste of a face on one paste layer.
@@ -236,7 +246,7 @@ fn stated<'s>(
                     .any(|v| v.is_some_and(|v| v != 0.0))
         });
         if own {
-            loss(notes, &format!("{path}/padstack/margins/{id}"));
+            loss(notes, &object_path(path, "padstack/margins", id));
         }
         let copper = shape == face.shape && (*offset, *rotation) == copper_at;
         all.push(if copper {
@@ -261,7 +271,7 @@ fn stated<'s>(
         }
     }
     if unknown {
-        loss(notes, &format!("{path}/paste"));
+        lost(notes, path);
     }
     // Two layers that say the same are one paste. Only neighbors are compared, which is fast.
     all.dedup();
@@ -284,7 +294,7 @@ pub(super) fn plan(
     let layers = stack.layers.len().saturating_add(stack.margins.len());
     work.spend(layers as u64)?;
     let all = stated(board, stack, face, holed.unwrap_or_default(), path, notes);
-    let at = format!("{path}/paste");
+    let at = format!("{path}/padstack");
     let alone = all.len() == 1;
     let (mut drawn, mut unknown) = (Vec::new(), false);
     for one in all {
@@ -300,7 +310,7 @@ pub(super) fn plan(
     }
     // One note for the face, on however many layers.
     if unknown {
-        loss(notes, &at);
+        lost(notes, path);
     }
     Ok(if drawn.is_empty() {
         Paste::None

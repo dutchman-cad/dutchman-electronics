@@ -5,12 +5,12 @@ use super::dimensions::Dimension;
 use super::kept::Table;
 use super::marks::Marks;
 use super::pad_shapes::{num, one_turn};
-use super::{curve, fit, in_order, point, quoted, WELD};
+use super::{curve, fit, in_order, line_width, point, quoted, WELD};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
-    LayerKind, LayerRole, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
-    KICAD_EM_PER_SIZE,
+    object_path, Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic,
+    GraphicGeometry, Id, LayerKind, LayerRole, ObjectKind, ObjectRef, Placement, Point, Region,
+    Side, StrokeStyle, Text, KICAD_EM_PER_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -631,7 +631,7 @@ impl<'a> Writer<'a> {
         texts.extend(tables.iter().flat_map(|(t, _)| t.texts.iter().copied()));
         for (id, graphic) in in_order(&board.graphics) {
             if owner(board, graphic.owner.as_ref()).is_none() && !graphics.contains(id.as_str()) {
-                let path = format!("{}/graphics/{id}", self.path);
+                let path = object_path(&self.path, "graphics", id);
                 let from = output.len();
                 self.graphic(&path, graphic, None, output, notes)?;
                 let locked = graphic.locked == Some(true);
@@ -640,7 +640,7 @@ impl<'a> Writer<'a> {
         }
         for (id, text) in in_order(&board.texts) {
             if owner(board, text.owner.as_ref()).is_none() && !texts.contains(id.as_str()) {
-                let path = format!("{}/texts/{id}", self.path);
+                let path = object_path(&self.path, "texts", id);
                 let from = output.len();
                 self.text(&path, text, None, None, output, notes)?;
                 // A board text's lock is among its own words.
@@ -654,7 +654,7 @@ impl<'a> Writer<'a> {
                 .as_ref()
                 .and_then(|id| Some((id, board.texts.get(id)?)));
             if let Some((id, text)) = held {
-                let path = format!("{}/texts/{id}", self.path);
+                let path = object_path(&self.path, "texts", id);
                 self.text(&path, text, None, None, &mut written, notes)?;
             }
             let from = output.len();
@@ -719,7 +719,7 @@ impl<'a> Writer<'a> {
                         } else {
                             "value"
                         };
-                        let path = format!("{}/components/{id}/{field}", self.path);
+                        let path = object_path(&self.path, "components", id) + "/" + field;
                         dropped(notes, &path, fit::VARIABLE);
                     }
                     output.push_str(&fit::hidden_field(name, word, layer, placement));
@@ -727,6 +727,16 @@ impl<'a> Writer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The path of the footprint of a part, which holds its graphics and its texts.
+    fn definition(&self, part: &Id) -> String {
+        let used = self.board.components.get(part);
+        object_path(
+            &self.path,
+            "footprints",
+            used.map_or("", |c| c.footprint.as_str()),
+        )
     }
 
     /// The text of a part that shows this word and no field has yet: its path, and its frame.
@@ -745,13 +755,14 @@ impl<'a> Writer<'a> {
         }
         let owned = self.owned.get(id).into_iter().flat_map(|o| &o.texts);
         let owned = owned.map(|(text_id, text)| {
-            let path = format!("{}/texts/{text_id}", self.path);
+            let path = object_path(&self.path, "texts", text_id);
             (path, *text, Local::owned(placement))
         });
+        let definition = self.definition(id);
         let own = in_order(&footprint.texts)
             .into_iter()
             .map(|(text_id, text)| {
-                let path = format!("{}/components/{id}/texts/{text_id}", self.path);
+                let path = object_path(&definition, "texts", text_id);
                 (path, text, Local::new(placement))
             });
         let mut found = None;
@@ -787,7 +798,7 @@ impl<'a> Writer<'a> {
         output: &mut String,
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
-        let path = format!("{}/components/{id}", self.path);
+        let path = self.definition(id);
         let owned = self
             .owned
             .get(id)
@@ -797,11 +808,11 @@ impl<'a> Writer<'a> {
         if let Some(owned) = self.owned.remove(id) {
             let local = Some(Local::owned(placement));
             for (id, graphic) in owned.graphics {
-                let path = format!("{}/graphics/{id}", self.path);
+                let path = object_path(&self.path, "graphics", id);
                 self.graphic(&path, graphic, local, output, notes)?;
             }
             for (id, text) in owned.texts {
-                let path = format!("{}/texts/{id}", self.path);
+                let path = object_path(&self.path, "texts", id);
                 if !self.shown.contains(&path) {
                     self.text(&path, text, local, None, output, notes)?;
                 }
@@ -810,7 +821,7 @@ impl<'a> Writer<'a> {
         let local = Some(Local::new(placement));
         for (id, graphic) in in_order(&footprint.graphics) {
             self.graphic(
-                &format!("{path}/graphics/{id}"),
+                &object_path(&path, "graphics", id),
                 graphic,
                 local,
                 output,
@@ -818,7 +829,7 @@ impl<'a> Writer<'a> {
             )?;
         }
         for (id, text) in in_order(&footprint.texts) {
-            let path = format!("{path}/texts/{id}");
+            let path = object_path(&path, "texts", id);
             if !self.shown.contains(&path) {
                 self.text(&path, text, local, None, output, notes)?;
             }
@@ -837,11 +848,11 @@ impl<'a> Writer<'a> {
     ) -> Result<(), Refusal> {
         self.loose.clear();
         let own = (owned.iter()).map(|(id, graphic)| {
-            let path = format!("{}/graphics/{id}", self.path);
+            let path = object_path(&self.path, "graphics", id);
             (path, *graphic, Local::owned(placement))
         });
         let held = (footprint.graphics.iter()).map(|(id, graphic)| {
-            let path = format!("{path}/graphics/{id}");
+            let path = object_path(path, "graphics", id);
             (path, graphic, Local::new(placement))
         });
         let mut pieces = Vec::new();
@@ -1030,6 +1041,8 @@ impl<'a> Writer<'a> {
         };
         let from = output.len();
         for (shape, width, filled) in shapes {
+            // A filled shape may have no line. KiCad gives any other shape one of 0.1 mm then.
+            let width = if filled { width } else { line_width(width) };
             let shape = if local.is_some() {
                 shape.replacen("(gr_", "(fp_", 1)
             } else {

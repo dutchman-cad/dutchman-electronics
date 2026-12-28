@@ -205,7 +205,13 @@ fn rewrite(node: &mut Node, layers: &HashMap<String, String>) {
         "net" => markup_item(node, 2, false),
         "net_name" => markup_item(node, 1, false),
         "gr_arc" | "fp_arc" => arc(node),
-        "gr_poly" | "fp_poly" => fill(node),
+        // KiCad 10.0.9, run on an old file of ours, fills a polygon on F.SilkS and none on
+        // Edge.Cuts. The outline reads no fill, only the line.
+        "gr_poly" | "fp_poly"
+            if node.child("layer").and_then(|l| l.str_at(0)) != Some("Edge.Cuts") =>
+        {
+            fill(node)
+        }
         "gr_circle" | "fp_circle" if node.child("width").and_then(|w| w.num(0)) == Some(0.0) => {
             fill(node)
         }

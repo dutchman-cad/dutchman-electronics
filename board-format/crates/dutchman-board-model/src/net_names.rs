@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::common::{Id, NetRef};
 use crate::document::{Board, Document};
+use crate::paths::path_step;
 
 /// What the note on renamed nets starts with. The checks of our written files read it.
 const NETS: &str = "These nets had no name, or the name of another net, which would lose \
@@ -114,7 +115,6 @@ fn nets(id: &str, board: &Board, found: &mut Vec<Renamed>) {
 
 /// The one counted note on new names, with a path for each in the order of the message.
 fn note(start: &str, kind: &str, field: &str, found: &[Renamed]) -> Note {
-    let escaped = |id: &str| id.replace('~', "~0").replace('/', "~1");
     // As JSON strings, so that any name can be read back.
     let quoted = |name: &str| Value::from(name).to_string();
     let said: Vec<String> = found
@@ -138,7 +138,7 @@ fn note(start: &str, kind: &str, field: &str, found: &[Renamed]) -> Note {
     note.field_paths = found
         .iter()
         .map(|r| {
-            let (board, id) = (escaped(&r.board), escaped(&r.id));
+            let (board, id) = (path_step(&r.board), path_step(&r.id));
             format!("/boards/{board}/{kind}/{id}/{field}")
         })
         .collect();

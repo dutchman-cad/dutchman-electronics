@@ -1,8 +1,8 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{
-    check, check_paths, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing,
-    Point, LIBRARY_ATTRIBUTE,
+    board_path, check, check_paths, copper_outside_stack, name_nets, object_path, path_step, Curve,
+    CurveUse, Document, MergedRing, Point, LIBRARY_ATTRIBUTE,
 };
 use serde_json::Value;
 use std::borrow::Cow;
@@ -95,6 +95,18 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
         .with_path(path),
     );
 }
+/// What the note says of copper whose net the document does not know. It is the same for a pad, a
+/// track, a via, a copper area, and a zone, so [`dutchman_board_core::gather`] makes one counted
+/// note of them all, with the path of each. `scripts/kicad_acceptance.py` reads the start.
+const UNKNOWN_NET: &str = "The original does not say which net this copper is on, so it has no \
+     net in the KiCad board. Set one there if it needs one.";
+
+/// Notes that the net at `net_path` is one that the document does not know. KiCad has no form
+/// for that: a KiCad 10 file says a net or none.
+fn unknown_net(notes: &mut Vec<Note>, net_path: String) {
+    notes.push(Note::new("target.feature_dropped", Stage::Encode, UNKNOWN_NET).with_path(net_path));
+}
+
 /// Millimeters: corners of a new outline closer than this are one corner. KiCad 10.0.9 calls an
 /// outline with a much shorter segment malformed.
 const WELD: f64 = 0.001;
@@ -196,10 +208,6 @@ fn cut_notes(notes: &mut Vec<Note>, path: &str, deviation: Option<f64>) {
         note.error_bound = Some(limit);
         notes.push(note);
     }
-}
-/// An ID or a name as one part of a JSON pointer.
-fn escaped(id: &str) -> String {
-    id.replace('~', "~0").replace('/', "~1")
 }
 fn meaningful(v: &Value) -> bool {
     match v {
@@ -363,6 +371,59 @@ fn outline_width(board: &dutchman_board_model::Board) -> f64 {
         .unwrap_or(0.1)
 }
 
+/// KiCad 10.0.9, run on lines we wrote, loads a width below half a nanometer as 0, and draws a
+/// line that is not filled and has a width of 0 as one of 0.1 mm (`k10-zero-strokes-everywhere`).
+/// It keeps a width of a nanometer.
+const THINNEST: f64 = 0.000001;
+
+/// The width that is written for a line, so that KiCad keeps a very thin one thin.
+fn line_width(width: f64) -> f64 {
+    width.max(THINNEST)
+}
+
+/// The note for an outline whose layer says that a line of it has no width. KiCad has no such line,
+/// so it is drawn `drawn` mm wide.
+fn outline_without_width(
+    board: &dutchman_board_model::Board,
+    path: &str,
+    drawn: f64,
+) -> Option<Note> {
+    let none = |width: &str| {
+        width
+            .trim()
+            .parse::<f64>()
+            .is_ok_and(|width| (0.0..THINNEST / 2.0).contains(&width))
+    };
+    let paths: Vec<String> = board
+        .layers
+        .iter()
+        .filter(|(_, layer)| layer.kind == dutchman_board_model::LayerKind::Outline)
+        .flat_map(|(id, layer)| {
+            ["outline_width", "outline_widths"]
+                .into_iter()
+                .filter(move |key| {
+                    let said = layer.attributes.get(*key);
+                    said.is_some_and(|said| said.split([';', ',']).any(none))
+                })
+                .map(move |key| format!("{path}/layers/{}/attributes/{key}", path_step(id)))
+        })
+        .collect();
+    if paths.is_empty() {
+        return None;
+    }
+    let message = format!(
+        "The original draws the board's outline, or a part of it, with a line of no width. KiCad \
+         has no such line, so the new file draws it {drawn} mm wide. The shape of the board is the \
+         same"
+    );
+    let mut note = Note::new("geometry.approximated", Stage::Encode, message);
+    note.count = paths.len() as u64;
+    note.field_paths = paths;
+    note.method = Some("Outline line width".into());
+    note.error_bound = Some(drawn);
+    Some(note)
+}
+
 /// The line widths of the outline's pieces, from the outline layer's `outline_widths` attribute:
 /// one list for each contour of the first region, outer first. A width that is not usable reads as
 /// `fallback`.
@@ -394,8 +455,8 @@ fn layer_label(board: &dutchman_board_model::Board, id: &str) -> String {
     format!("{:?}", own.unwrap_or(id))
 }
 
-/// Notes each inner copper layer that has copper and is not in the stack, with the number of
-/// objects on it. Without a stack KiCad can have, every inner object has its own note.
+/// Notes each inner copper layer that has copper and is not in the stack, with the objects on
+/// it. Without a stack KiCad can have, every inner object has its own note.
 fn outside_stack(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
@@ -405,11 +466,9 @@ fn outside_stack(
     if copper.is_empty() {
         return;
     }
-    for (id, count) in copper_outside_stack(board) {
-        if count == 0 {
-            continue;
-        }
-        let mut note = Note::new(
+    for (id, objects) in copper_outside_stack(board, path) {
+        let count = objects.count();
+        let note = Note::new(
             "target.feature_dropped",
             Stage::Encode,
             format!(
@@ -417,10 +476,8 @@ fn outside_stack(
                  {count} object(s) on it is left out",
                 layer_label(board, id)
             ),
-        )
-        .with_path(format!("{path}/layers/{id}"));
-        note.count = count;
-        notes.push(note);
+        );
+        notes.push(objects.note(note));
     }
 }
 
@@ -640,7 +697,7 @@ fn net_token(
         NetRef::Net { id } => board.nets.get(id)?.net_name.as_str(),
         NetRef::Unconnected => "",
         NetRef::Unknown => {
-            dropped(notes, &format!("{path}/net"));
+            unknown_net(notes, format!("{path}/net"));
             ""
         }
     };
@@ -676,7 +733,7 @@ fn routes(
     let mut waiting: usize = 0;
     for (id, route) in in_order(&board.routes) {
         growth.report(notes)?;
-        let field = format!("{path}/routes/{id}");
+        let field = object_path(path, "routes", id);
         let layer = board
             .layers
             .get(&route.layer)
@@ -694,6 +751,7 @@ fn routes(
             dropped(notes, &field);
             continue;
         };
+        let width = line_width(*width);
         // A line or arc of a part is a shape of its footprint, not a track.
         let part = annotations::owner(board, route.owner.as_ref());
         let turned = match part.and_then(|id| board.components.get(id)) {
@@ -775,7 +833,7 @@ fn routes(
                 marks::lock(text, from);
             }
         } else {
-            growth.sizes.track(*width);
+            growth.sizes.track(width);
             let from = output.len();
             for piece in geometry {
                 let piece = piece
@@ -825,7 +883,7 @@ fn vias(
     let mut drawn = Vec::new();
     for (id, via) in in_order(&board.vias) {
         growth.report(notes)?;
-        let field = format!("{path}/vias/{id}");
+        let field = object_path(path, "vias", id);
         let geometry = (|| {
             let span = via.span.as_ref()?;
             let start = copper.iter().position(|(id, _)| *id == span.start)?;
@@ -1018,6 +1076,17 @@ fn vias(
     Ok(())
 }
 
+/// The note of a footprint whose name KiCad takes apart.
+const LIBRARY_NAME: &str = "This footprint has a colon in its name. The new file holds the whole \
+    name, but KiCad reads what is before the colon as the name of a library, so only the rest is \
+    the name of the footprint there. Rename it there if you need the whole name";
+
+/// Whether KiCad reads the start of a footprint's name as the name of a library. Our own KiCad
+/// boards, such as `k10-one-resistor`, name each footprint by its library, a colon, and its name.
+fn reads_as_library(name: Option<&str>) -> bool {
+    name.is_some_and(|name| name.contains(':'))
+}
+
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
     // `held` has the copper lines and shapes that each part holds in its footprint.
@@ -1052,9 +1121,11 @@ fn footprints(
             }
         }
     }
+    // The footprints whose name has a note already: more than one part may use one.
+    let mut linked = std::collections::BTreeSet::<&str>::new();
     for (id, component) in in_order(&board.components) {
         growth.report(notes)?;
-        let field = format!("{path}/components/{id}");
+        let field = object_path(path, "components", id);
         let placement = &component.placement;
         let layer = match placement.side {
             Side::Top => "F.Cu",
@@ -1067,6 +1138,16 @@ fn footprints(
         let Some(footprint) = board.footprints.get(&component.footprint) else {
             continue;
         };
+        // A name that follows its own library is read whole.
+        if !footprint.attributes.contains_key(LIBRARY_ATTRIBUTE)
+            && reads_as_library(footprint.name.as_deref())
+            && linked.insert(&component.footprint)
+        {
+            let name = object_path(path, "footprints", &component.footprint) + "/name";
+            notes.push(
+                Note::new("target.intent_flattened", Stage::Encode, LIBRARY_NAME).with_path(name),
+            );
+        }
         let from = output.len();
         let name = footprint.name.as_ref().unwrap_or(&component.footprint);
         let lib_id = match footprint.attributes.get(LIBRARY_ATTRIBUTE) {
@@ -1094,7 +1175,7 @@ fn footprints(
             &footprint.net_tie_pad_groups,
             output,
             notes,
-            &format!("{path}/footprints/{}", component.footprint),
+            &object_path(path, "footprints", &component.footprint),
         );
         pad_shapes::write_pads(
             layers,
@@ -1103,7 +1184,7 @@ fn footprints(
             (&mut *growth, &mut meter),
             output,
             notes,
-            &field,
+            (path, id),
         )?;
         annotations.footprint(id, footprint, placement, output, notes)?;
         kept.write(Some(id), annotations, growth, output, notes)?;
@@ -1223,13 +1304,12 @@ fn nets_apart(document: &Document) -> Cow<'_, Document> {
 
 /// The paths of the net and layer names that hold a NUL.
 fn paths_of_nul_names(document: &Document) -> Vec<String> {
-    let escaped = |id: &str| id.replace('~', "~0").replace('/', "~1");
     let mut paths = Vec::new();
     for (id, board) in &document.boards {
-        let id = escaped(id);
+        let id = path_step(id);
         for (net_id, net) in &board.nets {
             if net.net_name.contains('\0') {
-                let net_id = escaped(net_id);
+                let net_id = path_step(net_id);
                 paths.push(format!("/boards/{id}/nets/{net_id}/net_name"));
             }
         }
@@ -1239,7 +1319,7 @@ fn paths_of_nul_names(document: &Document) -> Vec<String> {
                 .as_deref()
                 .is_some_and(|name| name.contains('\0'))
             {
-                let layer_id = escaped(layer_id);
+                let layer_id = path_step(layer_id);
                 paths.push(format!("/boards/{id}/layers/{layer_id}/name"));
             }
         }
@@ -1287,19 +1367,20 @@ fn write_board(
     // Report every excluded field, including metadata; no native opaque data is replayed.
     scan::document(document, &mut notes);
     losses::document(document, &mut growth, &mut notes)?;
+    let at = board_path(id);
     let copper = copper_names(board);
     for (key, value) in scan::unwritten(board) {
         let value = value.map_err(|_| refuse("Cannot inspect board"))?;
         if !meaningful(&value) {
             continue;
         }
-        let path = format!("/boards/{id}/{key}");
+        let path = format!("{at}/{key}");
         dropped(&mut notes, &path);
         // Whole objects left out are named one by one.
         match &value {
             Value::Object(objects) if NOT_WRITTEN.contains(&key) => {
                 for object in objects.keys() {
-                    dropped(&mut notes, &format!("{path}/{object}"));
+                    dropped(&mut notes, &object_path(&at, key, object));
                     growth.report(&notes)?;
                 }
             }
@@ -1312,22 +1393,22 @@ fn write_board(
             _ => {}
         }
     }
-    outside_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+    outside_stack(board, &copper, &at, &mut notes);
     growth.report(&notes)?;
     let stack_output = stack(
         board,
         &copper,
         &mut growth,
         &mut notes,
-        &format!("/boards/{id}/stackup"),
+        &format!("{at}/stackup"),
     )?;
     let stack_written = stack_output.contains("(setup (stackup\n");
     let mut finish = None;
     if stack_written {
-        let path = format!("/boards/{id}/stackup");
+        let path = format!("{at}/stackup");
         finish = losses::finish_and_heights(board, &copper, &path, &mut notes);
     } else {
-        losses::no_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+        losses::no_stack(board, &copper, &at, &mut notes);
     }
     growth.report(&notes)?;
     let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
@@ -1349,7 +1430,7 @@ fn write_board(
         &mut growth,
         &mut output,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let layers = pad_shapes::Layers::new(board, &copper);
     let mut marks = marks::Marks::new(board, budget)?;
@@ -1360,22 +1441,12 @@ fn write_board(
         (&mut growth, &mut marks),
         (&mut output, &mut lines),
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
-    let mut annotations = annotations::Writer::new(
-        (board, kept.layers()),
-        &copper,
-        budget,
-        format!("/boards/{id}"),
-    );
+    let mut annotations =
+        annotations::Writer::new((board, kept.layers()), &copper, budget, at.clone());
     let mut models = models::Models::new(with_models);
-    let areas = copper_areas::footprint_shapes(
-        board,
-        &copper,
-        budget,
-        &mut notes,
-        &format!("/boards/{id}"),
-    )?;
+    let areas = copper_areas::footprint_shapes(board, &copper, budget, &mut notes, &at)?;
     footprints(
         (document, board, [lines, areas]),
         &layers,
@@ -1383,22 +1454,16 @@ fn write_board(
         (&mut annotations, &variants, &mut models, &mut marks, &kept),
         &mut output,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
-    pad_shapes::write_board_drills(
-        &layers,
-        &mut growth,
-        &mut output,
-        &mut notes,
-        &format!("/boards/{id}"),
-    )?;
+    pad_shapes::write_board_drills(&layers, &mut growth, &mut output, &mut notes, &at)?;
     vias(
         board,
         (copper.as_slice(), layers.joins(), layers.mask_margin()),
         (&mut growth, &mut marks),
         &mut output,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let shapes = copper_areas::write(
         board,
@@ -1406,7 +1471,7 @@ fn write_board(
         budget,
         (&mut output, &mut marks),
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let written = dimensions::dimensions(document, board);
     annotations.board(
@@ -1421,22 +1486,21 @@ fn write_board(
     if stack_written {
         colors::list_layers(board, &mut output);
     }
-    annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
-    colors::write_materials(board, &mut output, &mut notes, &format!("/boards/{id}"));
-    colors::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    annotations::complete_stack(&mut output, &mut notes, &at);
+    colors::write_materials(board, &mut output, &mut notes, &at);
+    colors::write(board, &mut output, &mut notes, &at);
     // All copper is written, so we know what needs the named rings.
     let mut meter = WorkMeter::new(budget);
     let settled = distances::settle(&mut output, &growth.held, &mut notes, &mut meter)?;
     if let Some(size) = settled.narrow_via {
         growth.sizes.narrow_via(size);
     }
-    let at = format!("/boards/{id}");
     distances::note_lone_copper(&output, board, &shapes, budget, &mut notes, &at);
     growth.check(&output, &notes)?;
     if let Some(finish) = finish {
         losses::write_finish(&mut output, &finish);
     }
-    losses::write_marks(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    losses::write_marks(board, &mut output, &mut notes, &at);
     mask_settings::write_board_margin(&mut output, layers.mask_margin(), layers.paste_rule());
     if let Some(title) = kept::title_block(document, board) {
         // Where our boards have it: before the layer table.
@@ -1452,10 +1516,14 @@ fn write_board(
         &output,
         &mut growth,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let common_width = outline_width(board);
     let own_widths = outline_widths(board, common_width);
+    if !board.boundary.is_empty() {
+        let path = board_path(id);
+        notes.extend(outline_without_width(board, &path, common_width));
+    }
     let mut outline_meter = WorkMeter::new(budget);
     for (i, region) in board.boundary.iter().enumerate() {
         let contours: Vec<_> = std::iter::once(&region.outer)
@@ -1493,7 +1561,7 @@ fn write_board(
                     "{joined} outline segment(s) shorter than {WELD} mm are left out and the line \
                      beside each is moved to close the gap; KiCad calls such an outline malformed"
                 );
-                let path = format!("/boards/{id}/boundary/{i}");
+                let path = format!("{at}/boundary/{i}");
                 notes.push(
                     Note::new("target.intent_flattened", Stage::Encode, message).with_path(path),
                 );
@@ -1536,7 +1604,7 @@ fn write_board(
             }
             supported &= !cut.loops.is_empty();
             if supported {
-                let path = format!("/boards/{id}/boundary/{i}/holes");
+                let path = format!("{at}/boundary/{i}/holes");
                 cut_notes(&mut notes, &path, cut.deviation);
             }
         }
@@ -1544,46 +1612,36 @@ fn write_board(
             if unmatched {
                 let message = "The own line widths of some outline pieces were omitted; they are \
                                drawn at the outline's one width";
-                let path = format!("/boards/{id}/boundary/{i}");
+                let path = format!("{at}/boundary/{i}");
                 notes.push(
                     Note::new("target.feature_dropped", Stage::Encode, message).with_path(path),
                 );
             }
             for (part, width) in geometry {
+                let width = line_width(width);
                 output.push_str(&part);
                 output.push_str(&format!(
                     " (stroke (width {width}) (type default)) (layer \"Edge.Cuts\"))\n"
                 ));
             }
         } else {
-            dropped(&mut notes, &format!("/boards/{id}/boundary/{i}"));
+            dropped(&mut notes, &format!("{at}/boundary/{i}"));
         }
         growth.check(&output, &notes)?;
     }
     let files = models.finish(document, &mut growth, &output, &mut notes)?;
-    marks.groups(
-        board,
-        &mut growth,
-        &mut output,
-        &mut notes,
-        &format!("/boards/{id}"),
-    )?;
+    marks.groups(board, &mut growth, &mut output, &mut notes, &at)?;
     pad_shapes::count_inherited(&mut notes);
     // KiCad 10.0.9 ends a net name at a NUL, which can join two nets.
-    let nuls = output.matches('\0').count();
-    if nuls > 0 {
+    if output.contains('\0') {
         output = output.replace('\0', "\u{fffd}");
-        let mut note = Note::new(
+        let note = Note::new(
             "target.intent_flattened",
             Stage::Encode,
             "KiCad 10.0.9 cuts a name off at a NUL character, so each one in a name or a text is \
              written as the replacement character U+FFFD",
         );
-        note.count = nuls as u64;
-        // The nets and layers by name, and the board for what stands elsewhere.
-        let elsewhere = (nuls > nul_names.len()).then(|| format!("/boards/{id}"));
-        note.field_paths = elsewhere.into_iter().chain(nul_names).collect();
-        notes.push(note);
+        notes.push(losses::with_nul(board, &at, nul_names)?.note(note));
     }
     if strict
         && (notes

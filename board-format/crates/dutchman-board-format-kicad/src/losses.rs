@@ -3,13 +3,11 @@
 //!
 //! The forms written here (the title block, the material values of a sheet, and the copper finish)
 //! are those of our CC0 KiCad 10 boards. See `docs/neutral-format/kicad-writer.md`.
-use super::{
-    annotations, escaped, layer_label, meaningful, quoted, refuse, via_protection, Growth,
-};
-use dutchman_board_core::{Note, Refusal, Stage};
+use super::{annotations, layer_label, meaningful, quoted, refuse, via_protection, Growth};
+use dutchman_board_core::{Listed, Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, MarginOrder, Pad,
-    Padstack, Side, Stackup, Stratum, Transform3, LIBRARY_ATTRIBUTE,
+    copper_outside_stack, object_path, path_step, used_nets, Board, Document, Id, Layer, LayerKind,
+    MarginOrder, Pad, Padstack, Side, Stackup, Stratum, Transform3, LIBRARY_ATTRIBUTE,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,6 +69,38 @@ fn rest(
     Ok(())
 }
 
+/// The names and the texts of a board with a NUL character, by their paths, or the board itself when
+/// only an ID has one. `renamed` has those of nets and layers that lost theirs before `board`.
+pub(super) fn with_nul(board: &Board, path: &str, renamed: Vec<String>) -> Result<Listed, Refusal> {
+    let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
+    let mut found: Listed = renamed.into_iter().collect();
+    let mut waiting = vec![(path.to_string(), &value)];
+    while let Some((at, value)) = waiting.pop() {
+        match value {
+            Value::String(text) if text.contains('\0') => found.add(at),
+            Value::Array(items) => {
+                let items = items.iter().enumerate();
+                waiting.extend(items.map(|(i, item)| (format!("{at}/{i}"), item)));
+            }
+            Value::Object(fields) => {
+                for (name, field) in fields {
+                    let own = format!("{at}/{}", path_step(name));
+                    // The name of a data field of a part.
+                    if name.contains('\0') && at.ends_with("/properties") {
+                        found.add(own.clone());
+                    }
+                    waiting.push((own, field));
+                }
+            }
+            _ => {}
+        }
+    }
+    if found.is_empty() {
+        found.add(path);
+    }
+    Ok(found)
+}
+
 /// What the project and the extensions of the document say. The project's ID is an identity, as
 /// the ID of every other object is.
 pub(super) fn document(
@@ -89,7 +119,7 @@ pub(super) fn document(
     for name in project.attributes.keys() {
         lost(
             notes,
-            format!("/project/attributes/{}", escaped(name)),
+            format!("/project/attributes/{}", path_step(name)),
             "A KiCad board file has no place for a project attribute; a project file holds it \
              as a text variable",
         );
@@ -103,7 +133,7 @@ pub(super) fn document(
     for (key, _) in others {
         lost(
             notes,
-            format!("/extensions/{}", escaped(key)),
+            format!("/extensions/{}", path_step(key)),
             format!("KiCad has no place for the extension {key:?}"),
         );
         growth.report(notes)?;
@@ -127,7 +157,7 @@ pub(super) fn board(
     for id in board.rules.keys() {
         lost(
             notes,
-            format!("{path}/rules/{}", escaped(id)),
+            object_path(path, "rules", id),
             "A KiCad board file holds no design rules, and the project file holds only some. \
              Check the design rules in KiCad",
         );
@@ -256,10 +286,9 @@ fn layers(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    let outside: BTreeSet<&str> = copper_outside_stack(board)
-        .into_iter()
-        .filter(|(_, count)| *count > 0 && !copper.is_empty())
-        .map(|(id, _)| id)
+    let outside: BTreeSet<&str> = copper_outside_stack(board, path)
+        .into_keys()
+        .filter(|_| !copper.is_empty())
         .collect();
     let sheets: BTreeSet<&Id> = board
         .stackup
@@ -292,7 +321,7 @@ fn layers(
     let (mut absent, mut absent_paths) = (Vec::new(), Vec::new());
     let (mut trimmed, mut trimmed_paths) = (Vec::new(), Vec::new());
     for (id, layer) in listed.chain(others) {
-        let field = format!("{path}/layers/{id}");
+        let field = object_path(path, "layers", id);
         let name = names.get(id.as_str());
         let sheet = layer.kind == LayerKind::Dielectric && sheets.contains(id);
         if name.is_none() && !sheet {
@@ -481,7 +510,7 @@ fn nets(
         *count = count.saturating_add(1);
     }
     for (id, net) in &board.nets {
-        let field = format!("{path}/nets/{}", escaped(id));
+        let field = object_path(path, "nets", id);
         let token = quoted(&net.net_name);
         let token = token.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
         // A net with copper has a name of its own by now. One without copper can share the name
@@ -530,7 +559,7 @@ fn footprints(
         .map(|c| &c.footprint)
         .collect();
     for (id, footprint) in &board.footprints {
-        let field = format!("{path}/footprints/{id}");
+        let field = object_path(path, "footprints", id);
         if !used.contains(id) {
             lost(
                 notes,
@@ -557,7 +586,7 @@ fn footprints(
             notes,
         )?;
         for (pad_id, pad) in &footprint.pads {
-            let field = format!("{field}/pads/{pad_id}");
+            let field = object_path(&field, "pads", pad_id);
             let mut said = pad.clone();
             // `zone_connect` 3 is written from this attribute.
             if said
@@ -656,7 +685,7 @@ fn components(
         if !placed(component.placement.side) {
             continue;
         }
-        let field = format!("{path}/components/{id}");
+        let field = object_path(path, "components", id);
         let footprint = board.footprints.get(&component.footprint);
         let mut value = serde_json::to_value(component);
         if component.holds_only_pads_of_no_part(footprint)

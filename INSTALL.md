@@ -1,5 +1,7 @@
 # Install Dutchman Electronics 0.5.0
 
+New to converting a board? The [guides](docs/guides/README.md) go step by step.
+
 **Dutchman 0.4.0 and later include this module.** Installing Dutchman installs it, so most people need nothing from this page.
 
 Use these steps only to run a newer module than the one your Dutchman includes, or to use the module on its own. Dutchman's Settings shows which copy it uses.

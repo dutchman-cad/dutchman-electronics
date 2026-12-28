@@ -1303,12 +1303,17 @@ impl Saved {
                         match super::silk::layer(&attrs, false, ids, &BTreeSet::new(), out) {
                             Ok(paste_layer) => {
                                 // A layer map may send the cream layer to another role; the
-                                // opening is then drawn there.
+                                // opening is then drawn there. In a design it is drawn on the
+                                // cream layer first, and the pad itself has no paste.
+                                let leaves = drawings.contains(&paste_layer);
+                                if leaves {
+                                    out.board.pad_paste.insert(index, PadPaste::Off);
+                                }
                                 let on_paste = out.board.layers.get(paste_layer).is_some_and(|l| {
                                     l.kind == LayerKind::Paste && l.side == Some(side)
                                 });
                                 match mask.paste() {
-                                    Some(expansion) if on_paste => {
+                                    Some(expansion) if on_paste && !leaves => {
                                         out.board
                                             .pad_paste
                                             .insert(index, PadPaste::Rule(expansion));

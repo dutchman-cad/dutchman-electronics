@@ -127,6 +127,8 @@ fn area(affects: Value) -> Value {
 }
 
 const HELD: &str = "/boards/b/components/u/footprint/rule_areas/k";
+/// Where the same keepout is in the document: the path that a note names.
+const IN_FOOTPRINT: &str = "/boards/b/footprints/f/rule_areas/k";
 
 #[test]
 fn a_keepout_of_a_footprint_goes_with_its_part() {
@@ -151,7 +153,7 @@ fn a_keepout_of_a_footprint_goes_with_its_part() {
         near(&keepout["center"]["y"], center.1);
         near(&keepout["width"], size.0);
         near(&keepout["height"], size.1);
-        assert_eq!(said(&notes, HELD), None);
+        assert_eq!(said(&notes, IN_FOOTPRINT), None);
     }
 }
 
@@ -165,7 +167,7 @@ fn a_keepout_of_a_footprint_that_no_element_holds_is_named() {
         let (elements, notes) = written(with_part("top", turn, json!({"k":area(affects)})));
         let keepouts = of(&elements, "pcb_keepout");
         assert!(keepouts.iter().all(|e| e["pcb_keepout_id"] != HELD));
-        let message = said(&notes, HELD).unwrap();
+        let message = said(&notes, IN_FOOTPRINT).unwrap();
         assert!(
             message.starts_with("This keepout (\"antenna\") of the part U1 is omitted: "),
             "{message}"

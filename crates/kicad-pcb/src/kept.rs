@@ -423,14 +423,14 @@ impl Keeper {
     }
 
     /// Keeps a table whose drawn lines are `graphics` and whose cells' texts are `texts`. False
-    /// when it is not kept as a table. `patterned` counts the notes, with these words, that say a
-    /// line of it is drawn solid.
+    /// when it is not kept as a table. `said` counts, for their words, the notes on its lines that
+    /// the kept table answers: a line drawn solid, or one of zero width that is omitted.
     pub(crate) fn table(
         &mut self,
         node: &Node,
         layer: usize,
         (graphics, texts): (Vec<usize>, Vec<usize>),
-        (patterned, words): (usize, &str),
+        said: [(usize, &str); 2],
     ) -> bool {
         let Some(found) = table(node, layer, (graphics, texts)) else {
             return false;
@@ -444,8 +444,10 @@ impl Keeper {
         }
         (self.cells, self.cell_bytes) = (cells, bytes);
         self.kept.tables.push(found);
-        for _ in 0..patterned.min(2) {
-            self.answer(Kind::Table, words);
+        for (count, words) in said {
+            for _ in 0..count {
+                self.answer(Kind::Table, words);
+            }
         }
         true
     }

@@ -52,12 +52,13 @@ We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
 at 1 at the top. `none`, `left-out`, and `mechanical` omit artwork; Gerber drills
 also accept `plated-holes` and `unplated-holes`. Mask artwork becomes openings.
 Mapping artwork to copper adds no net, plating, or automatic mask opening.
-In an IPC-2581 board, areas on a layer mapped to a mask are openings, and
-a mask mapped to another role takes its openings along as filled areas. With
-`convert`, drawings on layers that have no role and get none are omitted, with a note; an IPC-2581 board
-keeps them, each on its own layer.
-In Altium and KiCad boards, a pad that the mapping leaves as it was keeps its
-solder paste setting. A pad that it changes loses the setting, with a note.
+A mask mapped to another role takes its openings along: as openings to the other
+face, else as filled areas. In an IPC-2581 board and an ODB++ job, we know which vias are
+covered from the mask layers, so that follows them too, and is unknown, with a note, where a
+mapping changes a mask in another way. Copper mapped to another role becomes artwork without its nets.
+[What `convert` keeps](#what-convert-keeps) has its own section.
+A pad that the mapping leaves as it was keeps its solder paste setting. A pad that it
+changes loses the setting, with a note; an Altium pad that moves to an outer face keeps it.
 
 We can instead pass `--layer-map FILE`, a UTF-8 file containing one
 `SOURCE = ROLE` per line. Blank lines and whole-line `#` comments are allowed.
@@ -69,8 +70,39 @@ Exact names are case-sensitive; KiCad also accepts unique custom layer names.
 `purpose:CourtyardTop` selects layers by purpose and side; purpose matching is
 case-insensitive. Exact-name mappings override purpose mappings. Unknown names
 or copper targets are errors; an unmatched purpose produces a note.
+The layer of the outline keeps its role where the reader refuses an entry for it (IPC-2581, ODB++,
+and Circuit JSON). Where the reader accepts one, `convert` keeps the board edge and says so in a
+note. A Gerber set is the exception: the role says what a file is, so a mapping can take the outline
+from the set.
 An Altium board may have two layers with one name. An entry with that name maps
 both, and `copper-NAME` with it is an error, so we give the copper number instead.
+
+## What `convert` keeps
+
+`convert` reads the whole design first, as without a mapping, and then moves what is on the layers that
+the mapping names. The rest of the new file is the same as without `--layer`, in every format: the
+drawings and texts on other layers, the zones with their settings, the keepout areas, the locks and
+groups, and the stack. `read` shows a finished board and leaves those out, with a mapping or without.
+
+- A mapped layer stays in the new file, empty, and its objects lie on the layer that has the
+  role. When no layer of the board has it, we add one.
+- A zone goes with its copper layer when that moves to another place in the stack. A zone on
+  several layers loses only those that are copper no more. A zone that has none left is omitted. A note
+  names the zone and the layers for each loss. The saved copper of a zone that leaves the copper becomes
+  artwork, as other copper does.
+- Keepout areas follow in the same way, and a note counts them.
+- Two copper layers may get one role, as with `In1.Cu=copper-1`: the copper of both is then on one
+  layer, and the other layer is empty. When this shorts two nets, a warning says which nets and
+  where: `F.Cu and In1.Cu are one copper layer now, and copper of the nets A and B touches there`.
+  Two nets that already touch in the source are not named again. Artwork that becomes copper has no
+  net, so we do not check it; the design rule check of the board editor does.
+- A pad of a KiCad board that names a mapped mask or paste layer has no opening there anymore: we draw
+  the opening on the new layer. We do the same for the paste of the pads of an Eagle board and a Gerber
+  set. In the other formats the openings that a pad has by a rule stay with the pad.
+
+Two Gerber files may have one role in `convert` when the mapping gives it to one of them. `read`
+still refuses that, because one package layer comes from one file. A solder mask file that
+moves becomes filled areas where the mask is open, whatever its polarity.
 
 ## Three worked examples
 
@@ -125,7 +157,7 @@ dutchman-electronics read crates/gerber/tests/boards/kicad-all-features-plain/k1
 ```
 
 We draw the front fabrication drawing as the top ink. Two Gerber files cannot share
-one role, so we first leave out the legend file that already holds it. This plain export has no
+one role in `read`, so we first leave out the legend file that already holds it. This plain export has no
 job file or X2 artwork attributes: file names supply the default roles. Its
 README points to the original export's known dimensions. We enter the set by
 its copper file so the outline and other files remain available.

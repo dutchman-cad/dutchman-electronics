@@ -153,6 +153,11 @@ manifest fields, with no new overlay kinds.
 
 The Dutchman side of add-ons is specified in dutchman-cad/dutchman#1005.
 
+A board whose copper, mask, and print are too detailed for solid layers gets flat ones, on the side
+with the largest layer when the other side fits. Drawn paths on copper and silkscreen have their own
+allowance of 200,000 points, including the inner rims of rings; a path left out past it is counted in a
+note that names its side.
+
 KiCad overlays follow KiCad's STEP layer planes: mask and silk are flat sheets,
 and pad copper stands 0.005 mm above tracks. KiCad's exported silk is cut at
 pad and via drills, including tented vias; Altium keeps silk over tented vias. The `--mask` shape choice applies
@@ -256,7 +261,7 @@ the new file. A very long list of messages is cut short and says how many more t
 |---|---|
 | `--notes` | Also writes every note to `FILE.notes.json`, here `board.kicad_pcb.notes.json` |
 | `--strict` | Writes nothing if anything would be lost |
-| `--layer NAME=ROLE`, `--layer-map FILE` | For an ODB++ job, gives a layer another role, as for `read` ([layer mapping](docs/layer-mapping.md)) |
+| `--layer NAME=ROLE`, `--layer-map FILE` | Gives a layer another role, as for `read`; the rest of the board stays as it is ([layer mapping](docs/layer-mapping.md#what-convert-keeps)) |
 | `--force` | Replaces the output, its KiCad project file, its 3D model files, and its notes file (with `--notes`) if they already exist; without it we stop and name them |
 | `--board NAME`, `--project FILE`, `--entry NAME` | Choose the board, the project, or the file inside a ZIP, as for `read` |
 
@@ -393,7 +398,8 @@ of a through pad. Moving pad copper to another copper face moves its mask openin
 with it; moving it to a drawing role removes its automatic opening. Physical drills
 and their original plating remain even when pad artwork is switched off. A drawn
 pad on a non-copper layer gains no automatic opening when mapped to copper.
-Inner copper still requires `--copper all`. Mapping supports Altium, KiCad, Gerber sets, and tscircuit.
+Inner copper still requires `--copper all`. Mapping supports Altium, KiCad, Gerber sets,
+tscircuit, Eagle XML, IPC-2581, and ODB++.
 
 The host supplies these same per-read command-line options. `info --json`
 advertises `read_options.layer` (repeatable, `layer=role`) and
@@ -568,6 +574,7 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 - `--bodies none`, for every format, gives the parts no bodies at all: no embedded or linked STEP model, no extruded body, no standard or generic body, and no free bodies. Each part is treated as one whose 3D models are all hidden: it is not in the manifest's `parts`, `model_sources` counts zero and `missing_models` is empty, and there are no missing-model notes. Linked models are not looked for in any folder or KiCad install, and nothing is downloaded. `board.step`, the plating and the overlays are as with the other choices. One Info note counts the components (and free bodies) that got no body.
 - We lift an extra body onto the standard body's top only when both it and the replaced body are upright (a turn about Z is allowed), its base was on the old top within 0.001 mm, its outline overlaps both bodies in X/Y (using our sampled outlines), and the new top is higher than its base. We change only its height offset, on either board side. Otherwise we keep its placement; we warn if it may overlap the standard body or a tilt prevents us from establishing attachment. We never lower an extra body when the standard body is shorter.
 - A part whose file gives its height (a Gerber X3 component layer's `.CHgt`, the board model's `Placement.height`) gets a body that high: every body solid reaching the body's top ends at that height, so the outline, the underside, and the leads stay; an upright lead or termination taller than that height is cut to it. The body part's notes say so (`Info`: "height 0.800 mm, the part's height as the file gives it (.CHgt in a Gerber set), in place of the standard 0.450 mm"); a height not above the body's underside, or below the top of a gull-wing lead, is not used, with a `Degraded` note on the part. An explicit part height takes precedence over an extruded block. A block-derived height names the file's own body in its `Info` note. Without either source the standard numbers stay. Heat sink surfaces and LED light positions use the selected body. Socket seating heights continue to use the file's own body; moving pieces that cannot be resized keep their geometry and motion. Extra markings follow the attachment rule above.
+- A family's short words count only as words of the footprint's name, so a patch antenna is no fuse.
 - A package is recognized from the part's pads first (their number, pitch, size, and the distance between rows, in the part's own frame, so a turned or bottom-side part works), and the footprint name only breaks a tie or refuses a lookalike (a SOD-123 diode has chip pads). With `--bodies standard`, we give an unrecognized part with no usable model a plain footprint box. We bound its pads plus its courtyard, or its silkscreen and assembly outline when it has no courtyard, in the part’s own frame. We assume 1 mm height for surface-mount parts and 3 mm when any pad has a hole; the part note records that assumption. The box follows the part’s rotation and board side. We omit this fallback with `--bodies file` and `--bodies none`.
 - Each generated body carries an `Info` note on both parts naming the package, and the package has one `Info` note per package listing the parts.
 - A part in the manifest has one color, so a body is two parts in the same group: the part named by the designator (the molded body, ceramic or plastic) and `<designator> leads` (tin gray terminations and leads, gold pins). Equal bodies share their model files.

@@ -53,6 +53,19 @@ fn only(w: &Written) -> &Text {
     text
 }
 
+/// The messages of the adapter's notes on a changed detail of the text.
+fn changed(w: &Written, path: &str) -> String {
+    let at =
+        |n: &&Note| n.code == "target.intent_flattened" && n.field_paths.iter().any(|p| p == path);
+    let found: Vec<_> = w
+        .notes
+        .iter()
+        .filter(at)
+        .map(|n| n.message.as_str())
+        .collect();
+    found.join(" ")
+}
+
 /// The messages of the loss notes at this path.
 fn lost(w: &Written, path: &str) -> String {
     let at =
@@ -68,6 +81,7 @@ fn lost(w: &Written, path: &str) -> String {
 
 const FONT: &str = "/boards/board/texts/text-0/font";
 const PEN: &str = "/boards/board/texts/text-0/pen_width";
+const PLACE: &str = "/boards/board/texts/text-0/position";
 
 #[test]
 fn an_altium_truetype_text_keeps_its_font_style_and_ink() {
@@ -126,7 +140,8 @@ fn an_altium_truetype_text_keeps_its_font_style_and_ink() {
             lost(&w, FONT).contains("only where it is installed"),
             "{board}"
         );
-        let note = lost(&w, "/texts/0");
+        assert_eq!(lost(&w, "/texts/0"), "", "{board}");
+        let note = changed(&w, PLACE);
         assert!(note.contains("empty space beside"), "{board}: {note}");
         assert!(!note.contains("letters stand on"), "{board}: {note}");
         let estimated = w.notes.iter().find(|n| n.code == "geometry.approximated");
@@ -201,7 +216,8 @@ fn a_font_name_is_quoted_and_is_never_cut() {
             }
         );
         // A note repeats only the start of a long name.
-        assert!(lost(&w, "/texts/0").len() < 500);
+        let note = changed(&w, FONT);
+        assert!(note.contains("does not include it") && note.len() < 500);
     }
 }
 
@@ -217,7 +233,7 @@ fn a_truetype_font_without_a_name_states_no_font() {
         let w = written(&read);
         assert!(!w.text.contains("(face"));
         assert_eq!(lost(&w, FONT), "");
-        assert!(lost(&w, "/texts/0").contains("has no name"));
+        assert!(changed(&w, FONT).contains("has no name"));
         assert!(matches!(only(&w).font, TextFont::Stroke { .. }));
     }
 }
@@ -230,7 +246,7 @@ fn a_stroke_font_text_stays_as_it_is() {
     let text = only(&w);
     assert!(matches!(text.font, TextFont::Stroke { width, .. } if (width - 0.2).abs() <= TOL));
     assert!((text.height - 2.0).abs() <= TOL);
-    assert!(!lost(&w, "/texts/0").contains("TrueType"));
+    assert!(!changed(&w, FONT).contains("TrueType"));
 }
 
 #[test]

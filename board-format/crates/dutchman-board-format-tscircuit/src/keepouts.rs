@@ -15,6 +15,9 @@ const MOST_NAME: usize = 40;
 
 /// Whose keepout is written, and how the notes name it.
 struct Held<'a> {
+    /// What the IDs of its elements start with: its own, for each part that holds it.
+    id: String,
+    /// Where it is in the document, which is what a note names.
     path: String,
     /// The `pcb_component_id` of the part whose footprint it is part of.
     part: Option<&'a str>,
@@ -117,7 +120,8 @@ pub(super) fn write(
         let part = parts.of(keepout.owner.as_ref());
         let owner = keepout.owner.as_ref().filter(|_| part.is_some());
         let held = Held {
-            path: format!("{path}/keepouts/{id}"),
+            id: object_path(path, "keepouts", id),
+            path: object_path(path, "keepouts", id),
             part,
             designator: owner
                 .and_then(|o| board.components.get(&o.id))
@@ -148,7 +152,12 @@ pub(super) fn write(
         };
         for (area, keepout) in &footprint.rule_areas {
             let held = Held {
-                path: format!("{path}/components/{id}/footprint/rule_areas/{area}"),
+                id: format!("{path}/components/{id}/footprint/rule_areas/{area}"),
+                path: object_path(
+                    &object_path(path, "footprints", &component.footprint),
+                    "rule_areas",
+                    area,
+                ),
                 part: Some(part),
                 designator: Some(component.designator.as_str()),
                 place: Some(&component.placement),
@@ -235,9 +244,9 @@ fn one(
     }
     for (k, mut element) in areas.into_iter().enumerate() {
         let piece = if k == 0 {
-            path.to_string()
+            held.id.clone()
         } else {
-            format!("{path}/{k}")
+            format!("{}/{k}", held.id)
         };
         set(&mut element, "pcb_keepout_id", json!(piece));
         if let Some(part) = held.part {

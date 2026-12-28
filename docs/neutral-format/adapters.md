@@ -178,9 +178,11 @@ know (`unknown`). Our readers give both as a missing net name, with one field fo
 board: `Board::nets_stated` is true when the file says of every piece of copper which net it is
 on. The adapter then writes `unconnected` for each missing name, on routes, vias, pads, and
 regions alike, and neither writer has a loss to note. When the field is false, a missing name
-stays `unknown`, and the writers note it. One piece of copper whose net we cannot resolve makes
-the field false for the whole board. The field is not written to JSON. A board read with a layer
-mapping never has it, because mapped artwork has no net of its own.
+stays `unknown`, and the writers note it. When a KiCad board becomes a KiCad board, the pads are
+named in an Info note: the new file says of them what the source said. One piece of copper whose
+net we cannot resolve makes the field false for the whole board. The field is not written to JSON.
+A mapping that makes copper of another layer's drawings makes it false, because those have no net
+of their own. The KiCad, Altium, and Eagle readers leave it false with any mapping.
 
 These readers set it, each only as far as our own test boards show:
 
@@ -214,8 +216,17 @@ These boards keep the field false:
 ## Fonts
 
 A stroke font is named. A TrueType font is named too, with no resource: the adapter does not put
-font files in the document. Validation says so with `resource.unresolved` at the font, and the
-note of the text names the font. A TrueType font whose name is empty is not stated at all.
+font files in the document. Validation says so with `resource.unresolved` at the font, and a
+note at the font of the text names it. A TrueType font whose name is empty is not stated at all.
+
+A text that is in the document has no note that calls it lost. A `target.intent_flattened` note is
+at the detail that changed, below `/boards/board/texts/text-<index>`:
+
+| Path | What changed |
+|---|---|
+| `font` | The font has no name or is not included, or the text is on copper in KiCad's own stroke font |
+| `position` | The source places the text by its baseline and the document by its bottom edge, or the first letter starts farther along the line |
+| `knockout` | The size of the box behind cut-out letters is not stated |
 
 The document's size of a TrueType text is the font's em (see [the model](model.md)):
 
@@ -241,7 +252,7 @@ A one-line text placed by its baseline keeps it: its place moves down by 0.17 Ki
 bottom anchor. KiCad 10.0.9 puts the baseline there in every family above, and our DejaVu boards
 show that an Altium text's place is its baseline. (Circuit JSON has a rule of its own:
 [Where a text stands in Circuit JSON](#where-a-text-stands-in-circuit-json).) Along the line, KiCad starts the first letter at
-its side bearing and Altium starts the ink at the anchor, which the note of the text says.
+its side bearing and Altium starts the ink at the anchor, which the note at the `position` says.
 
 ### Where a text stands in Circuit JSON
 
@@ -315,8 +326,8 @@ board, KiCad drew such text across tracks and vias that the letters in the sourc
 
 | Text on a copper layer | What we write |
 |---|---|
-| In a TrueType font that the board embeds | A copper region with the outline of each letter and its holes, and no text beside it. A `target.intent_flattened` note at `/texts/<index>` says that it is no longer editable |
-| In KiCad's own stroke font | Text, with its pen width and its bold and italic marks. A KiCad board draws it in the same letters. The Circuit JSON writer names a font of its own, so check such text there; the note at the text says so |
+| In a TrueType font that the board embeds | A copper region with the outline of each letter and its holes, and no text beside it. A `target.intent_flattened` note at `/texts/<index>` says that it is no longer editable. When the text was part of a footprint, another one at the region's `owner` says that the letters no longer move with the part |
+| In KiCad's own stroke font | Text, with its pen width and its bold and italic marks. A KiCad board draws it in the same letters. The Circuit JSON writer names a font of its own, so check such text there; the note at its font says so |
 | In KiCad's own stroke font, in a text box, with more than one word in a line | Nothing. The font's widths decide where the lines break, and the document does not hold them |
 | In a TrueType font that is not in the board file, or whose file is not usable | Nothing |
 | In a stroke font of another program, such as Altium's | Nothing. The letters we draw for these on the silkscreen are close, not exact |

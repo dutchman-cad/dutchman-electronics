@@ -198,6 +198,23 @@ notes. A missing board outline receives a Warning because clipping is unavailabl
 See [the geometry evidence and limits](../eagle/format-notes.md#computed-signal-polygon-copper)
 for rule details and the separate STEP area comparison.
 
+## Closer to Eagle
+
+- A part text saved as `>Name` or `>Value` shows the part's name or value, as `>NAME` does, also on
+  parts with moved texts.
+- A text saved at 180 or 270 degrees, mirrored or not, is printed turned by another half turn within the
+  same box. The saved size includes the pen.
+- A pad with `shape="offset"` keeps its drill and reaches from the hole along its own axis; a warning
+  names what is missing. A rectangle turns about its middle.
+- A polygon without `orphans` leaves loose islands out or keeps them by the version that saved the board
+  ([islands of a pour](../eagle/format-notes.md#islands-of-a-pour)).
+- Solid pours leave out corners and narrow copper that their saved round pen cannot reach, in every
+  version we read, with an Info note where the version is unmeasured. We keep the neck patches that are
+  needed to keep an earlier connection and report their places; those pours stay fixed copper
+  ([circular fill pens](../eagle/format-notes.md#circular-fill-pens)). Thermal reliefs are still solid.
+- A large dense pour is read faster, with the same result.
+- A finished silkscreen layer that is not chosen is reported as an unread layer, not as broken geometry.
+
 ## Layer listing and mapping
 
 We list every saved layer with `layers board.brd --json`. Names are the mapping

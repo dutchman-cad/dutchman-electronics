@@ -183,7 +183,7 @@ fn what_is_left_out_is_counted_once_for_each_layer_and_reason() {
         .iter()
         .find(|n| n.message.contains("Mechanical 1") && n.message.contains("1 text(s)"));
     assert_eq!(text.unwrap().field_paths, ["/boards/b/texts/t"]);
-    for (name, count, listed) in [("Mechanical 1", 12, 10), ("Top Solder", 2, 2)] {
+    for (name, count) in [("Mechanical 1", 12), ("Top Solder", 2)] {
         let ours: Vec<&Note> = notes
             .iter()
             .filter(|n| n.message.contains(name) && n.message.contains("drawing(s)"))
@@ -192,7 +192,7 @@ fn what_is_left_out_is_counted_once_for_each_layer_and_reason() {
             panic!("one note for {name}: {ours:?}");
         };
         assert_eq!(note.count, count);
-        assert_eq!(note.field_paths.len(), listed);
+        assert_eq!(note.field_paths.len() as u64, count);
     }
 }
 

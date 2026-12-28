@@ -28,7 +28,7 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 | Generic component bodies | Approximated | We use supported footprint-string bodies from the viewer. For four native body probes, tests require surfaces within 0.001 mm and volumes within 0.0001 mm³; these are test limits, not measured maxima. See the [pit derivation][pits] and [native fixture][native]. |
 | Unsupported generic bodies and unavailable models | Noted and left out | We omit bodies that have neither a usable model nor a supported viewer body. Later [viewer findings][viewer] disable the older pad-inferred fallback described near the start of the linking guide. Notes name the omissions. |
 | Layer mapping and stack | Approximated | We use top, inner, and bottom copper with assumed depths and thickness, reported in notes. No measured worst difference for a real manufacturing stack is established. See [stack tests][tests] and the [shared behavior description](../../README.md#tscircuit-boards). |
-| Layer list (`layers`) | Read exactly | We list used copper in stack order, silkscreen, mask openings, and outline with counts. We map these names with `read --layer` or `--layer-map`, including with `--board`; the outline keeps its role. Courtyards are listed as left out. Models have no layer assignment, so bodies are zero; vias count on every copper layer they span. See the [layer list test][layerlist] and the [layer mapping tests][layermap]. |
+| Layer list (`layers`) | Read exactly | We list used copper in stack order, silkscreen, mask openings, and outline with counts. We map these names with `--layer` or `--layer-map` in `read`, `layers`, and `convert`, including with `--board`; the outline keeps its role. Courtyards are listed as left out. Models have no layer assignment, so bodies are zero; vias count on every copper layer they span. See the [layer list test][layerlist] and the [layer mapping tests][layermap]. |
 | Part courtyards | Read exactly | A plain read leaves out `courtyard-top` and `courtyard-bottom` with a counted note; this follows how we treat KiCad courtyard layers. A mapping such as `--layer courtyard-top=silkscreen-top` or `--layer purpose:CourtyardTop=silkscreen-top` reads rectangles, circles, polygons, and point outlines with a 0.1 mm line, owned by their part. The [courtyard tests][courtyards] check them within 0.001 mm. Pill courtyards stay noted and left out. A conversion keeps all the others on the courtyard layers. |
 | Copper weight extension | Noted and left out | We report `copper_weight` instead of interpreting units the public board type does not define. See the [format limits](../../README.md#tscircuit-boards). |
 | Assembly variants | Not read | We make no claim of reading selectable assembly variants from Circuit JSON. The documented [input modes][linking] select one compiled board; the [fixture inventory][boards] establishes no variant measurement. Export the intended assembly as its own board for comparison. |
@@ -48,6 +48,20 @@ pour element exists.
 
 `convert` reads more than a plain read: courtyards, fabrication notes, notes, solder paste,
 copper text, and round or slotted holes without plating. See the [element and field table](../neutral-format/tscircuit-to-kicad.md).
+
+## Between KiCad and Circuit JSON
+
+- **Keepouts of a part** stay with their part: in KiCad they stand inside its footprint, and in Circuit
+  JSON they name the part. A keepout also keeps its name. If a part is left out, a note says that its
+  keepouts lost their owner. A LibrePCB keepout inside a footprint names its part too.
+- **A pad with a different shape on some layers** is stored in Circuit JSON as a plated hole with
+  surface pads over it. We join them into one pad again only where the copper stays exactly the same;
+  otherwise they stay apart, with a note that names the pad.
+- **A knockout text** stays a text that can be edited. The other program draws it in its own letters and
+  chooses the size of the box, and a note says so.
+- The line spacing of a text with one line is not reported as lost.
+- A hole, cutout, copper pour, or pad in a Circuit JSON file with a size of zero or less is left out and
+  counted in a note.
 
 ## Element types on our test boards
 

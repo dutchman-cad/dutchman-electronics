@@ -49,11 +49,11 @@ there are `noted`, not `wrong`.
 | Column | What KiCad prints | Compared with the neutral document |
 |---|---|---|
 | loads | `pcb drc --format json --refill-zones --save-board` | KiCad must read the file, write its report, and save its own copy. Rule violations are counted in the JSON; they are not failures |
-| nets | `pcb export ipcd356` | One record per pad and via: position, net, reference, and pin. KiCad may give a via the net of other copper that it touches: that is `noted` only where a [note on a short of the source](../connectivity.md#shorts-that-the-source-has) names both |
-| stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask. KiCad's job file lists a mask for every mask layer, so masks are left out when the document states no mask sheet. For each dielectric sheet, sublayers included, also the material and the constants that the document states, from the saved copy |
+| nets | `pcb export ipcd356` | One record per pad and via: position, net, reference, and pin. KiCad may give a via the net of other copper that it touches: that is `noted` only where a [note on a short of the source](../connectivity.md#shorts-that-the-source-has) names both. A net that the source does not state [needs the writer's note](#what-is-accepted-and-why) |
+| stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask. KiCad's job file lists a mask for every mask layer, so masks are left out when the document states no mask sheet. For each dielectric sheet, sublayers included, also the material and the constants that the document states, from the saved copy. A source that states no stack gives a file [without one](#what-is-accepted-and-why) |
 | outline | The saved copy | Every edge of the board and its cut-outs on `Edge.Cuts`: each point lies on an edge of the other, and the lengths agree |
 | drills | `pcb export drill --format excellon` | Every hole: position, diameter, slot ends, plating, and the first and last copper layer it joins |
-| tracks | The saved copy | [Every line and arc of every track](#tracks-and-vias): layer, net, width, ends, and middle |
+| tracks | The saved copy | [Every line and arc of every track](#tracks-and-vias): layer, net, width, ends, and middle. Also the [copper lines of footprints](#what-is-accepted-and-why) that are no drawing of the document |
 | vias | The saved copy | [Every via](#tracks-and-vias): position, type, the layers it joins, and the ring on each of them |
 | pads | The saved copy | [Every pad](#pads): number, center, copper on each layer, and mask and paste openings |
 | mask | `pcb export gerbers` of `F.Mask` and `B.Mask`, and the saved copy | [Every opening](#mask-and-paste) over a pad or via, and the drawings on the mask |
@@ -61,7 +61,7 @@ there are `noted`, not `wrong`.
 | zones | The saved copy | The net of each copper zone on each of its layers (a zone on two layers counts once on each, however the file divides them), [every copper region](#copper-regions) and drawing on copper, the layers, edge, clearance, smallest width, priority, and thermal gap and spoke width of each zone, and each prohibiting keepout as a rule area with its layer, edge, and what it keeps out |
 | refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces. A difference is `noted` when KiCad's [width and arcs explain it](kicad-writer.md#what-a-refill-still-leaves-out), a note names the zones, the net loses no connection, and no wide copper is gone and none is new. An area that no note names is `wrong` |
 | texts | The saved copy, and KiCad's Python module for the ink | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part. Also [against the source board](#texts-against-the-source): the letters, the lines of a frame, and where the letters start |
-| drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name. A circle that is [a via's own opening](kicad-writer.md#mask-settings-of-vias) is left to the mask column |
+| drawings | The saved copy | [Every drawing of the board](#texts-and-drawings), and every dimension, on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name. A circle that is [a via's own opening](kicad-writer.md#mask-settings-of-vias) is left to the mask column |
 | parts | The saved copy, and the files beside the board | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted. A component that only holds pads of no part is out of the bill of materials and the position files. For each 3D model of the source part, [a `model` line and its STEP file](#3d-models), or a note that says why not |
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | shorts | `pcb drc --format json`, on the file as written and after KiCad filled its zones, and the files themselves | [No two nets may touch](#shorts) that do not touch in the source |
@@ -109,7 +109,7 @@ it explains no single difference. The same holds for a note on the whole `padsta
 a via.
 A pad on no net is written without a net, and the cell is `right` when
 KiCad agrees. A pad whose net is unknown in the source is written the same way. That is not the
-same statement, so the cell is `noted`, not `right`.
+same statement, so the cell is `noted`, not `right`, and only for a pad that [the note](#what-is-accepted-and-why) names.
 
 For our test boards the check fails (exit code 1) when KiCad cannot load a board or cannot export
 what a column needs, and when a `nets`, `pads`, `connections`, or `shorts` cell is `wrong`. A
@@ -124,6 +124,22 @@ and with `--opens FOLDER` the check fails when KiCad cannot load one of them.
 
 For real boards, which are only measured, add `--measure`: the check then fails only when KiCad
 cannot load a board or when the check breaks.
+
+### What is accepted, and why
+
+A `wrong` cell must mean that something is lost or changed. These four differences between the
+document and the file are none, and each is accepted only as far as stated here:
+
+| Column | Accepted | Why | Still `wrong` |
+|---|---|---|---|
+| nets, tracks, zones | A net that the document does not know and that is no net in the file, `noted`, for exactly the pads, vias, tracks, and copper areas that the note on such nets names. A via may also have the net of copper that it touches | An older KiCad file does not say whether copper without a net is on none, and KiCad has no word for "unknown" | An object that the note does not name, a pad that got a net, and every net that the document states |
+| stackup | No stack in the file, `right`, when the document lists only its copper layers, says nothing of them, and has one sheet that stands for all the rest | The source states no stack, and the writer makes none up | Another board thickness, or another number, order, or name of the copper layers. Also a document that states anything of its stack, such as one thickness or one material. When the source's own board lies beside ours as `NAME.original.kicad_pcb` and has a stack, the file must have one too |
+| tracks, zones | A line or arc on copper inside a footprint, compared once: with the drawings on copper in the zones column when it is most like one of those, else in the tracks column, there also with its part | KiCad has one form for both, and the document holds the source's as tracks that a part owns. A filled polygon is a copper area and counts in the zones column | A missing line, one too many, and another width, place, layer, or part |
+| drawings | A dimension whose number has a decimal point where the document has a decimal comma, `right` | KiCad 10 writes the number again when it opens the board | Another digit, precision, unit, prefix, or suffix, and any change of a text that replaces the number |
+
+The writer's note starts with "The original does not say which net this copper is on". For a KiCad
+board the `convert` command names the pads in a note of their own, of severity `Info`: the new file
+says of them what the source said, so nothing is lost.
 
 ## Connections
 
@@ -487,13 +503,14 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 A pad's paste margin is its own, else its footprint's, else the board's. A 3D body that the source
 only draws has a STEP file that we make, and it is compared like any other model.
 
-Arcs that go once around are one circle. A line of a part on copper is compared once, as a drawing or
+Arcs that go once around are one circle. A line of a part on copper is [compared once](#what-is-accepted-and-why), as a drawing or
 as a track. A dimension that the file holds as a KiCad dimension is compared by its kind, layer, two
-points, height, and text, and stands for the lines and text that draw it in the document. A table is
+points, height, and text (but for [the decimal sign](#what-is-accepted-and-why)), and stands for the lines and text that draw it in the document. A table is
 compared by its place, layer, sizes, lines, and cells, and stands for what draws it in the same way.
 
 - [Shorts](#shorts) of copper texts beyond what KiCad reports.
-- Rule areas owned by a footprint and paste drawings on layers other than paste.
+- The texts and drawings that the document has in a footprint, and paste drawings on other layers
+  than paste.
 - Project settings beyond the net classes, minimums, severities, and custom rules listed above.
 - A cut-out that the writer merged with another one or with the outline: its note makes every
   difference of the outline `noted`.

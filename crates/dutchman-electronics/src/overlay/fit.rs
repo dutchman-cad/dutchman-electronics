@@ -656,7 +656,7 @@ pub(crate) fn fit_texts(
                     // From the source's point: the adapter may have moved the document's.
                     out.position.x = text.at.x + x * cos - y * sin;
                     out.position.y = text.at.y + x * sin + y * cos;
-                    placed.push(format!("/texts/{index}"));
+                    placed.push(format!("{path}/position"));
                     anchored.push(format!("{path}/position"));
                 } else if moved_to_the_bottom(text) {
                     // The adapter moved it to its bottom for KiCad and says nothing.
@@ -693,7 +693,7 @@ pub(crate) fn fit_texts(
                     let extension = rows.as_ref().map_or(0.0, |r| r.extension);
                     let shift = stroke_shift(text, width, &lines, extension);
                     if shift.is_some() {
-                        placed.push(format!("/texts/{index}"));
+                        placed.push(format!("{path}/position"));
                     }
                     shift
                 }

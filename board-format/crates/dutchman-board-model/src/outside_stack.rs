@@ -2,10 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use dutchman_board_core::Listed;
+
 use crate::common::{Id, Side};
 use crate::document::Board;
-use crate::layers::LayerKind;
+use crate::layers::{Layer, LayerKind};
 use crate::pads::{LayerShape, Padstack};
+use crate::paths::{object_path, pad_path};
 
 /// The layers a padstack has a shape on.
 fn drawn(stack: &Padstack) -> impl Iterator<Item = &Id> {
@@ -13,12 +16,9 @@ fn drawn(stack: &Padstack) -> impl Iterator<Item = &Id> {
     shapes.filter_map(|(id, s)| matches!(s, LayerShape::Shape { .. }).then_some(id))
 }
 
-/// How many objects have copper on each inner copper layer that the stack does not list. A layer
-/// without copper has the count 0. Empty when the stack lists no copper at all: such a stack
-/// leaves no layer out. Layers are told apart by their ID, never by their name.
-///
-/// A pad counts once for each component that has it.
-pub fn copper_outside_stack(board: &Board) -> BTreeMap<&str, u64> {
+/// The inner copper layers that the stack does not list. Empty when the stack lists no copper at
+/// all: such a stack leaves no layer out. Layers are told apart by their ID, never by their name.
+pub fn layers_outside_stack(board: &Board) -> BTreeSet<&str> {
     let is_copper = |id: &Id| {
         let layer = board.layers.get(id);
         layer.is_some_and(|l| l.kind == LayerKind::Copper)
@@ -29,60 +29,72 @@ pub fn copper_outside_stack(board: &Board) -> BTreeMap<&str, u64> {
         .filter(|id| is_copper(id))
         .collect();
     if listed.is_empty() {
-        return BTreeMap::new();
+        return BTreeSet::new();
     }
-    let mut found: BTreeMap<&str, u64> = board
-        .layers
-        .iter()
-        .filter(|(id, l)| {
-            l.kind == LayerKind::Copper && l.side == Side::Internal && !listed.contains(id)
-        })
-        .map(|(id, _)| (id.as_str(), 0))
-        .collect();
-    if found.is_empty() {
+    let inner = |l: &Layer| l.kind == LayerKind::Copper && l.side == Side::Internal;
+    let layers = board.layers.iter();
+    layers
+        .filter(|(id, l)| inner(l) && !listed.contains(id))
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
+/// What has copper on each layer of [`layers_outside_stack`]: tracks, areas, drawings, and texts by
+/// their own path, and a zone, a via, or a pad by the path of its copper there. A layer without
+/// copper is not in the list. `path` is the path of the board.
+///
+/// A pad is in its footprint, so it counts once, however many components have it.
+pub fn copper_outside_stack<'a>(board: &'a Board, path: &str) -> BTreeMap<&'a str, Listed> {
+    let outside = layers_outside_stack(board);
+    let mut found: BTreeMap<&str, Listed> = BTreeMap::new();
+    if outside.is_empty() {
         return found;
     }
-    let mut add = |layer: &str, times: u64| {
-        if let Some(count) = found.get_mut(layer) {
-            *count = count.saturating_add(times);
+    let mut add = |layer: &str, path: &dyn Fn() -> String| {
+        if let Some(&layer) = outside.get(layer) {
+            found.entry(layer).or_default().add(path());
         }
     };
-    let routes = board.routes.values().map(|r| &r.layer);
-    let regions = board.copper_regions.values().map(|r| &r.layer);
-    let zones = board.zones.values().flat_map(|z| &z.layers);
-    let graphics = board.graphics.values().map(|g| &g.layer);
-    let texts = board.texts.values().map(|t| &t.layer);
-    for layer in routes
-        .chain(regions)
-        .chain(zones)
-        .chain(graphics)
-        .chain(texts)
-    {
-        add(layer, 1);
+    let ring = |object: &str, layer: &str| object_path(object, "padstack/layers", layer);
+    for (id, route) in &board.routes {
+        add(&route.layer, &|| object_path(path, "routes", id));
     }
-    for via in board.vias.values() {
-        for layer in drawn(&via.padstack) {
-            add(layer, 1);
+    for (id, region) in &board.copper_regions {
+        add(&region.layer, &|| object_path(path, "copper_regions", id));
+    }
+    for (id, zone) in &board.zones {
+        for layer in &zone.layers {
+            add(layer, &|| object_path(path, "zones", id) + "/layers");
         }
     }
-    // Each footprint is looked at once, however many components have it.
-    let mut placed: BTreeMap<&Id, u64> = BTreeMap::new();
-    for component in board.components.values() {
-        let times = placed.entry(&component.footprint).or_default();
-        *times = times.saturating_add(1);
+    for (id, graphic) in &board.graphics {
+        add(&graphic.layer, &|| object_path(path, "graphics", id));
     }
-    for (id, times) in placed {
+    for (id, text) in &board.texts {
+        add(&text.layer, &|| object_path(path, "texts", id));
+    }
+    for (id, via) in &board.vias {
+        for layer in drawn(&via.padstack) {
+            add(layer, &|| ring(&object_path(path, "vias", id), layer));
+        }
+    }
+    let placed: BTreeSet<&Id> = board.components.values().map(|c| &c.footprint).collect();
+    for id in placed {
         let Some(footprint) = board.footprints.get(id) else {
             continue;
         };
-        for pad in footprint.pads.values() {
+        for (pad_id, pad) in &footprint.pads {
             for layer in drawn(&pad.padstack) {
-                add(layer, times);
+                add(layer, &|| ring(&pad_path(path, id, pad_id), layer));
             }
         }
-        let graphics = footprint.graphics.values().map(|g| &g.layer);
-        for layer in graphics.chain(footprint.texts.values().map(|t| &t.layer)) {
-            add(layer, times);
+        let own =
+            |list: &str, item: &str| object_path(&object_path(path, "footprints", id), list, item);
+        for (item, graphic) in &footprint.graphics {
+            add(&graphic.layer, &|| own("graphics", item));
+        }
+        for (item, text) in &footprint.texts {
+            add(&text.layer, &|| own("texts", item));
         }
     }
     found

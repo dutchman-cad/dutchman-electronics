@@ -396,38 +396,43 @@ fn drawn_layers_keep_their_names() {
     );
 }
 
-/// A pad of no part gets an added part named after the place of the pad. A real part may have
-/// that name already.
+/// A pad of no part gets an added part with a number in its name. A real part may have that name
+/// already.
 #[test]
 fn a_part_named_like_an_added_part_stays() {
     let mut wrong = Vec::new();
-    // The tracks are copper 0 and 1, the part's own pad is 2, and the loose pad is 3.
-    let mut board = with_part("loose-pad-3", "R0603");
-    let loose = Point { x: 5.0, y: 15.0 };
-    board.copper.push(pad(0, loose, 1.0, None, "N2"));
-    let read = ReadOutcome {
-        board,
-        ..ReadOutcome::default()
-    };
-    for target in TARGETS {
-        let new = match write(&read, false, target) {
-            Ok(new) => new,
-            Err(why) => {
-                wrong.push(format!("{target:?}: refused: {why}"));
-                continue;
-            }
+    // The first number, and the place of the loose pad: the tracks are copper 0 and 1, the part's
+    // own pad is 2, and the loose pad is 3.
+    for designator in ["loose-pad-1", "loose-pad-3"] {
+        let mut board = with_part(designator, "R0603");
+        let loose = Point { x: 5.0, y: 15.0 };
+        board.copper.push(pad(0, loose, 1.0, None, "N2"));
+        let read = ReadOutcome {
+            board,
+            ..ReadOutcome::default()
         };
-        let back = &new.back.board;
-        let parts = back.components.iter();
-        let own = parts.filter(|part| part.footprint == "R0603").count();
-        let pads = back.copper.iter();
-        let pads = pads
-            .filter(|item| matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. }))
-            .count();
-        if (own, pads) != (1, 2) {
-            wrong.push(format!(
-                "{target:?}: {own} of 1 part and {pads} of 2 pads are there"
-            ));
+        for target in TARGETS {
+            let new = match write(&read, false, target) {
+                Ok(new) => new,
+                Err(why) => {
+                    wrong.push(format!("{target:?}, {designator}: refused: {why}"));
+                    continue;
+                }
+            };
+            let back = &new.back.board;
+            let parts = back.components.iter();
+            let own = parts.filter(|part| part.footprint == "R0603").count();
+            let pads = back.copper.iter();
+            let pads = pads
+                .filter(|item| {
+                    matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. })
+                })
+                .count();
+            if (own, pads) != (1, 2) {
+                wrong.push(format!(
+                    "{target:?}, {designator}: {own} of 1 part and {pads} of 2 pads are there"
+                ));
+            }
         }
     }
     fail_with(&wrong, "a part named like an added part");

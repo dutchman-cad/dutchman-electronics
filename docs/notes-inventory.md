@@ -16,9 +16,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/lib.rs` | {count} package assembly drawings (only those on the file's own layers are read) omitted |
 | `crates/ipc2581/src/outlines.rs` | {count} package outlines that cannot be read omitted |
 | `crates/ipc2581/src/outlines.rs` | {count} package outlines of parts past the drawing limit omitted |
-| `crates/ipc2581/src/mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
-| `crates/ipc2581/src/mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
-| `crates/dutchman-electronics/src/package.rs` | With --layer, drawings on layers that have no role in `read` and none in the  mapping are omitted from the new file. |
 | `crates/dutchman-electronics/src/package.rs` | via covers are not modeled |
 | `crates/ipc2581/src/copper.rs` | {count} dictionary shapes with cut corners that cannot be used omitted |
 | `crates/ipc2581/src/lib.rs` | {count} pads that cover or tent a via (the file does not say which) omitted |
@@ -39,13 +36,15 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | net number(s) that the board does not list: the nets of that copper were omitted |
 | `crates/kicad-pcb/src/reader.rs` | footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them |
 | `crates/board-neutral/src/classes.rs` | A component class without a name is omitted, so its {} part(s) are in no such class in the new file. Give the class a name there if you need it. |
-| `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of  the board now, so moving the part does not move them. |
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
 | `crates/kicad-pcb/src/reader.rs` | drawing item(s) of zero width on the {side} solder mask omitted |
 | `crates/kicad-pcb/src/reader.rs` | track(s) and track arc(s) of zero width omitted: KiCad plots no copper for them |
+| `crates/kicad-pcb/src/reader.rs` | table border segment(s) of zero width omitted: KiCad plots nothing you can see for them |
+| `crates/kicad-pcb/src/reader.rs` | text box border(s) of zero width omitted: KiCad plots nothing for them |
 | `crates/kicad-pcb/src/reader.rs` | track arc(s) with all three points on one line were read as straight tracks |
 | `crates/board-model/src/connectivity.rs` | {flat} track(s) and track arc(s) of zero width are no copper; the connectivity check omitted them |
+| `crates/board-model/src/connectivity.rs` | {lost} track(s) and track arc(s) have a negative width or a number that cannot be read; the connectivity check omitted them, so an open or a short may be missed |
 | `crates/board-model/src/connectivity/layered.rs` | {aside} track(s) and track arc(s) lie wholly inside a drilled hole, where the drill leaves no copper; the connectivity check did not count them as islands |
 | `crates/board-neutral/src/models/links.rs` | A link to the 3D model file {name:?} is omitted: the board has a different  link that ends in the same name, and without its folder, which can name a  person or a computer, the two would be one. Add the right model here. |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width of zero, so it is omitted from  the new file. Draw it there by hand if the board needs it. |
@@ -120,7 +119,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/lib.rs:788` | {} open or unreadable outline pieces |
 | `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
-| `crates/board-model/src/copper_mapping.rs` | {count} pads or vias omitted: their copper layer is mapped to a non-copper role |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
 | `crates/eagle-brd/src/pour.rs:624` | Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free |
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
@@ -135,7 +133,19 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
 | `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
-| `crates/board-model/src/copper_mapping.rs` | {count} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/board-model/src/board_mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/board-model/src/board_mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
+| `crates/board-model/src/board_mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
+| `crates/board-model/src/board_mapping.rs` | {omitted} mapped text(s) omitted by layer role |
+| `crates/board-model/src/board_mapping.rs` | layer mapping: {names} are one copper layer now, and copper of the nets {nets} touches there, at X {x} mm and Y {y} mm (Y up), which shorts them. Give one of these layers another role, or `none` |
+| `crates/board-model/src/design_mapping.rs` | layer mapping: {name} is the board edge and keeps its role in the new file |
+| `crates/board-model/src/board_mapping.rs` | {zone} on {} was omitted: no layer of it is copper after the layer mapping |
+| `crates/board-model/src/board_mapping.rs` | {zone} was omitted on {}, which the layer mapping takes from the copper; it stays on {} |
+| `crates/board-model/src/board_mapping.rs` | {more} more zone(s) were omitted on layers that are copper no more after the layer mapping |
+| `crates/board-model/src/board_mapping.rs` | {changed} keepout area(s) were omitted on layers that are copper no more after the layer mapping |
+| `crates/kicad-pcb/src/reader.rs` | {count} pad opening(s) that the layer mapping moves were drawn at the size of the pad: the margin of a pad with its own outline was omitted |
+| `crates/board-model/src/board_mapping.rs` | {unsaid} via tenting side(s) omitted: a drawn area or line on the solder mask may lie over the via |
+| `crates/board-model/src/board_mapping.rs` | the nets of {nets} track(s) and filled area(s) were omitted: their layer is no longer copper (mapping) |
 | `crates/eagle-brd/src/lib.rs` | Core or prepreg of each dielectric is omitted: the layerSetup design rule {setup} does not say a build that can be made |
 | `crates/eagle-brd/src/dimensions.rs` | 1 dimension annotation on layer {layer}: reference points {points} mm; type {dtype}; omitted: {why} |
 | `crates/eagle-brd/src/dimensions.rs` | {more} dimension(s) have settings that our sources do not explain, which are omitted: {names} |
@@ -412,7 +422,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs:563` | invalid elements omitted |
 | `crates/eagle-brd/src/copper.rs:640` | package {tag}s omitted {why} |
 | `crates/eagle-brd/src/lib.rs:614` | {panels} separate panel contours ({pieces} pieces) left out; we keep the largest contour |
-| `crates/eagle-brd/src/mapping.rs:104` | {dropped} mapped artwork objects omitted by layer role |
 | `crates/eagle-brd/src/silk.rs:23` | omitted layer role |
 | `crates/ipc2581/src/copper.rs:597` | {count} {kind} not read |
 | `crates/ipc2581/src/lib.rs:803` | {count} {kind} not read |
@@ -463,6 +472,22 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-sch/src/lib.rs` | {} text variables are not known and stay as they are written |
 | `crates/kicad-sch/src/nets.rs` | {count} sheet pins have no hierarchical label of their name on the sheet below; nothing is connected through them |
 
+## Changed details of objects that are kept
+
+The adapter and the writers say these at the detail, not at the object: the object is in the new file.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of the board now, so moving the part does not move them. |
+| `crates/board-neutral/src/drawings.rs` | The original places this text by the line its letters stand on. The new file places it by its bottom edge instead, so it can sit a little higher or lower. |
+| `crates/board-neutral/src/drawings.rs` | The TrueType font of this text has no name, so the new file does not name it, and a program draws the letters in another font. |
+| `crates/board-neutral/src/drawings.rs` | The new file names the font {name:?} but does not include it. Install that font, or the letters can look different. |
+| `crates/board-neutral/src/drawings.rs` | This text can start a little farther along its line than on the original board: the new file does not take off the empty space beside its first letter. |
+| `crates/board-neutral/src/drawings.rs` | The new file does not state the size of the box behind these cut-out letters, so it can be different. Compare it with the original board. |
+| `crates/board-neutral/src/drawings.rs` | This text is on copper in KiCad's own stroke font. A program that does not have that font draws other letters, and they may touch other copper. |
+| `board-format/crates/dutchman-board-format-kicad/src/lib.rs` | This footprint has a colon in its name. The new file holds the whole name, but KiCad reads what is before the colon as the name of a library, so only the rest is the name of the footprint there. Rename it there if you need the whole name |
+| `board-format/crates/dutchman-board-format-kicad/src/pad_shapes.rs` | We do not know whether the solder mask opens over the {front or back} of this pad, so it stays covered there. Check it before you make the board |
+
 ## Limits reached
 
 | Source | Message or dynamic fragment |
@@ -482,6 +507,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
 | `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 | `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color was not changed: {reason} (several STEP colors, an unreadable color scheme, no usable body, or the color copy size limit) |
+| `board-format/crates/dutchman-board-core/src/listed.rs` | This note lists only the first {MAX_LISTED} of them |
 
 ## Retained information
 
@@ -517,6 +543,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/board-model/src/source_shorts.rs` | {rest} more pair(s) of nets touch or are joined in the source file itself and are  not named here |
 | `crates/board-model/src/source_shorts.rs` | Part {designator} has {count} pads numbered {number} on different nets ({nets}) in  the source file; KiCad reports them as a short |
 | `crates/board-model/src/source_shorts.rs` | {rest} more pad number(s) are on different nets within one part in the source file  and are not named here |
+| `crates/board-model/src/board_mapping.rs` | the layer mapping joins copper layers; whether that shorts two nets was not checked completely: the board has more  copper than this check compares, or copper with a shape it cannot compare |
 | `crates/board-model/src/source_shorts.rs` | Shorts in the source file itself were not checked completely: the board has more  copper than this check compares, or copper with a shape it cannot compare |
 | `crates/eagle-brd/src/copper.rs` | {holed} pad(s) with a hole: whether they get solder paste is not read, and no paste opening is drawn for them |
 | `crates/altium-pcbdoc/src/copper.rs` | {} {what} that are keepouts read as keepout areas, not copper; Altium's  settings for what they keep out are not read |
@@ -1140,6 +1167,8 @@ A netlist or placement file that cannot be parsed uses the existing `{name} was 
 | `board-format/crates/dutchman-board-format-kicad/src/kept.rs` | `target.feature_dropped`: a picture or barcode on a layer with no KiCad equivalent is missing from the new file. |
 | `board-format/crates/dutchman-board-format-kicad/src/annotations.rs` | `target.feature_dropped`: a table cell's font is named but not embedded; its letters require that installed font. |
 | `board-format/crates/dutchman-board-format-kicad/src/pad_shapes.rs` | `target.feature_dropped`: KiCad reads a pad's lock but drops it when saving the file. |
+| `board-format/crates/dutchman-board-format-kicad/src/lib.rs` | `target.feature_dropped`: The original does not say which net this copper is on, so it has no net in the KiCad board. Set one there if it needs one. One counted note with the path of each pad, track, via, and copper area. |
+| `crates/dutchman-electronics/src/convert.rs` | Info, `target.setting_derived`: The original does not say which net this pad is on, and the new file says the same (a KiCad board that becomes a KiCad board). |
 
 The source's title block, variant, picture, table, and barcode notes remain for outputs without
 these features. The KiCad writer answers a source note only when it preserves everything counted

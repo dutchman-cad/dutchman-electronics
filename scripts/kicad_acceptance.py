@@ -599,11 +599,17 @@ def copper_layers(board):
     return [entry[1] for entry in children(board, 'layers')[0][1:] if entry[1].endswith('.Cu')]
 
 
+def has_stack(board):
+    """Whether a board file states the sheets of its stack."""
+    return any(children(setup, 'stackup') for setup in children(board, 'setup'))
+
+
 def file_tracks(board):
     """Every track and arc, and every line and arc on copper in a footprint: layer, net name
-    (empty for none), part (empty for a track), width, ends, and middle."""
+    (empty for none), part (empty for a track), whether it is inside a footprint (one without a
+    designator too), width, ends, and middle."""
     found = []
-    tracks = [(track, '', lambda x, y: (x, y))
+    tracks = [(track, None, lambda x, y: (x, y))
               for track in children(board, 'segment') + children(board, 'arc')]
     for shape, reference, place in footprint_shapes(board, 'line', 'arc'):
         if value(shape, 'layer', '').endswith('.Cu'):
@@ -615,25 +621,37 @@ def file_tracks(board):
                 else tuple((a + b) / 2 for a, b in zip(start, end)))
         width = (value(children(track, 'stroke')[0], 'width') if track[0].startswith('gr_')
                  else value(track, 'width'))
-        found.append({'type': 'arc' if arc else 'track', 'part': reference,
+        found.append({'type': 'arc' if arc else 'track', 'part': reference or '',
+                      'inside': reference is not None,
                       'layer': value(track, 'layer'), 'net': value(track, 'net', ''),
                       'width': float(width), 'ends': (start, end), 'middle': half,
                       'locked': is_yes(track, 'locked')})
     return found
 
 
-def tracks_alone(tracks, strokes):
-    """The tracks of a board file without the lines of footprints that are `strokes`, drawings of
-    the document on copper. The zones column compares those."""
-    left = list(tracks)
-    for stroke in strokes:
-        same = next((t for t in left if t['part'] and stroke['ends']
-                     and t['part'] == stroke['part'] and t['layer'] == stroke['layer']
-                     and near(t['width'], stroke['width'])
-                     and all(near(a, b) for a, b in zip(t['middle'], stroke['middle']))), None)
-        if same is not None:
-            left = [t for t in left if t is not same]
-    return left
+def tracks_alone(lines, strokes, routes=()):
+    """The tracks of a board file, and those lines of its footprints that are no drawing of the
+    document. `lines` holds what the file has, `strokes` the drawings of the document on copper,
+    and `routes` its tracks. A line in a footprint can be either, and each belongs to the one that
+    it is most like, a drawing first: the zones column compares the lines of drawings, and the
+    tracks column all the others. So each line is compared once, an extra one too."""
+    def order(line):
+        return line['layer'], line['part'], line['width'], line['ends'], line['locked']
+
+    def likeness(item, line):
+        ends = any(all(near(a, b) for p, q in zip(item['ends'], way) for a, b in zip(p, q))
+                   for way in (line['ends'], line['ends'][::-1]))
+        return (16 * (item['layer'] == line['layer']) + 8 * ends + 4 * same_part(item, line)
+                + 2 * near(item['width'], line['width']))
+
+    # In one order, so that both columns divide the same lines in the same way.
+    inside = sorted((line for line in lines if line['inside']), key=order)
+    strokes = [stroke for stroke in strokes if stroke['ends']]
+    wanted = strokes + [route for route in routes if route['ends']]
+    pairs, _, _ = pair(wanted, inside, lambda item: item['middle'], TOLERANCE, likeness)
+    drawings = {id(stroke) for stroke in strokes}
+    drawn = {id(line) for item, line in pairs if id(item) in drawings}
+    return [line for line in lines if id(line) not in drawn]
 
 
 def rings(node, layers):
@@ -925,7 +943,7 @@ def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask'), said=()):
     # A via's own opening is no drawing: the mask check compares it at its via. A circle that the
     # document draws there is one.
     openings = [circle for circle in via_openings(board) if not drawing(circle)]
-    shapes = [(shape, '', lambda x, y: (x, y)) for shape in board
+    shapes = [(shape, None, lambda x, y: (x, y)) for shape in board
               if isinstance(shape, list) and shape[0].startswith('gr_') and shape[0] != 'gr_text'
               and shape not in openings]
     for part in children(board, 'footprint'):
@@ -940,7 +958,9 @@ def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask'), said=()):
             continue
         width = float(value(children(shape, 'stroke')[0], 'width'))
         # A shape of a part on the solder mask can be the opening of a pad: see `file_pads`.
-        item = {'layer': layer, 'width': width, 'part': part,
+        item = {'layer': layer, 'width': width, 'part': part or '',
+                # The lines that `file_tracks` reads too. It knows no circle.
+                'inside': part is not None and shape[0] in ('gr_line', 'gr_arc'),
                 'locked': is_yes(shape, 'locked'),
                 'style': value(children(shape, 'stroke')[0], 'type', 'default'),
                 'uncompared': bool(part and (own or layer.endswith(('.Mask', '.Paste'))))}
@@ -1222,6 +1242,44 @@ def pads(board_id, board):
             yield path, component, pad_id, pad
 
 
+# A pad, a text, a drawing, or the name of a footprint in the path of a note, and the net of a pad.
+IN_FOOTPRINT = re.compile(r'(/boards/[^/]+)/footprints/([^/]+)/((?:pads|texts|graphics)/.+|name)')
+PAD_NET = re.compile(r'(/boards/[^/]+/components/[^/]+)/pad_nets/([^/]+)')
+
+
+def at_parts(notes, board):
+    """The notes with their paths at the parts of the board, as `pads` gives them.
+
+    A pad is in its footprint, so a note names it there, and here we compare it at each part that
+    uses the footprint. The net of a pad is in the part, and here it is a field of the pad."""
+    users = {}
+    for component_id, component in board.get('components', {}).items():
+        users.setdefault(pointer_step(component['footprint']), []).append(component_id)
+
+    def placed_paths(path):
+        if net := PAD_NET.fullmatch(path):
+            return [f'{net[1]}/pads/{net[2]}/net']
+        if not (inside := IN_FOOTPRINT.fullmatch(path)):
+            return [path]
+        root, footprint, rest = inside.groups()
+        parts = [f'{root}/components/{part}' for part in users.get(footprint, ())]
+        if rest == 'name':
+            return [path, *(f'{part}/footprint/name' for part in parts)]
+        return [f'{part}/{rest}' for part in parts] or [path]
+
+    placed_notes = []
+    for note in notes:
+        key = 'paths' if 'paths' in note else 'field_paths'
+        paths = [new for path in note.get(key, []) for new in placed_paths(path)]
+        placed_notes.append({**note, key: paths})
+    return placed_notes
+
+
+def pointer_step(name):
+    """An ID as one step of a JSON pointer."""
+    return name.replace('~', '~0').replace('/', '~1')
+
+
 # What a writer's note on renamed nets starts with, and one renaming in it. The names are JSON
 # strings, in the order of the note's paths.
 RENAMED = ('These nets had no name, or the name of another net, which would lose connections. '
@@ -1249,8 +1307,7 @@ def rename_nets(board_id, board, notes):
             return [], [f'the note on new net names cannot be read: {message}']
         stated += zip(paths, found)
     nets = board.get('nets', {})
-    ids = {'/boards/{}/nets/{}/net_name'.format(*(part.replace('~', '~0').replace('/', '~1')
-                                                   for part in (board_id, net_id))): net_id
+    ids = {'/boards/{}/nets/{}/net_name'.format(*map(pointer_step, (board_id, net_id))): net_id
            for net_id in nets}
     names = [net['net_name'] for net in nets.values()]
     new_names = [new for _, (_, new) in stated]
@@ -1524,6 +1581,26 @@ def neutral_texts(board_id, board, user=None):
     return found
 
 
+def same_measure(record, wanted, shown):
+    """Whether a dimension shows the text of the document, but for the decimal sign of its number.
+    KiCad 10 writes the number again when it opens a board, with a decimal point where the saved
+    text of the source has a decimal comma. Every digit, the unit, and the words around the number
+    must be the same. A text that replaces the number is no number, so KiCad does not touch it."""
+    if shown == wanted:
+        return True
+    words = record.get('format') or {}
+    if words.get('override_value') is not None:
+        return False
+    before, after = words.get('prefix') or '', words.get('suffix') or ''
+    if not (wanted.startswith(before) and wanted.endswith(after)
+            and len(wanted) >= len(before) + len(after)):
+        return False
+    end = len(wanted) - len(after)
+    number = wanted[len(before):end]
+    return (re.fullmatch(r'[^0-9.,]*[0-9]+,[0-9]+[^0-9.,]*', number) is not None
+            and shown == before + number.replace(',', '.') + wanted[end:])
+
+
 def compare_dimensions(document, board, board_file, user):
     """The dimensions of the document that the file holds as KiCad dimensions, and what is
     different about them: the board without the lines and texts that draw them, and a cell. A
@@ -1556,7 +1633,7 @@ def compare_dimensions(document, board, board_file, user):
             texts.add(record['text'])
             wanted = board['texts'][record['text']]['text']
             shown = [text[1] for text in children(found, 'gr_text')]
-            if shown != [wanted]:
+            if len(shown) != 1 or not same_measure(record, wanted, shown[0]):
                 cell.wrong.append(f'{label}: shows {shown}, expected {wanted!r}')
     for extra in left:
         at = xy(children(children(extra, 'pts')[0], 'xy')[0])
@@ -1977,6 +2054,9 @@ REFILL_NOTE = 'KiCad leaves out copper narrower than that when it fills them aga
 # What the notes start with that name copper of two nets that touches in the source file itself.
 SOURCE_SHORT = re.compile(r'Nets .+ and .+ touch on |Copper without a net joins nets |'
                           r'The source file joins nets ')
+# What a note starts with that names copper whose net the source does not state: the writer's note,
+# and the one of the command for the pads of a KiCad board.
+UNKNOWN_NET = re.compile(r'The original does not say which net this (?:copper|pad) is on')
 
 
 class Losses:
@@ -1995,13 +2075,17 @@ class Losses:
     def __init__(self, notes):
         # A note on lone copper says how KiCad checks it, and no difference. One on a refill or on
         # a short of the source explains one kind of difference only: see `refill_zones` and
-        # `short_nets`.
+        # `short_nets`. So does one on a net that the source does not state: see `unknown_net`.
         self.paths = {path for note in notes for path in note['paths']
                       if not (LONE_NOTE.match(note.get('message', ''))
                               or IN_PIECES in note.get('message', '')
                               or REFILL_NOTE in note.get('message', '')
                               or SOURCE_SHORT.match(note.get('message', ''))
+                              or UNKNOWN_NET.match(note.get('message', ''))
                               or self.EVERY_VIA.fullmatch(path))}
+        # The nets that a note says the source does not state.
+        self.unknown_nets = {path for note in notes if UNKNOWN_NET.match(note.get('message', ''))
+                             for path in note['paths']}
         # Large copper areas that were written as several shapes. That explains no difference of
         # their union.
         self.pieces = {path for note in notes if IN_PIECES in note.get('message', '')
@@ -2055,6 +2139,13 @@ class Cell:
     def gone(self, losses, path, text):
         """`differ` for a thing that is not in the file at all."""
         (self.noted if losses.cover_gone(path) else self.wrong).append(text)
+
+    def unknown_net(self, losses, path, text):
+        """`differ` for copper whose net the document does not know. `path` is that of the net."""
+        if path in losses.unknown_nets:
+            self.noted.append(text)
+        else:
+            self.differ(losses, path, text)
 
     def result(self):
         if self.wrong:
@@ -2135,7 +2226,9 @@ def short_nets(board_id, board, notes):
 
 def compare_nets(expected, actual, losses, shorted=None):
     """`shorted` is what `short_nets` gives. KiCad gives a via the net of other copper that
-    it touches, so that net is noted where a note names both, and any other net is wrong."""
+    it touches, so that net is noted where a note names both, and any other net is wrong. A net
+    that the document does not know is noted where a note names that very pad or via. KiCad gives
+    a pad no net of its own accord, so a pad of an unknown net must have none."""
     cell = Cell(len(expected))
 
     def same(point, record):
@@ -2157,8 +2250,11 @@ def compare_nets(expected, actual, losses, shorted=None):
             cell.differ(losses, point['path'] + '/number',
                         f'{label}: pin {record["pin"] or "empty"}, expected {point["pin"]}')
         if point['state'] == 'unknown':
-            cell.differ(losses, point['path'] + '/net',
-                        f'{label}: unknown net became {record["net"] or "no net"}')
+            text = f'{label}: unknown net became {record["net"] or "no net"}'
+            if record['net'] and point['ref'] != 'VIA':
+                cell.wrong.append(text)
+            else:
+                cell.unknown_net(losses, point['path'] + '/net', text)
         elif not net:
             text = f'{label}: net {record["net"] or "none"}, expected {point["net"] or "none"}'
             if point['ref'] == 'VIA' and record['net'] in (shorted or {}).get(point['path'], ()):
@@ -2312,8 +2408,8 @@ def compare_tracks(expected, actual, losses, once=False, settings=None):
             cell.differ(losses, f'{path}/width', f'{label}: {read["width"]:g} mm wide, expected '
                                                  f'{track["width"]:g} mm')
         if track['state'] == 'unknown':
-            cell.differ(losses, f'{path}/net',
-                        f'{label}: unknown net became {read["net"] or "no net"}')
+            cell.unknown_net(losses, f'{path}/net',
+                             f'{label}: unknown net became {read["net"] or "no net"}')
         elif not net:
             cell.differ(losses, f'{path}/net', f'{label}: net {read["net"] or "none"}, expected '
                                                f'{track["net"] or "none"}')
@@ -3324,7 +3420,47 @@ def compare_colors(cell, board_id, board, saved, losses):
                             f'{name} has the color {found.get(name)}, expected {word}')
 
 
-def compare_stackup(board_id, board, job, written, losses, saved=None):
+def states_no_stack(board):
+    """Whether the document only lists the copper layers in their order, and says nothing of them
+    or of what lies between: one sheet without a layer stands for all the rest. This is the
+    document of a source that states no stack."""
+    stackup = board.get('stackup') or {}
+    strata = stackup.get('strata', [])
+    inside = [stratum for stratum in strata if not stratum.get('layer')]
+    said = [stackup.get(key) for key in stackup if key not in ('nominal_thickness', 'strata')]
+    said += [stratum[key] for stratum in strata for key in stratum if key not in ('id', 'layer')]
+    return (len(inside) == 1 and len(strata) > 1
+            and all(board['layers'][stratum['layer']]['kind'] == 'copper'
+                    for stratum in strata if stratum.get('layer'))
+            and all(thing is None or thing is False or thing in ('', {}) for thing in said))
+
+
+def compare_layer_table(cell, board, copper, job, saved):
+    """The copper layers of a file without a stack, by number, order, and shown name."""
+    cell.compared += len(copper)
+    if job['copper_layers'] != len(copper):
+        cell.wrong.append(f'{job["copper_layers"]} copper layers, expected {len(copper)}')
+    if not saved:
+        return
+    names = [copper_name(board, stratum['layer']) for stratum in copper]
+    wanted = [(board['layers'][stratum['layer']].get('attributes') or {}).get('shown_name') or name
+              for stratum, name in zip(copper, names)]
+    table = {entry[1]: entry[3] if len(entry) > 3 and isinstance(entry[3], str) else entry[1]
+             for entry in children(saved, 'layers')[0][1:]}
+    found = copper_layers(saved)
+    if found != names:
+        cell.wrong.append(f'the copper layers are {", ".join(found)}, expected '
+                          f'{", ".join(map(str, names))}')
+        return
+    for name, want in zip(names, wanted):
+        if table[name] != want:
+            cell.wrong.append(f'{table[name]} in place of {want}')
+
+
+def compare_stackup(board_id, board, job, written, losses, saved=None, stated=False):
+    """`written` says whether our file has a stack, and `stated` whether the source's own KiCad
+    file is known to have one. A source without a stack gives a file without one: that is right
+    when the thickness of the board and its copper layers agree."""
     stackup = board.get('stackup') or {}
     strata = stackup.get('strata', [])
     cell = Cell()
@@ -3335,12 +3471,15 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
             cell.wrong.append(f'board thickness {job["thickness"]} mm, expected {nominal:g} mm')
     if not strata:
         return cell
-    if not written:
-        cell.differ(losses, f'/boards/{board_id}/stackup', 'no stack in the file')
-        return cell
-    kinds = {'copper': 'Copper', 'solder_mask': 'SolderMask', 'dielectric': 'Dielectric'}
     copper = [s for s in strata
               if s.get('layer') and board['layers'][s['layer']]['kind'] == 'copper']
+    if not written:
+        if states_no_stack(board) and not stated:
+            compare_layer_table(cell, board, copper, job, saved)
+        else:
+            cell.differ(losses, f'/boards/{board_id}/stackup', 'no stack in the file')
+        return cell
+    kinds = {'copper': 'Copper', 'solder_mask': 'SolderMask', 'dielectric': 'Dielectric'}
     expected = []
     for i, stratum in enumerate(strata):
         kind = board['layers'][stratum['layer']]['kind'] if stratum.get('layer') else 'dielectric'
@@ -3441,10 +3580,15 @@ def saved_copper(board_id, board):
 def compare_copper(cell, board_id, board, shapes, losses, settings=None):
     """Every piece of copper of every area against the filled shapes of the file."""
     remaining, matched, cut_up = list(shapes), [], []
+    regions = {f'/boards/{board_id}/copper_regions/{region_id}/regions': region
+               for region_id, region in board.get('copper_regions', {}).items()}
     for name, layer_id, net_of_area, path, net_path, pieces in saved_copper(board_id, board):
         layer = copper_name(board, layer_id)
         state = (net_of_area or {}).get('state', 'unknown')
         net = board['nets'][net_of_area['id']]['net_name'] if state == 'net' else ''
+        # The region itself, for its part and its lock. The fill of a zone has neither.
+        region = regions.get(path, {})
+        part = owner_of(board, region)
         for i, piece in enumerate(pieces):
             cell.compared += 1
             label = f'{name} on {layer or "a layer outside the stack"}'
@@ -3466,7 +3610,8 @@ def compare_copper(cell, board_id, board, shapes, losses, settings=None):
                         near(a, b) for a, b in zip(box, shape['outline'].bounds())):
                     difference = outline_difference(wanted, shape['outline'])
                     options.append((shape['net'] != net, difference is not None,
-                                    len(options), difference, shape))
+                                    shape.get('part', '') != part, len(options), difference,
+                                    shape))
             # KiCad saves two equal shapes as one.
             if not options and any(
                     shape['layer'] == layer and shape['net'] == net
@@ -3475,18 +3620,17 @@ def compare_copper(cell, board_id, board, shapes, losses, settings=None):
             if not options:
                 cell.gone(losses, f'{path}/{i}', f'{label} at {where(*box[:2])} is missing')
                 continue
-            other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
+            other_net, _, _, _, difference, shape = min(options, key=lambda option: option[:4])
             remaining = [other for other in remaining if other is not shape]
             matched.append(shape)
-            area = board.get('copper_regions', {}).get(path.rsplit('/', 1)[-1], {})
-            if area:
-                compare_lock(settings or cell, {**area, 'path': path}, shape, label, losses)
-            if of_part(area):
-                compare_part(cell, {'part': owner_of(board, area), 'path': path}, shape, label,
-                             losses)
+            if region:
+                area = {'path': path.removesuffix('/regions'), 'part': part,
+                        'locked': region.get('locked')}
+                compare_lock(settings or cell, area, shape, label, losses)
+                compare_part(cell, area, {'part': '', **shape}, label, losses)
             if state == 'unknown':
-                cell.differ(losses, net_path,
-                            f'{label}: unknown net became {shape["net"] or "no net"}')
+                cell.unknown_net(losses, net_path,
+                                 f'{label}: unknown net became {shape["net"] or "no net"}')
             elif other_net:
                 cell.differ(losses, net_path, f'{label}: net {shape["net"] or "none"}, '
                                                    f'expected {net or "none"}')
@@ -3545,13 +3689,10 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses, settin
                      if saved else ([], []))
     # A part's own filled copper can be a drawing of the document, and is never extra here.
     parts = [{**s, 'uncompared': True} for s in filled if s['part']]
-    # A part's lines that are routes of the document are compared with the tracks.
-    for track in neutral_tracks(board_id, board):
-        same = next((s for s in drawn if track['part'] and track['ends']
-                     and s['part'] == track['part'] and s['layer'] == track['layer']
-                     and all(near(a, b) for a, b in zip(track['middle'], s['middle']))), None)
-        if same is not None:
-            drawn = [s for s in drawn if s is not same]
+    # A part's lines that are no drawing of the document are compared with the tracks.
+    tracks = {id(line) for line in tracks_alone(drawn, strokes, neutral_tracks(board_id, board))
+              if line['inside']}
+    drawn = [line for line in drawn if id(line) not in tracks]
     loose = [s for s in shapes if not s['net'] and not s.get('part')]
     found = compare_drawings((strokes, fills), (drawn, loose + parts), losses, settings)
     cell.compared += found.compared
@@ -5594,6 +5735,7 @@ def check_board(kicad, name, source, work):
     notes = json.loads((source / f'{name}.notes.json').read_text(encoding='utf-8'))
     board_id, board = the_board(document)
     changes, misnamed = rename_nets(board_id, board, notes['kicad'])
+    notes = {stage: at_parts(own, board) for stage, own in notes.items()}
     losses = Losses(notes['kicad'])
     original = source / f'{name}.source.json'
     original = json.loads(original.read_text(encoding='utf-8')) if original.exists() else None
@@ -5695,9 +5837,11 @@ def check_board(kicad, name, source, work):
         output = folder / f'{name}-job.gbrjob'
         kicad.make(output, 'pcb', 'export', 'gerbers', '--layers', 'F.Cu,B.Cu',
                    '-o', f'{folder}/', str(pcb))
-        has_stackup = any(children(setup, 'stackup') for setup in children(written, 'setup'))
+        beside = source / f'{name}.original.kicad_pcb'
+        # The source's own file tells a stack that we failed to read from one that is not there.
+        stated = beside.exists() and has_stack(parse_board(beside.read_text(encoding='utf-8')))
         return compare_stackup(board_id, board, parse_job(output.read_text(encoding='utf-8')),
-                               has_stackup, losses, kept)
+                               has_stack(written), losses, kept, stated)
 
     def drills():
         folder = work / 'drills'
@@ -5710,8 +5854,8 @@ def check_board(kicad, name, source, work):
 
     def tracks():
         strokes = neutral_drawings(board_id, board, ('.Cu',))[0]
-        return compare_tracks(neutral_tracks(board_id, board),
-                              tracks_alone(file_tracks(kept), strokes), losses,
+        routes = neutral_tracks(board_id, board)
+        return compare_tracks(routes, tracks_alone(file_tracks(kept), strokes, routes), losses,
                               settings=settings)
 
     def vias():

@@ -957,6 +957,19 @@ pub(crate) fn layers(path: &Path, bytes: &[u8]) -> Result<Vec<board_model::Layer
     }
 }
 
+/// Reads a set for a design file with the roles that `mapping` gives its files: what the mapping
+/// does not name is as without it.
+pub(crate) fn read_design_mapped(
+    path: &Path,
+    bytes: &[u8],
+    zip_entry: Option<&str>,
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, String> {
+    read_with(path, bytes, zip_entry, &|entry, files| {
+        gerber::read_set_for_design_mapped(entry, files, mapping)
+    })
+}
+
 #[cfg(test)]
 mod plain_tests {
     use super::*;

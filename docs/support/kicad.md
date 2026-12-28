@@ -42,7 +42,7 @@ We read the header versions `4`, `20160815`, `20170123`, `20170920`, `20171114`,
 | `module`, layer names without quotes, renamed copper layers | Read. A renamed copper layer gets its standard name and keeps the old one as its user name. |
 | `gr_arc` and `fp_arc` by center, first point, and angle | Read, for angles above 0 and below 360 degrees either way; others are dropped with a note. |
 | `gr_poly` and `fp_poly`, and circles of width 0, without `fill` | Read as filled. |
-| `gr_line` and `gr_arc`, and `gr_circle` and `gr_rect` with `(fill no)`, whose `stroke` has a width of 0 | Read as 0.1 mm wide on `F.Cu`, `F.SilkS`, `F.Mask`, `F.Paste`, `Cmts.User`, and `Edge.Cuts`, as KiCad 10.0.9 loads them (`k10-zero-strokes`). Other layers and kinds, and drawings inside a footprint, keep the 0. |
+| Drawings of width 0 | Read as below. KiCad 10.0.9, run on such a file, gives an old line and arc 0.1 mm too, and a `gr_poly` on `Edge.Cuts`, which it does not fill. |
 | `filled_polygon` of a zone without `filled_areas_thickness` | Widened by half the zone's minimum width with round corners, into holes too. A piece we cannot widen is kept as saved, with a warning. |
 | Zone `arc_segments` and `(mode segment)` with `fill_segments` | Dropped, as KiCad 10 drops them. The zone stays a zone. |
 | Rule areas without `pads` and `footprints` | Both are allowed. |
@@ -56,6 +56,23 @@ We read the header versions `4`, `20160815`, `20170123`, `20170920`, `20171114`,
 | `host`, `page` | Skipped. |
 
 Forms that our test boards do not show are not rewritten. KiCad's source code was not read.
+
+## Drawings without a width
+
+A line, arc, curve, circle, rectangle, or polygon whose width is 0 or not stated is read as KiCad
+10.0.9 loads it, on every layer, on the board and in a footprint
+(`k10-zero-strokes-everywhere`):
+
+| The drawing says | Read as |
+|---|---|
+| No fill: a line, arc, or curve; another kind with `(fill no)` or `(fill none)` | Drawn 0.1 mm wide, not filled. |
+| `(fill yes)` or `(fill solid)` | Filled, without a line round it. |
+| Nothing of a fill: a circle, rectangle, or polygon | Filled, without a line round it. A polygon on `Edge.Cuts` is not filled and is drawn 0.1 mm wide. |
+| Another word for a fill | In none of our boards. The width stays 0. |
+
+The border of a text box and the lines of a table keep a width of 0. KiCad draws nothing you can see
+for them, so they are omitted with a note. The lines of a dimension of width 0 are in none of our
+boards and keep the 0.
 
 ## Component bodies
 
@@ -101,6 +118,30 @@ retain exact arcs: the exact-ring fixture covers a filled circle with a 2 mm
 hole and a stroked circle with a 2.8 mm hole, both with a 3.5 mm outer rim.
 Copper outside the outer board outline retains its existing behavior; we have no comparison
 with a reference STEP export for that case.
+
+## What a conversion to KiCad keeps
+
+`convert --to kicad` keeps what a plain read leaves out:
+
+- **Title block:** the date, revision, company, and numbered comments beside the title.
+- **Pictures:** PNG and JPEG pictures stay on the board or inside their footprint, with their scale and
+  lock. A neutral document stores each picture file once. Broken data and pictures beyond the size
+  limits receive notes.
+- **Tables:** rows, columns, merged cells, and styles. If a table's drawn lines or texts change, we
+  write those drawings and report that the editable table is gone.
+- **Assembly variants:** variant descriptions and custom part fields, and each part's exclusion from the
+  bill of materials or position files. Fitted states and values are as before.
+- **Locks and groups:** shown footprint texts, drawings, copper, and pads keep their locks, and a locked
+  dimension stays a dimension. A group with a table lists the table once, without confusing its members
+  with the group's own ID. KiCad's own save still drops pad locks, which we report.
+- **Hidden fields:** hidden user texts of KiCad 5 footprints become numbered fields, also empty ones,
+  as in a newer KiCad save.
+- **Order:** objects follow the numeric order of their generated IDs, and cutouts follow their first
+  drawing, so a second conversion keeps the order. Separate board outlines stay.
+
+Model links are looked for as written first, then with percent escapes decoded; decoding cannot turn a
+file name into a folder traversal. The conversion's acceptance report compares locks, line styles, pad
+connections, zone settings, design rules, title blocks, variants, pictures, tables, and barcodes.
 
 ## Neutral-model coverage
 
@@ -174,8 +215,8 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper with its net, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Drawings on other layers are noted unless mapped. |
 | `gr_curve` | Read | `Reader::graphic_item`: the same layers, with the curve approximated by chords. |
 | `gr_text` | Read | `Reader::text`: silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Texts on other layers are noted. |
-| `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. |
-| `table` | Read | `Reader::table`: cell texts and border lines. Patterned lines are drawn solid with a note. A conversion to KiCad writes a table again (`kept.rs`), up to 1,000 tables and 20,000 cells of a board. A table with a word that we do not know, or on a copper or mask layer, stays lines and texts, with a note. |
+| `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. A border of width 0 is omitted with a note. |
+| `table` | Read | `Reader::table`: cell texts and border lines. Patterned lines are drawn solid with a note. Lines of width 0 are omitted with a note. A conversion to KiCad writes a table again (`kept.rs`), up to 1,000 tables and 20,000 cells of a board. A table with a word that we do not know, or on a copper or mask layer, stays lines and texts, with a note. |
 | `barcode` | Read in part | `Reader::barcode` and `barcode.rs`: square QR codes, drawn as areas and a text. Other kinds are noted, and a conversion to KiCad keeps them as barcodes (`kept.rs`). |
 | `dimension` | Read in part | `Reader::dimension`: its lines and text; a read for a package leaves it out, as KiCad 10 STEP export does. |
 | `image` | Read in part | `kept.rs`: a conversion to KiCad keeps PNG and JPEG pictures, on the board and in footprints, with place, layer, scale, lock, and the file's bytes as they are. We check the size (8 MiB for one file, 24 MiB for all different ones, 10,000 pictures) and the file's first bytes, and never decode a picture. A BMP or GIF file, or broken base64, is left out with a note. Another output leaves every picture out with a note, as KiCad 10 STEP export does. |

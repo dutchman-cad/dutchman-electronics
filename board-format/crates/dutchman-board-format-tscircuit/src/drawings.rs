@@ -6,13 +6,10 @@
 use super::growth::Growth;
 use super::silk::{is_one_element, rectangle};
 use super::{arc_points, bare_graphic, contour_points, extras, full_circle, loss};
-use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
+use dutchman_board_core::{Listed, Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-
-/// The most paths that one counted note lists.
-const MOST_PATHS: usize = 10;
 
 pub(super) const OPENING: &str =
     "Circuit JSON cannot hold a drawn solder mask or paste opening, so it is left out";
@@ -46,10 +43,9 @@ const NO_PEN: &str = "The pen width was omitted; a courtyard in Circuit JSON has
 /// A layer, what kind of object, and the reason.
 type Key = (String, &'static str, String);
 
-/// Drawings and texts that are left out, and fields that many of them lose: the count and the
-/// first paths.
+/// Drawings and texts that are left out, and fields that many of them lose.
 #[derive(Default)]
-pub(super) struct Counted(BTreeMap<Key, (u64, Vec<String>)>);
+pub(super) struct Counted(BTreeMap<Key, Listed>);
 
 impl Counted {
     /// Counts one object, or one field of an object, of a layer.
@@ -62,11 +58,7 @@ impl Counted {
             "object(s)"
         };
         let key = (layer.to_string(), what, why.to_string());
-        let (count, paths) = self.0.entry(key).or_default();
-        *count = count.saturating_add(1);
-        if paths.len() < MOST_PATHS {
-            paths.push(path.to_string());
-        }
+        self.0.entry(key).or_default().add(path);
     }
 
     /// Counts each stated field of `value` that is not in `allowed`.
@@ -96,7 +88,8 @@ impl Counted {
 
     /// One note for each layer, kind of object, and reason.
     pub(super) fn notes(self, board: &Board, notes: &mut Vec<Note>) {
-        for ((id, what, why), (count, paths)) in self.0 {
+        for ((id, what, why), objects) in self.0 {
+            let count = objects.count();
             let layer = board.layers.get(&id);
             let called = layer
                 .and_then(|l| l.name.as_deref())
@@ -106,11 +99,8 @@ impl Counted {
             let side = layer.map_or("unknown", |l| side_word(l.side));
             let message =
                 format!("Layer {called:?} ({kind}, side {side}), {count} {what} in all: {why}");
-            let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
-            note.count = count;
-            note.omitted_examples = count.saturating_sub(paths.len() as u64);
-            note.field_paths = paths;
-            notes.push(note);
+            let note = Note::new("target.feature_dropped", Stage::Encode, message);
+            notes.push(objects.note(note));
         }
     }
 }

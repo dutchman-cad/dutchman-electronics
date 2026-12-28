@@ -2033,84 +2033,8 @@ pub(super) fn read(
             message: format!("{unknown} via tenting sides unavailable without a solder-mask layer"),
         });
     }
-    unsay(out, &reaches);
+    unsay_drawn_over(&mut out.board, &reaches, &mut out.notes);
     Ok(openings)
-}
-
-/// Takes back what is said of the tenting of vias that something drawn on the mask may open.
-pub(super) fn unsay(out: &mut ReadOutcome, reaches: &[MaskReach]) {
-    let unsaid = unsay_tenting(&mut out.board.copper, reaches, MAX_MASK_REACH_TESTS);
-    if unsaid > 0 {
-        out.notes.push(Note {
-            severity: Severity::Dropped,
-            message: format!(
-                "{unsaid} via tenting side(s) omitted: a drawn area or line on the solder mask may \
-                 lie over the via"
-            ),
-        });
-    }
-}
-
-/// The boxes around the areas and strokes drawn on the solder mask, on the layers that `counts` takes.
-pub(super) fn mask_reaches(
-    board: &board_model::Board,
-    counts: impl Fn(usize) -> bool,
-) -> Vec<MaskReach> {
-    let mut reaches = Vec::new();
-    for graphic in &board.graphics {
-        let layer = match graphic {
-            Graphic::Area { layer, .. }
-            | Graphic::Path { layer, .. }
-            | Graphic::Line { layer, .. }
-            | Graphic::Arc { layer, .. } => *layer,
-        };
-        let Some(side) = board
-            .layers
-            .get(layer)
-            .filter(|l| l.kind == LayerKind::SolderMask && counts(layer))
-            .and_then(|l| l.side)
-        else {
-            continue;
-        };
-        let mut add = |segments: &[Segment], half: f64| {
-            reaches.extend(MaskReach::of(side, segments, half));
-        };
-        match graphic {
-            Graphic::Area { contour, .. } => add(&contour.segments, 0.0),
-            Graphic::Path { contour, width, .. } => {
-                for segment in &contour.segments {
-                    add(std::slice::from_ref(segment), width / 2.0);
-                }
-            }
-            Graphic::Line {
-                from, to, width, ..
-            } => add(
-                &[Segment::Line {
-                    from: *from,
-                    to: *to,
-                }],
-                width / 2.0,
-            ),
-            Graphic::Arc {
-                center,
-                radius,
-                start_deg,
-                end_deg,
-                width,
-                ..
-            } => add(
-                &[Segment::Arc {
-                    center: *center,
-                    radius: *radius,
-                    start_deg: *start_deg,
-                    end_deg: *end_deg,
-                    clockwise: false,
-                }],
-                width / 2.0,
-            ),
-        }
-    }
-    reaches
 }
 
 /// Validate even references in geometry that is not emitted. Definitions and uses

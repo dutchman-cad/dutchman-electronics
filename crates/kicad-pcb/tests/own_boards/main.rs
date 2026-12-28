@@ -18,6 +18,7 @@ mod pad_kinds;
 mod pad_settings;
 mod via_protection;
 mod zero_strokes;
+mod zero_strokes_everywhere;
 
 use board_model::{Contour, CopperItem, Point, ReadOutcome, Segment};
 

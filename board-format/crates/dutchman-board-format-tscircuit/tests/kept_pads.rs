@@ -13,8 +13,8 @@ use dutchman_board_core::{Budget, Note};
 use dutchman_board_format_tscircuit::encode;
 use serde_json::{json, Value};
 
-const PAD: &str = "/boards/b/components/c/pads/p";
-const PLATED: &str = "/boards/b/components/c/pads/plated";
+const PAD: &str = "/boards/b/footprints/fp/pads/p";
+const PLATED: &str = "/boards/b/footprints/fp/pads/plated";
 
 /// The elements and notes of the example with a mask layer on each side, after `change`.
 fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {

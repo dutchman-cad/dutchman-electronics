@@ -104,11 +104,9 @@ pub(super) fn layer(
     let id = placed_on(a, mirror).ok_or_else(|| invalid("missing layer"))?;
     if let Some(i) = ids.iter().position(|v| *v == id) {
         if out.board.layers.get(i).is_some_and(|l| {
-            (l.kind == LayerKind::Other
-                && l.purpose != Some(LayerPurpose::Assembly)
-                && !drawings.contains(&i))
+            (l.kind == LayerKind::Other && !drawings.contains(&i))
                 || l.kind == LayerKind::Outline
-                || (l.kind == LayerKind::Copper && l.position.is_none())
+                || (l.kind == LayerKind::Copper && l.position.is_none() && !drawings.contains(&i))
         }) {
             return Err(invalid("omitted layer role"));
         }

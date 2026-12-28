@@ -71,8 +71,11 @@ pub(super) fn copper(
             "Circuit JSON pads cannot have holes, so a cut with no width joins the gap in this \
          copper to its edge. The copper is the same";
         notes.push(
-            Note::new("target.intent_flattened", Stage::Encode, message)
-                .with_path(format!("{path}/padstack/layers/{}", face.id)),
+            Note::new("target.intent_flattened", Stage::Encode, message).with_path(object_path(
+                path,
+                "padstack/layers",
+                face.id,
+            )),
         );
     }
     let polygon = |points: &Vec<Point>| {
@@ -135,14 +138,14 @@ pub(super) fn unheld(
     };
     for (id, drawn) in &stack.layers {
         if matches!(drawn, LayerShape::Shape { .. }) && !copper.in_stack(id) && !on_face(id) {
-            loss(notes, &format!("{path}/padstack/layers/{id}"));
+            loss(notes, &object_path(path, "padstack/layers", id));
         }
     }
     for (id, margin) in &stack.margins {
         let paste = copper.board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Paste);
         // The rule of the board says nothing about a face without copper.
         if paste && !on_face(id) && margin.inherited_from != Some(Inheritance::BoardRule) {
-            loss(notes, &format!("{path}/padstack/margins/{id}"));
+            loss(notes, &object_path(path, "padstack/margins", id));
         }
     }
 }

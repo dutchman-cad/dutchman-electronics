@@ -188,9 +188,20 @@ fn a_clearance_with_exceptions_keeps_the_least_stated_number() {
         }
     };
     let notes = |doc: &Document| {
-        let path = "/boards/board/rules/clearance-least".to_string();
-        let found = doc.notes.iter().filter(|n| n.field_paths.contains(&path));
-        found.map(|n| (n.code.clone(), n.count)).collect::<Vec<_>>()
+        let own = |n: &&Note| n.message.contains("no one clearance rule");
+        let found = doc.notes.iter().filter(own);
+        let value = serde_json::to_value(doc).unwrap();
+        found
+            .map(|n| {
+                // Each rule that it counts, by the record of it.
+                assert_eq!(n.count, n.field_paths.len() as u64);
+                for path in &n.field_paths {
+                    let record = value.pointer(path).unwrap();
+                    assert_eq!(record["kind"], "Clearance", "{path}");
+                }
+                (n.code.clone(), n.count)
+            })
+            .collect::<Vec<_>>()
     };
     // The rule is read as it is, so nothing is added.
     let doc = convert(&source);

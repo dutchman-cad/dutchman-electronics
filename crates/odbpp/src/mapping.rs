@@ -1,5 +1,5 @@
 //! `--layer` for a job: a mapping names layers as the matrix does, and moves what they hold by the
-//! rules that our KiCad and Circuit JSON readers follow ([`board_model::map_board`]).
+//! rules that every reader shares ([`board_model::map_board`]).
 use super::*;
 use board_model::{map_board, Layer, LayerKind, LayerMap, MappedBoard, StackPosition};
 
@@ -56,33 +56,33 @@ impl Job {
     ) -> Result<MappedBoard, ReadError> {
         self.check_names(map)?;
         let signals = self.signals();
+        let named: BTreeSet<&str> = names(map).collect();
         let mut masks = Vec::new();
-        for name in names(map).collect::<BTreeSet<_>>() {
-            for row in self.matrix.layers.iter().filter(|l| l.name == name) {
-                if board.layers.iter().any(|l| l.name == name) {
-                    continue;
-                }
-                let side = mask::side_of(row.row, &signals);
-                let is_mask = row.kind == "SOLDER_MASK" && side.is_some();
-                let layer = Layer {
-                    name: name.to_string(),
-                    kind: if is_mask {
-                        LayerKind::SolderMask
-                    } else {
-                        LayerKind::Other
-                    },
-                    side: side.filter(|_| is_mask),
-                    position: None,
-                    purpose: None,
-                    pair: None,
-                    counts: None,
-                };
-                if is_mask {
-                    masks.push(layer);
+        for row in &self.matrix.layers {
+            if board.layers.iter().any(|l| l.name == row.name) {
+                continue;
+            }
+            let side = mask::side_of(row.row, &signals);
+            let is_mask = row.kind == "SOLDER_MASK" && side.is_some();
+            let layer = Layer {
+                name: row.name.clone(),
+                kind: if is_mask {
+                    LayerKind::SolderMask
                 } else {
-                    // The read said why it holds nothing: no file, no side, or unreadable.
-                    board.layers.push(layer);
-                }
+                    LayerKind::Other
+                },
+                side: side.filter(|_| is_mask),
+                position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
+            };
+            if is_mask {
+                // Also one that the mapping does not name: via tenting comes from all of them.
+                masks.push(layer);
+            } else if named.contains(row.name.as_str()) {
+                // The read said why it holds nothing: no file, no side, or unreadable.
+                board.layers.push(layer);
             }
         }
         map_board(board, &masks, map, notes)

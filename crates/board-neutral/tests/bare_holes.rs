@@ -69,7 +69,7 @@ fn board(plated: bool) -> Board {
 
 /// Whether a note says that the pad itself was left out.
 fn left_out(notes: &[Note]) -> bool {
-    let path = "/boards/board/components/loose-component-0/pads/pad-0";
+    let path = "/boards/board/footprints/loose-footprint-0/pads/pad-0";
     notes
         .iter()
         .filter(|n| n.code == "target.feature_dropped")

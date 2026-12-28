@@ -1138,7 +1138,8 @@ impl Trip {
             );
             if self.target == Target::Circuit {
                 assert!(!self.is_lost(&format!("{path}/value")), "{path}");
-                let lost = self.is_lost(&format!("{path}/footprint/name"));
+                let named = format!("/boards/board/footprints/footprint-{j}/name");
+                let lost = self.is_lost(&named);
                 assert_eq!(lost, c.footprint.len() > 256, "{path}");
             }
             // A model file that the source holds goes into the document; any other is noted.
@@ -1538,10 +1539,10 @@ impl Trip {
 
     pub fn pad_path(&self, i: usize, item: &CopperItem) -> String {
         let owner = match self.owner(item) {
-            Some(j) => format!("component-{j}"),
-            None => format!("loose-component-{i}"),
+            Some(j) => format!("footprint-{j}"),
+            None => format!("loose-footprint-{i}"),
         };
-        format!("/boards/board/components/{owner}/pads/pad-{i}")
+        format!("/boards/board/footprints/{owner}/pads/pad-{i}")
     }
 
     /// The name the written file gives the component of a pad, if it has one.
@@ -2653,7 +2654,7 @@ impl Trip {
                 self.label
             );
         }
-        // The notes of a layer name its first drawings and count the rest.
+        // A note of a layer that counts very many openings says how many it does not list.
         let mut unnamed: u64 = self
             .notes
             .iter()
