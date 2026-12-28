@@ -124,7 +124,7 @@ use board_model::{
 
 use crate::appearance::colorref;
 use crate::board::{contour, Arc, Properties, Vertex, MAX_NAME_BYTES};
-use crate::components::{text_records, Components, COMPONENT_AT, NO_COMPONENT};
+use crate::components::{text_records, Components, NameCopies, COMPONENT_AT, NO_COMPONENT};
 use crate::copper::{read_u16, read_u32};
 
 const BODY_RECORD: u8 = 0x0c;
@@ -250,6 +250,7 @@ pub(crate) fn attach(
                 &board_frame(),
                 &models,
                 &linked,
+                &components.copies,
                 &mut straightened,
             ) {
                 Ok((mut m, color_read)) => {
@@ -277,7 +278,16 @@ pub(crate) fn attach(
         let Some(placement) = components.placements.get_mut(index) else {
             continue;
         };
-        match model(body, arcs, placement, &models, &linked, &mut straightened) {
+        let copies = &components.copies;
+        match model(
+            body,
+            arcs,
+            placement,
+            &models,
+            &linked,
+            copies,
+            &mut straightened,
+        ) {
             Ok((m, color_read)) => {
                 if !color_read {
                     no_color += 1;
@@ -537,6 +547,7 @@ fn model(
     placement: &Placement,
     models: &BTreeMap<String, Stored>,
     linked: &BTreeMap<String, Linked>,
+    copies: &NameCopies,
     straightened: &mut usize,
 ) -> Result<(ModelRef, bool), String> {
     let (props, text_end) = body_props(body)?;
@@ -609,11 +620,16 @@ fn model(
                 (false, _) => {
                     // The body names the file and its checksum; `/ModelsNoEmbed/Data` repeats
                     // both, and stands in where the body leaves one out.
-                    if name.is_empty() {
-                        name.clone_from(&listed.name);
+                    let shared = name.is_empty();
+                    if shared {
+                        name = copies.copy(&listed.name);
                     }
                     ModelSource::External {
-                        file: name.clone(),
+                        file: if shared {
+                            copies.copy(&name)
+                        } else {
+                            name.clone()
+                        },
                         checksum: stored_checksum(props.get("MODEL.CHECKSUM")).or(listed.checksum),
                     }
                 }
@@ -1070,6 +1086,36 @@ mod tests {
             assert_eq!(model.opacity, want);
         }
         Ok(())
+    }
+
+    /// Bodies without a file name take it from the list of linked models: each copy counts.
+    #[test]
+    fn copies_of_a_linked_models_name_stop_at_the_limit() {
+        let list = b"EMBED=FALSE|ID={A}|CHECKSUM=1|NAME=LONG.STEP\0";
+        let mut linked = (list.len() as u32).to_le_bytes().to_vec();
+        linked.extend_from_slice(list);
+        let text = b"|MODEL.MODELTYPE=1|MODEL.EMBED=FALSE|MODELID={A}|MODEL.2D.X=0mil|\
+                     MODEL.2D.Y=0mil|MODEL.3D.ROTX=0.000|MODEL.3D.ROTY=0.000|MODEL.3D.ROTZ=0.000";
+        let mut body = vec![0u8; COMPONENT_AT];
+        body.extend_from_slice(&NO_COMPONENT.to_le_bytes());
+        body.resize(BODY_SKIPPED, 0);
+        body.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        body.extend_from_slice(text);
+        let mut data = vec![BODY_RECORD];
+        data.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        data.extend(body);
+        let within = |limit: usize| {
+            let mut components = Components {
+                copies: NameCopies::within(limit),
+                ..Components::default()
+            };
+            let none = &mut Vec::new();
+            let read = attach(&data, &[], None, Some(&linked), &mut components, none);
+            read.is_ok() && components.free_models.len() == 1 && components.copies.check().is_ok()
+        };
+        // Two copies of nine letters.
+        assert!(within(18));
+        assert!(!within(17));
     }
 
     #[test]

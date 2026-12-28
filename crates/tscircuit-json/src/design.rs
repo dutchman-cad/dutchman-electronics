@@ -417,6 +417,10 @@ fn text_strokes(
     (index, bottom): (usize, bool),
     parts: &mut Parts<'_, '_>,
 ) -> Result<(), ReadError> {
+    if !reader.text_fits(e) {
+        reader.skip("texts on copper or in notes past the stroke budget, omitted");
+        return Ok(());
+    }
     let Some((mut drawn, missing)) = stroke_text(e, at, size, index, bottom) else {
         reader.skip("text(s) on copper or in a note with an unusable field, omitted");
         return Ok(());
@@ -425,9 +429,10 @@ fn text_strokes(
         reader
             .assume("text(s) on copper or in notes with an unusable field: drawn with the default");
     }
-    for _ in 0..missing {
-        reader.skip("character(s) of copper or note texts without a glyph, omitted (left blank)");
-    }
+    reader.skip_many(
+        "character(s) of copper or note texts without a glyph, omitted (left blank)",
+        missing,
+    );
     // The same stroke budget as the silkscreen texts have, for these together.
     if parts.graphics.len().saturating_add(drawn.graphics.len()) > MAX_TEXT_STROKES {
         reader.skip("texts on copper or in notes past the stroke budget, omitted");

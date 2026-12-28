@@ -395,6 +395,8 @@ impl<'a> Resolver<'a> {
 /// (name, value) sorted by name (a JSON object holds each name once). A project without one has
 /// none.
 pub fn project_variables(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
+    board_model::input_limits::check_json(bytes)
+        .map_err(|e| format!("not a KiCad project file: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| format!("not a KiCad project file: {e}"))?;
     let Some(root) = v.as_object() else {

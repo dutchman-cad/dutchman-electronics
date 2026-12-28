@@ -97,7 +97,11 @@ fn resolve_within(
                 }
                 replaced = replaced.saturating_add(1);
             }
-            Err(_) => limited = limited.saturating_add(1),
+            Err(_) => {
+                // The attempt made up to this many bytes before it stopped, so it costs them.
+                budget = budget.saturating_sub(MAX_EXPANDED_TEXT);
+                limited = limited.saturating_add(1);
+            }
             Ok(None) => {
                 let quoted = quoted_names(&text.content);
                 let names = match text.content.strip_prefix('.') {
@@ -399,6 +403,11 @@ mod tests {
         assert_eq!(b.texts[0].content, "1234");
         assert_eq!(b.texts[1].content, ".X");
         assert!(notes.iter().any(|n| n.message.contains("1 text(s) exceed")));
+        // A text that did not fit costs the budget as well, so the next one is not tried in full.
+        let mut b = board(vec![text(".X", 1, None), text(".Y", 1, None)]);
+        let values = [("X".into(), "123456789".into()), ("Y".into(), "1".into())];
+        let _ = resolve_within(&mut b, &values, 7);
+        assert_eq!(b.texts[1].content, ".Y");
         let mut b = board(vec![text("'.X'", 1, None)]);
         let notes = resolve_texts(&mut b, &[("X".into(), "x".repeat(MAX_EXPANDED_TEXT + 1))]);
         assert_eq!(b.texts[0].content, "'.X'");

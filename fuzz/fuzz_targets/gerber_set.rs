@@ -1,5 +1,9 @@
-//! Small fab sets, including filename inference and explicit artwork and hole roles.
+//! Small fab sets, including filename inference and explicit artwork and hole roles, and the read
+//! that `convert` uses.
 #![no_main]
+
+#[path = "../guard.rs"]
+mod guard;
 
 use board_model::LayerMap;
 use gerber::SetFile;
@@ -75,9 +79,12 @@ fuzz_target!(|data: &[u8]| {
         });
     }
     if let Some(entry) = files.first() {
-        let _ = gerber::read_set(&entry.name, &files);
-        let _ = gerber::set_layers(&files);
-        let _ = gerber::read_set_mapped(&entry.name, &files, &mapping);
-        let _ = gerber::set_layers_mapped(&files, &mapping);
+        guard::run(|| {
+            let _ = gerber::read_set(&entry.name, &files);
+            let _ = gerber::read_set_for_design(&entry.name, &files);
+            let _ = gerber::set_layers(&files);
+            let _ = gerber::read_set_mapped(&entry.name, &files, &mapping);
+            let _ = gerber::set_layers_mapped(&files, &mapping);
+        });
     }
 });

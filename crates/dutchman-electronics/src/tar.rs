@@ -3,6 +3,8 @@ use crate::zip::{crc32, Archive, Entry};
 use std::borrow::Cow;
 
 const PATH_LIMIT: usize = 4096;
+/// The most bytes of all paths together: a global path names every entry after it.
+const PATHS_LIMIT: usize = 64 * 1024 * 1024;
 pub(crate) fn is_tar(b: &[u8]) -> bool {
     b.starts_with(&[31, 139]) || b.get(257..262) == Some(b"ustar")
 }
@@ -115,6 +117,7 @@ fn gunzip(b: &[u8], limit: usize) -> Result<Vec<u8>, String> {
 }
 fn pax(data: &[u8], path: &mut Option<String>, notes: &mut Vec<String>) -> Result<(), String> {
     let mut rest = data;
+    let mut other = false;
     while !rest.is_empty() {
         let space = rest
             .iter()
@@ -134,9 +137,13 @@ fn pax(data: &[u8], path: &mut Option<String>, notes: &mut Vec<String>) -> Resul
         } else if record.starts_with(b"size=") {
             return Err("pax size overrides are not supported".into());
         } else {
-            notes.push("pax metadata other than path".into());
+            other = true;
         }
         rest = rest.get(n..).ok_or("bad pax record")?;
+    }
+    // Said once for a header: its records can be as short as four bytes.
+    if other {
+        notes.push("pax metadata other than path".into());
     }
     Ok(())
 }
@@ -152,6 +159,7 @@ pub(crate) fn open(input: &[u8], most: usize, limit: usize) -> Result<Archive<'_
     let mut entries = Vec::new();
     let mut at = 0usize;
     let mut count = 0usize;
+    let mut path_bytes = 0usize;
     let mut local = None;
     let mut global = None;
     loop {
@@ -250,6 +258,10 @@ pub(crate) fn open(input: &[u8], most: usize, limit: usize) -> Result<Archive<'_
             || name.is_empty()
         {
             return Err("unsafe tar path".into());
+        }
+        path_bytes = path_bytes.saturating_add(name.len());
+        if path_bytes > PATHS_LIMIT {
+            return Err("tar paths too long together".into());
         }
         entries.push(Entry {
             name,
@@ -353,6 +365,34 @@ pub(crate) mod tests {
         let last = size.len() - 1;
         size[last] ^= 1;
         assert!(open(&size, 10, 4096).is_err());
+    }
+
+    #[test]
+    fn a_gzip_is_measured_by_what_it_unpacks_to() {
+        // 1 MiB of zeros packs into about a kilobyte, whose trailer says 10 bytes.
+        let mut bytes = gzip(&vec![0; 1 << 20]);
+        assert!(bytes.len() < 4096);
+        let at = bytes.len() - 4;
+        bytes[at..].copy_from_slice(&10u32.to_le_bytes());
+        let why = open(&bytes, 10, 1 << 19).err().unwrap();
+        assert!(why.contains("inflated size limit"), "{why}");
+    }
+
+    #[test]
+    fn many_pax_records_and_global_paths_stay_small() {
+        let records = b"4 x\n".repeat(50_000);
+        let bytes = tar(&[("pax", &records, b'x'), ("a", b"abc", b'0')]);
+        let archive = open(&bytes, 10, 1 << 20).unwrap();
+        assert_eq!(
+            archive.entries[0].refused.as_deref(),
+            Some("pax metadata other than path")
+        );
+        // One global path of 4,000 bytes names every entry after it.
+        let path = format!("4011 path={}\n", "p".repeat(4000));
+        let mut files: Vec<(&str, &[u8], u8)> = vec![("pax", path.as_bytes(), b'g')];
+        files.resize(20_000, ("a", b"", b'0'));
+        let why = open(&tar(&files), 100_000, 1 << 26).err().unwrap();
+        assert!(why.contains("too long together"), "{why}");
     }
 
     #[test]

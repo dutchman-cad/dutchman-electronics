@@ -22,6 +22,9 @@ pub(crate) const MAX_SEGMENTS: usize = 8_000_000;
 /// step and repeat fill the memory.
 const MAX_SET_OBJECTS: usize = 4_000_000;
 const MAX_SET_SEGMENTS: usize = 16_000_000;
+/// The most points that the arcs and lines of all layer files of a set make: 20 files at
+/// [`MAX_FLATTENED_POINTS`]. A full circle of a few bytes makes up to 4,096.
+const MAX_SET_POINTS: usize = 160_000_000;
 /// Most stored geometry units across all aperture definitions, including redefinitions.
 const MAX_APERTURE_SEGMENTS: usize = 1_000_000;
 /// Most sampled points all objects of a layer may require, before any point cache is built.
@@ -356,11 +359,14 @@ struct Reader {
     pad_name: Option<(Fields, Arc<str>)>,
     /// The same for the `.C` value last read into a part's name.
     part_name: Option<(Fields, Arc<str>)>,
+    /// The `.N` value last read into a net name, and that name, shared in the same way.
+    net_name: Option<(Fields, Option<Arc<str>>)>,
     blocks: Vec<Vec<Object>>,
     frames: Vec<Frame>,
     objects: Vec<Object>,
     total_objects: usize,
     total_segments: usize,
+    total_points: usize,
     set: SetBudget,
     /// Read the attributes and count the operations only: no aperture, object, or copy is made.
     attributes_only: bool,
@@ -377,6 +383,7 @@ struct Reader {
 pub(crate) struct SetBudget {
     objects: usize,
     segments: usize,
+    points: usize,
     macros: MacroWork,
 }
 
@@ -385,6 +392,7 @@ impl Default for SetBudget {
         SetBudget {
             objects: MAX_SET_OBJECTS,
             segments: MAX_SET_SEGMENTS,
+            points: MAX_SET_POINTS,
             macros: MacroWork::default(),
         }
     }
@@ -448,11 +456,13 @@ fn read_within(
         attributes: Dictionary::default(),
         pad_name: None,
         part_name: None,
+        net_name: None,
         blocks: Vec::new(),
         frames: Vec::new(),
         objects: Vec::new(),
         total_objects: 0,
         total_segments: 0,
+        total_points: 0,
         set: *set,
         attributes_only,
         aperture_budget,
@@ -464,6 +474,7 @@ fn read_within(
     let result = r.commands(bytes).and_then(|()| r.finish());
     set.objects = set.objects.saturating_sub(r.total_objects);
     set.segments = set.segments.saturating_sub(r.total_segments);
+    set.points = set.points.saturating_sub(r.total_points);
     set.macros = r.set.macros;
     result
 }
@@ -623,6 +634,13 @@ impl Reader {
             .flattened_budget
             .checked_sub(points)
             .ok_or("layer tessellation resource limit exceeded")?;
+        self.total_points = self.total_points.saturating_add(points);
+        if self.total_points > self.set.points {
+            return Err(format!(
+                "the arcs and lines of the files of the set together make more than \
+                 {MAX_SET_POINTS} points"
+            ));
+        }
         self.total_objects += 1;
         self.total_segments += object.segments();
         if self.total_objects > MAX_OBJECTS {
@@ -1050,7 +1068,8 @@ impl Reader {
         else {
             return Ok(());
         };
-        if self.attributes_only {
+        // Nothing to repeat: a file of a few kilobytes could step billions of times over nothing.
+        if self.attributes_only || objects.is_empty() {
             return Ok(());
         }
         // The objects are already counted once; count the copies.
@@ -1423,11 +1442,12 @@ impl Reader {
             self.other_pad(owner);
         }
         let part = self.part();
+        let net = self.region_net();
         self.push(Object {
             dark: self.dark,
             areas,
             path,
-            net: self.region_net(),
+            net,
             pen,
             part,
         })
@@ -1508,11 +1528,12 @@ impl Reader {
             .map(|a| a.transformed(&t))
             .collect();
         let part = self.part();
+        let net = self.region_net();
         self.push(Object {
             dark: self.dark,
             areas,
             path: None,
-            net: self.region_net(),
+            net,
             pen: None,
             part,
         })?;
@@ -1568,12 +1589,21 @@ impl Reader {
         Some(name)
     }
 
-    /// The net the `.N` in force names, when it names exactly one real net.
-    fn region_net(&self) -> Option<Arc<str>> {
-        match self.attributes.object.get(".N")?.as_slice() {
+    /// The net the `.N` in force names, when it names exactly one real net. The name is shared
+    /// with the objects before it that the same value marks: a file gives it once for all.
+    fn region_net(&mut self) -> Option<Arc<str>> {
+        let fields = self.attributes.object.get(".N")?;
+        if let Some((last, name)) = &self.net_name {
+            if Arc::ptr_eq(last, fields) {
+                return name.clone();
+            }
+        }
+        let name: Option<Arc<str>> = match fields.as_slice() {
             [net] if !net.is_empty() && net != "N/C" => Some(Arc::from(net.as_str())),
             _ => None,
-        }
+        };
+        self.net_name = Some((fields.clone(), name.clone()));
+        name
     }
 
     /// Lists `owner` in [`LayerFile::other_pads`], unless it was the last one listed.
@@ -1857,6 +1887,7 @@ mod tests {
         let mut set = SetBudget {
             objects: 7,
             segments: 100,
+            points: 1_000,
             macros: MacroWork::default(),
         };
         let first = read_in_set(text.as_bytes(), &mut set).expect("fits");
@@ -1871,6 +1902,34 @@ mod tests {
         assert!(own.objects.is_empty());
         assert_eq!(own.function, first.function);
         assert_eq!(own.drawing_counts, first.drawing_counts);
+    }
+
+    // Original hand-written CC0 text: one square, whose 4 lines count as 5 points.
+    #[test]
+    fn the_files_of_a_set_share_one_point_budget() {
+        let text = format!("{HEAD}%ADD10R,2X2*%D10*X0Y0D03*M02*");
+        let mut set = SetBudget {
+            points: 8,
+            ..SetBudget::default()
+        };
+        assert!(read_in_set(text.as_bytes(), &mut set).is_ok());
+        assert_eq!(set.points, 3);
+        assert!(read_in_set(text.as_bytes(), &mut set)
+            .unwrap_err()
+            .contains("the files of the set together make more than"));
+    }
+
+    #[test]
+    fn objects_of_one_net_share_its_name() {
+        let f = read_text(&format!(
+            "{HEAD}%ADD10R,2X2*%%TO.N,GND*%D10*X0Y0D03*X1Y0D03*%TO.N,VCC*%X2Y0D03*%TD*%X3Y0D03*M02*"
+        ));
+        let nets: Vec<_> = f.objects.iter().map(|o| o.net.as_ref()).collect();
+        let [Some(a), Some(b), Some(c), None] = nets.as_slice() else {
+            panic!("{nets:?}");
+        };
+        assert!(Arc::ptr_eq(a, b));
+        assert_eq!((&***a, &***c), ("GND", "VCC"));
     }
 
     #[test]

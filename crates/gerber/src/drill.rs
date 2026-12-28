@@ -6,6 +6,9 @@ use board_model::Point;
 
 /// The most holes one drill file may make.
 pub(crate) const MAX_HOLES: usize = 1_000_000;
+/// The most holes the drill files of one set make together: a hit takes 3 bytes in a file and
+/// some 300 on a board.
+pub(crate) const MAX_SET_HOLES: usize = 2_000_000;
 /// The most tools one drill file may declare.
 const MAX_TOOLS: usize = 10_000;
 /// Why a drill file without its header is not read.
@@ -166,6 +169,17 @@ pub(crate) fn looks_like_drill_without_header(head: &[u8]) -> bool {
                 .all(|c| c.is_ascii_digit() || "XYG.+-".contains(c))
     });
     tool && hit
+}
+
+/// The holes of a set's drill files with those of one more file.
+pub(crate) fn in_set(before: usize, more: usize) -> Result<usize, String> {
+    let all = before.saturating_add(more);
+    if all > MAX_SET_HOLES {
+        return Err(format!(
+            "the drill files of the set together make more than {MAX_SET_HOLES} holes"
+        ));
+    }
+    Ok(all)
 }
 
 fn parse_attribute(line: &str) -> Option<(&str, Vec<String>)> {
@@ -474,7 +488,10 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
         if let Some(rest) = line.strip_prefix("G01") {
             let (to, _) = coords(rest, point, unit, fixed, lz)?;
             if routing && down {
-                path.push((point, to));
+                // A path of two lines is already one that is not read, however many follow.
+                if path.len() < 2 {
+                    path.push((point, to));
+                }
             } else {
                 counts.undefined += 1;
             }
@@ -612,6 +629,14 @@ mod tests {
         );
         assert_eq!(f.holes[2].at, Point { x: 1.0, y: 1.0 });
         assert!(f.warnings.is_empty(), "{:?}", f.warnings);
+    }
+
+    #[test]
+    fn the_drill_files_of_a_set_share_one_count_of_holes() {
+        let half = MAX_SET_HOLES / 2;
+        assert_eq!(in_set(half, half), Ok(MAX_SET_HOLES));
+        assert!(in_set(MAX_SET_HOLES, 1).is_err());
+        assert!(in_set(1, usize::MAX).is_err());
     }
 
     // Original hand-written CC0 text: a 10 by 10 mm rout that gives G01 on its first side only,

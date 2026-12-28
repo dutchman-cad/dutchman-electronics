@@ -65,6 +65,16 @@ const MAX_TEXT_STROKES: usize = 2_000_000;
 const MAX_COPIED_NAME_BYTES: usize = 128 << 20;
 /// The most characters one silkscreen text may hold.
 const MAX_TEXT_CHARS: usize = 100_000;
+/// The most bytes of all texts of a board that we draw. A text is drawn before its strokes can be
+/// counted, so texts past the stroke budget would still take their time.
+const MAX_TEXT_BYTES: usize = 4_000_000;
+/// The most element types that notes name; the rest are counted together.
+const MAX_KINDS: usize = 1000;
+/// The most characters of a name, and of an error's text, that a note repeats.
+const MAX_NOTE_NAME: usize = 200;
+const MAX_NOTE_TEXT: usize = 2000;
+/// The note that counts the characters of silkscreen texts that we cannot draw.
+const NO_GLYPH: &str = "text characters tscircuit's alphabet has no glyph for (left blank)";
 /// Lengths larger than this (mm) are refused as not a real board.
 const MAX_LENGTH: f64 = 100_000.0;
 
@@ -380,6 +390,12 @@ fn model_link(cad: &Value) -> Option<&str> {
         .find_map(|key| text(cad, key).filter(|url| !url.trim().is_empty()))
 }
 
+/// The start of a text, for a note: a file may hold very long ones, and repeat them.
+fn brief(text: &str, most: usize) -> &str {
+    let end = text.char_indices().nth(most).map(|(at, _)| at);
+    end.and_then(|at| text.get(..at)).unwrap_or(text)
+}
+
 fn text<'a>(e: &'a Value, key: &str) -> Option<&'a str> {
     e.get(key).and_then(Value::as_str)
 }
@@ -601,12 +617,37 @@ struct Reader {
     /// Counted things read that may not be as the source means them, by description.
     assumed: BTreeMap<String, usize>,
     copied: NameCopies,
+    /// The bytes of the texts drawn so far (see [`MAX_TEXT_BYTES`]).
+    text_bytes: usize,
 }
 
 impl Reader {
     fn skip(&mut self, what: &str) {
-        let n = self.skipped.entry(what.to_string()).or_default();
-        *n = n.saturating_add(1);
+        self.skip_many(what, 1);
+    }
+
+    fn skip_many(&mut self, what: &str, count: usize) {
+        if count > 0 {
+            let n = self.skipped.entry(what.to_string()).or_default();
+            *n = n.saturating_add(count);
+        }
+    }
+
+    /// Skips an element of a type we do not know, whose name comes from the file.
+    fn skip_kind(&mut self, kind: &str, what: &str) {
+        let what = format!("{} {what}", brief(kind, MAX_NOTE_NAME));
+        if self.skipped.len() < MAX_KINDS || self.skipped.contains_key(&what) {
+            self.skip(&what);
+        } else {
+            self.skip("elements of other types omitted");
+        }
+    }
+
+    /// Whether the text of this element may still be drawn; its bytes are counted.
+    fn text_fits(&mut self, e: &Value) -> bool {
+        let bytes = text(e, "text").map_or(0, str::len);
+        self.text_bytes = self.text_bytes.saturating_add(bytes);
+        self.text_bytes <= MAX_TEXT_BYTES
     }
 
     fn assume(&mut self, what: &str) {
@@ -615,6 +656,10 @@ impl Reader {
     }
 
     fn bad(&mut self, kind: &str) {
+        let mut kind = brief(kind, MAX_NOTE_NAME);
+        if self.unusable.len() >= MAX_KINDS && !self.unusable.contains_key(kind) {
+            kind = "other";
+        }
         let n = self.unusable.entry(kind.to_string()).or_default();
         *n = n.saturating_add(1);
     }
@@ -763,7 +808,13 @@ impl Reader {
         self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper".into() });
         self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON unspecified or unrecognized appearance uses the look of tscircuit's own 3D view: solder mask #0f4f30 (opaque, #17613b over copper), pads #ffe066, bare board #c9a26e, silkscreen #ffffff, board edge #386f50; silkscreen text in tscircuit's own stroke alphabet".into() });
         if let Some(material) = text(board, "material") {
-            self.notes.push(Note { severity: Severity::Info, message: format!("Circuit JSON board material: {material}; substrate uses the default FR4 appearance") });
+            self.notes.push(Note {
+                severity: Severity::Info,
+                message: format!(
+                    "Circuit JSON board material: {}; substrate uses the default FR4 appearance",
+                    brief(material, MAX_NOTE_NAME)
+                ),
+            });
         }
         let copper_layer = |name: Option<&str>| name.and_then(|n| layer_index.get(n).copied());
 
@@ -777,6 +828,8 @@ impl Reader {
         let mut text_parts: Vec<Option<&str>> = Vec::new();
         // Pen strokes drawn for silkscreen texts so far (see [`MAX_TEXT_STROKES`]).
         let mut text_strokes = 0usize;
+        // The errors of tscircuit that have a note of their own.
+        let mut listed_errors = 0usize;
         let mut graphics = Vec::new();
         let mut components = Vec::new();
         // The source component and `pcb_component` of each of those, for their CAD components.
@@ -1025,11 +1078,15 @@ impl Reader {
                             self.assume(what);
                         }
                         copper.extend(tracks);
+                        // The trace's net, looked up once for all vias of its route.
+                        let mut trace_net: Option<Option<String>> = None;
                         for (i, mut via) in vias.into_iter().enumerate() {
                             match &mut via {
                                 CopperItem::Via { at, .. } if explicit_vias.contains(&key(*at)) => {
                                     reused_vias = reused_vias.saturating_add(1);
-                                    if let Some(net) = copper_nets.resolve(e, &mut Vec::new()) {
+                                    let net = trace_net
+                                        .get_or_insert_with(|| copper_nets.resolve(e).0);
+                                    if let Some(net) = net.clone() {
                                         self.copied.add(&net, 1)?;
                                         route_via_nets.insert(key(*at), net);
                                     }
@@ -1081,6 +1138,10 @@ impl Reader {
                 }
                 "pcb_silkscreen_text" => {
                     let name = layer_name(e);
+                    if text_strokes > MAX_TEXT_STROKES || !self.text_fits(e) {
+                        self.skip("silkscreen texts past the stroke budget");
+                        continue;
+                    }
                     let bottom = name == Some("bottom");
                     let layer = if bottom { silk_bottom } else { silk_top };
                     match silk_text(e, layer, bottom) {
@@ -1105,9 +1166,7 @@ impl Reader {
                                 self.skip("knockout silkscreen texts (drawn as plain ink)");
                             }
                             set_owner(&mut self.copied, &mut silk.graphics, part)?;
-                            for _ in 0..missing {
-                                self.skip("text characters tscircuit's alphabet has no glyph for (left blank)");
-                            }
+                            self.skip_many(NO_GLYPH, missing);
                             text_strokes = text_strokes.saturating_add(silk.graphics.len());
                             if text_strokes > MAX_TEXT_STROKES {
                                 self.skip("silkscreen texts past the stroke budget");
@@ -1258,13 +1317,9 @@ impl Reader {
                     self.skip("fabrication notes (not part of the board model)")
                 }
                 k if k.ends_with("_error") => {
-                    let listed = self
-                        .notes
-                        .iter()
-                        .filter(|n| n.message.starts_with("tscircuit reported"))
-                        .count();
-                    if listed < MAX_LISTED_ERRORS {
-                        let message = text(e, "message").unwrap_or(k);
+                    if listed_errors < MAX_LISTED_ERRORS {
+                        listed_errors = listed_errors.saturating_add(1);
+                        let message = brief(text(e, "message").unwrap_or(k), MAX_NOTE_TEXT);
                         self.notes.push(Note {
                             severity: Severity::Warning,
                             message: format!("tscircuit reported: {message}"),
@@ -1274,15 +1329,18 @@ impl Reader {
                     }
                 }
                 k if k.starts_with("pcb_") => {
-                    self.skip(&format!("{k} elements omitted (not supported yet)"));
+                    self.skip_kind(k, "elements omitted (not supported yet)");
                 }
                 k if k == "cad_component"
                     || k.starts_with("source_")
                     || k.starts_with("schematic_") => {}
-                _ => self.skip(&format!("{kind} elements (not part of the board model)")),
+                _ => self.skip_kind(kind, "elements (not part of the board model)"),
             }
             if copper.len() > copper_start {
-                let name = copper_nets.resolve(e, &mut self.notes);
+                let (name, unresolved) = copper_nets.resolve(e);
+                if unresolved {
+                    self.skip("copper item(s) whose net link could not be resolved to one named source net: the net is omitted");
+                }
                 let pin = pin_names.of(e);
                 let part = owner_of(e);
                 let items = copper.len().saturating_sub(copper_start);

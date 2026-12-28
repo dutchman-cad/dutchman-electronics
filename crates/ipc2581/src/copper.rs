@@ -76,11 +76,17 @@ fn no_width(board: &board_model::Board, layer: Option<usize>) -> String {
     format!("line(s) of zero width on the layer {name:?} (they draw nothing)")
 }
 /// A line that states a width of zero draws nothing. On copper that is lost copper.
-fn lose_zero_width(losses: &mut BTreeMap<String, usize>, out: &ReadOutcome, layer: Option<usize>) {
+/// Elsewhere it is counted by its layer in `thin`, and the note is written once at the end.
+fn lose_zero_width(
+    losses: &mut BTreeMap<String, usize>,
+    thin: &mut BTreeMap<Option<usize>, usize>,
+    out: &ReadOutcome,
+    layer: Option<usize>,
+) {
     if is_copper(out, layer) {
         lose(losses, true, "drawn lines without a width we can draw");
     } else {
-        let n = losses.entry(no_width(&out.board, layer)).or_default();
+        let n = thin.entry(layer).or_default();
         *n = n.saturating_add(1);
     }
 }
@@ -207,7 +213,7 @@ struct ViaRingSizes {
     /// The ring's size on each of those layers that has a round pad.
     sizes: BTreeMap<usize, f64>,
 }
-/// The most bytes of net and part names copied onto the objects that carry them.
+/// The most bytes of net, part, drill, and layer names copied onto the objects that carry them.
 const MAX_COPIED_NAME_BYTES: usize = 256 * 1024 * 1024;
 /// The most bytes of dictionary names kept beside the references inside their entries.
 const MAX_ENTRY_NAME_BYTES: usize = 64 * 1024 * 1024;
@@ -302,6 +308,8 @@ pub(super) fn read(
     // Padstacks whose hole definition has no plating status.
     let mut unstated_stacks = BTreeSet::<String>::new();
     let mut losses = BTreeMap::<String, usize>::new();
+    let mut thin = BTreeMap::<Option<usize>, usize>::new();
+    let mut named = Named::default();
     let mut ids = BTreeSet::new();
     let mut entry = String::new();
     let mut stacks = BTreeMap::<String, Option<String>>::new();
@@ -912,7 +920,7 @@ pub(super) fn read(
                             lose(
                                 &mut losses,
                                 is_copper(out, layer),
-                                &format!("line ends ({end})"),
+                                &format!("line ends ({})", named.shown(end)),
                             );
                         } else if let Ok(width) = size(&a, "lineWidth") {
                             if net.is_some() && is_copper(out, layer) {
@@ -952,14 +960,15 @@ pub(super) fn read(
                             if width <= 0.0 && drawn {
                                 line = None;
                                 polyline.clear();
-                                lose_zero_width(&mut losses, out, layer);
+                                lose_zero_width(&mut losses, &mut thin, out, layer);
                             } else {
                                 if let Some(end) =
                                     desc.get("lineEnd").filter(|s| drawn && *s != "ROUND")
                                 {
                                     *losses
                                         .entry(format!(
-                                            "line ends ({end}) of lines drawn with round ends"
+                                            "line ends ({}) of lines drawn with round ends",
+                                            named.shown(end)
                                         ))
                                         .or_default() += 1;
                                 }
@@ -1118,11 +1127,15 @@ pub(super) fn read(
                         let copper = is_copper(out, layer);
                         match width_of(&a) {
                             Ok(width) if width <= 0.0 => {
-                                lose_zero_width(&mut losses, out, layer);
+                                lose_zero_width(&mut losses, &mut thin, out, layer);
                             }
                             Ok(width) => {
                                 if let Some(end) = a.get("lineEnd").filter(|s| *s != "ROUND") {
-                                    lose(&mut losses, copper, &format!("line ends ({end})"));
+                                    lose(
+                                        &mut losses,
+                                        copper,
+                                        &format!("line ends ({})", named.shown(end)),
+                                    );
                                 } else if emit_line(
                                     &kind,
                                     &b,
@@ -1211,8 +1224,9 @@ pub(super) fn read(
                             .zip(size(&a, "diameter").ok())
                             .zip(a.get("platingStatus"));
                         if let Some(((at, diameter), status)) = read {
-                            let key = (geometry.clone(), at.x.to_bits(), at.y.to_bits());
-                            let hole = (diameter, status.clone(), layer_name.clone());
+                            // One Set and one layer can hold very many drill records.
+                            let key = (names.copy(&geometry)?, at.x.to_bits(), at.y.to_bits());
+                            let hole = (diameter, status.clone(), names.copy(&layer_name)?);
                             match holes.entry(key) {
                                 std::collections::btree_map::Entry::Vacant(slot) => {
                                     slot.insert(hole);
@@ -1543,7 +1557,7 @@ pub(super) fn read(
                     Some(LayerKind::Paste) => "paste",
                     _ => "drawn pad",
                 };
-                let what = format!("unsupported {what} shape ({})", p.shape);
+                let what = format!("unsupported {what} shape ({})", named.shown(&p.shape));
                 lose(&mut losses, false, &what);
                 continue;
             };
@@ -1658,7 +1672,7 @@ pub(super) fn read(
             lose(
                 &mut losses,
                 !noncopper,
-                &format!("unsupported {what} shape ({})", p.shape),
+                &format!("unsupported {what} shape ({})", named.shown(&p.shape)),
             );
             continue;
         };
@@ -1920,6 +1934,10 @@ pub(super) fn read(
     }
     if !protections.is_empty() {
         losses.insert("unmatched via protection pads".into(), protections.len());
+    }
+    for (layer, count) in thin {
+        let n = losses.entry(no_width(&out.board, layer)).or_default();
+        *n = n.saturating_add(count);
     }
     for (kind, count) in losses {
         out.notes.push(Note {

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use board_model::{CopperItem, PartFields, Placement, Point, Severity, Side};
+use board_model::{CopperItem, PartFields, Placement, Point, Severity, Side, MAX_INPUT_BYTES};
 
 use crate::assemble::Notes;
 use crate::layer::{FlashKind, LayerFile, Object, PadFlash};
@@ -19,6 +19,9 @@ const MAX_LISTED: usize = 20;
 const MAX_HEIGHT: f64 = 1000.0;
 /// The most pad-against-clear-object comparisons one copper layer gets when taking its pads.
 pub(crate) const MAX_PAD_CHECKS: usize = 10_000_000;
+/// The bytes of attribute values that the parts of a set may copy. A file gives an attribute once
+/// for all the flashes after it, so a few hundred kilobytes could ask for gigabytes.
+pub(crate) const MAX_COPIED_VALUES: usize = MAX_INPUT_BYTES;
 /// The most distinct unread attribute names named in a note each; the rest are counted together.
 pub(crate) const MAX_UNREAD_NAMES: usize = 64;
 
@@ -51,6 +54,9 @@ pub(crate) struct Tally {
     /// Unread attributes past [`MAX_UNREAD_NAMES`] names: how many times one was on a part.
     unread_more: usize,
     part_fields: PartFields,
+    /// The bytes of attribute values that the parts copied: past [`MAX_COPIED_VALUES`] the set is
+    /// refused.
+    pub copied: usize,
 }
 
 pub(crate) fn listed(list: &[String]) -> String {
@@ -105,6 +111,14 @@ pub(crate) fn read(
     ));
     let mut parts = Vec::new();
     for flash in &file.components {
+        tally.copied = flash
+            .attributes
+            .iter()
+            .flat_map(|(_, values)| values.iter())
+            .fold(tally.copied, |n, v| n.saturating_add(v.len()));
+        if tally.copied > MAX_COPIED_VALUES {
+            break;
+        }
         let get = |key: &str| {
             flash
                 .attributes
