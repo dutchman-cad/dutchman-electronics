@@ -679,17 +679,17 @@
   },
   "offset-pads.PcbDoc/default": {
     "board.step": "910c4af26a98607f4d492677dc1e5ed39ec0cc4008b00b48cea5590f608c07ac",
-    "manifest.json": "2a152c72983e6a067b264d58cb85a6e5ae7011b9f8903f426c005b8e140119bd",
+    "manifest.json": "9ed5fdf892555599e6c1791080161a1970aa39b6f8538847bf97a5f2b9acd37e",
     "plating.step": "67b2b96f6b64c55251cde3e672b9d3bc15a164a08a12c878bdcc477cd8cdf587"
   },
   "offset-pads.PcbDoc/laminate-all-conformal": {
     "board.step": "910c4af26a98607f4d492677dc1e5ed39ec0cc4008b00b48cea5590f608c07ac",
-    "manifest.json": "ab7927504496d46925195887733ef835e5b46af3ba0288e878fbe4102becc51e",
+    "manifest.json": "64c4172f508979b62c3db8a97c0d5ef35f4d6424309c58d7dfed34e82a413d71",
     "plating.step": "67b2b96f6b64c55251cde3e672b9d3bc15a164a08a12c878bdcc477cd8cdf587"
   },
   "offset-pads.PcbDoc/laminate-all-flat": {
     "board.step": "910c4af26a98607f4d492677dc1e5ed39ec0cc4008b00b48cea5590f608c07ac",
-    "manifest.json": "16629e03cb3512a7513e1321792f112ca76714464dc9ec8d2b54bc98480c75b9",
+    "manifest.json": "c55d2afcb956b291a7868da6761f19e203eb4bc14a438bea389fe9d350fd18c7",
     "plating.step": "67b2b96f6b64c55251cde3e672b9d3bc15a164a08a12c878bdcc477cd8cdf587"
   },
   "one-arc.PcbDoc/default": {
