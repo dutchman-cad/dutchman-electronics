@@ -142,3 +142,42 @@ fn unrelated_labels_do_not_prove_a_button_or_jumper_state() {
     assert_eq!(data["buttons"], json!([]));
     assert_eq!(data["jumpers"][1]["state"], "unknown");
 }
+
+#[cfg(all(feature = "eagle", feature = "tscircuit"))]
+#[test]
+fn a_button_of_the_schematic_stays_one_through_circuit_json() {
+    use dutchman_electronics::convert::{self, Target};
+    let folder = std::env::temp_dir().join(format!("de-controls-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = folder.join("new.circuit.json");
+    let mut notes = Vec::new();
+    let outcome = convert::run_seen(
+        &convert::Request {
+            input: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/controls/controls.brd"),
+            target: Target::Tscircuit,
+            out: out.clone(),
+            notes: false,
+            strict: false,
+            force: true,
+            board: None,
+            project: None,
+            entry: None,
+            layer_map: Default::default(),
+            look: Default::default(),
+            model_map: None,
+            module_map: None,
+            heatsink_map: None,
+        },
+        &mut |seen| notes = seen.notes.iter().map(|n| n.message.clone()).collect(),
+    );
+    outcome.written.unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+    std::fs::remove_dir_all(&folder).ok();
+    let (data, _) = read("new.circuit.json", &text, Bodies::None);
+    assert_eq!(data["buttons"][0]["ref"], "SW1");
+    assert_eq!(data["buttons"].as_array().unwrap().len(), 1);
+    // The schematic's pin names are not in the new file, and a note names the part.
+    assert_eq!(data["buttons"][0]["closes"], "unknown");
+    let said = |note: &String| note.contains("which pins close: \"SW1\"");
+    assert!(notes.iter().any(said), "{notes:?}");
+}

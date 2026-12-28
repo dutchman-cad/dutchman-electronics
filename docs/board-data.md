@@ -50,7 +50,14 @@ sinks also the pours with their nets. Otherwise the list is left out instead of 
 | Gerber | no | no: we do not look in these files | no | left out | no |
 
 We look for encoders, switches, relays, and buzzers in KiCad, Eagle, and Fusion Electronics boards only,
-and leave their four lists out for the other formats.
+and leave their four lists out for the other formats. One case is an exception: in a Circuit JSON
+file, a part whose `ftype` is `simple_switch` is listed in `switches`, and the other three lists stay
+out.
+
+A conversion to Circuit JSON gives each part of `buttons` the `ftype` `simple_push_button`, and each
+part of `switches` `simple_switch`. It then reads the new file back. A note names each control that
+this read does not list, or says less about, such as which pins close. The board data file beside
+the new file is made from the source.
 
 When a board has no connector, the file of a KiCad, Eagle, or Fusion Electronics board has an empty
 `connectors` list, and the file of any other board has none.

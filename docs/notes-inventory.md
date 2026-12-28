@@ -1187,3 +1187,12 @@ work safeguards, not limits on ordinary board sizes.
 | Source | Reported assumption or omission |
 |---|---|
 | `crates/board-neutral/src/repair.rs` | `target.feature_dropped`: a drawing with a non-finite coordinate is omitted on its own, with its path and the validation reason; the remaining board is kept. |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give no kind of switch |
+
+## Controls that a conversion to Circuit JSON does not keep
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/carried.rs` | Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
+| `crates/dutchman-electronics/src/board_data/carried.rs` | Circuit JSON has no kind of part for an encoder, a relay, or a buzzer. Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
+| `crates/dutchman-electronics/src/board_data/carried.rs` | The new file does not say all that the source says of how these work, such as which pins close: {names}. The board data file beside it does. |

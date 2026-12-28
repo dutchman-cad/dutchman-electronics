@@ -423,7 +423,8 @@ fn convert(
     let mut table_notes = Vec::new();
     let maps = (modules.as_ref(), heatsinks.as_ref());
     let stated = (lights.as_slice(), &mut table_notes);
-    let board_data = board_data(&format, &outcome, &input, maps, stated);
+    let source = (input.path.as_path(), &input.bytes[..]);
+    let board_data = board_data(&format, &outcome, source, maps, stated);
     outcome.notes.extend(table_notes);
     let budget = limits(request.target);
     // Only a target that takes model files gets the ones we make for bodies.
@@ -477,6 +478,13 @@ fn convert(
     let own_rules = format == board_model::InputFormat::name(&kicad_pcb::KiCad);
     #[cfg(not(feature = "kicad"))]
     let own_rules = false;
+    #[cfg(feature = "tscircuit")]
+    if let Some(built) = board_data
+        .as_ref()
+        .filter(|_| request.target == Target::Tscircuit)
+    {
+        crate::board_data::carried::mark(&mut document, &built.data);
+    }
     let encoded =
         encode(&document, request.target, project.as_deref(), !own_rules).map_err(|e| {
             format!(
@@ -487,6 +495,18 @@ fn convert(
             )
         })?;
     let mut notes = encoded.notes;
+    #[cfg(feature = "tscircuit")]
+    if let Some(built) = board_data
+        .as_ref()
+        .filter(|_| request.target == Target::Tscircuit)
+    {
+        let back = read_back_board_data(&request.out, &encoded.bytes);
+        notes.extend(crate::board_data::carried::lost(
+            &document,
+            &built.data,
+            back.as_ref().map(|b| &b.data),
+        ));
+    }
     if request.target == Target::Kicad {
         // Notes of the document that are not true of a KiCad board: a board rule that it holds as
         // its own setting, and the purpose of a layer that it keeps.
@@ -635,7 +655,7 @@ fn format_id(name: &str) -> Option<&'static str> {
 fn board_data(
     format: &str,
     outcome: &board_model::ReadOutcome,
-    input: &package::Input,
+    (path, bytes): (&Path, &[u8]),
     (modules, heatsinks): (
         Option<&crate::module_map::ModuleMap>,
         Option<&crate::heatsink_map::HeatsinkMap>,
@@ -658,8 +678,8 @@ fn board_data(
             embedded: &outcome.models,
             format: id,
             name: &board.name,
-            path: &input.path,
-            bytes: &input.bytes,
+            path,
+            bytes,
             bodies: Default::default(),
             planes,
             modules,
@@ -675,6 +695,16 @@ fn board_data(
         },
         table_notes,
     )
+}
+
+/// The board data of the new Circuit JSON file, as a later read of it finds it.
+#[cfg(feature = "tscircuit")]
+fn read_back_board_data(out: &Path, bytes: &[u8]) -> Option<crate::board_data::Built> {
+    let reader = tscircuit_json::CircuitJson;
+    let outcome = reader.read_design(bytes, None).ok()?;
+    let format = board_model::InputFormat::name(&reader);
+    let maps = (None, None);
+    board_data(format, &outcome, (out, bytes), maps, (&[], &mut Vec::new()))
 }
 
 /// `board.kicad_pcb` and `board.circuit.json` give `board.board-data.json` beside them.

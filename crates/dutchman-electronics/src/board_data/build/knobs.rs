@@ -12,10 +12,10 @@ use board_model::circuit::MAX_FACT_BYTES;
 use board_model::{Placement, Side};
 use serde_json::{json, Map, Value};
 
-use super::{nodes, supplies, Facts, Notes, Request, Source};
+use super::{formats, nodes, supplies, Facts, Notes, Request, Source};
 use crate::board_data::nets::{combine, Graph, Lighting};
 use crate::board_data::{model::number, Knobs, LitWhen};
-use names::{describe, Description, Family};
+use names::{describe, Description, Family, SWITCH_KIND};
 use pads::Pads;
 use roles::{both, contacts, Role, Roles};
 use turns::Turns;
@@ -24,8 +24,21 @@ use turns::Turns;
 const MAX_KNOBS: usize = 10_000;
 
 /// Whether one of the lists takes the part, so that it is no button, jumper, or test point.
-pub(super) fn takes(part: &Placement, facts: &Facts, shared: bool) -> bool {
-    describe(part, facts, shared).is_some()
+pub(super) fn takes(request: &Request<'_>, part: &Placement, facts: &Facts, shared: bool) -> bool {
+    listed(request, part, facts, shared).is_some()
+}
+
+/// What the lists take the part as. Of a format in which we only look for switches, a part that
+/// the file itself calls one, and nothing else.
+fn listed(
+    request: &Request<'_>,
+    part: &Placement,
+    facts: &Facts,
+    shared: bool,
+) -> Option<Description> {
+    let all = formats::is_first(request.format);
+    let names = describe(part, facts, shared).filter(|_| all || part.source_kind == SWITCH_KIND);
+    names.filter(|d| all || d.family.known().is_some_and(|f| f.0 == Family::Switch))
 }
 
 /// A part of the lists.
@@ -255,8 +268,10 @@ fn positions<'a>(
 fn switch(out: &mut Entry, part: &Part<'_>, pads: &Pads<'_>, roles: &Roles<'_>, notes: &mut Notes) {
     let reference = part.placed.designator.as_str();
     let kind = part.names.kind.known();
-    if kind.is_none() {
+    if part.names.kind.conflict {
         notes.add("its names give different kinds of switch", reference);
+    } else if kind.is_none() {
+        notes.add("its names give no kind of switch", reference);
     }
     let found = positions(&part.names, pads, roles);
     if found.is_none() {
@@ -437,7 +452,7 @@ fn parts<'a>(
     for (index, placed) in request.board.components.iter().enumerate() {
         let reference = placed.designator.as_str();
         let shared = shared.contains(reference);
-        let Some(names) = describe(placed, facts, shared) else {
+        let Some(names) = listed(request, placed, facts, shared) else {
             continue;
         };
         *seen = true;
@@ -484,7 +499,10 @@ pub(super) fn read(
     leds: &[usize],
     notes: &mut Notes,
 ) -> Knobs {
-    let mut out = Knobs::default();
+    let mut out = Knobs {
+        only_switches: !formats::is_first(request.format),
+        ..Knobs::default()
+    };
     let parts = parts(request, facts, shared, &mut out.seen, notes);
     if parts.is_empty() {
         return out;
