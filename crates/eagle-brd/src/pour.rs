@@ -304,10 +304,11 @@ fn every_lobe(area: &Area) -> Result<Area, ReadError> {
     }
     Ok(all)
 }
-/// What a drawn area covers that goes around some place twice, such as a hole drawn the same way
-/// as the outline around it: everything that it goes around (the nonzero rule, as for a pour).
-/// Each piece is an outline with its holes. `None` for any other area, which keeps its own edges,
-/// and for one that is beyond what is left for crossings.
+/// What a drawn area covers whose outline goes around some place twice, such as a hole drawn the
+/// same way as the outline that a slit joins it to: everything that the outline goes around (the
+/// nonzero rule, as for a pour), without the holes that are stated apart from it. Which way those
+/// are drawn means nothing. Each piece is an outline with its holes. `None` for any other area, which
+/// keeps its own edges, and for one that is beyond what is left for crossings.
 pub(super) fn twice_around(
     outline: &Contour,
     holes: &[Contour],
@@ -317,10 +318,10 @@ pub(super) fn twice_around(
     if outline.segments.len() < 2 {
         return None;
     }
-    let drawn = area(outline, holes).ok()?;
-    checked(drawn.clone()).ok()?;
+    checked(area(outline, holes).ok()?).ok()?;
+    let drawn = area(outline, &[]).ok()?;
     check_crossings(&drawn, 0.0, left, "a mask opening").ok()?;
-    let nonzero = every_lobe(&drawn).ok()?;
+    let mut nonzero = every_lobe(&drawn).ok()?;
     let empty = MultiPolygon::new(Vec::new());
     let mut odd = 0.0;
     for polygon in &drawn.0 {
@@ -331,6 +332,12 @@ pub(super) fn twice_around(
     }
     if nonzero.unsigned_area() - odd <= TWICE_AREA {
         return None;
+    }
+    for hole in holes {
+        let hole = area(hole, &[]).ok()?;
+        check_crossings(&hole, 0.0, left, "a mask opening").ok()?;
+        let hole = every_lobe(&hole).ok()?;
+        nonzero = catch_unwind(AssertUnwindSafe(|| nonzero.difference(&hole))).ok()?;
     }
     // A slit leaves slivers that are no larger than the rounding: they are no part of the drawing.
     let real =
