@@ -32,7 +32,7 @@ fn read_changed(
         assert!(text.contains(old), "{board}: {old}");
         input.bytes = text.replacen(old, new, 1).into_bytes();
     }
-    package::read_design(&input, None, None, &LayerMap::parse(map)?).map(|(_, out)| out)
+    package::read_design_mapped(&input, None, None, &LayerMap::parse(map)?).map(|(_, out)| out)
 }
 
 fn read(board: &str, map: &str) -> Result<ReadOutcome, String> {
@@ -417,17 +417,41 @@ fn two_copper_layers_in_one_place_are_one_layer() {
 
 /// The track of GND on the back lies under the track of SIG on the front here.
 #[test]
-fn copper_layers_that_would_short_two_nets_stay_apart() {
+fn copper_layers_that_short_two_nets_are_named() {
     let crossing = Some(("(start 110 120)", "(start 115 105)"));
     read_changed(TRACKS, crossing, "").unwrap();
-    let why = read_changed(TRACKS, crossing, "B.Cu=copper-1").unwrap_err();
-    assert!(
-        why.contains(
-            "layer mapping: F.Cu and B.Cu cannot be one copper layer: copper of the nets GND and \
-             SIG would touch"
-        ),
-        "{why}"
-    );
+    let shorts = |out: &ReadOutcome| {
+        let words = "layer mapping: F.Cu and B.Cu are one copper layer now, and copper of the \
+                     nets GND and SIG touches there";
+        out.notes
+            .iter()
+            .any(|n| n.severity == Severity::Warning && n.message.starts_with(words))
+    };
+    let joined = read_changed(TRACKS, crossing, "B.Cu=copper-1").unwrap();
+    assert!(shorts(&joined), "{:?}", joined.notes);
     // A swap shorts nothing.
-    read_changed(TRACKS, crossing, "B.Cu=copper-1\nF.Cu=copper-2").unwrap();
+    let swapped = read_changed(TRACKS, crossing, "B.Cu=copper-1\nF.Cu=copper-2").unwrap();
+    assert!(!shorts(&swapped), "{:?}", swapped.notes);
+}
+
+/// The layer of the outline is accepted where a read accepts it, and the board keeps its edge.
+#[test]
+fn a_mapping_of_the_outline_layer_stays_accepted() {
+    for (board, edge) in [
+        (TRACKS, "Edge.Cuts"),
+        (
+            "eagle-brd/tests/boards/fusion/f03-smd/f03-smd.brd",
+            "Dimension",
+        ),
+    ] {
+        let plain = read(board, "").unwrap().board;
+        for role in ["silkscreen-top", "none"] {
+            let out = read(board, &format!("{edge}={role}")).unwrap();
+            assert_eq!(out.board, plain, "{board}: {role}");
+            let kept = format!(
+                "layer mapping: {edge} is the board edge and keeps its role in the new file"
+            );
+            assert!(out.notes.iter().any(|n| n.message == kept), "{board}");
+        }
+    }
 }
