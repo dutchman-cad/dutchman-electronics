@@ -1929,8 +1929,8 @@ Pours that differ in one setting each
 pour-settings.PcbDoc  (from empty-outline)
     Made on 2026-12-28 in Altium Designer 26.12.2 for issue #525, by my own script except where
     noted. Two nets, GND and SIG, and the board's own rules (Clearance 10mil, PolygonConnect
-    Relief with an air gap of 10mil, a conductor of 10mil, and 4 entries). Six solid polygon pours
-    on Top Layer, net GND, all of one shape. Relative to the lower left corner of each:
+    Relief with an air gap of 10mil, a conductor of 10mil, and 4 entries). Nine solid polygon
+    pours on Top Layer, net GND. Pours 1 to 6 are all of one shape. Relative to the lower left corner of each:
         body      (0, 0) to (14, 5.5)
         necks     four strips from y 5.5 to 8.5, centers x 2, 4, 6, 8, widths 0.100, 0.200, 0.300,
                   0.400; and one 0.200 wide from y 5.5 to 6.5 at x 12, which carries a head from
@@ -1967,8 +1967,21 @@ pour-settings.PcbDoc  (from empty-outline)
             6200.0124 square mil, so the unit is the square of 1/10000 mil
         5   REMOVEISLANDSBYAREA=FALSE in place of TRUE
         6   REMOVEDEAD=TRUE in place of FALSE
-    Other than these and the outline, the records differ only in POURINDEX, and in SELECTION, which
-    is TRUE on 5 because it was selected when I saved.
+    Pours 7 to 9 lie between the two rows, with the settings of pour 1 except for one each, set by
+    hand. I repoured all nine. Relative to the lower left corner of each:
+        7   corner (2, 12.25). Body (0, 0) to (14, 2.2), and four strips from y 2.2 to 3.7, centers
+            x 2, 4, 6, 8, widths 0.100, 0.200, 0.300, 0.400. GND pad, round 1.000, hole 0.500, at
+            (1.5, 1.1). Obey Rules is on, beside Remove Necks Less Than: the panel then shows
+            0.254mm, the minimum of the Width rule, and only the strips of 0.300 and 0.400 are left.
+            NECKWIDTHTHRESHOLD=10mil, and a field that no other pour has: NECKWIDTHFROMRULE=TRUE
+        8   corner (18, 12.25). Body (0, 0) to (14, 4). GND pad as in 7 at (2, 2), a GND track from
+            (4, 2) to (9, 2), 0.200 wide, that touches nothing else, and a GND via 0.600/0.300 at
+            (11.5, 2). Pour Over Same Net Polygons Only, as pours 1 to 7: POUROVER=FALSE and
+            POUROVERSTYLE=2. The pour keeps 0.254 from the track. Pad and via have reliefs
+        9   corner (34, 12.25). As 8, with Pour Over All Same Net Objects: POUROVER=TRUE and
+            POUROVERSTYLE=1. The pour covers the track. Pad and via still have reliefs
+    Copper of 7, 8, and 9: 30.753, 50.415, and 54.423 mm2, one region each.
+    Other than these and the outline, the records differ only in POURINDEX.
     It went through the same privacy steps as the others (no font was embedded).
 
 Paths inside the files

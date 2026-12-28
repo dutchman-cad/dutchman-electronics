@@ -259,7 +259,7 @@ fn an_outline_that_crosses_itself_gives_up_the_zone_and_keeps_the_copper() {
 }
 
 #[test]
-fn kicad_gets_the_saved_fill_as_copper_and_circuit_json_the_same_pours() {
+fn kicad_gets_the_pours_as_zones_and_circuit_json_the_same_copper() {
     let source = read("small-board.PcbDoc");
     let mut plain = source.clone();
     plain.pours.clear();
@@ -270,9 +270,9 @@ fn kicad_gets_the_saved_fill_as_copper_and_circuit_json_the_same_pours() {
     };
     let (text, before) = (kicad(&doc), kicad(&plain));
     let count = |text: &str, start: &str| text.lines().filter(|l| l.starts_with(start)).count();
-    // No minimum width is read, so a refill could open connections: KiCad gets no zone.
-    assert_eq!(count(&text, "(zone "), 0);
-    assert_eq!(count(&text, "(gr_poly "), 2);
+    // The clearance, the minimum width, and the relief are read, so KiCad can fill them again.
+    assert_eq!(count(&text, "(zone "), 2);
+    assert_eq!(count(&text, "(gr_poly "), 0);
     assert_eq!(count(&before, "(gr_poly "), 2);
     let pours = |doc: &Document| {
         let written =
@@ -293,8 +293,8 @@ fn kicad_gets_the_saved_fill_as_copper_and_circuit_json_the_same_pours() {
     assert_eq!(pours(&doc), pours(&plain));
 }
 
-/// A reader that knows a pour's minimum width and islands gets a KiCad zone. No reader knows
-/// them yet, so this states them on the pours of small-board, whose clearance and relief we read.
+/// A reader that knows a pour's minimum width and islands gets a KiCad zone. This states each kind
+/// of island removal on the pours of small-board.
 #[test]
 fn a_minimum_width_and_the_islands_reach_the_zone() {
     for (islands, enabled, min_area, tokens) in [

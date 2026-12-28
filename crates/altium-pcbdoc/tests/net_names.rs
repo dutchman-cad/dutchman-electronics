@@ -60,7 +60,8 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
         "pour-modes.PcbDoc" => &[("region", &[Some("GND")]), ("track", &[Some("GND")])],
         "pour-settings.PcbDoc" => &[
             ("pad", &[Some("GND")]),
-            ("track", &[Some("SIG")]),
+            ("via", &[Some("GND")]),
+            ("track", &[Some("GND"), Some("SIG")]),
             ("region", &[Some("GND")]),
         ],
         "small-board.PcbDoc" => &[
