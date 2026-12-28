@@ -599,6 +599,7 @@ pub(crate) fn read_set(
                             kind: LayerKind::Other,
                             side: None,
                             purpose: None,
+                            work: None,
                         }),
                         name: r.name.as_str(),
                         file: l.as_mut(),
