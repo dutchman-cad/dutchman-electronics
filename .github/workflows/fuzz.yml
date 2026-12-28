@@ -20,6 +20,8 @@ jobs:
           - "-p dutchman-electronics --test '[n-z]*'"
           - "-p gerber -p kicad-pcb -p ipc2581"
           - "-p odbpp -p eagle-brd -p board-model -p board-neutral"
+          - "-p altium-pcbdoc -p tscircuit-json -p board-text -p board-step"
+          - "-p easyeda -p fritzing -p gencad -p librepcb -p kicad-sch -p kicad-sexpr"
           - "-p dutchman-board-core -p dutchman-board-model -p dutchman-board-format-neutral -p dutchman-board-cli -p dutchman-board-format-kicad -p dutchman-board-format-tscircuit"
     steps:
       - uses: actions/checkout@v4
