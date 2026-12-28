@@ -518,14 +518,17 @@ fn copper_on_an_inner_layer_outside_the_stack_is_counted() {
     }
     let about: Vec<_> = notes
         .iter()
-        .filter(|n| n.field_paths == ["/boards/b/layers/a-unused"])
+        .filter(|n| n.message.contains("\"Spare\""))
         .collect();
     assert_eq!(about.len(), 1);
     assert_eq!(about[0].count, 3);
-    assert!(
-        about[0].message.contains("\"Spare\""),
-        "{}",
-        about[0].message
+    assert_eq!(
+        about[0].field_paths,
+        [
+            "/boards/b/routes/stray",
+            "/boards/b/vias/v/padstack/layers/a-unused",
+            "/boards/b/footprints/fp/pads/all/padstack/layers/a-unused"
+        ]
     );
 }
 

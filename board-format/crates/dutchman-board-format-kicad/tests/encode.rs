@@ -604,14 +604,16 @@ fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
     assert_eq!(text, before);
     let about: Vec<_> = notes
         .iter()
-        .filter(|n| n.field_paths == [path.as_str()])
+        .filter(|n| n.message.contains("\"Spare\""))
         .collect();
     assert_eq!(about.len(), 1);
     assert_eq!(about[0].count, 2);
-    assert!(
-        about[0].message.contains("\"Spare\""),
-        "{}",
-        about[0].message
+    assert_eq!(
+        about[0].field_paths,
+        [
+            "/boards/b/routes/stray",
+            "/boards/b/vias/through/padstack/layers/a-unused"
+        ]
     );
     assert!(has_note(&notes, &format!("/boards/{id}/routes/stray")));
 }

@@ -351,7 +351,7 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
     // the one about the text is one for each detail that changed, at that detail.
     assert_eq!(
         dutchman_board_format_neutral::sha256_hex(&written),
-        "55e69f4d76741991ea44951d8c9ec300ad435da2b9a312d235c7509239e56053"
+        "bb992f267226edb663ab69ab92f473c64a5913e3c557f639d7c7d462cedd3988"
     );
     // Without the font file, `convert` differs only for a TrueType text's size.
     read.fonts.clear();

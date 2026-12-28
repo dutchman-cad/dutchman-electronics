@@ -137,7 +137,7 @@ Our board adapter sends most text on copper as copper regions, not as text: see
 
 Loss notes use the neutral document's own paths, such as `/boards/b/vias/v`, so each note leads to
 its object. A pad is in its footprint, so what is lost of it is at `/boards/b/footprints/f/pads/p`,
-once, however many parts use the footprint. The net of a pad is in the part, at
+listed once, however many parts use the footprint. The net of a pad is in the part, at
 `/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0` or `~1` in a path. One helper,
 `paths.rs` of `dutchman-board-model`, makes these paths for both writers. The hole of an unplated pad
 belongs to one part, so its `pcb_hole_id` names the part: `/boards/b/components/c/pads/p/drills/0`.
@@ -745,9 +745,10 @@ boards and reads tenting, margins, rounded corners, turned slots, and a bare hol
 ### Notes that count objects
 
 One note can stand for many objects, such as the copper on a layer that the stack does not have, or
-the drawings of a layer that has no element. Its `field_paths` lists every object that its `count`
-counts, each once. After 10,000 objects the list stops: then `omitted_examples` says how many it
-leaves out, and the sentence says that the list is cut.
+the drawings of a layer that has no element. Its `count` counts every time the same is said, so a
+pad of a footprint that two parts use counts twice. Its `field_paths` lists each path once, and
+`omitted_examples` is the difference. After 10,000 paths the list stops, and the sentence says that
+it is cut.
 
 ## Keepouts
 
