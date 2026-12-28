@@ -18,6 +18,12 @@ const MAX_NAME_BYTES: usize = 4096;
 /// The drawings that a package has beside its outline.
 const ASSEMBLY_DRAWINGS: &str =
     "package assembly drawings (only those on the file's own layers are read)";
+/// The longest number we read. A line description's width is read again for each line that uses it.
+const MAX_NUMBER_BYTES: usize = 1024;
+/// The most different names from the file that notes give, and the most characters of each. The rest
+/// share one note.
+const MAX_NAMED: usize = 1000;
+const MAX_NAMED_CHARS: usize = 200;
 /// The attributes that hold such names.
 const NAMES: [&str; 20] = [
     "OEMDesignNumber",
@@ -142,7 +148,27 @@ fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
         .map(String::as_str)
         .ok_or_else(|| bad(format!("missing {k}")))
 }
+/// The names that the notes give, so that a file of many or long names gets few and short notes.
+#[derive(Default)]
+struct Named(std::collections::BTreeSet<String>);
+impl Named {
+    /// The name as a note gives it: its start, or "others" once enough names are given.
+    fn shown<'a>(&mut self, name: &'a str) -> &'a str {
+        let end = name.char_indices().nth(MAX_NAMED_CHARS).map(|(at, _)| at);
+        let name = end.and_then(|at| name.get(..at)).unwrap_or(name);
+        if !self.0.contains(name) {
+            if self.0.len() >= MAX_NAMED {
+                return "others";
+            }
+            self.0.insert(name.to_string());
+        }
+        name
+    }
+}
 fn num(s: &str) -> Result<f64, ReadError> {
+    if s.len() > MAX_NUMBER_BYTES {
+        return Err(bad("number outside limits"));
+    }
     let n: f64 = s.parse().map_err(bad)?;
     if !n.is_finite() || n.abs() > 100_000.0 {
         return Err(bad("number outside limits"));
@@ -474,6 +500,7 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
     let mut stack = Vec::<(usize, String, f64)>::new();
     let mut unknown = BTreeMap::<String, usize>::new();
     let mut dropped = BTreeMap::<String, usize>::new();
+    let mut named = Named::default();
     let mut edge_layer = false;
     let mut feature_kind = String::new();
     // The open LayerFeature is artwork that only this read wants.
@@ -903,7 +930,7 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                         ""
                     };
                     let n = if category.is_empty() {
-                        unknown.entry(name.clone()).or_default()
+                        unknown.entry(named.shown(&name).to_string()).or_default()
                     } else {
                         dropped
                             .entry(
@@ -911,7 +938,7 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                                     category,
                                     "copper features" | "pads and padstacks" | "drills and holes"
                                 ) {
-                                    format!("{category} ({name})")
+                                    format!("{category} ({})", named.shown(&name))
                                 } else {
                                     category.into()
                                 },

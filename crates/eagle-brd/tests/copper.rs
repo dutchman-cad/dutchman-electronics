@@ -794,3 +794,56 @@ fn a_signal_with_a_pour_is_used_and_ten_unused_ones_are_named() {
     assert_eq!(said(10), [format!("10 {why}: {ten}")]);
     assert_eq!(said(12), [format!("12 {why}: {ten}, and 2 more")]);
 }
+
+// A package is saved once, so what is left out of it is left out again for every placed part.
+#[test]
+fn notes_of_pads_left_out_of_many_parts_stop_at_a_limit() {
+    let elements: String = (0..300)
+        .map(|i| {
+            format!(
+                r#"<element name="U{i}" library="L" package="P" x="0" y="0"/><element name="M{i}" library="L" package="missing" x="0" y="0"/>"#
+            )
+        })
+        .collect();
+    let board = xml(&format!(
+        r#"<libraries><library name="L"><packages><package name="P"><pad name="1" x="0" y="0" drill="1" shape="star"/><smd name="2" x="0" y="0" dx="1" dy="1" layer="5"/></package></packages></library></libraries><elements>{elements}</elements>"#
+    ));
+    let read = Eagle.read(board.as_bytes()).unwrap();
+    for (named, counted) in [
+        (
+            "missing saved package L/missing",
+            "200 more part(s) with a missing saved package; pads omitted",
+        ),
+        (
+            "unsupported pad shape star",
+            "200 more pad(s) of an unsupported shape omitted",
+        ),
+        (
+            "SMD on unstacked layer 5",
+            "200 more SMD(s) on unstacked layers omitted",
+        ),
+    ] {
+        let with = |words: &str| {
+            read.notes
+                .iter()
+                .filter(|n| n.message.contains(words))
+                .count()
+        };
+        assert_eq!(with(counted), 1, "{counted}");
+        assert_eq!(with(named), 100, "{named}");
+    }
+}
+
+#[test]
+fn many_parts_of_a_package_with_many_items_end_with_an_error() {
+    // 3,000 parts of a package with 10,000 texts that are drawn from the parts' own attributes:
+    // a file under 1 MB that asks for 30 million looks and draws nothing.
+    let texts = r#"<text x="0" y="0" size="1" layer="25">&gt;NAME</text>"#.repeat(10_000);
+    let elements =
+        r#"<element name="U" library="L" package="P" x="0" y="0" smashed="yes"/>"#.repeat(3_000);
+    let board = xml(&format!(
+        r#"<libraries><library name="L"><packages><package name="P">{texts}</package></packages></library></libraries><elements>{elements}</elements>"#
+    ));
+    let error = Eagle.read(board.as_bytes()).unwrap_err().to_string();
+    assert!(error.contains("too many package items"), "{error}");
+}

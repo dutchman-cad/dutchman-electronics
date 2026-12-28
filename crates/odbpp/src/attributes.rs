@@ -4,6 +4,8 @@ use super::*;
 
 /// The most attributes of one file that get a note each; one more note counts the others.
 const SHOWN_NAMES: usize = 64;
+/// The most attributes of all files of a job that get a note each. A job may list 4,096 layers.
+const SHOWN_IN_JOB: usize = 2000;
 /// The most characters of an attribute's or a layer's name in a note.
 const SHOWN_CHARS: usize = 200;
 
@@ -19,6 +21,7 @@ pub(super) fn read(
     drawn: &BTreeSet<u32>,
 ) -> Result<Vec<Note>, ReadError> {
     let mut notes = Vec::new();
+    let mut named = 0usize;
     for layer in &job.matrix.layers {
         for file in ["features", "components"] {
             let Some(path) = layer_path(step, &layer.name, file) else {
@@ -83,11 +86,12 @@ pub(super) fn read(
             let layer_name = shown(&layer.name);
             let (mut others, mut other_count) = (0usize, 0usize);
             for (i, (name, count)) in counts.into_iter().enumerate() {
-                if i >= SHOWN_NAMES {
+                if i >= SHOWN_NAMES || named >= SHOWN_IN_JOB {
                     others = others.saturating_add(1);
                     other_count = other_count.saturating_add(count);
                     continue;
                 }
+                named = named.saturating_add(1);
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!(

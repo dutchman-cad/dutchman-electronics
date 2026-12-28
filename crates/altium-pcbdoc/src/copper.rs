@@ -272,6 +272,11 @@ const SQUARE_HOLE: u8 = 1;
 const SLOT_HOLE: u8 = 2;
 /// The most pads with a hole that is not round named one by one in the notes.
 const MAX_NAMED_HOLES: usize = 20;
+/// The most pads with a shape code that is not read named one by one in the notes.
+const MAX_NAMED_CODES: usize = 20;
+/// The most kinds of region, each on one layer, that get a note of their own. A region's kind is
+/// text of the file, and the note adds the layer's name to it, which can be far longer.
+const MAX_NAMED_KINDS: usize = 100;
 /// The most copper layers without a number named one by one in their note.
 const MAX_NAMED_LAYERS: usize = 20;
 /// The shape code of a rounded rectangle in that block.
@@ -1417,6 +1422,7 @@ pub(crate) fn pads(
     let mut shifts = Shifts::default();
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
+    let mut unread_codes = 0usize;
     let mut own_masks = OwnMasks::default();
     let mut openings = Vec::new();
     // Pads on a solder mask layer that state what is not applied to their opening.
@@ -1738,14 +1744,17 @@ pub(crate) fn pads(
                 continue;
             }
             (None, other) => {
-                notes.push(Note {
-                    severity: Severity::Warning,
-                    message: format!(
-                        "a pad at ({:.3}, {:.3}) has shape code {other:?}, not read yet; read as a \
-                         rectangle",
-                        at_point.x, at_point.y
-                    ),
-                });
+                unread_codes = unread_codes.saturating_add(1);
+                if unread_codes <= MAX_NAMED_CODES {
+                    notes.push(Note {
+                        severity: Severity::Warning,
+                        message: format!(
+                            "a pad at ({:.3}, {:.3}) has shape code {other:?}, not read yet; read \
+                             as a rectangle",
+                            at_point.x, at_point.y
+                        ),
+                    });
+                }
                 PadShape::Rectangle
             }
         };
@@ -1789,6 +1798,16 @@ pub(crate) fn pads(
             owner: components.owner(g),
             tented,
             mask_expansion,
+        });
+    }
+    let more = unread_codes.saturating_sub(MAX_NAMED_CODES);
+    if more > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "and {more} more pad(s) have a shape code that is not read; the shape is omitted, \
+                 and each is read as a rectangle"
+            ),
         });
     }
     if middle_own > 0 {
@@ -2594,6 +2613,7 @@ pub(crate) fn regions(
     let mut poured = 0usize;
     let mut unresolved_nets = 0usize;
     let mut not_copper: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut other_kinds = 0usize;
     let mut on_paste = std::collections::BTreeMap::<String, usize>::new();
     let mut skipped = Skipped::default();
     for (n, region) in others.iter().enumerate() {
@@ -2672,7 +2692,13 @@ pub(crate) fn regions(
                         .or_else(|| layers.off_stack_label(region.layer))
                         .unwrap_or_else(|| layers.name(region.layer))
                 );
-                *not_copper.entry(what).or_default() += 1;
+                if let Some(count) = not_copper.get_mut(&what) {
+                    *count += 1;
+                } else if not_copper.len() < MAX_NAMED_KINDS {
+                    not_copper.insert(what, 1);
+                } else {
+                    other_kinds = other_kinds.saturating_add(1);
+                }
             }
         }
     }
@@ -2686,6 +2712,15 @@ pub(crate) fn regions(
         notes.push(Note {
             severity: Severity::Dropped,
             message: format!("{count} {what} not read yet"),
+        });
+    }
+    if other_kinds > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{other_kinds} region(s) of more kinds than the {MAX_NAMED_KINDS} listed are \
+                 omitted"
+            ),
         });
     }
     if unresolved_nets > 0 {
@@ -4288,6 +4323,58 @@ mod tests {
             ]
         );
         assert_eq!(used.into_iter().collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn many_pads_with_an_unread_shape_code_share_a_note() {
+        let data = turned_slot_pad(5.0, 77, 0.0, 0.0).repeat(MAX_NAMED_CODES + 5);
+        let mut notes = Vec::new();
+        let read = pads(
+            &data,
+            &top_only(),
+            &Components::default(),
+            &[],
+            &mut Default::default(),
+            &mut Vec::new(),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(read.items.len(), MAX_NAMED_CODES + 5);
+        let said = |what: &str| notes.iter().filter(|n| n.message.contains(what)).count();
+        assert_eq!(said("has shape code"), MAX_NAMED_CODES, "{notes:?}");
+        assert_eq!(said("and 5 more pad(s) have a shape code"), 1, "{notes:?}");
+    }
+
+    #[test]
+    fn regions_of_many_kinds_share_a_note() {
+        let regions: Vec<OtherRegion> = (0..MAX_NAMED_KINDS + 7)
+            .map(|n| OtherRegion {
+                layer: 1,
+                net_index: None,
+                polygon_index: None,
+                kind: Some(format!("k{n}")),
+                poured: false,
+                contour: closed(&[]),
+                holes: Vec::new(),
+                keepout: false,
+                pad_index: None,
+            })
+            .collect();
+        let mut notes = Vec::new();
+        let items = super::regions(
+            &regions,
+            &Default::default(),
+            &mut top_only(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut notes,
+        );
+        assert!(items.is_empty());
+        assert_eq!(notes.len(), MAX_NAMED_KINDS + 1);
+        assert!(notes
+            .iter()
+            .any(|n| n.message.starts_with("7 region(s) of more kinds")));
     }
 
     #[test]

@@ -17,6 +17,7 @@
 
 mod appearance;
 mod barcode;
+mod copies;
 mod dimensions;
 mod embedded_models;
 mod facts;
@@ -70,6 +71,31 @@ fn starts_like_a_board(head: &[u8]) -> bool {
 /// The most layers of a board. A real one lists a few dozen, and the check for connected copper
 /// takes no more than this either.
 const MAX_LAYERS: usize = 256;
+/// The longest name of a layer, in bytes: 1,000 characters of any script, which our own writers
+/// may give a layer, fit. The names are repeated for each text, zone, and sheet.
+const MAX_LAYER_NAME_BYTES: usize = 4_096;
+
+/// Whether a name in the layer table, or the name or type of a layer of the stack-up, is longer
+/// than [`MAX_LAYER_NAME_BYTES`].
+fn has_long_layer_name(root: &sexpr::Node) -> bool {
+    let table = root.child("layers").map(sexpr::Node::args).unwrap_or(&[]);
+    let named = table.iter().flat_map(|entry| match entry {
+        sexpr::Node::List(items) => items.as_slice(),
+        _ => &[],
+    });
+    let stack = root.child("setup").and_then(|s| s.child("stackup"));
+    let sheets = stack
+        .into_iter()
+        .flat_map(|s| s.children("layer"))
+        .flat_map(|l| {
+            let kind = l.child("type").and_then(|t| t.args().first());
+            l.args().first().into_iter().chain(kind)
+        });
+    named
+        .chain(sheets)
+        .filter_map(sexpr::Node::text)
+        .any(|name| name.len() > MAX_LAYER_NAME_BYTES)
+}
 
 impl InputFormat for KiCad {
     fn id(&self) -> &'static str {
@@ -235,6 +261,11 @@ fn parse(bytes: &[u8]) -> Result<Parsed, ReadError> {
     {
         return Err(ReadError::Invalid(format!(
             "the board lists more than {MAX_LAYERS} layers"
+        )));
+    }
+    if has_long_layer_name(&root) {
+        return Err(ReadError::Invalid(format!(
+            "a layer name of the board is longer than {MAX_LAYER_NAME_BYTES} bytes"
         )));
     }
     let old = old.then(|| kicad5::upgrade(&mut root));

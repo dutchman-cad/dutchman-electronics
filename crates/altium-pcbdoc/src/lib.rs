@@ -10,8 +10,6 @@
 //! `Board6/Data` and `Tracks6/Data`. The `cfb` crate (MIT) opens the container; what is inside
 //! each stream is for you to find out from your own test boards (see CONTRIBUTING.md).
 
-use std::io::{Cursor, Read};
-
 mod appearance;
 mod board;
 mod classes;
@@ -83,8 +81,7 @@ pub fn list_streams(bytes: &[u8]) -> Result<Vec<StreamInfo>, ReadError> {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
     let (bytes, _) = container::normalized(bytes);
-    let container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
-        .map_err(|e| ReadError::Invalid(e.to_string()))?;
+    let container = container::open(bytes.as_ref())?;
     let mut streams = Vec::new();
     let mut total = 0u64;
     for (seen, entry) in container.walk().enumerate() {
@@ -171,8 +168,7 @@ impl InputFormat for Altium {
     fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
         list_streams(bytes)?;
         let (bytes, _) = container::normalized(bytes);
-        let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
-            .map_err(|e| ReadError::Invalid(e.to_string()))?;
+        let mut container = container::Opened::new(bytes.as_ref())?;
         let board6 = read_stream(&mut container, "/Board6/Data")?
             .ok_or_else(|| ReadError::Invalid("no /Board6/Data stream".into()))?;
         let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
@@ -232,8 +228,7 @@ impl Altium {
     ) -> Result<ReadOutcome, ReadError> {
         list_streams(bytes)?;
         let (bytes, repaired) = container::normalized(bytes);
-        let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
-            .map_err(|e| ReadError::Invalid(e.to_string()))?;
+        let mut container = container::Opened::new(bytes.as_ref())?;
         let board6 = read_stream(&mut container, "/Board6/Data")?
             .ok_or_else(|| ReadError::Invalid("no /Board6/Data stream".into()))?;
         let regions6 = read_stream(&mut container, "/Regions6/Data")?;
@@ -783,26 +778,18 @@ fn count_objects(
     Ok(tally)
 }
 
-/// Reads one stream, or `None` when the file has no such stream. Bounded by the file size.
+/// Reads one stream, or `None` when the file has no such stream.
 fn read_stream(
-    container: &mut cfb::CompoundFile<Cursor<&[u8]>>,
+    container: &mut container::Opened<'_>,
     path: &str,
 ) -> Result<Option<Vec<u8>>, ReadError> {
-    if !container.is_stream(path) {
-        return Ok(None);
-    }
-    let mut data = Vec::new();
-    container
-        .open_stream(path)
-        .and_then(|s| s.take(MAX_INPUT_BYTES as u64).read_to_end(&mut data))
-        .map_err(|e| ReadError::Invalid(format!("{path}: {e}")))?;
-    Ok(Some(data))
+    container.read(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
 
     /// A tiny container with the same folder shape as a board: two folders, three streams.
     fn synthetic() -> Result<Vec<u8>, Box<dyn std::error::Error>> {

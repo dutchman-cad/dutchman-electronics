@@ -21,6 +21,10 @@ const MAX_PATTERN: usize = 512;
 /// The most matching steps for all patterns against all nets together.
 const MAX_MATCH_WORK: u64 = 400_000_000;
 
+/// The most nets that patterns put in classes, counted for each class: one pattern can put every
+/// net of the board in a class, and each entry is a copy of the net's name.
+const MAX_MATCHED_NETS: u64 = 1_000_000;
+
 /// The class KiCad puts every net in, beneath any other.
 const DEFAULT_CLASS: &str = "Default";
 
@@ -65,6 +69,8 @@ pub struct ProjectRules {
 
 /// Reads the design rules of a KiCad project file. `nets` are the names of the board's nets.
 pub fn project_rules(bytes: &[u8], nets: &BTreeSet<&str>) -> Result<ProjectRules, String> {
+    board_model::input_limits::check_json(bytes)
+        .map_err(|e| format!("not a KiCad project file: {e}"))?;
     let value: Value =
         serde_json::from_slice(bytes).map_err(|e| format!("not a KiCad project file: {e}"))?;
     let root = value
@@ -317,6 +323,7 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
     let patterns = list(settings, "netclass_patterns", &mut rules.problems);
     // `None` once the steps are used up.
     let mut work = Some(MAX_MATCH_WORK);
+    let mut matched = MAX_MATCHED_NETS;
     let mut unevaluated: u64 = 0;
     // The classes with a pattern we did not match against every net as written, and whether some
     // assignment or pattern was not read at all, of whichever class.
@@ -363,6 +370,11 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
                 break;
             }
             if matcher.matches(net) {
+                let Some(left) = matched.checked_sub(1) else {
+                    work = None;
+                    break;
+                };
+                matched = left;
                 match class.and_then(|i| rules.classes.get_mut(i)) {
                     Some(class) => {
                         class.nets.insert((*net).to_string());
@@ -379,8 +391,8 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
     }
     if work.is_none() {
         rules.problems.push(
-            "The net class patterns take too long to match; some nets may be missing from their \
-             classes"
+            "The net class patterns take too long to match or put too many nets in classes: what is \
+             past that is omitted, and some nets may be missing from their classes"
                 .to_string(),
         );
     }

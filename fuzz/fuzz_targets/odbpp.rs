@@ -1,5 +1,9 @@
-//! Complete ODB++ file maps and raw archives, without file system access.
+//! Complete ODB++ file maps and raw archives, without file system access. `convert` uses this same
+//! read.
 #![no_main]
+
+#[path = "../guard.rs"]
+mod guard;
 
 use board_model::ReadError;
 use libfuzzer_sys::fuzz_target;
@@ -47,20 +51,22 @@ fn file_map(mut input: &[u8]) -> Option<Files> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    // The public command API dispatches raw tar and gzip bytes to the existing
-    // bounded archive reader; ZIP is exercised too when mutations produce one.
-    let _ = dutchman_electronics::read_odbpp_archive(data);
-    if let Some(files) = file_map(data) {
-        let _ = odbpp::find_root(files.0.keys().map(String::as_str));
-        if let (Some(info), Some(matrix)) = (
-            files.0.get(odbpp::INFO_PATH),
-            files.0.get(odbpp::MATRIX_PATH),
-        ) {
-            if let Ok(job) = odbpp::read_job(info, matrix) {
-                let _ = job.layer_listing();
-                let _ = job.layer_listing_counted(&files);
-                let _ = job.read(&files);
+    guard::run(|| {
+        // The public command API dispatches raw tar and gzip bytes to the existing
+        // bounded archive reader; ZIP is exercised too when mutations produce one.
+        let _ = dutchman_electronics::read_odbpp_archive(data);
+        if let Some(files) = file_map(data) {
+            let _ = odbpp::find_root(files.0.keys().map(String::as_str));
+            if let (Some(info), Some(matrix)) = (
+                files.0.get(odbpp::INFO_PATH),
+                files.0.get(odbpp::MATRIX_PATH),
+            ) {
+                if let Ok(job) = odbpp::read_job(info, matrix) {
+                    let _ = job.layer_listing();
+                    let _ = job.layer_listing_counted(&files);
+                    let _ = job.read(&files);
+                }
             }
         }
-    }
+    });
 });
