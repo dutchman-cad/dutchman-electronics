@@ -20,10 +20,12 @@ fn self_touching_region_counters_survive_rendering() {
     ]);
     let result = resolve_region(&outline, &mut CrossingBudget::default()).unwrap();
     let size: f64 = result
+        .areas
         .iter()
         .map(|a| to_polygon(a).unwrap().unsigned_area())
         .sum();
     assert!((size - 12.0).abs() < 1e-6);
+    assert_eq!(result.crossed, None);
     let drawn = Area::solid(rectangle(pt(2.0, 2.0), 10.0, 10.0));
     let cut = Area::solid(outline);
     let result = render(&[(true, &drawn), (false, &cut)]).unwrap();

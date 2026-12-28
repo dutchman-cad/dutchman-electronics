@@ -386,6 +386,30 @@ pub(crate) struct MacroWork {
     text: usize,
     points: usize,
     crossings: CrossingBudget,
+    /// How many outline primitives cross themselves and were taken apart.
+    crossed: usize,
+}
+
+impl MacroWork {
+    pub(crate) fn crossed(&self) -> usize {
+        self.crossed
+    }
+
+    /// An outline primitive as the areas it fills. One that does not cross itself, as the Layer
+    /// Format asks (4.5.1.6), stays as it is.
+    fn outline(&mut self, outline: Area) -> Result<Vec<Area>, String> {
+        let crossing = shape::crossings(&mut self.crossings, &outline.outer)
+            .ok_or("primitive 4: its outline crosses itself too many times")?;
+        if crossing.is_some() {
+            let lobes = shape::every_lobe(&outline.outer)
+                .map_err(|_| "a macro's shape could not be worked out")?;
+            if let Some(areas) = lobes {
+                self.crossed = self.crossed.saturating_add(1);
+                return Ok(areas);
+            }
+        }
+        Ok(vec![outline])
+    }
 }
 
 impl Default for MacroWork {
@@ -394,6 +418,7 @@ impl Default for MacroWork {
             text: MAX_MACRO_TEXT,
             points: MAX_MACRO_POINTS,
             crossings: CrossingBudget::of(MAX_OUTLINE_CROSSINGS),
+            crossed: 0,
         }
     }
 }
@@ -480,14 +505,14 @@ impl Macro {
                     if values.iter().any(|v| !v.is_finite()) {
                         return Err(format!("primitive {code} has a value that is not a number"));
                     }
-                    let generated = primitive(*code, &values)?;
+                    let mut generated = primitive(*code, &values)?;
                     // Only the outline primitive takes its corners from the file.
-                    if *code == 4
-                        && !generated
-                            .iter()
-                            .all(|(_, area)| shape::allows(&mut work.crossings, &area.outer))
-                    {
-                        return Err("primitive 4: its outline crosses itself too many times".into());
+                    if *code == 4 {
+                        let mut outlines = Vec::new();
+                        for (on, area) in generated {
+                            outlines.extend(work.outline(area)?.into_iter().map(|a| (on, a)));
+                        }
+                        generated = outlines;
                     }
                     let cost = generated.iter().fold(0usize, |n, (_, area)| {
                         std::iter::once(&area.outer)
@@ -788,6 +813,7 @@ mod tests {
             text: 20,
             points: 1_000_000,
             crossings: CrossingBudget::default(),
+            ..MacroWork::default()
         };
         assert!(empty.instantiate(&[], &mut work).is_ok());
         assert!(empty.instantiate(&[], &mut work).is_ok());

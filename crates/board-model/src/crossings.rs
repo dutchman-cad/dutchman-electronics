@@ -71,10 +71,17 @@ impl CrossingBudget {
     /// area must then not be handed to the polygon engine. It takes nothing but the steps, so the
     /// next area has the same chance.
     pub fn allows(&mut self, edges: &[Edge], reach: f64) -> bool {
+        self.find(edges, reach).is_some()
+    }
+
+    /// Like [`CrossingBudget::allows`], and says where one of the crossings is, if there is any.
+    /// `None` where `allows` is false.
+    pub fn find(&mut self, edges: &[Edge], reach: f64) -> Option<Option<Point>> {
         let own = (edges.len() as u64).saturating_mul(STEPS_PER_EDGE);
         let mut look = Look {
             edges,
             reach,
+            first: None,
             left: CrossingBudget {
                 steps: self.steps.saturating_add(own),
                 ..*self
@@ -87,7 +94,7 @@ impl CrossingBudget {
             *self = look.left;
         }
         self.steps = steps;
-        fits
+        fits.then_some(look.first)
     }
 }
 
@@ -153,6 +160,8 @@ fn crossing((a, b): Edge, (c, d): Edge) -> Option<Point> {
 struct Look<'a> {
     edges: &'a [Edge],
     reach: f64,
+    /// The first crossing that was counted.
+    first: Option<Point>,
     left: CrossingBudget,
 }
 
@@ -225,23 +234,28 @@ impl Look<'_> {
             self.left.crowd.checked_sub(crowded(here.len()))?;
         }
         let mut found = 0usize;
+        let mut one = None;
         for (k, &i) in here.iter().enumerate() {
             let rest = here.get(k.saturating_add(1)..).unwrap_or_default();
             self.steps(rest.len())?;
             let Some(edge) = self.edge(i) else {
                 continue;
             };
-            let crossed = rest.iter().filter(|&&j| {
+            let crossed = rest.iter().filter_map(|&j| {
                 let other = self.edge(j);
                 let at = other.and_then(|other| crossing(edge, other));
-                at.is_some_and(|p| square.holds(p))
+                at.filter(|&p| square.holds(p))
             });
-            found = found.saturating_add(crossed.count());
+            for at in crossed {
+                one.get_or_insert(at);
+                found = found.saturating_add(1);
+            }
         }
         if found > CROWD && !least {
             return Some(false);
         }
         self.left.crossings = self.left.crossings.checked_sub(found)?;
+        self.first = self.first.or(one);
         if least {
             // Each crossing cuts two edges, so it adds two pieces to the place.
             let pieces = here.len().saturating_add(found.saturating_mul(2));
@@ -310,6 +324,16 @@ mod tests {
         // Enough lines for squares inside squares.
         assert_eq!(taken(&lattice(90, 1.0), 0.1), Some(90 * 90));
         assert_eq!(taken(&lattice(200, 1.0), 0.1), Some(200 * 200));
+    }
+
+    #[test]
+    fn a_crossing_is_found_where_it_is() {
+        let eight = [p(0.0, 0.0), p(4.0, 4.0), p(4.0, 0.0), p(0.0, 4.0)];
+        let mut left = CrossingBudget::default();
+        assert_eq!(left.find(&closed(&eight), 0.1), Some(Some(p(2.0, 2.0))));
+        let square = [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)];
+        assert_eq!(left.find(&closed(&square), 0.1), Some(None));
+        assert_eq!(CrossingBudget::of(0).find(&closed(&eight), 0.1), None);
     }
 
     #[test]
