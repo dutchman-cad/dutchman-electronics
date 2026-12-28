@@ -38,7 +38,7 @@ with a list of nets. We split full circles and sweeps above 180 degrees into two
 Route layers follow the order of the copper strata, with or without their
 thicknesses; outer copper layers also work without a stack. A track or via without a net is
 written with an empty net name, as KiCad 10.0.9 saves one; when the document does not know the
-net, a note says so at the object's `net`. One counted note names all such pads, tracks, vias, and
+net, a note says so at the object's `net`, and for a pad at its part's `pad_nets`. One counted note names all such pads, tracks, vias, and
 copper areas. Variable widths and unsupported curves omit the entire route with an encode note. Route metadata,
 cap, and join fields receive separate loss notes. So do the aliases, classes, ties, and other
 data of a net. The pads say which pins are on it.
