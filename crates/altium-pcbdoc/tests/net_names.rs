@@ -58,6 +58,12 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
         ],
         // The tracks of the hatched and outline-only pours take the net of their polygon.
         "pour-modes.PcbDoc" => &[("region", &[Some("GND")]), ("track", &[Some("GND")])],
+        "pour-settings.PcbDoc" => &[
+            ("pad", &[Some("GND")]),
+            ("via", &[Some("GND")]),
+            ("track", &[Some("GND"), Some("SIG")]),
+            ("region", &[Some("GND")]),
+        ],
         "small-board.PcbDoc" => &[
             ("pad", &[None, Some("GND"), Some("SIG"), Some("N2")]),
             ("track", &[Some("GND"), Some("SIG"), Some("N2")]),
@@ -277,6 +283,7 @@ board_tests! {
     paste => "paste.PcbDoc",
     plane_polygon_connect => "plane-polygon-connect.PcbDoc",
     pour_modes => "pour-modes.PcbDoc",
+    pour_settings => "pour-settings.PcbDoc",
     quoted_component_strings => "quoted-component-strings.PcbDoc",
     quoted_strings => "quoted-strings.PcbDoc",
     rigid_flex => "rigid-flex.PcbDoc",
