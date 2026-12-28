@@ -97,6 +97,10 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | STEP profile cutout and extrusion opening lists | `MAX_OPENINGS` before constructing geometry; `StepError::TooLarge` | Inline neutral models with excessive empty cutouts/openings |
 | STEP substrate input items, including unusable copper | `MAX_BOARD_ITEMS` before scanning or cloning; `StepError::TooLarge` | Two inline unusable holes with a one-item budget |
 | STEP polyhedron pit list | `MAX_PITS` before face construction; `StepError::TooLarge` | Inline cuboid with excessive pits |
+| Items of an Eagle package, looked at again for each placed part, most of them only to be skipped | `PlacedItems`, `MAX_PLACED_ITEMS` (20,000,000) for the copper and again for the legend; `ReadError::Invalid` | 3,000 parts of a package with 10,000 texts (`eagle-brd/tests/copper.rs`) |
+| Notes about Eagle parts and pads that are left out, each with the names of the part and its package | `MAX_NAMED` (100) of each kind, then one count; names in them stop at 200 characters | 300 parts of a package with two unread pads (`eagle-brd/tests/copper.rs`) |
+| Grid cells that the slanted edges of an Eagle pour go into, up to 16,000 for one edge | `CELLS_PER_EDGE` (16) on average; the cells grow until they fit, and no answer changes | A comb of 400 long edges (`eagle-brd/src/pour_tests.rs`) |
+| Comparisons of the edges of Eagle pours with each other, their pads, and their anchors | `OVERLAPS` (200,000,000) for each check; a pair that is not compared counts as meeting, and a pour whose islands are not checked is omitted with a note | A pair with the budget spent (`eagle-brd/src/pour_tests.rs`) |
 
 We preserve all preexisting Altium note strings. A new warning reports the new
 substitution-limit case. The separate first-pass branch owns Gerber job JSON

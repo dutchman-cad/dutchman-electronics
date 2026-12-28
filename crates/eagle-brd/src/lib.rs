@@ -163,8 +163,23 @@ impl NameCopies {
         Ok(())
     }
 }
-/// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
-/// width is zero or more.
+/// The most items of packages that one step of the reader looks at, over all placed parts. A
+/// package is saved once and placed by many parts, so a file of a few megabytes can ask for
+/// billions of looks, most of them at items that the step skips. 5,000 parts of 1,000 items each
+/// take a quarter of this.
+const MAX_PLACED_ITEMS: usize = 20_000_000;
+/// Counts the package items that one step looks at.
+#[derive(Default)]
+pub(crate) struct PlacedItems(usize);
+impl PlacedItems {
+    pub(crate) fn add(&mut self, items: usize) -> Result<(), ReadError> {
+        self.0 = self.0.saturating_add(items);
+        if self.0 > MAX_PLACED_ITEMS {
+            return Err(invalid("the placed parts have too many package items"));
+        }
+        Ok(())
+    }
+}
 /// The name a library goes by: its `name`, and its `urn` when it has one. One board can hold
 /// two libraries of the same name told apart only by their URN (one from a managed library,
 /// one from a local copy); an element names its library by `library` and `library_urn` the
@@ -177,6 +192,8 @@ pub(crate) fn library_key(a: &BTreeMap<String, String>, name: &str, urn: &str) -
     }
 }
 
+/// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
+/// width is zero or more.
 pub(crate) fn dimension_circle(a: &BTreeMap<String, String>) -> Result<(Point, f64), ReadError> {
     let get = |k: &str| {
         a.get(k)

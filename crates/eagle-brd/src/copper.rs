@@ -4,6 +4,27 @@ use board_model::PartFields;
 pub(super) type Attrs = BTreeMap<String, String>;
 type PackageShape = (String, Attrs, Vec<Attrs>);
 const LIMIT: usize = 200_000;
+/// The most parts and pads that get a note of their own; the others are counted. Each such note
+/// repeats names, and one package pad can be left out once for every placed part.
+const MAX_NAMED: usize = 100;
+
+/// Says that something is left out by its name, or counts it under `rest` when `MAX_NAMED` others
+/// have a note.
+fn name_or_count(
+    named: &mut usize,
+    message: String,
+    rest: &str,
+    dropped: &mut BTreeMap<String, usize>,
+    out: &mut ReadOutcome,
+) {
+    if *named < MAX_NAMED {
+        *named = named.saturating_add(1);
+        note(&mut out.notes, Severity::Dropped, message);
+    } else {
+        let count = dropped.entry(rest.to_string()).or_default();
+        *count = count.saturating_add(1);
+    }
+}
 #[derive(Default)]
 pub(super) struct Saved {
     models: Vec<Attrs>,
@@ -963,19 +984,27 @@ impl Saved {
         // Through pads left with their outer shape inside, and the inner rings made.
         let mut unruled = 0usize;
         let mut rings = 0usize;
+        let mut looked_at = crate::PlacedItems::default();
+        let mut named_missing = 0usize;
+        let mut named_shapes = 0usize;
+        let mut named_layers = 0usize;
         for (_, (owner, origin, (mirror, angle), key)) in placed.into_iter().flatten() {
             let Some(pads) = self.packages.get(&key) else {
-                note(
-                    &mut out.notes,
-                    Severity::Dropped,
+                name_or_count(
+                    &mut named_missing,
                     format!(
-                        "{owner}: missing saved package {}/{}; pads omitted",
-                        key.0.split('\u{1f}').next().unwrap_or_default(),
-                        key.1
+                        "{}: missing saved package {}/{}; pads omitted",
+                        super::pour::short(&owner),
+                        super::pour::short(key.0.split('\u{1f}').next().unwrap_or_default()),
+                        super::pour::short(&key.1)
                     ),
+                    "more part(s) with a missing saved package; pads omitted",
+                    &mut dropped,
+                    out,
                 );
                 continue;
             };
+            looked_at.add(pads.len())?;
             for (tag, a, vertices) in pads {
                 if matches!(tag.as_str(), "text" | "circle")
                     || a.get("layer")
@@ -1080,10 +1109,16 @@ impl Saved {
                         // missing): Fusion's own 3D export of f04-tht draws 2 x diameter.
                         "long" => (PadShape::Oval, d * long_factor, d, false),
                         other => {
-                            note(
-                                &mut out.notes,
-                                Severity::Dropped,
-                                format!("{owner}: unsupported pad shape {other}"),
+                            name_or_count(
+                                &mut named_shapes,
+                                format!(
+                                    "{}: unsupported pad shape {}",
+                                    super::pour::short(&owner),
+                                    super::pour::short(other)
+                                ),
+                                "more pad(s) of an unsupported shape omitted",
+                                &mut dropped,
+                                out,
                             );
                             continue;
                         }
@@ -1131,10 +1166,15 @@ impl Saved {
                     match ids.iter().position(|v| *v == id) {
                         Some(i) => vec![i],
                         None => {
-                            note(
-                                &mut out.notes,
-                                Severity::Dropped,
-                                format!("{owner}: SMD on unstacked layer {id}"),
+                            name_or_count(
+                                &mut named_layers,
+                                format!(
+                                    "{}: SMD on unstacked layer {id}",
+                                    super::pour::short(&owner)
+                                ),
+                                "more SMD(s) on unstacked layers omitted",
+                                &mut dropped,
+                                out,
                             );
                             continue;
                         }

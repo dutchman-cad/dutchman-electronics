@@ -520,6 +520,7 @@ pub(super) fn draw(
         }
         Ok(())
     };
+    let mut looked_at = crate::PlacedItems::default();
     let mut cutouts = 0usize;
     for (tag, a, v) in plain {
         // A Dimension circle that is a board cut-out is read with the outline.
@@ -551,6 +552,7 @@ pub(super) fn draw(
             a
         };
         if let Some(shapes) = packages.get(&key) {
+            looked_at.add(shapes.len())?;
             for (shape, (tag, a, v)) in shapes.iter().enumerate() {
                 // A line that is part of the board edge is read with the outline.
                 if outline.contains(&(index, shape)) {
@@ -581,14 +583,14 @@ pub(super) fn draw(
                 if let Some(field) = field {
                     // A smashed part saves its own name/value text as attributes, drawn below. An
                     // unsmashed part uses the package text, unless its attribute is switched off.
-                    let hidden = attributes
-                        .get(&index.saturating_add(1))
-                        .is_some_and(|attrs| {
-                            attrs.iter().any(|x| {
-                                x.get("name").is_some_and(|n| n.eq_ignore_ascii_case(field))
-                                    && x.get("display").is_some_and(|d| d == "off")
-                            })
-                        });
+                    let own = attributes.get(&index.saturating_add(1));
+                    looked_at.add(own.map_or(0, Vec::len))?;
+                    let hidden = own.is_some_and(|attrs| {
+                        attrs.iter().any(|x| {
+                            x.get("name").is_some_and(|n| n.eq_ignore_ascii_case(field))
+                                && x.get("display").is_some_and(|d| d == "off")
+                        })
+                    });
                     if smashed || hidden {
                         continue;
                     }
