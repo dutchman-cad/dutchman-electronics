@@ -310,6 +310,36 @@ fn no_plane_rings(source: &Board, board: &mut Board) {
     }
 }
 
+/// Circuit JSON holds the top, the bottom, and eight inner copper layers, and a note names what lies
+/// on a further one. Such a board keeps other inner layers when it is turned over before it is
+/// written than when it is turned over afterwards, so only its outer copper can be compared.
+const CIRCUIT_JSON_COPPER: usize = 10;
+
+fn without_inner_copper(board: &mut Board) {
+    let layers = board.layers.clone();
+    let count = (0..layers.len())
+        .filter_map(|layer| copper_number(&layers, layer))
+        .count();
+    let outer =
+        |layer: usize| copper_number(&layers, layer).is_none_or(|row| row == 1 || row == count);
+    board.copper.retain(|item| match item {
+        CopperItem::Track { layer, .. }
+        | CopperItem::TrackArc { layer, .. }
+        | CopperItem::Region { layer, .. }
+        | CopperItem::Pad { layer, .. }
+        | CopperItem::PolygonPad { layer, .. } => outer(*layer),
+        CopperItem::Via { .. } => true,
+    });
+    board.graphics.retain(|graphic| {
+        let (Graphic::Line { layer, .. }
+        | Graphic::Arc { layer, .. }
+        | Graphic::Path { layer, .. }
+        | Graphic::Area { layer, .. }) = graphic;
+        outer(*layer)
+    });
+    board.texts.retain(|text| outer(text.layer));
+}
+
 fn compare(source: &Source, read: &ReadOutcome, change: Change, target: Target) -> Vec<String> {
     let from_kicad = source.format.is_kicad();
     let other = ReadOutcome {
@@ -343,6 +373,13 @@ fn compare(source: &Source, read: &ReadOutcome, change: Change, target: Target) 
     stand_ins_stay(&new.back.board, &mut expected.board);
     no_plane_rings(&other_source, &mut expected.board);
     no_plane_rings(&other_source, &mut other.back.board);
+    let copper = (0..other_source.layers.len())
+        .filter_map(|layer| copper_number(&other_source.layers, layer))
+        .count();
+    if target == Target::Tscircuit && change == Change::Mirrored && copper > CIRCUIT_JSON_COPPER {
+        without_inner_copper(&mut expected.board);
+        without_inner_copper(&mut other.back.board);
+    }
     let kept = |read: &ReadOutcome| -> Vec<Piece> {
         let mut pieces = pieces(read);
         pieces.retain(|piece| !cut_freely(piece, strips));
