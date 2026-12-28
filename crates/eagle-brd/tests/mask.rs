@@ -257,3 +257,31 @@ fn a_mask_outline_that_goes_around_an_area_twice_opens_it() {
     let said = |n: &board_model::Note| n.message.contains("goes around some area twice");
     assert!(out.notes.iter().any(said), "{:?}", out.notes);
 }
+
+/// The two edges of a circle with a wide pen are drawn the same way, and it stays a ring.
+#[test]
+fn a_mask_ring_keeps_its_hole_and_its_arcs() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/boards/mask-twice/mask-twice.brd"
+    ))
+    .unwrap();
+    let ring = "<circle x=\"5\" y=\"1.5\" radius=\"0.9\" width=\"0.6\" layer=\"29\"/></plain>";
+    assert_eq!(text.matches("</plain>").count(), 1);
+    let out = Eagle
+        .read(text.replace("</plain>", ring).as_bytes())
+        .unwrap();
+    let arcs = |c: &board_model::Contour| {
+        let mut segments = c.segments.iter();
+        segments.all(|s| !matches!(s, Segment::Line { .. }))
+    };
+    let rings = out
+        .board
+        .mask_openings
+        .iter()
+        .filter(|o| o.holes.len() == 1 && arcs(&o.contour) && o.holes.iter().all(arcs));
+    assert_eq!(rings.count(), 1, "{:?}", out.board.mask_openings);
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .starts_with("1 solder mask opening(s) whose outline")));
+}
