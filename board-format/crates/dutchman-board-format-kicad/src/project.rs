@@ -10,7 +10,7 @@
 use crate::distances;
 use crate::net_rules::{self, Planned};
 use crate::sizes::{self, millimeters, steps, Sizes};
-use crate::{escaped, meaningful, refuse, write_board, Encoded, Growth, ModelFile};
+use crate::{escaped, meaningful, nets_apart, refuse, write_board, Encoded, Growth, ModelFile};
 use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
@@ -891,7 +891,8 @@ fn project(
         held: Vec::new(),
     };
     // The same new names as in the board, and one of its own for each net class.
-    let (nets_named, _) = name_nets(document);
+    let apart = nets_apart(document);
+    let (nets_named, _) = name_nets(&apart);
     let (named, renamed) = name_net_classes(&nets_named);
     notes.extend(renamed);
     let variables = text_variables(document, &mut growth, &mut notes)?;

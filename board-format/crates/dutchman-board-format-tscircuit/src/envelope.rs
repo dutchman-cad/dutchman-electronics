@@ -32,7 +32,7 @@ pub(super) fn listed(items: &[String]) -> String {
 }
 
 /// A map key as one step of a JSON pointer.
-fn step(key: &str) -> String {
+pub(super) fn step(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
@@ -124,7 +124,12 @@ pub(super) fn component_classes(
     let paths = classes
         .iter()
         .map(|(id, _)| format!("{path}/groups/{}", step(id)));
-    lost(notes, growth, paths, message)
+    lost(notes, growth, paths, message)?;
+    // One note for all classes counts each of them.
+    if let Some(note) = notes.last_mut() {
+        note.count = classes.len() as u64;
+    }
+    Ok(())
 }
 
 /// A color as the file writes it: `#rrggbb` or `#rrggbbaa`, or else the source's own word for it.

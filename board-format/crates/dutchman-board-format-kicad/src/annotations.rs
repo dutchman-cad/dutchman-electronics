@@ -585,8 +585,12 @@ impl<'a> Writer<'a> {
         let known = LAYER_TABLE
             .iter()
             .map(|(name, entry)| (*name, renamed.get(name).map_or(*entry, String::as_str)));
-        let users = self.users.values();
-        let users = users.map(|u| (u.name.as_str(), u.entry.as_str()));
+        // In the order of KiCad's numbers, so that it does not depend on the IDs in the document.
+        let mut users: Vec<&UserLayer> = self.users.values().collect();
+        users.sort_by_key(|u| note_layer_number(&u.name));
+        let users = users
+            .into_iter()
+            .map(|u| (u.name.as_str(), u.entry.as_str()));
         for (name, entry) in known.chain(users) {
             // A quotation mark inside a written string is escaped, so this matches tokens only.
             if objects.contains(&format!("(layer \"{name}\"")) && !table.contains(entry) {
@@ -1181,7 +1185,8 @@ impl<'a> Writer<'a> {
             Some(FontRef::Stroke { name, .. }) if name != KICAD_FONT => dropped(
                 notes,
                 &format!("{path}/font"),
-                "KiCad draws the text in its own stroke font",
+                "KiCad does not have the font of this text, so it draws the letters in its own stroke \
+                 font, which can look different",
             ),
             Some(FontRef::TrueType { resource, .. }) if face.is_some() => dropped(
                 notes,

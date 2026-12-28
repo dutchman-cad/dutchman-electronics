@@ -766,7 +766,8 @@ fn pad(
         dropped(
             doc,
             &format!("/copper/{i}/owner"),
-            format!("Several parts are named {name:?}; the pad was given to the first."),
+            format!("Several parts are named {name:?}, so we cannot tell which one this pad belongs to. It was \
+                 given to the first."),
         );
     }
     if number.is_none() {

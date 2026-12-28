@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -166,6 +166,8 @@ struct Says {
 pub fn gather(notes: Vec<Note>) -> Vec<Note> {
     let mut out: Vec<Note> = Vec::with_capacity(notes.len());
     let mut places: HashMap<Says, usize> = HashMap::new();
+    // The paths that each counted note has.
+    let mut held: HashSet<(usize, String)> = HashSet::new();
     for mut note in notes {
         let listed = !note.field_paths.is_empty() && note.count == note.field_paths.len() as u64;
         if !listed || !note.objects.is_empty() || note.omitted_examples != 0 {
@@ -189,12 +191,24 @@ pub fn gather(notes: Vec<Note>) -> Vec<Note> {
             error_bound: note.error_bound.map(f64::to_bits),
         };
         let place = *places.entry(says).or_insert(out.len());
+        // The same said about a path twice, as of two arcs of one outline, names it once. Both
+        // are counted, and the second has no path of its own.
+        let said = note.count;
+        note.field_paths
+            .retain(|path| held.insert((place, path.clone())));
         match out.get_mut(place) {
             Some(first) => {
-                first.count = first.count.saturating_add(note.count);
+                first.count = first.count.saturating_add(said);
+                first.omitted_examples = first
+                    .count
+                    .saturating_sub(first.field_paths.len() as u64)
+                    .saturating_sub(note.field_paths.len() as u64);
                 first.field_paths.append(&mut note.field_paths);
             }
-            None => out.push(note),
+            None => {
+                note.omitted_examples = said.saturating_sub(note.field_paths.len() as u64);
+                out.push(note);
+            }
         }
     }
     out

@@ -5,8 +5,9 @@ use dutchman_board_model::{
     Point,
 };
 use serde_json::Value;
+use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod annotations;
 mod colors;
@@ -1183,6 +1184,62 @@ pub fn encode_with_models(
     write_board(document, budget, strict, true).map(|(encoded, _, files)| (encoded, files))
 }
 
+/// The name a net has in the file: a NUL would end it.
+fn without_nul(name: &str) -> String {
+    name.replace('\0', "\u{fffd}")
+}
+
+/// The document with the NULs already replaced in each net name that would then be the name of
+/// another net, so that [`name_nets`] tells the two apart. The other names are replaced with
+/// the rest of the file.
+fn nets_apart(document: &Document) -> Cow<'_, Document> {
+    let mut apart = Cow::Borrowed(document);
+    for (id, board) in &document.boards {
+        let mut names: BTreeMap<String, usize> = BTreeMap::new();
+        for net in board.nets.values() {
+            let count = names.entry(without_nul(&net.net_name)).or_default();
+            *count = count.saturating_add(1);
+        }
+        for (net_id, net) in &board.nets {
+            let written = without_nul(&net.net_name);
+            if written == net.net_name || names.get(&written).is_none_or(|&count| count < 2) {
+                continue;
+            }
+            let own = apart.to_mut().boards.get_mut(id);
+            if let Some(own) = own.and_then(|board| board.nets.get_mut(net_id)) {
+                own.net_name = written;
+            }
+        }
+    }
+    apart
+}
+
+/// The paths of the net and layer names that hold a NUL.
+fn paths_of_nul_names(document: &Document) -> Vec<String> {
+    let escaped = |id: &str| id.replace('~', "~0").replace('/', "~1");
+    let mut paths = Vec::new();
+    for (id, board) in &document.boards {
+        let id = escaped(id);
+        for (net_id, net) in &board.nets {
+            if net.net_name.contains('\0') {
+                let net_id = escaped(net_id);
+                paths.push(format!("/boards/{id}/nets/{net_id}/net_name"));
+            }
+        }
+        for (layer_id, layer) in &board.layers {
+            if layer
+                .name
+                .as_deref()
+                .is_some_and(|name| name.contains('\0'))
+            {
+                let layer_id = escaped(layer_id);
+                paths.push(format!("/boards/{id}/layers/{layer_id}/name"));
+            }
+        }
+    }
+    paths
+}
+
 /// The board, the smallest objects in it, and with `with_models` the model files it links.
 fn write_board(
     document: &Document,
@@ -1204,7 +1261,9 @@ fn write_board(
     check_paths(document, budget)?;
     limits::kept(document, budget)?;
     // KiCad knows a net by its name only, so every net that is written needs one of its own.
-    let (named, renamed) = name_nets(document);
+    let nul_names = paths_of_nul_names(document);
+    let apart = nets_apart(document);
+    let (named, renamed) = name_nets(&apart);
     let document: &Document = &named;
     let (id, board) = document
         .boards
@@ -1512,9 +1571,11 @@ fn write_board(
             Stage::Encode,
             "KiCad 10.0.9 cuts a name off at a NUL character, so each one in a name or a text is \
              written as the replacement character U+FFFD",
-        )
-        .with_path(format!("/boards/{id}"));
+        );
         note.count = nuls as u64;
+        // The nets and layers by name, and the board for what stands elsewhere.
+        let elsewhere = (nuls > nul_names.len()).then(|| format!("/boards/{id}"));
+        note.field_paths = elsewhere.into_iter().chain(nul_names).collect();
         notes.push(note);
     }
     if strict

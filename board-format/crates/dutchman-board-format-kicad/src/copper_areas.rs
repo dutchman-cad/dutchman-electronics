@@ -362,7 +362,12 @@ impl Writer<'_> {
         let mut written = false;
         for (i, region) in copper.regions.iter().enumerate() {
             self.check()?;
-            let region_path = format!("{path}/regions/{i}");
+            // A saved fill is a list of regions by layer; a copper area holds its in `regions`.
+            let region_path = if of_zone {
+                format!("{path}/{i}")
+            } else {
+                format!("{path}/regions/{i}")
+            };
             // How many shapes a large area is written as, when it is cut into pieces.
             let mut pieces = None;
             let shapes = if region.holes.is_empty() && region.fill_rule.is_none() {

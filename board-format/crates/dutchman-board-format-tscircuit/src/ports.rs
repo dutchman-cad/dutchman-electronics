@@ -94,7 +94,7 @@ pub(super) fn name(
         Note::new(
             "source.recovery_applied",
             Stage::Encode,
-            format!("The pad has no number; its port was given the generated name {name:?} to keep the pad's net"),
+            format!("The pad has no number; its port was given the generated name {name:?} instead, to keep the pad's net"),
         )
         .with_disposition(Disposition::Substituted)
         .with_path(format!("{path}/number")),
