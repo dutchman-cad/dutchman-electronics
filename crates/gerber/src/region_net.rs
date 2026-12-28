@@ -1,6 +1,8 @@
 //! The net of a copper area, from the objects that contribute a corner to it. The corners lie in
 //! a grid and an area's edges in bands, so an area is compared only with what is near it.
 
+use std::borrow::Borrow;
+
 use board_model::Point;
 
 use crate::layer::Object;
@@ -34,8 +36,9 @@ pub(crate) struct Corners<'a> {
 
 impl<'a> Corners<'a> {
     /// `None` when no dark object names a net, or there is no corner: no area has a net then.
-    pub(crate) fn new(objects: &'a [Object]) -> Option<Self> {
-        let dark = || objects.iter().filter(|o| o.dark);
+    pub(crate) fn new<O: Borrow<Object>>(objects: &'a [O]) -> Option<Self> {
+        let all = || objects.iter().map(Borrow::<Object>::borrow);
+        let dark = || all().filter(|o| o.dark);
         if !dark().any(|o| o.net.is_some()) {
             return None;
         }

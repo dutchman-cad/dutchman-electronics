@@ -29,7 +29,7 @@ struct Package {
 /// The packages of `eda/data`, in file order.
 fn parse(bytes: &[u8], job: Units) -> Result<Vec<Package>, ReadError> {
     let lines = text_lines(bytes, MAX_FEATURE_BYTES, "eda/data")?;
-    let units = Units::of_file(&lines, job, "eda/data")?;
+    let units = Units::of_file(lines.clone(), job, "eda/data")?;
     let mut packages: Vec<Package> = Vec::new();
     // Inside a package's own `CT` and before its pins.
     let (mut in_package, mut in_contour) = (false, false);

@@ -71,8 +71,9 @@ fn starts_like_a_board(head: &[u8]) -> bool {
 /// The most layers of a board. A real one lists a few dozen, and the check for connected copper
 /// takes no more than this either.
 const MAX_LAYERS: usize = 256;
-/// The longest name of a layer, in bytes. The names are repeated for each text, zone, and sheet.
-const MAX_LAYER_NAME_BYTES: usize = 1_024;
+/// The longest name of a layer, in bytes: 1,000 characters of any script, which our own writers
+/// may give a layer, fit. The names are repeated for each text, zone, and sheet.
+const MAX_LAYER_NAME_BYTES: usize = 4_096;
 
 /// Whether a name in the layer table, or the name or type of a layer of the stack-up, is longer
 /// than [`MAX_LAYER_NAME_BYTES`].

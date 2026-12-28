@@ -12,6 +12,7 @@
 //! `tests/fab-set` shows it: KiCad 10.0.9 plots each of its lines as such a draw, with the line's
 //! own ends and width. What would look different as a line stays a filled area.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -65,7 +66,7 @@ pub(crate) struct Meaning {
 pub(crate) struct Extra<'a> {
     pub meaning: Meaning,
     pub name: &'a str,
-    pub file: &'a LayerFile,
+    pub file: &'a mut LayerFile,
     pub negative: bool,
 }
 
@@ -192,14 +193,14 @@ fn merged(group: Vec<Area>) -> Vec<Area> {
 /// The areas of one layer, one group for each opening or drawn object. Objects stay apart unless
 /// clear ones (or a negative image) make the layer one picture.
 fn groups(
-    extra: &Extra<'_>,
+    extra: &mut Extra<'_>,
     board_area: Option<&Area>,
 ) -> Result<Option<Vec<Vec<Area>>>, shape::BooleanFailed> {
-    let objects = &extra.file.objects;
+    let objects = std::mem::take(&mut extra.file.objects);
     if !extra.negative && objects.iter().all(|o| o.dark) {
-        return Ok(Some(objects.iter().map(|o| o.areas.clone()).collect()));
+        return Ok(Some(objects.into_iter().map(|o| o.areas).collect()));
     }
-    Ok(areas_of(objects, !extra.negative, board_area)?
+    Ok(areas_of(&objects, !extra.negative, board_area)?
         .map(|areas| areas.into_iter().map(|a| vec![a]).collect()))
 }
 
@@ -344,7 +345,7 @@ impl Legends {
     pub(crate) fn read(
         &mut self,
         layer: usize,
-        objects: &[Object],
+        objects: &[&Object],
     ) -> Result<(), shape::BooleanFailed> {
         let found = apart(objects, &mut self.kept)?;
         self.layers.push((layer, found));
@@ -355,22 +356,24 @@ impl Legends {
 /// What a drawing layer holds; a negative one is one picture. `None` when a negative layer has no
 /// board area.
 fn pieces(
-    extra: &Extra<'_>,
+    extra: &mut Extra<'_>,
     board_area: Option<&Area>,
     kept: &mut Kept,
 ) -> Result<Option<Vec<Piece>>, shape::BooleanFailed> {
-    let objects = &extra.file.objects;
+    // The file's objects are given up: nothing else of the board comes from them.
     if !extra.negative {
-        return apart(objects, kept).map(Some);
+        return apart(&std::mem::take(&mut extra.file.objects), kept).map(Some);
     }
-    let Some(groups) = groups(extra, board_area)? else {
-        return Ok(None);
-    };
-    kept.add(Kept {
+    let objects = &extra.file.objects;
+    let counts = Kept {
         negative: objects.iter().filter(|o| is_draw(o)).count(),
         untied: objects.iter().filter(|o| o.part.is_some()).count(),
         ..Kept::default()
-    });
+    };
+    let Some(groups) = groups(extra, board_area)? else {
+        return Ok(None);
+    };
+    kept.add(counts);
     Ok(Some(groups.into_iter().map(fill).collect()))
 }
 
@@ -381,11 +384,15 @@ fn fill(areas: Vec<Area>) -> Piece {
 
 /// What the objects of a layer draw. Those that a clear one can cut become one picture; the others
 /// stay apart.
-fn apart(objects: &[Object], kept: &mut Kept) -> Result<Vec<Piece>, shape::BooleanFailed> {
+fn apart<O: Borrow<Object>>(
+    objects: &[O],
+    kept: &mut Kept,
+) -> Result<Vec<Piece>, shape::BooleanFailed> {
     let mut counts = Kept::default();
     let mut out = Vec::new();
-    let mut others: Vec<Object> = Vec::new();
+    let mut others: Vec<&Object> = Vec::new();
     for (object, whole) in objects.iter().zip(uncut(objects)) {
+        let object: &Object = object.borrow();
         if whole {
             out.extend(piece(object, &mut counts));
             continue;
@@ -395,7 +402,7 @@ fn apart(objects: &[Object], kept: &mut Kept) -> Result<Vec<Piece>, shape::Boole
             let named = usize::from(object.part.is_some());
             counts.untied = counts.untied.saturating_add(named);
         }
-        others.push(object.clone());
+        others.push(object);
     }
     // Clear objects alone draw nothing.
     if others.iter().any(|o| o.dark) {
@@ -612,7 +619,7 @@ fn same(pad: &[Contour], opening: &[Area], compared: &mut usize) -> bool {
 pub(crate) fn add(
     board: &mut Board,
     legends: Legends,
-    extras: &[Extra<'_>],
+    extras: &mut [Extra<'_>],
     board_area: Option<&Area>,
     notes: &mut Notes,
 ) {

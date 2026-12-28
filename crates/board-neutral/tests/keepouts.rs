@@ -218,3 +218,29 @@ fn kicad_rule_areas_come_back_from_kicad_as_they_were() {
         }
     }
 }
+
+#[test]
+fn a_keepout_that_crosses_itself_keeps_both_lobes() {
+    let p = |x, y| Point { x, y };
+    let corners = [p(2.0, 2.0), p(6.0, 6.0), p(6.0, 2.0), p(2.0, 6.0)];
+    let mut eight = keepout([Some(true); 5], vec![0]);
+    eight.holes = Vec::new();
+    eight.contour = Contour {
+        segments: (0..4)
+            .map(|i| Segment::Line {
+                from: corners[i],
+                to: corners[(i + 1) % 4],
+            })
+            .collect(),
+    };
+    let doc = converted(eight);
+    let own = &doc.boards["board"].keepouts["keepout-0"];
+    assert_eq!(own.regions.len(), 2);
+    let said = notes_at(&doc, "/boards/board/keepouts/keepout-0/regions/0");
+    assert!(
+        said.iter()
+            .any(|n| n.message.contains("region.self_intersecting")),
+        "{:?}",
+        doc.notes
+    );
+}

@@ -82,17 +82,17 @@ fn unresolved_or_ambiguous_links_are_noted() {
                 "connected_source_net_ids": ["source_net_0", "missing"]}),
         );
         assert_eq!(region_nets(&bytes), vec![None; 2]);
-        assert_eq!(
-            CircuitJson
-                .read(&bytes)
-                .unwrap()
-                .notes
-                .iter()
-                .filter(|note| {
-                    note.severity == Severity::Dropped && note.message.contains("net link")
-                })
-                .count(),
-            2
+        // One note says how many there are.
+        let read = CircuitJson.read(&bytes).unwrap();
+        let said: Vec<_> = read
+            .notes
+            .iter()
+            .filter(|note| note.severity == Severity::Dropped && note.message.contains("net link"))
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said.iter().all(|note| note.message.starts_with("2 ")),
+            "{said:?}"
         );
     }
 }

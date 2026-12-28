@@ -99,6 +99,23 @@ with the part's designator, on the glue, fabrication, and courtyard layers. So `
 draws as lines and arcs of that width, and as drawings of that part. That other apertures, clear
 objects, and negative layers give no plain line is our own caution, not a statement of the format.
 
+## Contours that cross themselves
+
+The Layer Format allows a contour to touch itself only along a cut-in, and it allows no contour to
+cross itself. It gives an invalid contour no interpretation (Layer Format 4.10.3; outline primitives
+of macros are contours too, 4.5.1.6). So the specification names neither the nonzero nor the
+even-odd rule for such a contour. Our choice is that it loses no copper:
+
+| The contour | What the reader takes as inside |
+|---|---|
+| Crosses itself into lobes, like a figure eight | Every lobe. The nonzero and even-odd rules agree here. A warning counts such contours and names one place where one crosses |
+| Crosses itself and goes around an area twice | That area, once (the nonzero rule), with the same warning |
+| Only touches itself, at a point or along a line, as a cut-in does | What it enclosed before we looked for crossings: a part that it goes around twice stays a hole. No note |
+| Is a region of the profile | The board's edge follows the contour as drawn, and a second warning says to check it. Equal lobes bound no board and are omitted, with a note |
+
+A crossing that changes less than a strip 0.0005 mm wide along the whole contour (the distance that
+straight pieces may stray from an arc) is read like no crossing.
+
 ## Component layers (Gerber X3)
 
 The parts of a set come from its component layers (issue #316). What we took from the Layer

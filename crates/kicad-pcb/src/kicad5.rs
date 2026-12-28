@@ -98,7 +98,7 @@ fn via_drills(root: &mut Node) {
             continue;
         };
         if let Node::List(fields) = via {
-            fields.push(list("drill", vec![Node::Atom(drill.to_string())]));
+            fields.push(list("drill", vec![Node::Atom(drill.to_string().into())]));
         }
     }
 }
@@ -120,7 +120,7 @@ fn yes(head: &str) -> Node {
 fn point(head: &str, (x, y): (f64, f64)) -> Node {
     list(
         head,
-        vec![Node::Atom(x.to_string()), Node::Atom(y.to_string())],
+        [x, y].map(|v| Node::Atom(v.to_string().into())).to_vec(),
     )
 }
 
@@ -264,7 +264,7 @@ fn hidden_texts(items: &mut [Node]) {
             }
             // A field's text is a string, also when it is written like a word of the format.
             if let Some(Node::Atom(content)) = text.get(2) {
-                let content = Node::Str(content.clone());
+                let content = Node::Str(content.to_string());
                 if let Some(slot) = text.get_mut(2) {
                     *slot = content;
                 }
@@ -332,7 +332,7 @@ fn model(node: &mut Node) {
             continue;
         }
         if let Some(at) = item.triple() {
-            let xyz = at.map(|v| Node::Atom((v * MM_PER_INCH).to_string()));
+            let xyz = at.map(|v| Node::Atom((v * MM_PER_INCH).to_string().into()));
             *item = list("offset", vec![list("xyz", xyz.to_vec())]);
         }
     }

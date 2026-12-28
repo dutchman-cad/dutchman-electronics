@@ -508,3 +508,134 @@ fn older_versions_keep_pen_width_zones_and_fixed_hatch_fallbacks() {
         }
     }
 }
+
+/// A star polygon of `corners` corners (an odd number) around (100, 100), drawn in one line. Each
+/// of its edges crosses all others but its two neighbors.
+fn star(corners: u32) -> String {
+    let vertices: String = (0..corners)
+        .map(|i| {
+            let turns = f64::from(i * (corners / 2) % corners) / f64::from(corners);
+            let (sin, cos) = (turns * std::f64::consts::TAU).sin_cos();
+            let (x, y) = (100.0 + 20.0 * cos, 100.0 + 20.0 * sin);
+            format!(r#"<vertex x="{x:.4}" y="{y:.4}"/>"#)
+        })
+        .collect();
+    format!(
+        r#"<polygon layer="1" width="0.2" isolate="0.3" thermals="no" orphans="yes">{vertices}</polygon>"#
+    )
+}
+
+#[test]
+fn a_pour_that_crosses_itself_too_often_is_left_out_by_name() {
+    // 2,001 corners, less than 100 kB, make almost two million crossings.
+    let good = square(
+        0.0,
+        r#"width="0.2" isolate="0.3" thermals="no" orphans="yes""#,
+    );
+    let out = board(&format!(
+        r#"<signal name="STAR">{}</signal><signal name="GOOD">{good}</signal>"#,
+        star(2_001)
+    ));
+    assert!(
+        said(
+            &out,
+            "Polygon net STAR on layer 1 omitted: not a readable board file: its outline crosses \
+             itself too many times"
+        ),
+        "{:?}",
+        out.notes
+    );
+    // The pour after it is filled as if the star was not there.
+    let alone = board(&format!(r#"<signal name="GOOD">{good}</signal>"#));
+    assert_eq!(out.board.copper, alone.board.copper);
+    assert_eq!(out.board.copper.len(), 1);
+    // A star of five corners is filled.
+    let out = board(&format!(r#"<signal name="STAR">{}</signal>"#, star(5)));
+    assert!(!said(&out, "omitted"), "{:?}", out.notes);
+    assert!(!out.board.copper.is_empty());
+}
+
+/// A pour with these corners, alone on the board.
+fn drawn(corners: &[(f64, f64)]) -> ReadOutcome {
+    let vertices: String = corners
+        .iter()
+        .map(|(x, y)| format!(r#"<vertex x="{x}" y="{y}"/>"#))
+        .collect();
+    board(&format!(
+        r#"<signal name="EIGHT"><polygon layer="1" width="0.2" isolate="0.3" thermals="no" orphans="yes">{vertices}</polygon></signal>"#
+    ))
+}
+
+/// How far the pour's copper reaches along X.
+fn reach(out: &ReadOutcome) -> (f64, f64) {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            CopperItem::Region { contour, .. } => Some(contour),
+            _ => None,
+        })
+        .flat_map(|c| &c.segments)
+        .filter_map(|s| match s {
+            Segment::Line { from, .. } => Some(from.x),
+            Segment::Arc { .. } => None,
+        })
+        .fold((f64::MAX, f64::MIN), |(low, high), x| {
+            (low.min(x), high.max(x))
+        })
+}
+
+#[test]
+fn a_pour_that_crosses_itself_keeps_every_lobe_and_says_so() {
+    // Equal lobes add up to no area, and unequal ones run against each other.
+    for last in [(100.0, 115.0), (100.0, 118.0)] {
+        let out = drawn(&[(100.0, 105.0), (110.0, 115.0), (110.0, 105.0), last]);
+        assert!(
+            said(
+                &out,
+                "Polygon net EIGHT on layer 1: its outline crosses itself near"
+            ),
+            "{:?}",
+            out.notes
+        );
+        let (low, high) = reach(&out);
+        assert!(
+            low < 100.2 && high > 109.8,
+            "{low} to {high}: {:?}",
+            out.notes
+        );
+    }
+    // One that only goes around has no such note.
+    let out = drawn(&[
+        (100.0, 105.0),
+        (110.0, 105.0),
+        (110.0, 115.0),
+        (100.0, 115.0),
+    ]);
+    assert!(!said(&out, "crosses itself"), "{:?}", out.notes);
+}
+
+/// The limits on crossings are for hostile outlines: none of our own boards comes near them.
+#[test]
+fn no_pour_of_our_own_boards_is_left_out_for_its_crossings() {
+    let boards = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/boards/fusion");
+    let (mut read, mut pours) = (0, 0);
+    for folder in std::fs::read_dir(boards).unwrap() {
+        let folder = folder.unwrap().path();
+        if !folder.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(&folder).unwrap() {
+            let file = file.unwrap().path();
+            if file.extension().is_none_or(|e| e != "brd") {
+                continue;
+            }
+            let bytes = std::fs::read(&file).unwrap();
+            let out = Eagle.read(&bytes).unwrap();
+            assert!(!said(&out, "too many times"), "{}", file.display());
+            read += 1;
+            pours += bytes.windows(8).filter(|w| *w == b"<polygon").count();
+        }
+    }
+    assert!(read > 0 && pours > 0);
+}

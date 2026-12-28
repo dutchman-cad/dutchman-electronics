@@ -816,6 +816,15 @@ One more Fusion board would settle this, `f14-hatch`, with its Gerber files and 
 3. A square with width 0.3 and spacing 1: the step between the lines shows what `spacing` measures.
 4. The first square again as a signal's polygon, for the pours above.
 
+### A pour outline that crosses itself
+
+No source that we may use says which rule fills a polygon that crosses itself, and no test board of
+ours has one. The nonzero and even-odd rules both fill every lobe of a figure eight, so we fill
+every lobe. Where the outline goes around an area twice, the two rules differ, and we keep what we
+did before: the area is filled (the nonzero rule). Such a pour is written as fixed copper, not as a
+zone, and a warning names the place. A pour outline with more crossings than the limit in
+`docs/input-limits.md` is omitted, with a note.
+
 ## Additional Fusion exports f08–f12
 
 Source: the contributor's original CC0 boards and numeric design records in

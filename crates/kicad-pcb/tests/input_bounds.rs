@@ -32,7 +32,7 @@ fn noted(outcome: &ReadOutcome, what: &str) -> usize {
 
 #[test]
 fn a_very_long_layer_name_is_refused() {
-    for (length, good) in [(1_024, true), (1_025, false)] {
+    for (length, good) in [(4_096, true), (4_097, false)] {
         let name = "n".repeat(length);
         let text = board(0, "").replace("signal)(2", &format!("signal \"{name}\")(2"));
         assert_eq!(read(&text).is_ok(), good, "{length}");

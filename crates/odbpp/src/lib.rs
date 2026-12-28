@@ -111,25 +111,32 @@ fn folder_name(name: &str) -> Option<String> {
     ok.then(|| name.to_lowercase())
 }
 
+/// The trimmed, non-empty lines of a text, borrowed from it (see [`text_lines`]).
+#[derive(Clone)]
+struct Lines<'a>(std::str::Split<'a, char>);
+
+impl<'a> Iterator for Lines<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        self.0.by_ref().map(str::trim).find(|line| !line.is_empty())
+    }
+}
+
 /// Like [`lines`], but borrowing: the trimmed, non-empty lines of a file of at most `most` bytes.
-fn text_lines<'a>(bytes: &'a [u8], most: usize, what: &str) -> Result<Vec<&'a str>, ReadError> {
+/// The whole file is checked first, and then each line is found when it is asked for: a list of
+/// all lines would take nearly as much memory as the file.
+fn text_lines<'a>(bytes: &'a [u8], most: usize, what: &str) -> Result<Lines<'a>, ReadError> {
     if bytes.len() > most {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
     let text = std::str::from_utf8(bytes).map_err(|_| bad(format!("{what} is not UTF-8")))?;
-    let mut out = Vec::new();
-    for line in text.split('\n') {
-        if line.len() > MAX_LINE_BYTES {
-            return Err(bad(format!(
-                "{what} has a line longer than {MAX_LINE_BYTES} bytes"
-            )));
-        }
-        let line = line.trim();
-        if !line.is_empty() {
-            out.push(line);
-        }
+    if text.split('\n').any(|line| line.len() > MAX_LINE_BYTES) {
+        return Err(bad(format!(
+            "{what} has a line longer than {MAX_LINE_BYTES} bytes"
+        )));
     }
-    Ok(out)
+    Ok(Lines(text.split('\n')))
 }
 
 fn bad(s: impl ToString) -> ReadError {
@@ -406,10 +413,12 @@ impl Job {
         };
 
         let profile_path = format!("steps/{step}/profile");
-        let profile = tree
-            .file(&profile_path, MAX_FEATURE_BYTES)?
-            .ok_or_else(|| bad(format!("the job has no {profile_path}")))?;
-        let profile = outline::parse_profile(&profile, self.info.units)?;
+        let profile = outline::parse_profile(
+            &tree
+                .file(&profile_path, MAX_FEATURE_BYTES)?
+                .ok_or_else(|| bad(format!("the job has no {profile_path}")))?,
+            self.info.units,
+        )?;
         let outline_layer = self
             .matrix
             .layers
@@ -527,6 +536,9 @@ impl Job {
                 board_model::settle_layers(&mut board, &mapped);
             }
         }
+        // The lists grew item by item, which leaves room for up to as many items again.
+        board.copper.shrink_to_fit();
+        board.graphics.shrink_to_fit();
         Ok(ReadOutcome {
             board,
             notes,

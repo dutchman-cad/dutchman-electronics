@@ -11,6 +11,27 @@ fn invalid<T: std::fmt::Debug>(r: Result<T, ReadError>) -> String {
 }
 
 #[test]
+fn a_text_is_walked_by_its_lines_without_a_list_of_them() {
+    let text = b"one\r\n\n  two words \n\t\nthree";
+    let mut lines = text_lines(text, 100, "a file").expect("reads");
+    assert_eq!(lines.next(), Some("one"));
+    // A second walk starts where the first one is.
+    let rest: Vec<&str> = lines.clone().collect();
+    assert_eq!(rest, ["two words", "three"]);
+    assert_eq!(lines.count(), 2);
+    assert_eq!(text_lines(b"", 100, "a file").expect("reads").count(), 0);
+    // A fault on the last line is found before the first line is given.
+    let long = [&b"one\n"[..], &[b'x'; MAX_LINE_BYTES + 1]].concat();
+    let refused = |bytes: &[u8]| invalid(text_lines(bytes, 10_000, "a file").map(Iterator::count));
+    assert_eq!(refused(&long), "a file has a line longer than 4096 bytes");
+    assert_eq!(refused(b"one\n\xff"), "a file is not UTF-8");
+    assert!(matches!(
+        text_lines(text, 5, "a file").map(Iterator::count),
+        Err(ReadError::TooLarge { .. })
+    ));
+}
+
+#[test]
 fn info_gives_units_version_and_programs() -> Result<(), ReadError> {
     let info = info::parse(INFO)?;
     assert_eq!(info.units, Units::Mm);
