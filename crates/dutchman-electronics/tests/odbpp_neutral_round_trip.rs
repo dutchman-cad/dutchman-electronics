@@ -468,19 +468,34 @@ fn vias_keep_their_recorded_span_and_tenting() {
     }
 }
 
-/// Four of the five vias of k10-via-fill are filled, capped, or plugged. The document has no
-/// place for that yet, so each of them has a note.
+/// Four of the five vias of k10-via-fill are filled, capped, or plugged, which KiCad holds and
+/// Circuit JSON names.
 #[test]
-fn each_protected_via_is_named() {
+fn each_protected_via_is_kept_or_named() {
     for target in BOTH {
         for name in ["k10-via-fill", "k10-via-fill.tgz"] {
             let trip = trip(name, target);
             let mut named = Vec::new();
             for (i, item) in trip.source.copper.iter().enumerate() {
-                let CopperItem::Via { at, .. } = item else {
+                let CopperItem::Via { at, protection, .. } = item else {
                     continue;
                 };
-                if trip.is_lost(&format!("/copper/{i}/protection")) {
+                assert!(!trip.is_lost(&format!("/copper/{i}/protection")));
+                let path = format!("/boards/board/vias/copper-{i}/protection");
+                let named_here = ["filled", "capped", "plugged", "covered"]
+                    .iter()
+                    .any(|property| trip.is_lost(&format!("{path}/{property}")));
+                if target == Target::Circuit {
+                    assert_eq!(named_here, !protection.is_unknown(), "{}", trip.label);
+                } else {
+                    assert!(!named_here, "{}: {at:?}", trip.label);
+                    let kept = trip.back.copper.iter().any(|c| {
+                        matches!(c, CopperItem::Via { at: place, protection: back, .. }
+                            if close(*place, *at) && back == protection)
+                    });
+                    assert!(kept, "{}: {at:?} {protection:?}", trip.label);
+                }
+                if !protection.is_unknown() {
                     named.push(*at);
                 }
             }

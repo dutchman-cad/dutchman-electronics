@@ -796,7 +796,10 @@ fn places(what: &str) -> &'static [(&'static str, &'static str)] {
             ("/copper/", ""),
         ],
         "vias" => &[("/boards/board/vias/", "")],
-        "via protection" => &[("/copper/", "/protection"), ("/boards/board/vias/", "")],
+        "via protection" => &[
+            ("/copper/", "/protection"),
+            ("/boards/board/vias/", "/protection"),
+        ],
         "via mask" => &[
             ("/boards/board/vias/", "/padstack/"),
             ("/boards/board/graphics/mask-opening-", ""),

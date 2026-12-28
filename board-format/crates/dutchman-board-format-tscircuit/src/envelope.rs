@@ -203,6 +203,13 @@ fn track_width(board: &Board) -> Option<(&str, f64)> {
     found.next().is_none().then_some(first)
 }
 
+/// Whether a via is plugged, on both sides where it speaks of sides.
+fn plugged(via: &Via) -> bool {
+    let sides = via.protection.plugged;
+    let denied = sides.top == Some(false) || sides.bottom == Some(false);
+    sides.both(true) || (via.fill == Some(ViaFill::Plugged) && !denied)
+}
+
 /// What the fields of `pcb_board` hold of the board beside its outline.
 pub(super) struct Fields<'a> {
     solder_mask: Option<String>,
@@ -220,11 +227,7 @@ impl<'a> Fields<'a> {
             silkscreen: one_color(&board.appearance.silkscreen),
             material: material(board),
             track_width: track_width(board),
-            plugged: !board.vias.is_empty()
-                && board
-                    .vias
-                    .values()
-                    .all(|v| v.fill == Some(ViaFill::Plugged)),
+            plugged: !board.vias.is_empty() && board.vias.values().all(plugged),
         }
     }
 

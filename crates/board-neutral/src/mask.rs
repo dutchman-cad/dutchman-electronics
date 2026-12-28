@@ -1,4 +1,5 @@
-//! Solder mask settings of pads and vias: tenting and margins for each side.
+//! Solder mask settings of pads and vias, tenting and margins for each side, and how a via is
+//! protected.
 //!
 //! The readers put these settings on the pad or via, and most of them list no solder mask layer.
 //! The neutral padstack keeps them by mask layer, so a side with a setting and without such a
@@ -211,25 +212,23 @@ impl Masks {
     }
 }
 
-/// Names what a via states besides its mask: its protection, and a span that may be a microvia.
-pub(crate) fn via_losses(doc: &mut n::Document, i: usize, item: &b::CopperItem, through: bool) {
-    let b::CopperItem::Via { protection, .. } = item else {
-        return;
-    };
-    if !protection.is_unknown() {
-        dropped(
-            doc,
-            &format!("/copper/{i}/protection"),
-            "The new file does not say whether this via is filled, capped, plugged, or covered. \
-             Tell the board maker if it matters.",
-        );
+/// What a via says about filling, capping, plugging, and covering. Unknown stays unknown.
+pub(crate) fn protection(of: &b::ViaProtection) -> n::ViaProtection {
+    let sides = |[top, bottom]: [Option<bool>; 2]| n::ViaSides { top, bottom };
+    n::ViaProtection {
+        filled: of.filled,
+        capped: of.capped,
+        plugged: sides(of.plugged),
+        covered: sides(of.covered),
     }
-    if !through {
-        dropped(
-            doc,
-            &format!("/copper/{i}/layers"),
-            "The original board does not say whether this via is a microvia. The new file joins \
-             the same layers. Check its kind there.",
-        );
-    }
+}
+
+/// Names a partial span, which may be that of a microvia.
+pub(crate) fn unknown_kind(doc: &mut n::Document, i: usize) {
+    dropped(
+        doc,
+        &format!("/copper/{i}/layers"),
+        "The original board does not say whether this via is a microvia. The new file joins \
+         the same layers. Check its kind there.",
+    );
 }

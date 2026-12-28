@@ -104,6 +104,10 @@ pub const FINDING_CODES: &[FindingInfo] = &[
     ),
     f("stack.span", "A layer span is not ordered along the stack"),
     f(
+        "via.fill_conflict",
+        "A via's fill and its protection contradict each other",
+    ),
+    f(
         "designator.duplicate",
         "Two components share a reference designator",
     ),

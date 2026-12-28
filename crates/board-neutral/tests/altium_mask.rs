@@ -215,7 +215,7 @@ fn the_board_expansion_stays_on_the_sides_a_via_reaches() {
 }
 
 #[test]
-fn a_bottom_footprint_swaps_the_sides_and_protection_is_named() {
+fn a_bottom_footprint_swaps_the_sides_and_protection_is_kept() {
     // No board has a bottom part with a mask of its own, so the test gives it one.
     let mut source = read("one-bottom-resistor.PcbDoc");
     for item in &mut source.board.copper {
@@ -260,7 +260,11 @@ fn a_bottom_footprint_swaps_the_sides_and_protection_is_named() {
         ..ViaProtection::default()
     };
     let doc = convert(&source);
-    assert_eq!(notes(&doc, &format!("/copper/{at}/protection")).len(), 1);
+    let via = &doc.boards["board"].vias[&format!("copper-{at}")];
+    assert_eq!(via.protection.filled, Some(true));
+    assert_eq!(via.protection.capped, None);
+    assert!(via.protection.plugged.is_unknown() && via.protection.covered.is_unknown());
+    assert!(notes(&doc, &format!("/copper/{at}/protection")).is_empty());
 }
 
 #[test]

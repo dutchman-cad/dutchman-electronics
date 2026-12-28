@@ -101,9 +101,40 @@ fn a_via_that_is_written_whole_has_no_note() {
 #[test]
 fn each_real_loss_of_a_via_keeps_its_note() {
     type Change = fn(&mut Value);
-    let cases: [(Change, &str); 9] = [
+    let cases: [(Change, &str); 16] = [
         (|v| v["net"] = json!({"state":"unknown"}), "/net"),
         (|v| v["fill"] = json!("filled"), "/fill"),
+        (
+            |v| v["protection"] = json!({"filled": true}),
+            "/protection/filled",
+        ),
+        (
+            |v| v["protection"] = json!({"filled": false}),
+            "/protection/filled",
+        ),
+        (
+            |v| v["protection"] = json!({"capped": true}),
+            "/protection/capped",
+        ),
+        (
+            |v| v["protection"] = json!({"plugged": {"top": true}}),
+            "/protection/plugged",
+        ),
+        (
+            |v| v["protection"] = json!({"plugged": {"top": false, "bottom": false}}),
+            "/protection/plugged",
+        ),
+        (
+            |v| v["protection"] = json!({"covered": {"bottom": false}}),
+            "/protection/covered",
+        ),
+        // The board says that its one via is plugged, and not that it is capped.
+        (
+            |v| {
+                v["protection"] = json!({"plugged": {"top": true, "bottom": true}, "capped": true});
+            },
+            "/protection/capped",
+        ),
         (
             |v| v["drills"][0]["plating_thickness"] = json!(0.02),
             "/drills/0/plating_thickness",

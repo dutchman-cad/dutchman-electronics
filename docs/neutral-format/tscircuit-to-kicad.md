@@ -36,7 +36,7 @@ numbers that are not finite) are in `crates/tscircuit-json/tests/hostile_element
 | `thickness` | R | N | `general` thickness, K | No physical stack: the layers have no stated thickness (writer note) |
 | `num_layers` | R | N | Layer table, K | When absent: 4 if an element names an inner layer, else 2, with a note. KiCad needs an even count from 2 to 32 |
 | `default_via_tented_on_top`, `_bottom` | R | N | Via tenting, K | - |
-| `default_via_plugged` | R | N | - | The writer notes what it cannot hold |
+| `default_via_plugged` | R | N | `plugging` of each via on both sides, K | - |
 | `solder_mask_color`, `silkscreen_color` | R | N | - | The appearance is noted where the document cannot hold it |
 | `material` | R | - | - | Info note |
 | `default_nominal_trace_width` | - | - | - | counted, L. It is a wish for new tracks, and every track states its own width. The board settings we write for KiCad hold only the smallest width, so it would not get there |
