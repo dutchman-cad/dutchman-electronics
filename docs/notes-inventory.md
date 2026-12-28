@@ -21,6 +21,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/lib.rs` | {count} pads that cover or tent a via (the file does not say which) omitted |
 | `crates/ipc2581/src/lib.rs` | {count} via protection features omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavity Xform settings other than rotation omitted |
+| `crates/ipc2581/src/revision.rs` | {count} slot cavities that cannot be read because the file does not say where they are (a slot is missing, which can open a net) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} repeated slot cavities (the first is kept) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavities at the center of another one (the first is kept; a slot is  missing, which can open a net) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} pad Xform settings other than rotation and mirror omitted |

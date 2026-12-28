@@ -143,6 +143,7 @@ fn each_via_keeps_its_span_its_mask_and_its_protection() {
 /// not, the revision B export says the same.
 #[test]
 fn a_revision_b_export_has_the_same_vias() {
+    check(&Ipc2581.read(B.as_bytes()).unwrap());
     assert_eq!(B.matches("revision=\"B\"").count(), 1);
     assert_eq!(B.matches("<Step name=").count(), 1);
     let text = B
