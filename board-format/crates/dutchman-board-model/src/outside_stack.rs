@@ -58,25 +58,27 @@ pub fn copper_outside_stack<'a>(board: &'a Board, path: &str) -> BTreeMap<&'a st
     };
     let ring = |object: &str, layer: &str| object_path(object, "padstack/layers", layer);
     for (id, route) in &board.routes {
-        add(&route.layer, &|| object_path(path, "routes", id));
+        add(&route.layer, 1, &|| object_path(path, "routes", id));
     }
     for (id, region) in &board.copper_regions {
-        add(&region.layer, &|| object_path(path, "copper_regions", id));
+        add(&region.layer, 1, &|| {
+            object_path(path, "copper_regions", id)
+        });
     }
     for (id, zone) in &board.zones {
         for layer in &zone.layers {
-            add(layer, &|| object_path(path, "zones", id) + "/layers");
+            add(layer, 1, &|| object_path(path, "zones", id) + "/layers");
         }
     }
     for (id, graphic) in &board.graphics {
-        add(&graphic.layer, &|| object_path(path, "graphics", id));
+        add(&graphic.layer, 1, &|| object_path(path, "graphics", id));
     }
     for (id, text) in &board.texts {
-        add(&text.layer, &|| object_path(path, "texts", id));
+        add(&text.layer, 1, &|| object_path(path, "texts", id));
     }
     for (id, via) in &board.vias {
         for layer in drawn(&via.padstack) {
-            add(layer, &|| ring(&object_path(path, "vias", id), layer));
+            add(layer, 1, &|| ring(&object_path(path, "vias", id), layer));
         }
     }
     // Each footprint is looked at once, however many components have it.
