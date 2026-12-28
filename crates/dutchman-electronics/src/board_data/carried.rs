@@ -68,6 +68,12 @@ fn lists(data: &BoardData) -> [(&'static str, &[Value]); 7] {
     ]
 }
 
+/// Whether the board data lists any control. Without one there is nothing that a conversion could
+/// lose of them, so the new file need not be read back.
+pub(crate) fn any(data: &BoardData) -> bool {
+    lists(data).iter().any(|(_, list)| !list.is_empty())
+}
+
 fn note(document: &Document, parts: &[&str], message: impl Fn(&str) -> String) -> Option<Note> {
     if parts.is_empty() {
         return None;

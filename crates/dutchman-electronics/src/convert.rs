@@ -498,7 +498,7 @@ fn convert(
     #[cfg(feature = "tscircuit")]
     if let Some(built) = board_data
         .as_ref()
-        .filter(|_| request.target == Target::Tscircuit)
+        .filter(|b| request.target == Target::Tscircuit && crate::board_data::carried::any(&b.data))
     {
         let back = read_back_board_data(&request.out, &encoded.bytes);
         notes.extend(crate::board_data::carried::lost(
