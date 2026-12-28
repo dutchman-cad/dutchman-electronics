@@ -520,13 +520,18 @@ fn star(corners: u32) -> String {
             format!(r#"<vertex x="{x:.4}" y="{y:.4}"/>"#)
         })
         .collect();
-    format!(r#"<polygon layer="1" width="0.2" isolate="0.3" thermals="no">{vertices}</polygon>"#)
+    format!(
+        r#"<polygon layer="1" width="0.2" isolate="0.3" thermals="no" orphans="yes">{vertices}</polygon>"#
+    )
 }
 
 #[test]
 fn a_pour_that_crosses_itself_too_often_is_left_out_by_name() {
     // 2,001 corners, less than 100 kB, make almost two million crossings.
-    let good = square(0.0, r#"width="0.2" isolate="0.3" thermals="no""#);
+    let good = square(
+        0.0,
+        r#"width="0.2" isolate="0.3" thermals="no" orphans="yes""#,
+    );
     let out = board(&format!(
         r#"<signal name="STAR">{}</signal><signal name="GOOD">{good}</signal>"#,
         star(2_001)
@@ -548,4 +553,64 @@ fn a_pour_that_crosses_itself_too_often_is_left_out_by_name() {
     let out = board(&format!(r#"<signal name="STAR">{}</signal>"#, star(5)));
     assert!(!said(&out, "omitted"), "{:?}", out.notes);
     assert!(!out.board.copper.is_empty());
+}
+
+/// A pour with these corners, alone on the board.
+fn drawn(corners: &[(f64, f64)]) -> ReadOutcome {
+    let vertices: String = corners
+        .iter()
+        .map(|(x, y)| format!(r#"<vertex x="{x}" y="{y}"/>"#))
+        .collect();
+    board(&format!(
+        r#"<signal name="EIGHT"><polygon layer="1" width="0.2" isolate="0.3" thermals="no" orphans="yes">{vertices}</polygon></signal>"#
+    ))
+}
+
+/// How far the pour's copper reaches along X.
+fn reach(out: &ReadOutcome) -> (f64, f64) {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            CopperItem::Region { contour, .. } => Some(contour),
+            _ => None,
+        })
+        .flat_map(|c| &c.segments)
+        .filter_map(|s| match s {
+            Segment::Line { from, .. } => Some(from.x),
+            Segment::Arc { .. } => None,
+        })
+        .fold((f64::MAX, f64::MIN), |(low, high), x| {
+            (low.min(x), high.max(x))
+        })
+}
+
+#[test]
+fn a_pour_that_crosses_itself_keeps_every_lobe_and_says_so() {
+    // Equal lobes add up to no area, and unequal ones run against each other.
+    for last in [(100.0, 115.0), (100.0, 118.0)] {
+        let out = drawn(&[(100.0, 105.0), (110.0, 115.0), (110.0, 105.0), last]);
+        assert!(
+            said(
+                &out,
+                "Polygon net EIGHT on layer 1: its outline crosses itself near"
+            ),
+            "{:?}",
+            out.notes
+        );
+        let (low, high) = reach(&out);
+        assert!(
+            low < 100.2 && high > 109.8,
+            "{low} to {high}: {:?}",
+            out.notes
+        );
+    }
+    // One that only goes around has no such note.
+    let out = drawn(&[
+        (100.0, 105.0),
+        (110.0, 105.0),
+        (110.0, 115.0),
+        (100.0, 115.0),
+    ]);
+    assert!(!said(&out, "crosses itself"), "{:?}", out.notes);
 }
