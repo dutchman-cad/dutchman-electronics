@@ -70,7 +70,20 @@ fn outline_thickness_layers_and_via_defaults() {
     };
     assert!(near(preferred(&out.board).unwrap(), 0.15));
     assert!(!out.noted("field(s) default_nominal_trace_width"));
-    assert!(out.noted("hold only the smallest track width"));
+    // The command writes the project file too, and its note names the loss.
+    let (_, project) = dutchman_board_format_kicad::encode_with_project(
+        &out.doc,
+        "board.kicad_pro",
+        &Default::default(),
+        false,
+    )
+    .unwrap();
+    let named = |m: &str| m.contains("hold only the smallest track width");
+    assert!(
+        project.notes.iter().any(|n| named(&n.message)),
+        "{:?}",
+        project.notes
+    );
     assert!(!out.noted("different values on different layers"));
 }
 

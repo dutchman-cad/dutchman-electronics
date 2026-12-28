@@ -1,7 +1,8 @@
 //! What a conversion to Circuit JSON keeps of the controls that the board data of its source
 //! lists. A part can be a button by what only the source says, such as a symbol of its schematic.
-//! We write the kind of part that the definitions have for a button and a switch, and a note names
-//! every control that the new file, read back, does not list or says less about.
+//! Where the new file, read back, would not list a button or a switch, we write the kind of part
+//! that the definitions have for it. A note names every control that the file then still does not
+//! list, or says less about.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,16 +22,35 @@ fn reference(entry: &Value) -> Option<&str> {
     entry.get("ref").and_then(Value::as_str)
 }
 
-/// Says of each button and switch that the board data lists which kind of part it is. A reference
-/// that several parts have names none of them.
-pub(crate) fn mark(document: &mut Document, data: &BoardData) {
+/// Says which kind of part each button and switch of `source` is, when `back`, the board data of
+/// the file written without saying so, does not list it. What the file's own names already show is
+/// not said again. A reference that several parts have names none of them. Returns whether a part
+/// was marked, so that the file must be written again.
+pub(crate) fn mark(document: &mut Document, source: &BoardData, back: Option<&BoardData>) -> bool {
+    let empty = BoardData::default();
+    let back = back.unwrap_or(&empty);
     let kinds: BTreeMap<&str, &str> = [
-        ("simple_push_button", &data.controls.buttons),
-        ("simple_switch", &data.knobs.switches),
+        (
+            "simple_push_button",
+            &source.controls.buttons,
+            &back.controls.buttons,
+        ),
+        (
+            "simple_switch",
+            &source.knobs.switches,
+            &back.knobs.switches,
+        ),
     ]
     .into_iter()
-    .flat_map(|(kind, list)| list.iter().filter_map(move |e| Some((reference(e)?, kind))))
+    .flat_map(|(kind, was, now)| {
+        let now: BTreeSet<&str> = now.iter().filter_map(reference).collect();
+        was.iter()
+            .filter_map(reference)
+            .filter(move |name| !now.contains(name))
+            .map(move |name| (name, kind))
+    })
     .collect();
+    let mut marked = false;
     for board in document.boards.values_mut() {
         let mut seen = BTreeSet::new();
         let shared: BTreeSet<String> = board
@@ -43,9 +63,11 @@ pub(crate) fn mark(document: &mut Document, data: &BoardData) {
             let kind = kinds.get(component.designator.as_str());
             if let Some(kind) = kind.filter(|_| !shared.contains(&component.designator)) {
                 component.properties.insert(KIND.into(), (*kind).into());
+                marked = true;
             }
         }
     }
+    marked
 }
 
 /// Whether the entry states the answer.

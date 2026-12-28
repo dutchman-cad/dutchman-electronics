@@ -241,6 +241,16 @@ fn a_mask_outline_that_goes_around_an_area_twice_opens_it() {
                 && o.holes.iter().all(|h| ring(h, x, y) == Some(false))
         })
     };
+    // The other openings are the strokes of the pen, whose ends are round. The area is one outline
+    // with one hole: the slits leave no slivers.
+    let areas: Vec<_> = out
+        .board
+        .mask_openings
+        .iter()
+        .filter(|o| ring(&o.contour, 0.0, 0.0).is_some())
+        .collect();
+    assert_eq!(areas.len(), 1, "{areas:?}");
+    assert_eq!(areas[0].holes.len(), 1);
     assert!(open(4.0, 5.0), "{:?}", out.board.mask_openings);
     assert!(open(5.0, 5.0));
     assert!(!open(6.0, 5.0));
