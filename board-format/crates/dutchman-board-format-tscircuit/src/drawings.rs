@@ -5,7 +5,7 @@
 //! says is noted, not guessed.
 use super::growth::Growth;
 use super::silk::{is_one_element, rectangle};
-use super::{arc_points, bare_graphic, contour_points, extras, full_circle, loss, serialized};
+use super::{arc_points, bare_graphic, contour_points, extras, full_circle, loss};
 use dutchman_board_core::{Listed, Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
