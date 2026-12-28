@@ -264,7 +264,11 @@ fn distinct(vertices: &[Vertex]) -> &[Vertex] {
 }
 
 fn near(a: Point, b: Point) -> bool {
-    (a.x - b.x).hypot(a.y - b.y) <= ARC_END_TOLERANCE
+    gap(a, b) <= ARC_END_TOLERANCE
+}
+
+fn gap(a: Point, b: Point) -> f64 {
+    (a.x - b.x).hypot(a.y - b.y)
 }
 
 fn on_circle(arc: &Arc, deg: f64) -> Point {
@@ -300,9 +304,13 @@ pub(crate) fn contour(what: &str, vertices: &[Vertex], notes: &mut Vec<Note>) ->
             None => Edge::Line,
             Some(arc) if arc.radius.is_finite() && arc.radius > ARC_END_TOLERANCE => {
                 let (start, end) = (on_circle(&arc, arc.start_deg), on_circle(&arc, arc.end_deg));
-                if near(v.at, start) && near(to, end) {
+                let forward = near(v.at, start) && near(to, end);
+                let backward = near(v.at, end) && near(to, start);
+                // An arc no longer than the tolerance fits both ways: the nearer ends say which.
+                let nearer = gap(v.at, start) + gap(to, end) <= gap(v.at, end) + gap(to, start);
+                if forward && (nearer || !backward) {
                     Edge::Arc(arc, true)
-                } else if near(v.at, end) && near(to, start) {
+                } else if backward {
                     Edge::Arc(arc, false)
                 } else {
                     unmatched += 1;
@@ -1054,6 +1062,40 @@ mod tests {
         let c = outline(&board_record(&rec).unwrap(), &mut notes).unwrap();
         assert_eq!((c.segments.len(), arcs_of(&c)), (3, 0));
         assert_eq!(notes.len(), 1);
+    }
+
+    /// An arc shorter than the tolerance for arc ends has both of them within it of both its
+    /// vertices: the nearer ones say which way it runs.
+    #[test]
+    fn a_very_short_outline_arc_runs_from_its_own_vertex() {
+        // 5 mil of radius through 0.376 degrees, about 0.0008 mm, below the middle of a square.
+        let low = "VX=50mil|VY=0mil";
+        let early = "VX=49.967188mil|VY=0.000108mil";
+        for (first, second, clockwise) in [(low, early, true), (early, low, false)] {
+            let at = |n: u32, v: &str| {
+                v.replace("VX", &format!("VX{n}"))
+                    .replace("VY", &format!("VY{n}"))
+            };
+            let rec = record(&format!(
+                "|KIND0=0|VX0=0mil|VY0=0mil\
+                 |KIND1=1|{}|CX1=50mil|CY1=5mil|R1=5mil|SA1=269.624|EA1=270\
+                 |KIND2=0|{}|KIND3=0|VX3=100mil|VY3=100mil|KIND4=0|VX4=0mil|VY4=100mil",
+                at(1, first),
+                at(2, second),
+            ));
+            let mut notes = Vec::new();
+            let c = outline(&board_record(&rec).unwrap(), &mut notes).unwrap();
+            assert!(notes.is_empty(), "{notes:?}");
+            let arcs: Vec<bool> = c
+                .segments
+                .iter()
+                .filter_map(|s| match *s {
+                    Segment::Arc { clockwise, .. } => Some(clockwise),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(arcs, [clockwise]);
+        }
     }
 
     /// A region record (not a cutout) with a square outline and the given holes, each a square.
