@@ -146,7 +146,7 @@ fn a_copper_layer_left_out_loses_its_tracks_and_says_so() {
     assert_eq!(kinds, [false, true]);
     assert!(has_note(
         &out,
-        "2 drawing(s) on layers left out were omitted"
+        "2 mapped artwork objects omitted by layer role"
     ));
 }
 

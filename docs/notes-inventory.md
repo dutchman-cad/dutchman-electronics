@@ -16,8 +16,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/lib.rs` | {count} package assembly drawings (only those on the file's own layers are read) omitted |
 | `crates/ipc2581/src/outlines.rs` | {count} package outlines that cannot be read omitted |
 | `crates/ipc2581/src/outlines.rs` | {count} package outlines of parts past the drawing limit omitted |
-| `crates/ipc2581/src/mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
-| `crates/ipc2581/src/mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
 | `crates/dutchman-electronics/src/package.rs` | With --layer, drawings on layers that have no role in `read` and none in the  mapping are omitted from the new file. |
 | `crates/dutchman-electronics/src/package.rs` | via covers are not modeled |
 | `crates/ipc2581/src/copper.rs` | {count} dictionary shapes with cut corners that cannot be used omitted |
@@ -119,7 +117,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/lib.rs:788` | {} open or unreadable outline pieces |
 | `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
-| `crates/board-model/src/copper_mapping.rs` | {count} pads or vias omitted: their copper layer is mapped to a non-copper role |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
 | `crates/eagle-brd/src/pour.rs:624` | Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free |
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
@@ -134,7 +131,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
 | `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
-| `crates/board-model/src/copper_mapping.rs` | {count} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/board-model/src/board_mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/board-model/src/board_mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
+| `crates/board-model/src/board_mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
+| `crates/board-model/src/board_mapping.rs` | {unsaid} via tenting side(s) omitted: a drawn area or line on the solder mask may lie over the via |
+| `crates/board-model/src/board_mapping.rs` | the nets of {nets} track(s) and filled area(s) were omitted: their layer is no longer copper (mapping) |
 | `crates/eagle-brd/src/lib.rs` | Core or prepreg of each dielectric is omitted: the layerSetup design rule {setup} does not say a build that can be made |
 | `crates/eagle-brd/src/dimensions.rs` | 1 dimension annotation on layer {layer}: reference points {points} mm; type {dtype}; omitted: {why} |
 | `crates/eagle-brd/src/dimensions.rs` | {more} dimension(s) have settings that our sources do not explain, which are omitted: {names} |
@@ -411,7 +412,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs:563` | invalid elements omitted |
 | `crates/eagle-brd/src/copper.rs:640` | package {tag}s omitted {why} |
 | `crates/eagle-brd/src/lib.rs:614` | {panels} separate panel contours ({pieces} pieces) left out; we keep the largest contour |
-| `crates/eagle-brd/src/mapping.rs:104` | {dropped} mapped artwork objects omitted by layer role |
 | `crates/eagle-brd/src/silk.rs:23` | omitted layer role |
 | `crates/ipc2581/src/copper.rs:597` | {count} {kind} not read |
 | `crates/ipc2581/src/lib.rs:803` | {count} {kind} not read |

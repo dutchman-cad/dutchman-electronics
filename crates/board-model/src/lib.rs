@@ -16,12 +16,11 @@ pub mod connectivity;
 pub mod crossings;
 
 mod board_mapping;
-pub use board_mapping::{map_board, settle_layers, MappedBoard};
-mod copper_mapping;
-pub use copper_mapping::map_copper_roles;
-
 mod english_list;
 pub mod kept;
+pub use board_mapping::{
+    apply_roles, map_board, settle_layers, unsay_drawn_over, MappedBoard, RoleRules,
+};
 pub use english_list::{english_list, Conjunction};
 
 mod layer_list;
@@ -35,7 +34,7 @@ pub use kept::Kept;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use marks::{ItemGroup, MarkedItem, Marks, PartMarks};
-pub use mask_opening::{unsay_tenting, MaskReach, MAX_MASK_REACH_TESTS};
+pub use mask_opening::{mask_reaches, unsay_tenting, MaskReach, MAX_MASK_REACH_TESTS};
 pub use pad_mapping::{
     map_pad_roles, map_pad_roles_tracked, map_pad_roles_tracked_with_unplaced,
     map_pad_roles_with_unplaced, outline as pad_outline, MappedItems,
