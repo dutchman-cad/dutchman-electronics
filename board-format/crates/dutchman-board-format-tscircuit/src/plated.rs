@@ -4,6 +4,7 @@
 //! write the copper that is right on the most layers, or only the wall of the hole, and a note at
 //! each layer that differs.
 use super::areas::{odd_quarter, Copper};
+use super::common_ring;
 use super::growth::Growth;
 use super::pieces::{self, NO_AREA};
 use super::reach::from_line;
@@ -356,8 +357,9 @@ fn within(edge: &[Point], shape: &Shape, work: &mut WorkMeter) -> Result<bool, B
     Ok(ends.all(|(a, b)| inside(*a) && inside(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))))
 }
 
-/// How far past the edge of a shape a point may lie and still count as on it, in millimeters.
-const ON_EDGE: f64 = 0.001;
+/// How far past the edge of a shape a point may lie and still count as on it, in millimeters: only
+/// what the arithmetic itself rounds, for shapes that touch.
+pub(super) const ON_EDGE: f64 = 0.000_001;
 
 /// Whether every point of `edge`, around the pad's middle, lies on or inside the shape. `None` for
 /// any shape but a circle, an oval, or a rectangle with one corner radius or none, which we can
@@ -390,8 +392,14 @@ fn lies_under(
         if *shape == held.source {
             continue;
         }
-        work.spend(held.edge.len() as u64)?;
-        if !ids.iter().all(|id| stackable(id)) || inside_box(&held.edge, shape) != Some(true) {
+        work.spend(
+            (held.edge.len() as u64)
+                .saturating_add(corner_count(shape))
+                .saturating_add(corner_count(&held.shape)),
+        )?;
+        let inside =
+            common_ring::contains(shape, &held.shape).or_else(|| inside_box(&held.edge, shape));
+        if !ids.iter().all(|id| stackable(id)) || inside != Some(true) {
             return Ok(false);
         }
     }
@@ -509,9 +517,13 @@ pub(super) fn pad(
     if groups.len() > 1 {
         let mut under = None;
         for (i, h) in held.iter().enumerate() {
-            if h.exact && lies_under(h, &groups, &stackable, work)? {
+            if h.exact
+                && lies_under(h, &groups, &stackable, work)?
+                && under
+                    .and_then(|previous| held.get(previous))
+                    .is_none_or(|previous| area(h) < area(previous))
+            {
                 under = Some(i);
-                break;
             }
         }
         if let Some(i) = under {
@@ -527,6 +539,25 @@ pub(super) fn pad(
                 why: BTreeMap::new(),
                 over,
             }));
+        }
+        // Shapes can cross without either fitting inside the other. A common circular ring
+        // still lets every layer retain its own complete copper as a surface element.
+        let size = stack.iter().fold(0_u64, |size, (_, shape)| {
+            size.saturating_add(corner_count(shape))
+        });
+        work.spend(size)?;
+        if stack.iter().all(|(id, _)| stackable(id)) {
+            if let Some(shape) = common_ring::circle(stack.iter().map(|(_, s)| *s), profile) {
+                if let Some(element) = plain(&shape, profile, spot) {
+                    return Ok(Some(Written {
+                        element,
+                        outline: Vec::new(),
+                        shape,
+                        why: BTreeMap::new(),
+                        over: stack.iter().map(|(id, _)| id.to_string()).collect(),
+                    }));
+                }
+            }
         }
     }
     for h in held {
@@ -602,21 +633,64 @@ pub(super) fn wall_layers(
     copper.through(&Padstack::default(), bottom, joined)
 }
 
-/// Gives the notes about single layers, from `before` on, their own words.
+/// One loss note per reusable pad kind, naming the pad and every side that differs. Repeated
+/// placements of the same footprint are gathered by the writer with their occurrence count.
 pub(super) fn explain(
     why: &BTreeMap<String, String>,
+    (copper, bottom): (&Copper, bool),
+    differing: bool,
     path: &str,
-    notes: &mut [Note],
+    notes: &mut Vec<Note>,
     before: usize,
 ) {
-    for note in notes.iter_mut().skip(before) {
-        let layers = note.field_paths.iter().filter_map(|field| {
-            let rest = field.strip_prefix(path)?;
-            rest.strip_prefix("/padstack/layers/")
-        });
-        if let Some(message) = layers.filter_map(|id| why.get(id)).next() {
-            note.message.clone_from(message);
+    if !differing {
+        for note in notes.iter_mut().skip(before) {
+            let message = note.field_paths.iter().find_map(|field| {
+                let id = field
+                    .strip_prefix(path)?
+                    .strip_prefix("/padstack/layers/")?;
+                why.get(id)
+            });
+            if let Some(message) = message {
+                note.message.clone_from(message);
+            }
         }
+        return;
+    }
+    let mut paths = Vec::new();
+    let mut details = BTreeMap::new();
+    let after = notes.split_off(before);
+    for note in after {
+        let layer = note.field_paths.iter().find_map(|field| {
+            let id = field
+                .strip_prefix(path)?
+                .strip_prefix("/padstack/layers/")?;
+            Some((id, why.get(id)?))
+        });
+        if let Some((id, message)) = layer {
+            let side = copper.placed_name(id, bottom).unwrap_or(id);
+            details.insert(side.to_string(), message.clone());
+            paths.extend(note.field_paths);
+        } else {
+            notes.push(note);
+        }
+    }
+    if !paths.is_empty() {
+        let details: Vec<_> = details
+            .iter()
+            .map(|(side, why)| format!("{side}: {why}"))
+            .collect();
+        let mut note = Note::new(
+            "target.feature_dropped",
+            Stage::Encode,
+            format!(
+                "Plated pad {path} keeps the existing fallback copper; differing sides: {}",
+                details.join("; ")
+            ),
+        );
+        note.count = paths.len() as u64;
+        note.field_paths = paths;
+        notes.push(note);
     }
 }
 

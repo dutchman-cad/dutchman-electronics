@@ -1200,3 +1200,10 @@ work safeguards, not limits on ordinary board sizes.
 | `crates/dutchman-electronics/src/board_data/carried.rs` | Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
 | `crates/dutchman-electronics/src/board_data/carried.rs` | Circuit JSON has no kind of part for an encoder, a relay, or a buzzer. Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
 | `crates/dutchman-electronics/src/board_data/carried.rs` | The new file does not say all that the source says of how these work, such as which pins close: {names}. The board data file beside it does. |
+
+## Circuit JSON plated pads with different layer shapes
+
+| Source | Note |
+|---|---|
+| `board-format/crates/dutchman-board-format-tscircuit/src/plated.rs` | `target.feature_dropped`: unsupported layer differences keep the previous fallback copper. One note per reusable pad kind names the pad paths, differing sides, source shapes, and written shapes. Uniform pads keep their existing notes. |
+| `crates/tscircuit-json/src/layered.rs` | Ordinary reads and design reads combine a plated hole with its surface copper into one pad when the copper and openings allow it. Incompatible mask or paste still receives the existing separate-pad note. |

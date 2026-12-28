@@ -1459,15 +1459,15 @@ impl Reader {
             }
         }
         let mut pad_paste = BTreeMap::new();
+        let count = usize::try_from(copper_count).unwrap_or(0);
+        layered::merge(
+            &mut self,
+            elements,
+            (&stacked, count),
+            &mut copper,
+            &mut smt_pads,
+        );
         if self.design {
-            let count = usize::try_from(copper_count).unwrap_or(0);
-            layered::merge(
-                &mut self,
-                elements,
-                (&stacked, count),
-                &mut copper,
-                &mut smt_pads,
-            );
             design::add(
                 &mut self,
                 elements,

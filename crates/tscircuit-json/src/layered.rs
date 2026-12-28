@@ -1,9 +1,9 @@
 //! Pads whose copper differs from layer to layer. A `pcb_plated_hole` has one shape for all its
 //! layers and a `pcb_smtpad` lies on one layer (`pcb_plated_hole.ts` and `pcb_smtpad.ts` in
 //! `third_party/circuit-json/src/pcb`), so a file gives such a pad as a hole with surface pads over
-//! it, which share its port and its part, or its number and its part when it has no port. A design
-//! read makes one pad of them again. It does so only when the copper stays the same: each surface
-//! pad holds all the copper of the hole.
+//! it, which share its port and its part, or its number and its part when it has no port. Both
+//! ordinary reads and design reads make one pad of them again, only when the copper stays the
+//! same: each surface pad holds all the copper of the hole.
 use super::*;
 use std::collections::BTreeSet;
 
