@@ -205,7 +205,7 @@ impl InputFormat for Altium {
         bytes: &[u8],
         mapping: &board_model::LayerMap,
     ) -> Result<ReadOutcome, ReadError> {
-        self.read_board(bytes, mapping, false)
+        self.read_board(bytes, mapping, None)
     }
 }
 
@@ -217,14 +217,42 @@ impl Altium {
     /// kind [`board_model::LayerKind::Paste`]. A design file keeps them; the solid of a board does
     /// not show them.
     pub fn read_with_mechanical(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
-        self.read_board(bytes, &board_model::LayerMap::default(), true)
+        let none = board_model::LayerMap::default();
+        self.read_board(bytes, &none, Some(&none))
     }
 
+    /// [`Altium::read_with_mechanical`] with explicit roles for the names that
+    /// [`InputFormat::layers`] returns. All that is not on a mapped layer is as without the mapping
+    /// ([`board_model::map_design`]): the other drawings, the keepout areas, and the polygon pours
+    /// with their settings.
+    pub fn read_for_design(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        if mapping.0.is_empty() {
+            return self.read_with_mechanical(bytes);
+        }
+        let listed = self.layers(bytes)?;
+        let named = mapping.checked(&listed)?;
+        let none = board_model::LayerMap::default();
+        let mut out = self.read_board(bytes, &none, Some(&named))?;
+        let how = board_model::DesignMapping {
+            // As without a design: a pad that changes its face takes its paste there.
+            paste_moves: true,
+            ..Default::default()
+        };
+        board_model::map_design(&mut out, &listed, mapping, how)?;
+        Ok(out)
+    }
+
+    /// Reads a board with the roles of `mapping`. A design also gives `later`: the mapping that its
+    /// finished board gets, whose layers are drawn here on their own layer first.
     fn read_board(
         &self,
         bytes: &[u8],
         mapping: &board_model::LayerMap,
-        mechanical: bool,
+        later: Option<&board_model::LayerMap>,
     ) -> Result<ReadOutcome, ReadError> {
         list_streams(bytes)?;
         let (bytes, repaired) = container::normalized(bytes);
@@ -350,8 +378,9 @@ impl Altium {
         layers.note_unnumbered(&mut notes);
         let mid_layers = layers.mid_layers();
         layers.apply_mapping(mapping, &mut notes)?;
-        if mechanical {
+        if let Some(later) = later {
             layers.draw_mechanical();
+            layers.draw_named(later);
         }
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
