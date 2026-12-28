@@ -3584,7 +3584,9 @@ def compare_zones(board_id, board, written, shapes, losses, saved=None, settings
     # For each net and layer, how many zones more the file may hold, as the notes on zones
     # written by their boundary regions say.
     split = collections.Counter()
-    for zone_id, zone in zones.items():
+    # Zones of one net and layer look alike here, so the one that is missing is one a note names.
+    for zone_id, zone in sorted(
+            zones.items(), key=lambda item: losses.cover(f'/boards/{board_id}/zones/{item[0]}')):
         state, _ = net_of(board, zone.get('net'))
         name = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
         path = f'/boards/{board_id}/zones/{zone_id}'
