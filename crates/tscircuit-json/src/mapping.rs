@@ -2,6 +2,12 @@
 use super::*;
 use board_model::{apply_roles, DrawnAs, LayerListing, LayerMap, RoleRules};
 
+/// The silkscreen layers: their names in the read board, and in the listing.
+pub(super) const SILKSCREEN: [(&str, &str); 2] = [
+    ("top silkscreen", "silkscreen-top"),
+    ("bottom silkscreen", "silkscreen-bottom"),
+];
+
 pub(super) fn apply(
     out: &mut ReadOutcome,
     listed: &[LayerListing],
@@ -10,11 +16,9 @@ pub(super) fn apply(
     let board = &mut out.board;
     let mut sources = board.layers.clone();
     for layer in &mut sources {
-        layer.name = match layer.name.as_str() {
-            "top silkscreen" => "silkscreen-top".into(),
-            "bottom silkscreen" => "silkscreen-bottom".into(),
-            _ => layer.name.clone(),
-        };
+        if let Some((_, listed)) = SILKSCREEN.iter().find(|(read, _)| *read == layer.name) {
+            layer.name = (*listed).into();
+        }
     }
     for row in listed {
         if !sources.iter().any(|l| l.name == row.name) {

@@ -198,6 +198,27 @@ impl CircuitJson {
         Ok(result)
     }
 
+    /// [`Self::read_design`] with explicit roles for the names returned by [`Self::layers_of_board`].
+    /// All that is not on a mapped layer is as without the mapping ([`board_model::map_design`]).
+    pub fn read_design_mapped(
+        &self,
+        bytes: &[u8],
+        board: Option<&str>,
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        let mut result = self.read_design(bytes, board)?;
+        if !mapping.0.is_empty() {
+            let listed = self.layers_of_board(bytes, board)?;
+            let names = mapping::SILKSCREEN.map(|(read, listed)| (read.into(), listed.into()));
+            let how = board_model::DesignMapping {
+                listed_names: names.into_iter().collect(),
+                paste_moves: false,
+            };
+            board_model::map_design(&mut result, &listed, mapping, how)?;
+        }
+        Ok(result)
+    }
+
     /// Reads the selected board with explicit roles for the names returned by `layers`.
     pub fn read_board_mapped(
         &self,
