@@ -1613,6 +1613,21 @@
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
     "manifest.json": "d3b882430d61456f2193142dc44100a82c677cecb0a34c04f18f9492dcfaa603"
   },
+  "pour-settings.PcbDoc/default": {
+    "board.step": "73e52e1a5ba1e9b63353069443163d59db57f150d65c83989220d14a47b0d596",
+    "manifest.json": "728c4881e4a54ef914559f5565bf529d014e5806d9abc80cab86592fc0b74376",
+    "plating.step": "e7150d5186eca477bffa958d90f9c7b7813357b84e6f53899e85c68b138ec146"
+  },
+  "pour-settings.PcbDoc/laminate-all-conformal": {
+    "board.step": "73e52e1a5ba1e9b63353069443163d59db57f150d65c83989220d14a47b0d596",
+    "manifest.json": "7992fffa4dddad4cbbcb637d7fce069f09c1378393c29f2159767a5b21e96e66",
+    "plating.step": "e7150d5186eca477bffa958d90f9c7b7813357b84e6f53899e85c68b138ec146"
+  },
+  "pour-settings.PcbDoc/laminate-all-flat": {
+    "board.step": "73e52e1a5ba1e9b63353069443163d59db57f150d65c83989220d14a47b0d596",
+    "manifest.json": "e58b46a7a9f23b0c929bd2969b7ea5dd25c4f5104befad6cd7303651005665c9",
+    "plating.step": "e7150d5186eca477bffa958d90f9c7b7813357b84e6f53899e85c68b138ec146"
+  },
   "quoted-component-strings.PcbDoc/default": {
     "board.step": "ee2ef97a472eaa3d48aa8bfe32473dd346af919678c4674af6f5c76b32967a92",
     "manifest.json": "53c74cef4626eb1e8ebc846692c75a75d41228067b246a4b61e61e733ee3ed12",
