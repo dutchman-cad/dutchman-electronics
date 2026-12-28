@@ -58,7 +58,7 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Crossings and crowded places when a KiCad 5 zone fill is widened | `MAX_CROSSINGS`, `MAX_CROWD`, and `MAX_PLACES` in `Widening`, spent before the outline is widened; the fill is kept as saved, with a warning | A star of 1,001 points, and 2,000 spokes that meet at one place |
 | Crossings of a letter's outline before it is united | `MAX_UNION_CROSSINGS`; the letter is left out and counted | A star of 301 points |
 | KiCad layer table entries | `MAX_LAYERS`; `ReadError` | 257 layers |
-| KiCad layer names, repeated for each text, zone, and sheet | `MAX_LAYER_NAME_BYTES` for the layer table and the stack-up; `ReadError` | A user name of 1,025 bytes, and a stack-up name of 1,025 bytes |
+| KiCad layer names, repeated for each text, zone, and sheet | `MAX_LAYER_NAME_BYTES` for the layer table and the stack-up; `ReadError` | A user name of 4,097 bytes, and a stack-up name of 4,097 bytes |
 | KiCad names shared by many items: nets, part names, pad numbers, shown layer names | `copies.rs:Copies`, `MAX_INPUT_BYTES` for all copies of a board; `ReadError` | Two copies of a name with room for them and none for a third, and 200 tracks of a net whose name has 2 MiB |
 | KiCad pad outlines copied for each inner layer and each layer the pad lies on | `MAX_PAD_PIECES` over the pads of a board; the copy is omitted, with a counted note | One pad of 2,000 corners on 200 layers with a shape of its own on each |
 | KiCad layer lists that repeat a wildcard | Each name once before it is spelled out; no new limit | `*.Cu` 200,000 times in one pad and one keep-out zone |
