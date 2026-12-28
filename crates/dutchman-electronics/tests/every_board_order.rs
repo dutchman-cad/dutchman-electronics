@@ -35,26 +35,6 @@ use board_pieces::{differences, pieces, Piece};
 use changed_board::reordered;
 use made_board::{layered, pad, track};
 
-/// The name of the added part of a pad that belongs to no part, before its number.
-const STAND_IN: &str = "loose-pad-";
-
-/// The pieces with the numbers of the added parts left out. The numbers are the pads' places in
-/// the source, so they change with the order in every board that has such pads. One test below
-/// says that on its own, so that it does not hide everything else here.
-fn without_numbers(read: &ReadOutcome) -> Vec<Piece> {
-    let mut all = pieces(read);
-    for piece in &mut all {
-        let mut parts = piece.label.split(STAND_IN);
-        let mut label = parts.next().unwrap_or_default().to_string();
-        for part in parts {
-            label.push_str(STAND_IN);
-            label.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
-        }
-        piece.label = label;
-    }
-    all
-}
-
 /// How a name starts that the Gerber reader or a writer gave by counting, for a net or a pad
 /// that the files do not name.
 const MADE_UP: [&str; 2] = ["Net-", "unnumbered-pad-"];
@@ -122,8 +102,8 @@ fn compare(read: &ReadOutcome, from_kicad: bool, target: Target) -> Vec<String> 
         (Err(why), Ok(_)) => return vec![format!("{target:?}: refused in this order: {why}")],
     };
     let mut wrong = differences(
-        &by_connection(without_numbers(&first.back)),
-        &by_connection(without_numbers(&second.back)),
+        &by_connection(pieces(&first.back)),
+        &by_connection(pieces(&second.back)),
     );
     let count = |notes: &[dutchman_board_core::Note]| {
         let mut counts: Vec<(String, u64)> =
