@@ -440,6 +440,17 @@ pub(super) fn contacts(
         parents,
         labels,
         items,
+        // Which tracks a drill takes is exact, the same for both checks.
+        drilled: drilled::items(
+            board,
+            &mut super::Budget {
+                point_work: false,
+                vertices: 0,
+                work: 0,
+                max_vertices,
+                max_work: usize::MAX,
+            },
+        )?,
     })
 }
 

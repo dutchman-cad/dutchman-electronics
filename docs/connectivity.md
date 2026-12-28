@@ -27,7 +27,16 @@ editor's design rule check.
 
 On each copper layer, overlapping or touching areas form an island. Tracks have
 round ends and their stated width. A track or arc of zero width is no copper: it is left out of
-the check, and an Info note counts such tracks. The check includes track arcs and rotated pads. It also includes separate pad
+the check, and an Info note counts such tracks.
+
+A drill removes every bit of copper inside it. So a track or track arc that lies wholly in a
+hole, clear of its edge, is no island of its net, and no short, when nothing outside the drill
+joins it. An Info note counts such tracks. Design programs often leave such a stub: the end of a
+track that runs to the middle of a pad. A track that reaches the edge of the hole or past it
+still counts, so a real gap beside a hole is reported. This step has a work allowance of its own,
+of the same size as the check's; past it, such tracks count as copper.
+
+The check includes track arcs and rotated pads. It also includes separate pad
 shapes on bottom or inner layers, polygon pads, region holes, and drilled openings.
 Vias connect their stated layer span, or all copper layers for a through via.
 Plated through-hole pads connect their layer shapes through the barrel. Unplated
