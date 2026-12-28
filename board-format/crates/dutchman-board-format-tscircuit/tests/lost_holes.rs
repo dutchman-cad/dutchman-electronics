@@ -191,10 +191,10 @@ fn of_two_equal_groups_the_one_inside_the_other_is_the_hole() {
     let (elements, notes) =
         written(|board| draw(board, &["top", "w", "x"], &rectangular(1.5, 1.5)));
     let element = plated(&elements).unwrap();
-    assert_eq!(element["shape"], "circular_hole_with_rect_pad");
-    near(&element["rect_pad_width"], 1.5);
-    assert_eq!(differing(&notes), ["bottom", "y", "z"]);
-    assert!(over(&elements).is_empty());
+    assert_eq!(element["shape"], "circle");
+    near(&element["outer_diameter"], 1.5);
+    assert!(differing(&notes).is_empty(), "{notes:?}");
+    assert_eq!(over(&elements).len(), 6);
 
     // The square of 1.4 lies inside the disk, so the disk goes over it.
     let (elements, notes) =
@@ -257,14 +257,9 @@ fn larger_copper_is_not_written_where_it_reaches_another_net() {
     let (elements, notes) = written(wide);
     let element = plated(&elements).unwrap();
     assert_eq!(element["shape"], "circle");
-    near(&element["outer_diameter"], 2.0);
-    assert_eq!(differing(&notes), LAYERS[..5]);
-    // Each note says what differs.
-    for (_, message) in noted(&notes, "target.feature_dropped") {
-        let what = "The source has a rectangle of 4 by 1.5 mm on this layer, and the file has a \
-                    circle 2 mm across";
-        assert!(message.ends_with(what), "{message}");
-    }
+    near(&element["outer_diameter"], 1.5);
+    assert!(differing(&notes).is_empty(), "{notes:?}");
+    assert_eq!(over(&elements).len(), 6);
 
     // Copper of the same net may touch it.
     let (elements, notes) = written(|board| {
@@ -272,9 +267,9 @@ fn larger_copper_is_not_written_where_it_reaches_another_net() {
         same_net(board);
     });
     let element = plated(&elements).unwrap();
-    assert_eq!(element["shape"], "circular_hole_with_rect_pad");
-    near(&element["rect_pad_width"], 4.0);
-    assert_eq!(differing(&notes), ["z"]);
+    assert_eq!(element["shape"], "circle");
+    near(&element["outer_diameter"], 1.5);
+    assert!(differing(&notes).is_empty(), "{notes:?}");
 
     // Any other copper of another net counts too.
     for (i, (kind, copper)) in obstacles().into_iter().enumerate() {
@@ -285,14 +280,15 @@ fn larger_copper_is_not_written_where_it_reaches_another_net() {
         });
         let element = plated(&elements).unwrap();
         assert_eq!(element["shape"], "circle", "{i} {kind}");
-        assert_eq!(differing(&notes), LAYERS[..5], "{i} {kind}");
+        assert!(differing(&notes).is_empty(), "{i} {kind}: {notes:?}");
+        near(&element["outer_diameter"], 1.5);
     }
 }
 
 #[test]
-fn a_hole_whose_copper_fits_nowhere_keeps_its_wall() {
-    // `z` has 1.5 by 7, which would reach a track on `bottom`. The other layers have 4 by 1.5,
-    // which would reach the pad on `z`.
+fn crossing_rectangles_keep_all_their_copper() {
+    // `z` has 1.5 by 7, and the other layers have 4 by 1.5. A common circle of 1.5
+    // lets each layer keep its own rectangle, even with other copper nearby.
     let (elements, notes) = written(|board| {
         draw(board, &LAYERS[..5], &rectangular(4.0, 1.5));
         draw(board, &["z"], &rectangular(1.5, 7.0));
@@ -301,12 +297,10 @@ fn a_hole_whose_copper_fits_nowhere_keeps_its_wall() {
     });
     let element = plated(&elements).unwrap();
     assert_eq!(element["shape"], "circle");
-    near(&element["outer_diameter"], 1.0);
+    near(&element["outer_diameter"], 1.5);
     near(&element["hole_diameter"], 1.0);
-    assert_eq!(differing(&notes), LAYERS);
-    for (_, message) in noted(&notes, "target.feature_dropped") {
-        assert!(message.contains("its wall only"), "{message}");
-    }
+    assert!(differing(&notes).is_empty(), "{notes:?}");
+    assert_eq!(over(&elements).len(), 6);
 }
 
 #[test]

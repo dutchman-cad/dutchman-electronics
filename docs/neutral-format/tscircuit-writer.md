@@ -581,7 +581,8 @@ a round hole or a slot at its own position. The fields come from the vendored
 | Pad | What we write | The note |
 |---|---|---|
 | Its copper differs between layers, and one of its shapes lies inside all the others | That shape as the plated hole, and a `pcb_smtpad` over it on each layer with more copper | `target.intent_flattened`, at `padstack/layers` |
-| Its copper differs between layers in any other way | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
+| Centered circles, rectangles, ovals, or evenly rounded rectangles cross, but a common circle surrounds the drill | That circle as the plated hole, and each layer as a surface pad sharing its port | `target.intent_flattened`, at `padstack/layers` |
+| Its copper differs between layers in any other unsupported way | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
 | Its copper has a gap or lies in pieces | The outline of the piece around the hole, with its gaps filled | At each layer |
 | None of these stays clear of other nets, or an element holds none of them | The wall of the hole: a pad exactly as wide as the hole | At each layer |
 | It states no copper on any layer | The wall of the hole, on both outer layers and on the inner ones where copper of its net joins it | `target.intent_flattened`, at `padstack/layers` |
@@ -593,11 +594,21 @@ pad lies on one layer (`pcb_smtpad.ts`, `layer`), inner ones included, and has t
 and net of the plated hole, and on an outer layer the mask settings of that face. The other shapes
 must be circles, ovals, rectangles, or rounded rectangles with one corner radius. A
 reader that does not put the two together sees more than one pad with that number.
-Our design read makes one pad of the hole and its surface pads again, so such a pad survives the
+Our ordinary read and design read make one pad of the hole and its surface pads again, so such a pad survives the
 way from KiCad to Circuit JSON and back.
 
-**What the note says.** At each layer whose copper differs, the note says why, and names the shape
-and size that the source has there and those that the file has.
+**Common circular ring.** When the source shapes cross, we use the largest centered circle
+inside their common copper, provided it leaves a positive ring around the round drill or the
+whole slot. We check centered convex shapes analytically, without an outward chord tolerance.
+Each layer then keeps its full source shape over that ring. For example, 2.0 mm top, 1.5 mm
+inner, and 3.0 mm bottom circles with a 0.9 mm drill use a 1.5 mm plated pad, plus 2.0 mm top
+and 3.0 mm bottom surface copper. The net and port stay the same. Equal padstacks keep their
+existing bytes. Solder mask and paste retain their existing policy.
+
+**What the note says.** Unsupported layer differences keep the existing fallback. One note
+per reusable pad kind names its pad paths and every differing side, with the source and written
+shape and size. Uniform padstacks keep their existing notes. A gap or disconnected copper
+retains the existing conservative fallback when a common ring cannot be established.
 
 **Copper that reaches too far.** On a layer that differs, the written copper may be larger than its
 own. So we look at everything of another net on that layer: pads, vias, tracks, copper regions,
