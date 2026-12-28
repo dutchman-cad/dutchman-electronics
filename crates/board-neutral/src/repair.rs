@@ -22,6 +22,9 @@ const ROUNDS: usize = 4;
 /// Points on each curve, as many as validation takes.
 const SAMPLES: usize = 24;
 const CROSSES: &str = "region.self_intersecting";
+/// Millimeters: how near the last sampled point is to the first one when they are the same point,
+/// as validation takes it.
+const CLOSED: f64 = 0.001;
 
 /// An object that validation can find something wrong in, by its ID. The IDs are our own and
 /// hold no character that a path escapes.
@@ -391,30 +394,70 @@ impl Repair<'_> {
         path: &str,
     ) -> Result<Attempt<()>, BudgetExceeded> {
         let before = self.notes.len();
+        // What came out as one area that validation may still find crossing: a sliver of a step
+        // can be left where curves meet. We then try without the steps of the contour as it came.
+        let mut doubtful = None;
         let stuck = match self.region(region, path)? {
-            Ok(mut parts) if parts.len() == 1 => {
-                if let Some(part) = parts.pop() {
-                    *region = part;
+            Ok(mut parts) if parts.len() == 1 => match parts.pop() {
+                Some(part) if self.still_crosses(&part)? => {
+                    doubtful = Some(part);
+                    None
                 }
-                return Ok(Ok(()));
-            }
+                Some(part) => {
+                    *region = part;
+                    return Ok(Ok(()));
+                }
+                None => None,
+            },
             Ok(_) => None,
             Err(stuck) => stuck,
         };
-        self.notes.truncate(before);
-        if !self.smooth(region, path)? {
-            return Ok(Err(stuck));
-        }
-        Ok(match self.region(region, path)? {
-            Ok(mut parts) => match (parts.pop(), parts.is_empty()) {
-                (Some(part), true) => {
-                    *region = part;
-                    Ok(())
-                }
-                _ => Err(None),
-            },
-            Err(stuck) => Err(stuck),
+        let taken = self.notes.split_off(before);
+        let smoothed = if !self.smooth(region, path)? {
+            Err(stuck)
+        } else {
+            match self.region(region, path)? {
+                Ok(mut parts) => match (parts.pop(), parts.is_empty()) {
+                    (Some(part), true) => Ok(part),
+                    _ => Err(None),
+                },
+                Err(stuck) => Err(stuck),
+            }
+        };
+        Ok(match (smoothed, doubtful) {
+            (Ok(part), _) => {
+                *region = part;
+                Ok(())
+            }
+            // The next validation decides, as it would have without this attempt.
+            (Err(_), Some(part)) => {
+                self.notes.truncate(before);
+                self.notes.extend(taken);
+                *region = part;
+                Ok(())
+            }
+            (Err(stuck), None) => Err(stuck),
         })
+    }
+
+    /// Whether validation would find that a contour of the region crosses itself.
+    fn still_crosses(&mut self, region: &n::Region) -> Result<bool, BudgetExceeded> {
+        for contour in std::iter::once(&region.outer).chain(&region.holes) {
+            let points = self.sampled(contour)?;
+            if n::crossing_place(&points, self.work)?.is_none() {
+                continue;
+            }
+            // The last point repeats the first one, and the short edge between them may seem
+            // to cross a neighbor.
+            let open = match (points.first(), points.split_last()) {
+                (Some(first), Some((last, open))) if first.distance(*last) <= CLOSED => open,
+                _ => return Ok(true),
+            };
+            if n::crossing_place(open, self.work)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Takes the tiniest steps out of each contour of the board that crosses itself, when it does
