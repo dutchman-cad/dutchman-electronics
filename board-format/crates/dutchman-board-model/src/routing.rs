@@ -206,5 +206,8 @@ object! {
         /// Rules (by ID) that apply inside the area in place of the board rules.
         #[serde(default)]
         pub rule_overrides: BTreeSet<Id>,
+        /// The component whose footprint the area is part of, when it is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub owner: Option<ObjectRef>,
     }
 }

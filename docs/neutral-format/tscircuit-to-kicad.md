@@ -5,12 +5,18 @@ board into the neutral document, and writes KiCad. The element and field names a
 `third_party/circuit-json`. Each cell names the file where the step happens. "-" means
 that the step does not happen.
 
+Every `pcb_*` element that `third_party/circuit-json` defines is read. "Counted, L" is a field that a
+note counts by its name, because the board model has no place for it. The hostile cases for every
+element (a field left out, a field of a wrong kind, long lists, IDs that point at each other, and
+numbers that are not finite) are in `crates/tscircuit-json/tests/hostile_elements.rs`.
+
 | Short name | File |
 |---|---|
 | R | `crates/tscircuit-json/src/lib.rs` |
 | D | `crates/tscircuit-json/src/design.rs` |
 | O | `crates/tscircuit-json/src/courtyard.rs` |
 | KO | `crates/tscircuit-json/src/keepout.rs` |
+| LA | `crates/tscircuit-json/src/layered.rs` |
 | NE | `crates/tscircuit-json/src/nets.rs` |
 | L | `crates/tscircuit-json/src/loss.rs` |
 | V | `crates/tscircuit-json/src/via_span.rs` |
@@ -33,8 +39,12 @@ that the step does not happen.
 | `default_via_plugged` | R | N | - | The writer notes what it cannot hold |
 | `solder_mask_color`, `silkscreen_color` | R | N | - | The appearance is noted where the document cannot hold it |
 | `material` | R | - | - | Info note |
-| `default_nominal_trace_width`, `is_via_in_pad_allowed`, `allow_blind_and_buried_vias`, `position_mode` | - | - | - | counted, L |
+| `default_nominal_trace_width` | - | - | - | counted, L. It is a wish for new tracks, and every track states its own width. The board settings we write for KiCad hold only the smallest width, so it would not get there |
+| `is_via_in_pad_allowed`, `allow_blind_and_buried_vias`, `position_mode` | - | - | - | counted, L. The board model has no field for them |
+| the `min_*` limits | - | - | - | counted, L: see Unsourced |
 | `pcb_panel_id`, `carrier_pcb_board_id`, `subcircuit_id`, `is_subcircuit`, `is_mounted_to_carrier_board`, `anchor_position`, `anchor_alignment`, `display_offset_x`, `display_offset_y`, `shape` | R | - | - | Used to choose the board, or layout data of the editor; the outline is already placed |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_board.rs`.
 
 ## pcb_component, source_component, cad_component
 
@@ -50,6 +60,8 @@ that the step does not happen.
 | `footprint_origin`, `pin1_location`, `supplier_pin1_location_map`, `cable_insertion_center`, `insertion_direction`, `is_allowed_to_be_off_board`, `obstructs_within_bounds`, `manufacturer_part_number`, `supplier_part_numbers` | - | - | - | counted, L |
 | `width`, `height` | - | - | - | The bounds of the other elements of the part; nothing is drawn from them |
 
+Tests: `crates/dutchman-electronics/tests/circuit_json_parts.rs`.
+
 ## pcb_port, source_net, source_trace, source_port
 
 | Fields | Read | Neutral document | KiCad | Noted or not read |
@@ -58,7 +70,10 @@ that the step does not happen.
 | `source_net.name` | NE | N | `(net ...)`, K | - |
 | `connected_source_port_ids`, `connected_source_net_ids` | NE | N | `(net ...)` | Traces that share a port or a net are one net. A trace that names two nets, or a net ID the file lacks, has no net and gets a note; the other traces of those nets keep their names |
 | `display_name`, `name`, `source_trace_id` | NE | N | `(net ...)` | The name of a connection without a source net, in this order |
+| `pcb_port`: `x`, `y`, `layers`, `is_board_pinout` | - | - | - | The place of the port; its pad has its own. No copper is drawn from a port |
 | every other field | - | - | - | Source data, counted by element type (L) |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_nets.rs`.
 
 ## pcb_smtpad
 
@@ -70,6 +85,8 @@ that the step does not happen.
 | `pcb_port_id`, `pcb_component_id` | NE | N | Net and footprint | - |
 | `is_covered_with_solder_mask`, `soldermask_margin`, and per-side margins | R | N | P | Uneven margins are mask drawings |
 
+Tests: `crates/dutchman-electronics/tests/circuit_json_surface_pads.rs`.
+
 ## pcb_plated_hole
 
 | Fields | Read | Neutral document | KiCad | Noted or not read |
@@ -77,6 +94,9 @@ that the step does not happen.
 | `shape`, hole, and pad sizes, `x`, `y`, offsets, rotations, `pad_outline` | R | N | P | Oval shapes are pill contours, with a note |
 | `layers` | R | N | Every copper layer | A list without an outer layer gets a note |
 | `is_covered_with_solder_mask`, `soldermask_margin` | R | N | P | - |
+| `pcb_smtpad` elements over the hole, with its `pcb_port_id` and part, or its number and part when it has no port | LA | N | One pad with a shape for each layer, P | Design read only. Only where each surface pad holds all the copper of the hole's pad. A surface pad with paste, or whose mask covers what the hole leaves open, stays apart, with a note that names the pad |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_plated_holes.rs`, `crates/dutchman-electronics/tests/circuit_json_layered_pads.rs`.
 
 ## pcb_hole
 
@@ -85,6 +105,9 @@ that the step does not happen.
 | `hole_shape` circle, oval, pill, rotated_pill; sizes, `x`, `y`, `ccw_rotation` | D | N | `np_thru_hole` pad | - |
 | `hole_shape` square, rect | R | N | Edge.Cuts cutout | A router makes it, so it is not a drill |
 | mask fields | R | N | Mask opening | - |
+| `pcb_component_id` | D | N | Footprint of the part | A square or rectangular hole is an edge of the board, which belongs to no part |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_holes.rs`.
 
 ## pcb_cutout
 
@@ -92,6 +115,9 @@ that the step does not happen.
 |---|---|---|---|---|
 | `shape` rect, circle, and polygon with their sizes | R | N | Edge.Cuts | - |
 | `shape` path: `route`, `slot_width`, `slot_length`, `space_between_slots`, `slot_corner_radius` | - | - | - | Omitted with a note, R: see Unsourced |
+| `pcb_component_id` | - | - | - | Not read: an edge of the board belongs to no part |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_holes.rs`.
 
 ## pcb_via
 
@@ -104,6 +130,8 @@ that the step does not happen.
 | `source_net_id`, `source_trace_id`, `pcb_trace_id`, `pcb_port_ids` | NE | N | `(net ...)` | - |
 | `net_is_assignable`, `net_assigned`, `subcircuit_connectivity_map_key` | - | - | - | Autorouter data |
 
+Tests: `crates/dutchman-electronics/tests/circuit_json_traces.rs`.
+
 ## pcb_trace
 
 | Fields | Read | Neutral document | KiCad | Noted or not read |
@@ -115,6 +143,8 @@ that the step does not happen.
 | `source_trace_id` | NE | N | `(net ...)` | - |
 | `copper_pour_id`, `is_inside_copper_pour`, `should_round_corners`, `route_thickness_mode`, `trace_length`, `highlight_color`, `is_antenna_trace`, `route_order_index` | - | - | - | Editor and router data |
 
+Tests: `crates/dutchman-electronics/tests/circuit_json_traces.rs`.
+
 ## pcb_copper_pour
 
 | Fields | Read | Neutral document | KiCad | Noted or not read |
@@ -122,6 +152,8 @@ that the step does not happen.
 | `shape` rect, polygon, brep (with `bulge` and `inner_rings`), `rotation` | R | N | Filled polygon on copper, C | An info note says it is fixed copper: there are no fill settings, and we make up none |
 | `layer`, `source_net_id`, `source_trace_id` | R | N | Layer and `(net ...)` | - |
 | `covered_with_solder_mask` | R | N | Mask opening of an uncovered pour | - |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_pours.rs`.
 
 ## pcb_silkscreen_line, path, rect, circle
 
@@ -134,7 +166,11 @@ that the step does not happen.
 | Fields | Read | Neutral document | KiCad | Noted or not read |
 |---|---|---|---|---|
 | `text`, `anchor_position`, `anchor_alignment`, `font_size`, `ccw_rotation`, `is_mirrored`, `layer` | R | N | Pen strokes on silkscreen, A | A character without a glyph is noted |
-| `is_knockout`, `knockout_padding` | R | - | - | A knockout text is noted and left out |
+| `is_knockout` | D | N | A text with `knockout`, A | Design read only. The text stays a text, so KiCad draws it in its own letters, with a note. Its height is that of its capitals, 0.677974 of `font_size`. The lines of a text of several lines stand as far apart as KiCad puts them, with a note. A plain read draws the letters as plain ink, with a note, R |
+| `knockout_padding` | - | - | - | Noted as omitted: the board model has no padding for each side, and KiCad makes the box itself |
+
+Tests, with the lines, paths, rectangles, and circles above:
+`crates/dutchman-electronics/tests/circuit_json_silkscreen.rs`.
 
 ## pcb_courtyard_rect, circle, outline, polygon
 
@@ -142,6 +178,8 @@ that the step does not happen.
 |---|---|---|---|---|
 | sizes, `outline`, `points`, `ccw_rotation`, `layer`, `pcb_component_id` | O | N | `F.CrtYd` or `B.CrtYd`; open pieces on Fab, A | Design read only. A plain read counts them as left out |
 | `color` | - | - | - | Not read: KiCad has one color for each layer |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_courtyards.rs`.
 
 ## pcb_fabrication_note_path, rect, text; pcb_note_line, path, rect, text
 
@@ -152,6 +190,8 @@ that the step does not happen.
 | `color` | D | - | - | Noted |
 | `name`, and `text` of a note line, path, or rect | - | - | - | Labels of the editor |
 
+Tests: `crates/dutchman-electronics/tests/circuit_json_notes.rs`.
+
 ## pcb_solder_paste
 
 | Fields | Read | Neutral document | KiCad | Noted or not read |
@@ -160,11 +200,15 @@ that the step does not happen.
 | any other opening: circle, rect, rotated_rect, pill, rotated_pill, oval, polygon with `holes` | D | N | Filled polygon on `F.Paste` or `B.Paste` | Oval is a pill, with a note |
 | a pad with no opening, in a file that has openings | D | N | No paste layer on the pad | A file without any opening: the writer notes that paste is unknown |
 
+Tests: `crates/dutchman-electronics/tests/circuit_json_paste.rs`.
+
 ## pcb_copper_text
 
 | Fields | Read | Neutral document | KiCad | Noted or not read |
 |---|---|---|---|---|
 | the fields of silkscreen text, on a copper layer | D | N | Lines on the copper layer, without a net | Design read only. Knockout is noted and omitted |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_copper_text.rs`.
 
 ## pcb_keepout
 
@@ -173,11 +217,20 @@ that the step does not happen.
 | `shape` rect, circle; `center`, `width`, `height`, `radius`, `layers` | KO | NK | Rule area, C | - |
 | `warning_only`, `allow_traces`, `allow_placements` | KO | NK | Rules of the area, C | - |
 | `shape` outline; `outline`, `stroke_width` | - | - | - | Omitted with a note: see Unsourced |
-| `excluded_pcb_component_ids` | KO | - | - | Noted as omitted |
+| `pcb_component_id` | KO | NK | Rule area inside the footprint of the part, C | An ID that names no part with a name is noted |
+| `description` | KO | NK | `(name ...)` of the rule area, C | One that is not text is noted |
+| `excluded_pcb_component_ids` | KO | - | - | Noted as omitted: the board model has no exceptions for parts |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_keepouts.rs`.
 
 ## Other elements
 
-Every other `pcb_*` element is counted as omitted by its type (R).
+Every other `pcb_*` element is counted as omitted by its type (R): `pcb_panel`, `pcb_group`,
+`pcb_silkscreen_graphic`, `pcb_silkscreen_triangle`, and any newer one. `pcb_courtyard_pill` is
+counted with the courtyards that cannot be used. No definition of these is vendored, so we do not
+know their fields.
+`pcb_group_id`, `subcircuit_id`, and `pcb_panel_id` of any element group the drawing in the editor
+and are not read; `pcb_panel_id` and `pcb_board_id` only choose the board.
 `schematic_*` and `source_*` elements are counted by type as data the board does not keep.
 
 ## Unsourced
@@ -185,4 +238,10 @@ Every other `pcb_*` element is counted as omitted by its type (R).
 - A `path` cutout: the definitions give the path and the slot sizes, not how ends and joints look.
 - An `outline` keepout: the definitions do not say whether it is the area inside or the stroked line.
 - A `pcb_courtyard_pill`: no definition is vendored, so it is counted as omitted.
+- `pcb_silkscreen_oval` and `pcb_silkscreen_pill`: read as pills. No definition is vendored and no board
+  of ours has one, so nothing more is read from them.
+- The `min_*` limits of a board: `pcb_board.ts` takes them from `manufacturing_drc_properties`, which
+  is not vendored, so we do not know what each one measures.
+- The size of the box of a knockout text: `knockout_padding` is around the text, and the definitions
+  do not say whether around its ink or its line box.
 - KiCad's paste margin ratio is used only when an opening scales both sides of its pad alike.

@@ -70,6 +70,9 @@ pub(super) fn write(
         }
         let from = writer.output.len();
         writer.copper_region(&format!("{path}/copper_regions/{id}"), region, false)?;
+        if region.owner.is_some() && writer.output.len() > from {
+            writer.left_out(&format!("{path}/copper_regions/{id}/owner"));
+        }
         let locked = region.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::CopperRegion, id, locked);
     }
@@ -85,16 +88,25 @@ pub(super) fn write(
     writer.unordered_zones()?;
     for (id, keepout) in super::in_order(&board.keepouts) {
         writer.check()?;
+        // A keepout of a part is in its footprint.
+        if part_of(board, keepout.owner.as_ref()).is_some() {
+            continue;
+        }
         let from = writer.output.len();
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
+        if keepout.owner.is_some() && writer.output.len() > from {
+            writer.left_out(&format!("{path}/keepouts/{id}/owner"));
+        }
         let locked = keepout.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::Keepout, id, locked);
     }
     Ok(writer.shapes)
 }
 
-/// The copper shapes of each part that owns some, as they stand in its footprint: in its frame,
-/// with the net of each. KiCad keeps the net that a shape of a footprint states.
+/// The copper shapes and keepouts of each part that owns some, as they stand in its footprint. A
+/// shape is in the frame of the part, with its net: KiCad keeps the net that a shape of a footprint
+/// states. A keepout keeps its board coordinates, as KiCad 10.0.9 saved one inside a footprint of
+/// our CC0 board `k10-footprint-zone`.
 pub(super) fn footprint_shapes(
     board: &Board,
     copper: &[(String, String)],
@@ -149,6 +161,19 @@ pub(super) fn footprint_shapes(
             super::marks::lock(writer.output, from);
         }
         spans.push((part, from..writer.output.len()));
+    }
+    for (id, keepout) in &board.keepouts {
+        let Some(part) = part_of(board, keepout.owner.as_ref()) else {
+            continue;
+        };
+        writer.check()?;
+        let path = format!("{path}/keepouts/{id}");
+        let from = writer.output.len();
+        writer.keepout(&path, keepout)?;
+        spans.push((part, from..writer.output.len()));
+        if keepout.locked == Some(true) {
+            writer.left_out(&format!("{path}/locked"));
+        }
     }
     let mut held: BTreeMap<Id, String> = BTreeMap::new();
     for (part, span) in spans {
@@ -1022,6 +1047,12 @@ impl Writer<'_> {
         let mut layers: Vec<String> = layers.into_iter().collect();
         layers.sort_by_key(|name| rank(name));
         let on = layer_token(&layers);
+        // The name of a rule area is in the form of a zone's name, as k10-zone-layers has it.
+        let named = keepout
+            .name
+            .as_ref()
+            .map(|name| format!(" (name {})", quoted(name)))
+            .unwrap_or_default();
         // The rule areas written so far.
         let mut areas = 0_usize;
         for (i, region) in keepout.regions.iter().enumerate() {
@@ -1045,7 +1076,7 @@ impl Writer<'_> {
             }
             for piece in &boundary.rings {
                 self.output.push_str(&format!(
-                    "(zone {on} {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
+                    "(zone {on}{named} {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
                     points(&piece.corners)
                 ));
                 areas = areas.saturating_add(1);
@@ -1065,13 +1096,7 @@ impl Writer<'_> {
         if !keepout.rule_overrides.is_empty() {
             self.left_out(&format!("{path}/rule_overrides"));
         }
-        self.metadata(
-            path,
-            &keepout.name,
-            &keepout.attributes,
-            &keepout.source_ref,
-            None,
-        );
+        self.metadata(path, &None, &keepout.attributes, &keepout.source_ref, None);
         Ok(())
     }
 }
