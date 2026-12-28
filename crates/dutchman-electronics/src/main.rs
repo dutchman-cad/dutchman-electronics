@@ -63,7 +63,6 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
-                                [--layer NAME=ROLE]... [--layer-map FILE]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]

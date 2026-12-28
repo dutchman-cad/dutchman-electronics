@@ -107,6 +107,25 @@ KiCad's user, comment, margin, and courtyard layers. Filled shapes other than re
 only on an assembly drawing or a courtyard. A note gives each layer that is left out, how many drawings
 it has, and why.
 
+## A set without a named outline
+
+When no file name tells which file is the outline, we find it by its shape and name it in a warning.
+Only its outer edge is taken from such a file; the warning counts the closed paths inside it that were
+not read as cutouts. When a file that could be the outline cannot be read, none is chosen.
+
+## Test netlist and placement file
+
+- The test netlist (IPC-D-356) gives the names of connected copper and, where the artwork states no
+  parts, the pads of those parts. Gerber net attributes win. A file that does not fit the board is left
+  out, with a note; notes also describe names that the export shortened or changed.
+- A placement file is a pick-and-place text file, or a CSV that states its unit. It gives parts their
+  names, values, packages, positions, turns, and sides. Component layers win when both name a part.
+  Parts that share a designator are paired by position. A file whose origin cannot be matched is left
+  out, with a note.
+- Pin marks of component layers do not assign copper pads to a part. Courtyards belong to their parts.
+  Routing and via filling instructions stay drawings, with a warning that they do not change the board
+  solid.
+
 ## Neutral-model coverage
 
 We use the [coverage labels](coverage.md) for this compact inventory.

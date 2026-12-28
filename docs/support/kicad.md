@@ -102,6 +102,30 @@ hole and a stroked circle with a 2.8 mm hole, both with a 3.5 mm outer rim.
 Copper outside the outer board outline retains its existing behavior; we have no comparison
 with a reference STEP export for that case.
 
+## What a conversion to KiCad keeps
+
+`convert --to kicad` keeps what a plain read leaves out:
+
+- **Title block:** the date, revision, company, and numbered comments beside the title.
+- **Pictures:** PNG and JPEG pictures stay on the board or inside their footprint, with their scale and
+  lock. A neutral document stores each picture file once. Broken data and pictures beyond the size
+  limits receive notes.
+- **Tables:** rows, columns, merged cells, and styles. If a table's drawn lines or texts change, we
+  write those drawings and report that the editable table is gone.
+- **Assembly variants:** variant descriptions and custom part fields, and each part's exclusion from the
+  bill of materials or position files. Fitted states and values are as before.
+- **Locks and groups:** shown footprint texts, drawings, copper, and pads keep their locks, and a locked
+  dimension stays a dimension. A group with a table lists the table once, without confusing its members
+  with the group's own ID. KiCad's own save still drops pad locks, which we report.
+- **Hidden fields:** hidden user texts of KiCad 5 footprints become numbered fields, also empty ones,
+  as in a newer KiCad save.
+- **Order:** objects follow the numeric order of their generated IDs, and cutouts follow their first
+  drawing, so a second conversion keeps the order. Separate board outlines stay.
+
+Model links are looked for as written first, then with percent escapes decoded; decoding cannot turn a
+file name into a folder traversal. The conversion's acceptance report compares locks, line styles, pad
+connections, zone settings, design rules, title blocks, variants, pictures, tables, and barcodes.
+
 ## Neutral-model coverage
 
 We use the [coverage labels](coverage.md) for this compact inventory.

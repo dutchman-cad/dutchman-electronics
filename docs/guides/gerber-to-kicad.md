@@ -21,8 +21,11 @@ you would send to the board maker.
 | Solder paste | If you have it | Paste openings |
 | Job file (`.gbrjob`) | If you have it | Thickness, layer stack, finish, and colors |
 | Component layers (Gerber X3) | If you have them | Parts with their names, places, and values |
+| Placement file (`.pos`, or `.csv`) | If you have it and no component layers | Parts with their names, places, and values |
+| Test netlist (IPC-D-356) | If you have it and the Gerber files name no nets | Net names, and the pads of parts |
 
-Placement lists (`.pos`, `.csv`) and parts lists aren't read.
+A `.csv` placement file must state its unit. We have tested both files only as KiCad 10 writes them.
+Parts lists aren't read.
 
 If you can export the files again from KiCad 10, choose File → Fabrication Outputs → Gerbers, and
 turn these options on:
@@ -74,7 +77,7 @@ called attributes (Gerber X2 and X3). Older files are only pictures.
 | | With attributes | Without attributes |
 |---|---|---|
 | Which file is which layer | The file says it | We go by the file name, and a note lists each file that we named this way. **Check that list** |
-| Net names | The real names, when the netlist attributes were on | Copper that touches is one net, named `Net-1`, `Net-2`, and so on |
+| Net names | The real names, when the netlist attributes were on | From a test netlist, if there is one. Otherwise copper that touches is one net, named `Net-1`, `Net-2`, and so on |
 | Pads of parts | With part name and pad number | Pads of no part, or filled shapes |
 | Plated or unplated holes | The file says it | Read as unplated, unless the file or its name says otherwise (`-PTH` and `-NPTH`). A warning names the file |
 
@@ -101,11 +104,13 @@ Some things aren't in Gerber files at all, so no program can read them from ther
 
 - **Tracks.** A track is a filled shape now. You can't drag it or change its width.
 - **Zones.** The copper is there as fixed shapes.
-- **Texts.** They are drawn, but you can't edit them.
+- **Texts.** They are drawn, but you can't edit them. Silkscreen strokes are lines and arcs that you
+  can edit, but not as letters.
 - **Design rules, net classes, and variants.**
 - **3D models.**
 - **The thickness,** when there is no job file.
-- **Part names and pad numbers,** when the files don't carry them.
+- **Part names and pad numbers,** when no file carries them: no attributes, placement file, or test
+  netlist.
 
 One thing that is in the files also stays behind: a square plated hole is left out, with a note. The
 files don't say whether vias are filled, capped, or plugged, so the new board doesn't

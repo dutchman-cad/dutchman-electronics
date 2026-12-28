@@ -29,7 +29,6 @@ pub const USAGE: &str =
     "usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
-                                [--layer NAME=ROLE]... [--layer-map FILE]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
@@ -72,16 +71,13 @@ options:
   --notes          also write every note to FILE.notes.json
   --strict         write nothing if anything would be lost
   --force          replace FILE, its KiCad project and custom rules files, its 3D model
-                   files, and with --notes FILE.notes.json, if they already exist
+                   files, its board data file, and with --notes FILE.notes.json, if they
+                   already exist
   --board NAME     which board of an Altium or LibrePCB project or tscircuit panel to convert
   --project FILE   the project whose parameters the board's texts use; for a KiCad board,
                    a .kicad_pro to take the net classes and minimums from as well.
                    A file named here that cannot be read stops the command
   --entry NAME     which file of a ZIP of Gerber files to start from
-  --layer NAME=ROLE
-                   for an ODB++ job: move a layer, such as F.FAB=silkscreen-top, or leave it
-                   out, such as USER.1=none. Repeat for more layers; `layers` lists the names
-  --layer-map FILE a text file with one NAME = ROLE on each line
   --mask-color COLOR
                    the solder mask's color, whatever the board file says: green, black,
                    matte-black, blue, red, purple, white, yellow, or numbers such as #101010
@@ -97,9 +93,10 @@ options:
                    a table of your own that names the chips that take a heat sink; the
                    board data then says where each one sits
   --layer NAME=ROLE
-                   read a layer as another one, such as F.Fab=silkscreen-top; repeat it for
-                   more layers. The `layers` command lists the names. Only layers with a role
-                   are converted then, but an IPC-2581 board keeps its other drawings
+                   read a layer as another one, such as F.Fab=silkscreen-top, or leave it out,
+                   such as User.1=none; repeat it for more layers. The `layers` command lists
+                   the names. Only layers with a role are converted then, but an IPC-2581
+                   board keeps its other drawings
   --layer-map FILE a file with one NAME = ROLE on each line
   --help           print this help
 
