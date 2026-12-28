@@ -6,8 +6,8 @@ use rstar::{RTree, RTreeObject, AABB};
 
 use super::lands::geometry_on;
 use super::{
-    findings, first_names, join, root, without_width, Budget, Connectivity, Contacts, Piece,
-    MAX_ITEMS,
+    drilled, findings, first_names, join, root, set_aside_drilled, without_width, Budget,
+    Connectivity, Contacts, Piece, MAX_ITEMS,
 };
 use crate::{Board, CopperItem, LayerKind, Note, Severity};
 
@@ -24,7 +24,7 @@ impl RTreeObject for Source {
     }
 }
 
-fn layers(board: &Board) -> Result<Vec<usize>, &'static str> {
+pub(super) fn layers(board: &Board) -> Result<Vec<usize>, &'static str> {
     if board.copper.len() > MAX_ITEMS {
         return Err("more than 200,000 source items");
     }
@@ -43,7 +43,11 @@ fn layers(board: &Board) -> Result<Vec<usize>, &'static str> {
         .collect())
 }
 
-fn targets(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Vec<usize>, &'static str> {
+pub(super) fn targets(
+    board: &Board,
+    item: &CopperItem,
+    layers: &[usize],
+) -> Result<Vec<usize>, &'static str> {
     let single = match item {
         CopperItem::Track { layer, .. }
         | CopperItem::TrackArc { layer, .. }
@@ -122,6 +126,7 @@ impl<'a> Scan<'a> {
                 parents: BTreeMap::new(),
                 labels: Vec::new(),
                 items: Vec::new(),
+                drilled: BTreeSet::new(),
             },
             barrels: BTreeMap::new(),
             omitted: BTreeSet::new(),
@@ -334,6 +339,16 @@ pub(super) fn analyze(
             }
         }
     }
+    // Past a limit here, the drilled tracks stay counted, as copper.
+    let mut budget = Budget {
+        point_work: false,
+        vertices: 0,
+        work: 0,
+        max_vertices,
+        max_work,
+    };
+    scan.found.drilled = drilled::items(board, &mut budget).unwrap_or_default();
+    let aside = set_aside_drilled(&mut scan.found);
     let mut result = findings(scan.found);
     let mut net_ids = BTreeMap::new();
     let mut net_parents = BTreeMap::new();
@@ -366,6 +381,15 @@ pub(super) fn analyze(
         .retain(|nets| !nets.iter().any(|n| omitted_nets.contains(n)));
     result.complete = scan.reasons.is_empty();
     let mut notes = Vec::new();
+    if aside > 0 {
+        notes.push(Note {
+            severity: Severity::Info,
+            message: format!(
+                "{aside} track(s) and track arc(s) lie wholly inside a drilled hole, where the \
+                 drill leaves no copper; the connectivity check did not count them as islands"
+            ),
+        });
+    }
     for (layer, reason) in scan.reasons {
         let name = board
             .layers

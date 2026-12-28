@@ -12,6 +12,9 @@ use crate::{
 
 #[cfg(test)]
 mod compare;
+mod drilled;
+#[cfg(test)]
+mod drilled_tests;
 pub(crate) mod holes;
 #[cfg(test)]
 mod holes_tests;
@@ -508,6 +511,8 @@ struct Contacts<'a> {
     parents: BTreeMap<usize, usize>,
     labels: Vec<(Option<&'a str>, bool)>,
     items: Vec<usize>,
+    /// The items that are tracks and track arcs wholly inside a drill.
+    drilled: BTreeSet<usize>,
 }
 
 #[cfg(any(test, feature = "connectivity-reference"))]
@@ -686,6 +691,7 @@ fn contacts(
         parents,
         labels,
         items,
+        drilled: drilled::items(board, &mut budget)?,
     })
 }
 
@@ -732,11 +738,36 @@ fn left_over(
     left
 }
 
-fn findings(found: Contacts<'_>) -> Connectivity {
+/// Takes the net from each piece of drilled-away copper whose island holds nothing else, so that
+/// it counts as no island of that net and shorts nothing. Returns how many items lost their net.
+fn set_aside_drilled(found: &mut Contacts<'_>) -> usize {
+    if found.drilled.is_empty() {
+        return 0;
+    }
+    let mut whole = BTreeSet::new();
+    for (id, item) in found.items.iter().enumerate() {
+        if !found.drilled.contains(item) {
+            whole.insert(root(&mut found.parents, id));
+        }
+    }
+    let mut aside = BTreeSet::new();
+    for (id, ((net, _), item)) in found.labels.iter_mut().zip(&found.items).enumerate() {
+        if !whole.contains(&root(&mut found.parents, id))
+            && net.take().is_some_and(|n| !n.is_empty())
+        {
+            aside.insert(*item);
+        }
+    }
+    aside.len()
+}
+
+fn findings(mut found: Contacts<'_>) -> Connectivity {
+    set_aside_drilled(&mut found);
     let Contacts {
         mut parents,
         labels,
         items,
+        ..
     } = found;
     let left_over = left_over(&mut parents, &labels, &items);
     // Per island: its named nets, and whether it holds anything but region copper.
