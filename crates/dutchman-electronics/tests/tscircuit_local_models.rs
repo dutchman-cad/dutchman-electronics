@@ -181,13 +181,19 @@ fn only_files_in_the_boards_folder_are_read() {
         "3dmodels\\back.step".to_string(),
         "3dmodels/two%20words.step".to_string(),
     ];
+    // Links that only a Unix system can make join them below.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut refused = vec![
         "../outside.step".to_string(),
         "3dmodels/../../outside.step".to_string(),
         "3dmodels\\..\\..\\outside.step".to_string(),
         "%2e%2e/outside.step".to_string(),
         // An absolute path is not followed, also when it lies in the board's own folder.
-        scratch.0.join("board/3dmodels/plain.step").display().to_string(),
+        scratch
+            .0
+            .join("board/3dmodels/plain.step")
+            .display()
+            .to_string(),
         format!("file://{}", outside.display()),
         "C:\\models\\outside.step".to_string(),
         "\\\\server\\share\\outside.step".to_string(),
