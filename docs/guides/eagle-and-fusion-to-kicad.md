@@ -14,8 +14,9 @@ You need the board, not the schematic. Its file name ends in `.brd`.
 - **Fusion Electronics:** export the board as an Eagle `.brd` file. The Fusion project file itself
   can't be converted.
 
-We read the `.brd` file only. A schematic (`.sch`) or a rules file (`.dru`) beside it isn't used. The
-rules that we carry over are the ones saved inside the `.brd` file.
+The board comes from the `.brd` file. A schematic (`.sch`) of the same name beside it is read only for
+the [board data](../board-data.md) file, to name the pins of parts. A rules file (`.dru`) isn't used:
+the rules that we carry over are the ones saved inside the `.brd` file.
 
 ## Convert it
 
@@ -32,7 +33,8 @@ Mac and Linux:
 ```
 
 Keep `board.kicad_pro`, `board.kicad_dru`, and the folder `3dmodels` with the board when they are
-there.
+there. You may also get `board.board-data.json`, which says what the connectors and controls do. KiCad
+doesn't need it.
 
 ## Fill the zones again
 
