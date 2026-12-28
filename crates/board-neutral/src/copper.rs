@@ -11,7 +11,9 @@ use dutchman_board_model::{self as n, BoxIndex};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+mod course;
 mod untangle;
+use course::Course;
 pub(crate) use untangle::{contour_of, untangle, Untangled};
 
 /// Millimeters: points and edges this close are the same.
@@ -292,7 +294,21 @@ fn twice_area(edges: &[Edge]) -> f64 {
     edges.iter().map(Edge::twice_area).sum()
 }
 
-/// Whether a closed contour goes around `p`.
+/// The cell of a place, in a grid of cells twice as wide as [`MEET`]: points no farther apart than
+/// that lie in one cell or in neighbors.
+fn cell(p: Point) -> (i64, i64) {
+    let size = 2.0 * MEET;
+    ((p.x / size).floor() as i64, (p.y / size).floor() as i64)
+}
+
+/// The cell of a place and its eight neighbors.
+fn cells_near(p: Point) -> impl Iterator<Item = (i64, i64)> {
+    let (x, y) = cell(p);
+    let rows = y.saturating_sub(1)..=y.saturating_add(1);
+    (x.saturating_sub(1)..=x.saturating_add(1)).flat_map(move |x| rows.clone().map(move |y| (x, y)))
+}
+
+/// Whether a closed contour goes around `p`. [`Course::goes_around`] tells the same quicker.
 fn goes_around(edges: &[Edge], p: Point) -> bool {
     edges.iter().map(|e| e.angle_from(p)).sum::<f64>().abs() > PI
 }
@@ -331,6 +347,8 @@ struct Ring {
     edges: Vec<Edge>,
     /// Finds the edges near a place.
     index: BoxIndex,
+    /// Tells quickly whether the contour goes around a place.
+    course: Course,
     bounds: Bounds,
     hole: bool,
 }
@@ -376,6 +394,7 @@ impl Ring {
         let bounds = bounds_of(&edges);
         Some(Ring {
             index: BoxIndex::new(edges.iter().map(|e| boxed(e.bounds()))),
+            course: Course::new(&edges),
             edges,
             bounds,
             hole,
@@ -426,10 +445,12 @@ fn borders_copper(
             Some(ring) if i != own && overlap(ring.bounds, place) => ring,
             _ => continue,
         };
-        work.spend(ring.edges.len() as u64)?;
-        let along = ring
-            .edges
+        // The first edge that runs here. One that does has a box that touches this place.
+        let mut near = ring.index.near(&boxed(place), work)?;
+        near.sort_unstable();
+        let along = near
             .iter()
+            .filter_map(|k| ring.edges.get(*k))
             .find_map(|e| e.locate(middle).map(|t| e.direction(t)));
         if let Some((x, y)) = along {
             // Two contours share this edge. Running the same way they border the same copper, so
@@ -437,7 +458,7 @@ fn borders_copper(
             if dx * x + dy * y < 0.0 || i < own {
                 return Ok(false);
             }
-        } else if goes_around(&ring.edges, middle) == ring.hole {
+        } else if ring.course.goes_around(&ring.edges, middle, work)? == ring.hole {
             return Ok(false);
         }
     }
@@ -456,11 +477,7 @@ fn join(
     mut pieces: Vec<Piece>,
     work: &mut WorkMeter,
 ) -> Result<Option<Vec<Vec<Edge>>>, BudgetExceeded> {
-    // The kept pieces by the place they start at, in cells wider than `MEET`.
-    let cell = |p: Point| {
-        let size = 2.0 * MEET;
-        ((p.x / size).floor() as i64, (p.y / size).floor() as i64)
-    };
+    // The kept pieces by the place they start at.
     let mut starts: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (i, piece) in pieces.iter().enumerate().filter(|(_, p)| p.kept) {
         let start = cell(piece.edge.at(0.0));
@@ -479,11 +496,7 @@ fn join(
             let next = if open(own) {
                 own
             } else {
-                let (x, y) = cell(end);
-                let columns = x.saturating_sub(1)..=x.saturating_add(1);
-                let rows = y.saturating_sub(1)..=y.saturating_add(1);
-                let near: Vec<usize> = columns
-                    .flat_map(|x| rows.clone().map(move |y| (x, y)))
+                let near: Vec<usize> = cells_near(end)
                     .filter_map(|place| starts.get(&place))
                     .flatten()
                     .copied()
@@ -584,11 +597,10 @@ fn cut(
                     continue;
                 };
                 let box_e = e.bounds();
-                work.spend(b.edges.len() as u64)?;
-                for (n, f) in b.edges.iter().enumerate() {
-                    if !overlap(box_e, f.bounds()) {
+                for n in b.index.near(&boxed(box_e), work)? {
+                    let Some(f) = b.edges.get(n).filter(|f| overlap(box_e, f.bounds())) else {
                         continue;
-                    }
+                    };
                     for p in meeting_points(e, f) {
                         for (ring, index, edge) in [(i, m, e), (j, n, f)] {
                             if let Some(flag) = touched.get_mut(ring) {
@@ -690,11 +702,11 @@ fn nested(
 ) -> Result<Option<Vec<Loops>>, BudgetExceeded> {
     sized.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (outer, inner): (Vec<_>, Vec<_>) = sized.into_iter().partition(|(area, _)| *area > 0.0);
-    let mut areas: Vec<Loops> = outer
-        .into_iter()
-        .map(|(_, edges)| (edges, Vec::new()))
-        .collect();
-    let index = BoxIndex::new(areas.iter().map(|(edges, _)| boxed(bounds_of(edges))));
+    let outer: Vec<Vec<Edge>> = outer.into_iter().map(|(_, edges)| edges).collect();
+    let mut holes: Vec<Vec<Vec<Edge>>> = vec![Vec::new(); outer.len()];
+    // Made for an area when the first hole that may lie in it asks.
+    let mut courses: Vec<Option<Course>> = outer.iter().map(|_| None).collect();
+    let index = BoxIndex::new(outer.iter().map(|edges| boxed(bounds_of(edges))));
     for (_, hole) in inner {
         let Some(place) = hole.first().map(|e| e.at(0.5)) else {
             return Ok(None);
@@ -704,21 +716,24 @@ fn nested(
         around.sort_unstable_by(|a, b| b.cmp(a));
         let mut own = None;
         for i in around {
-            let Some((edges, _)) = areas.get(i) else {
+            let (Some(edges), Some(course)) = (outer.get(i), courses.get_mut(i)) else {
                 continue;
             };
-            work.spend(edges.len() as u64)?;
-            if goes_around(edges, place) {
+            if course.is_none() {
+                work.spend(edges.len() as u64)?;
+            }
+            let course = course.get_or_insert_with(|| Course::new(edges));
+            if course.goes_around(edges, place, work)? {
                 own = Some(i);
                 break;
             }
         }
-        let Some((_, holes)) = own.and_then(|i| areas.get_mut(i)) else {
+        let Some(holes) = own.and_then(|i| holes.get_mut(i)) else {
             return Ok(None);
         };
         holes.push(hole);
     }
-    Ok(Some(areas))
+    Ok(Some(outer.into_iter().zip(holes).collect()))
 }
 
 fn drawn(edges: &[Edge]) -> Contour {
@@ -840,6 +855,47 @@ mod tests {
         near(area(&found[0]), 100.0 - 16.0);
         near(area(&found[1]), 4.0 - PI / 4.0);
         assert_eq!((found[0].1.len(), found[1].1.len()), (1, 1));
+    }
+
+    #[test]
+    fn many_holes_in_a_long_outline_take_little_work() {
+        // An outline of 10,000 edges, and 400 pairs of circles that overlap.
+        let side = 2_500_u32;
+        let at = |i: u32| {
+            let along = f64::from(i % side) / f64::from(side) * 100.0;
+            match i / side {
+                0 => p(along, 0.0),
+                1 => p(100.0, along),
+                2 => p(100.0 - along, 100.0),
+                _ => p(0.0, 100.0 - along),
+            }
+        };
+        let count = 4 * side;
+        let outline = Contour {
+            segments: (0..count)
+                .map(|i| Segment::Line {
+                    from: at(i),
+                    to: at((i + 1) % count),
+                })
+                .collect(),
+        };
+        let holes: Vec<Contour> = (0..400_u32)
+            .flat_map(|i| {
+                let x = f64::from(i % 20) * 4.5 + 5.0;
+                let y = f64::from(i / 20) * 4.5 + 5.0;
+                [circle(p(x, y), 1.0), circle(p(x + 1.0, y), 1.0)]
+            })
+            .collect();
+        let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+        let found = super::separate(&outline, &holes, &mut work)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.len(), 400);
+        let lens = 2.0 * PI / 3.0 - 3f64.sqrt() / 2.0;
+        let left = 10_000.0 - 400.0 * (2.0 * PI - lens);
+        assert!((area(&found[0]) - left).abs() < 1e-6);
+        assert!(work.used() < 5_000_000, "{}", work.used());
     }
 
     /// An inner split of a plane as the Altium reader cuts it out: four lines 0.5 wide along

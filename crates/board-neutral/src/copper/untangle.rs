@@ -109,15 +109,45 @@ fn encloses_nothing(edges: &[Edge]) -> bool {
     loop_area(edges).abs() <= MEET * edges.iter().map(Edge::length).sum::<f64>()
 }
 
+/// The places where a contour meets itself, found by their cells.
+#[derive(Default)]
+struct Places {
+    points: Vec<Point>,
+    cells: BTreeMap<(i64, i64), Vec<usize>>,
+}
+
+impl Places {
+    /// The first place that is no farther than [`MEET`] from `p`. Places lie farther apart than
+    /// that, so a cell holds only a few.
+    fn at(&self, p: Point) -> Option<usize> {
+        let near = cells_near(p).filter_map(|cell| self.cells.get(&cell));
+        near.flatten()
+            .copied()
+            .filter(|i| self.points.get(*i).is_some_and(|q| gap(*q, p) <= MEET))
+            .min()
+    }
+
+    fn add(&mut self, p: Point) {
+        self.cells
+            .entry(cell(p))
+            .or_default()
+            .push(self.points.len());
+        self.points.push(p);
+    }
+}
+
+/// What a search among the [`Places`] costs: one look into each cell.
+const SEARCH: u64 = 9;
+
 /// The places where the edges of a contour meet, besides the joints between neighbors, and where
 /// each edge is cut. `None` when there are too many of them.
 #[allow(clippy::type_complexity)]
 fn places_of(
     edges: &[Edge],
     work: &mut WorkMeter,
-) -> Result<Option<(Vec<Point>, Vec<Vec<f64>>)>, BudgetExceeded> {
+) -> Result<Option<(Places, Vec<Vec<f64>>)>, BudgetExceeded> {
     let index = BoxIndex::new(edges.iter().map(|e| boxed(e.bounds())));
-    let mut places: Vec<Point> = Vec::new();
+    let mut places = Places::default();
     let mut cuts: Vec<Vec<f64>> = vec![Vec::new(); edges.len()];
     for (i, e) in edges.iter().enumerate() {
         for j in index.near(&boxed(e.bounds()), work)? {
@@ -132,12 +162,12 @@ fn places_of(
                 if joints.iter().flatten().any(|q| gap(*q, p) <= MEET) {
                     continue;
                 }
-                work.spend(places.len() as u64 + 1)?;
-                if !places.iter().any(|q| gap(*q, p) <= MEET) {
-                    if places.len() >= MAX_PLACES {
+                work.spend(SEARCH)?;
+                if places.at(p).is_none() {
+                    if places.points.len() >= MAX_PLACES {
                         return Ok(None);
                     }
-                    places.push(p);
+                    places.add(p);
                 }
                 for (which, edge) in [(i, e), (j, f)] {
                     if let (Some(t), Some(list)) = (edge.locate(p), cuts.get_mut(which)) {
@@ -153,22 +183,29 @@ fn places_of(
 /// The loops of a contour, each closed at the place where it comes back to itself.
 fn loops_of(
     pieces: Vec<Edge>,
-    places: &[Point],
+    places: &Places,
     work: &mut WorkMeter,
 ) -> Result<Vec<Vec<Edge>>, BudgetExceeded> {
     let mut loops: Vec<Vec<Edge>> = Vec::new();
     // The way since the start, and the place each piece starts at, if it is one.
     let mut open: Vec<(Option<usize>, Edge)> = Vec::new();
+    // For each place on that way, which piece starts there. It is one at most: coming back to a
+    // place closes a loop.
+    let mut on_way: Vec<Option<usize>> = vec![None; places.points.len()];
     for piece in pieces {
-        work.spend(places.len() as u64)?;
-        let start = piece.at(0.0);
-        let place = places.iter().position(|q| gap(*q, start) <= MEET);
-        if place.is_some() {
-            work.spend(open.len() as u64)?;
-            if let Some(back) = open.iter().position(|(p, _)| *p == place) {
-                let closed = open.split_off(back);
-                loops.push(closed.into_iter().map(|(_, e)| e).collect());
+        work.spend(SEARCH)?;
+        let place = places.at(piece.at(0.0));
+        if let Some(back) = place.and_then(|i| on_way.get(i).copied().flatten()) {
+            let closed = open.split_off(back);
+            for i in closed.iter().filter_map(|(i, _)| *i) {
+                if let Some(slot) = on_way.get_mut(i) {
+                    *slot = None;
+                }
             }
+            loops.push(closed.into_iter().map(|(_, e)| e).collect());
+        }
+        if let Some(slot) = place.and_then(|i| on_way.get_mut(i)) {
+            *slot = Some(open.len());
         }
         open.push((place, piece));
     }
@@ -176,40 +213,48 @@ fn loops_of(
     Ok(loops)
 }
 
-/// How often all loops together go around the points just left of the longest edge of loop `own`,
-/// counterclockwise positive, and the middle of that edge. On its right it is one less.
-fn turns_left_of(
-    loops: &[Vec<Edge>],
-    own: usize,
-    work: &mut WorkMeter,
-) -> Result<Option<f64>, BudgetExceeded> {
-    let longest = loops.get(own).and_then(|edges| {
-        let sized = edges.iter().enumerate();
-        sized.max_by(|a, b| a.1.length().total_cmp(&b.1.length()))
-    });
-    let Some((which, edge)) = longest else {
-        return Ok(None);
-    };
-    let middle = edge.at(0.5);
-    // Seen from its left side, the edge itself runs counterclockwise.
-    let mut angle = edge.angle_from(middle).rem_euclid(TAU);
-    for (i, edges) in loops.iter().enumerate() {
+/// The loops of a contour, with what tells quickly how they go around a point.
+struct Turns<'a> {
+    loops: &'a [Vec<Edge>],
+    courses: Vec<Course>,
+    index: BoxIndex,
+}
+
+impl<'a> Turns<'a> {
+    fn new(loops: &'a [Vec<Edge>], work: &mut WorkMeter) -> Result<Self, BudgetExceeded> {
+        let edges = loops.iter().map(|edges| edges.len() as u64);
+        work.spend(edges.fold(0, u64::saturating_add))?;
+        let courses: Vec<Course> = loops.iter().map(|edges| Course::new(edges)).collect();
+        Ok(Turns {
+            loops,
+            index: BoxIndex::new(courses.iter().map(Course::bounds)),
+            courses,
+        })
+    }
+
+    /// How often all loops together go around the points just left of the longest edge of loop
+    /// `own`, counterclockwise positive. On its right it is one less.
+    fn left_of(&self, own: usize, work: &mut WorkMeter) -> Result<Option<f64>, BudgetExceeded> {
+        let edges = self.loops.get(own).map_or(&[][..], Vec::as_slice);
         work.spend(edges.len() as u64)?;
-        let next = edges.iter().cycle().skip(1);
-        for (k, (e, f)) in edges.iter().zip(next).enumerate() {
-            if (i, k) != (own, which) {
-                angle += e.angle_from(middle);
-            }
-            let joint = Edge::Line {
-                from: e.at(1.0),
-                to: f.at(0.0),
-            };
-            if joint.length() > 0.0 {
-                angle += joint.angle_from(middle);
+        let sized = edges.iter().enumerate();
+        let longest = sized.max_by(|a, b| a.1.length().total_cmp(&b.1.length()));
+        let Some((which, edge)) = longest else {
+            return Ok(None);
+        };
+        let middle = edge.at(0.5);
+        // Seen from its left side, the edge itself runs counterclockwise.
+        let mut angle = edge.angle_from(middle).rem_euclid(TAU);
+        // A loop goes around no point outside its box. The own one is near: the edge is in it.
+        let place = boxed((middle.x, middle.y, middle.x, middle.y));
+        for i in self.index.near(&place, work)? {
+            if let (Some(edges), Some(course)) = (self.loops.get(i), self.courses.get(i)) {
+                let skip = (i == own).then_some(which);
+                angle += course.angle_from(edges, middle, skip, work)?;
             }
         }
+        Ok(Some((angle / TAU).round()))
     }
-    Ok(Some((angle / TAU).round()))
 }
 
 /// Takes a closed contour that crosses itself apart. `None` when we cannot: it has other curves
@@ -231,7 +276,7 @@ pub(crate) fn untangle(
     let Some((places, mut cuts)) = places_of(&edges, work)? else {
         return Ok(None);
     };
-    if places.is_empty() {
+    if places.points.is_empty() {
         // The curves do not cross. Validation compares sampled points, and the straight lines
         // between those of a long arc can cross a curve close by. More points settle that.
         let mut finer: Vec<Edge> = Vec::new();
@@ -265,9 +310,10 @@ pub(crate) fn untangle(
     loops.retain(|edges| !encloses_nothing(edges));
     left_out = left_out.saturating_add(all.saturating_sub(loops.len()));
     let mut sized = Vec::new();
+    let turns = Turns::new(&loops, work)?;
     for (i, edges) in loops.iter().enumerate() {
         // The area is on the left of an edge or on its right, and nothing on the other side.
-        let edges = match turns_left_of(&loops, i, work)? {
+        let edges = match turns.left_of(i, work)? {
             Some(1.0) => edges.clone(),
             Some(0.0) => turned(edges),
             _ => return Ok(Some(Untangled::Unclear(place))),
@@ -434,6 +480,107 @@ mod tests {
                 assert!(matches!(part.curve, n::Curve::Arc { radius, .. } if radius == 1.0));
             }
         }
+    }
+
+    /// How often all loops go around the left side of the longest edge of loop `own`, edge by edge.
+    fn slow_turns(loops: &[Vec<Edge>], own: usize) -> f64 {
+        let sized = loops[own].iter().enumerate();
+        let (which, edge) = sized
+            .max_by(|a, b| a.1.length().total_cmp(&b.1.length()))
+            .unwrap();
+        let middle = edge.at(0.5);
+        let mut angle = edge.angle_from(middle).rem_euclid(TAU);
+        for (i, edges) in loops.iter().enumerate() {
+            for (k, e) in edges.iter().enumerate() {
+                if (i, k) != (own, which) {
+                    angle += e.angle_from(middle);
+                }
+                let joint = Edge::Line {
+                    from: e.at(1.0),
+                    to: edges[(k + 1) % edges.len()].at(0.0),
+                };
+                if joint.length() > 0.0 {
+                    angle += joint.angle_from(middle);
+                }
+            }
+        }
+        (angle / TAU).round()
+    }
+
+    #[test]
+    fn loops_and_turns_are_those_of_a_search_edge_by_edge() {
+        // Corners from a simple generator of numbers: contours that cross themselves at random.
+        let mut seed = 7_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            f64::from((seed >> 16) % 1_000) / 50.0
+        };
+        for corners in [5, 12, 30] {
+            for _ in 0..10 {
+                let corners: Vec<(f64, f64)> = (0..corners).map(|_| (next(), next())).collect();
+                let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+                let edges = edges_of(&closed(&corners)).unwrap();
+                let (places, mut cuts) = places_of(&edges, &mut work).unwrap().unwrap();
+                for (i, a) in places.points.iter().enumerate() {
+                    assert!(places.points[..i].iter().all(|b| gap(*a, *b) > MEET));
+                }
+                let mut pieces = Vec::new();
+                for (edge, cuts) in edges.iter().zip(&mut cuts) {
+                    pieces.extend(parts(edge, cuts));
+                }
+                let first = |p: Point| places.points.iter().position(|q| gap(*q, p) <= MEET);
+                for piece in &pieces {
+                    assert_eq!(places.at(piece.at(0.0)), first(piece.at(0.0)));
+                }
+                let count = pieces.len();
+                let loops = loops_of(pieces, &places, &mut work).unwrap();
+                assert_eq!(loops.iter().map(Vec::len).sum::<usize>(), count);
+                // Within a loop no place comes twice.
+                for edges in &loops {
+                    let mut seen: Vec<_> = edges.iter().filter_map(|e| first(e.at(0.0))).collect();
+                    let all = seen.len();
+                    seen.sort_unstable();
+                    seen.dedup();
+                    assert_eq!(seen.len(), all);
+                }
+                let turns = Turns::new(&loops, &mut work).unwrap();
+                for i in (0..loops.len()).filter(|i| !loops[*i].is_empty()) {
+                    let quick = turns.left_of(i, &mut work).unwrap();
+                    assert_eq!(quick, Some(slow_turns(&loops, i)), "{corners:?} {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_contour_with_many_crossings_takes_little_work() {
+        // Two zigzag lines that cross 900 times, joined at their ends: 899 diamonds and half a
+        // diamond at each end, in 70,000 edges. A search edge by edge takes over 100 million steps.
+        const CROSSINGS: i32 = 900;
+        const PIECES: i32 = 39;
+        let height = |i: i32| if i % 2 == 0 { 1.0 } else { -1.0 };
+        let mut there = Vec::new();
+        for i in 0..CROSSINGS {
+            for k in 0..PIECES {
+                let along = f64::from(k) / f64::from(PIECES);
+                let y = height(i) * (1.0 - along) + height(i + 1) * along;
+                there.push((f64::from(i) + along, y));
+            }
+        }
+        there.push((f64::from(CROSSINGS), height(CROSSINGS)));
+        let back: Vec<(f64, f64)> = there.iter().rev().map(|(x, y)| (*x, -y)).collect();
+        there.extend(back);
+        let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+        let found = untangle(&closed(&there), &mut work).unwrap();
+        let Some(Untangled::Areas {
+            areas, left_out, ..
+        }) = found
+        else {
+            panic!("no areas");
+        };
+        assert_eq!((areas.len(), left_out), (901, 0));
+        near(areas.iter().map(|(outer, _)| area(outer)).sum(), 900.0);
+        assert!(work.used() < 40_000_000, "{}", work.used());
     }
 
     #[test]
