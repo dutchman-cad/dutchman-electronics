@@ -7,6 +7,7 @@ use super::{
     copper::{Attrs, Islands},
     *,
 };
+use board_model::crossings::{CrossingBudget, Edge};
 use board_model::source_shorts::printable;
 use geo::buffer::{BufferStyle, LineJoin};
 use geo::Area as _;
@@ -29,6 +30,8 @@ const TOLERANCE: f64 = 0.001;
 const SHARED: f64 = 1e-6;
 /// Points closer than this are one point: an arc's computed end and the saved vertex there.
 const SAME_POINT: f64 = 1e-6;
+/// The smallest place, in mm, in which edges that lie close together are counted as a crowd.
+const CROWDED_PLACE: f64 = 0.1;
 type Area = MultiPolygon<f64>;
 
 // A zone is only written when filling it again in KiCad loses no connection. These are the
@@ -257,6 +260,32 @@ fn area(c: &Contour, holes: &[Contour]) -> Result<Area, ReadError> {
         ring(c)?,
         holes.iter().map(ring).collect::<Result<_, _>>()?,
     )]))
+}
+/// Whether the geometry engine may widen this area by `by`. The outline of a pour can cross itself
+/// half a million times with 2,000 edges, and the engine then takes minutes or longer, so what
+/// crosses too often is left out by name before the engine sees it.
+fn check_crossings(
+    area: &Area,
+    by: f64,
+    left: &mut CrossingBudget,
+    what: &str,
+) -> Result<(), ReadError> {
+    let edges: Vec<Edge> = area
+        .0
+        .iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .flat_map(LineString::lines)
+        .map(|line| {
+            let at = |c: Coord<f64>| Point { x: c.x, y: c.y };
+            (at(line.start), at(line.end))
+        })
+        .collect();
+    if left.allows(&edges, (2.0 * by.abs()).max(CROWDED_PLACE)) {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "{what} crosses itself too many times, or has too many edges in one place"
+    )))
 }
 fn contour(r: &LineString<f64>) -> Contour {
     Contour {
@@ -724,6 +753,9 @@ fn fill(
     let checks = Work::new();
     // Only polygons that we try to fill count against the limit, not those left out by style.
     let mut attempted = 0usize;
+    let mut crossings = CrossingBudget::default();
+    // The board's outline clips every pour, and its crossings are counted once.
+    let mut outline_checked = false;
     for (net, a, vertices) in saved {
         let get = |k: &str| {
             a.get(k)
@@ -802,7 +834,11 @@ fn fill(
             let Some(Graphic::Area { contour: c, .. }) = shapes.first() else {
                 return Err(invalid("polygon has no area"));
             };
-            let pen = checked(area(c, &[])?.buffer(width / 2.0))?;
+            let shape = area(c, &[])?;
+            // What other pours lose to this one is widened by up to its isolation.
+            let widest = (width / 2.0).max(isolate);
+            check_crossings(&shape, widest, &mut crossings, "its outline")?;
+            let pen = checked(shape.buffer(width / 2.0))?;
             let boundary = if width >= MIN_ZONE_WIDTH {
                 sharp_edge(c, width / 2.0).ok().flatten()
             } else {
@@ -813,8 +849,14 @@ fn fill(
                 return Err(invalid("empty polygon geometry"));
             };
             if !out.board.outline.outer.segments.is_empty() {
-                let board = area(&out.board.outline.outer, &out.board.outline.cutouts)?
-                    .buffer(-edge.unwrap_or(0.0));
+                let board = area(&out.board.outline.outer, &out.board.outline.cutouts)?;
+                let margin = edge.unwrap_or(0.0);
+                if !outline_checked {
+                    let what = "the board outline, which clips it,";
+                    check_crossings(&board, margin, &mut crossings, what)?;
+                    outline_checked = true;
+                }
+                let board = board.buffer(-margin);
                 result = checked(result.intersection(&board))?;
             }
             let mut work = 0usize;
@@ -848,8 +890,12 @@ fn fill(
                         ..
                     } if *l == layer => {
                         count()?;
-                        grown_shapes
-                            .get(key, || Ok(Some(expanded(area(contour, holes)?, isolate)?)))?
+                        grown_shapes.get(key, || {
+                            let shape = area(contour, holes)?;
+                            let what = "a copper area in it";
+                            check_crossings(&shape, isolate, &mut crossings, what)?;
+                            Ok(Some(expanded(shape, isolate)?))
+                        })?
                     }
                     Graphic::Path {
                         layer: l,

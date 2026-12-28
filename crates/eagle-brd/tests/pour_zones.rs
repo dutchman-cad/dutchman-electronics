@@ -508,3 +508,44 @@ fn older_versions_keep_pen_width_zones_and_fixed_hatch_fallbacks() {
         }
     }
 }
+
+/// A star polygon of `corners` corners (an odd number) around (100, 100), drawn in one line. Each
+/// of its edges crosses all others but its two neighbors.
+fn star(corners: u32) -> String {
+    let vertices: String = (0..corners)
+        .map(|i| {
+            let turns = f64::from(i * (corners / 2) % corners) / f64::from(corners);
+            let (sin, cos) = (turns * std::f64::consts::TAU).sin_cos();
+            let (x, y) = (100.0 + 20.0 * cos, 100.0 + 20.0 * sin);
+            format!(r#"<vertex x="{x:.4}" y="{y:.4}"/>"#)
+        })
+        .collect();
+    format!(r#"<polygon layer="1" width="0.2" isolate="0.3" thermals="no">{vertices}</polygon>"#)
+}
+
+#[test]
+fn a_pour_that_crosses_itself_too_often_is_left_out_by_name() {
+    // 2,001 corners, less than 100 kB, make almost two million crossings.
+    let good = square(0.0, r#"width="0.2" isolate="0.3" thermals="no""#);
+    let out = board(&format!(
+        r#"<signal name="STAR">{}</signal><signal name="GOOD">{good}</signal>"#,
+        star(2_001)
+    ));
+    assert!(
+        said(
+            &out,
+            "Polygon net STAR on layer 1 omitted: not a readable board file: its outline crosses \
+             itself too many times"
+        ),
+        "{:?}",
+        out.notes
+    );
+    // The pour after it is filled as if the star was not there.
+    let alone = board(&format!(r#"<signal name="GOOD">{good}</signal>"#));
+    assert_eq!(out.board.copper, alone.board.copper);
+    assert_eq!(out.board.copper.len(), 1);
+    // A star of five corners is filled.
+    let out = board(&format!(r#"<signal name="STAR">{}</signal>"#, star(5)));
+    assert!(!said(&out, "omitted"), "{:?}", out.notes);
+    assert!(!out.board.copper.is_empty());
+}
