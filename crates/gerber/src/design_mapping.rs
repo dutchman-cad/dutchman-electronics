@@ -28,13 +28,15 @@ pub(crate) struct Plan {
 /// What a file is without the mapping.
 struct Native {
     role: Option<Role>,
-    /// A design keeps the file as a drawing or as paste.
+    /// The file is paste, or an assembly or fabrication drawing, which a design keeps. The other
+    /// drawings that a design keeps have no role a mapping could take from them: an entry says what
+    /// such a file is.
     kept: bool,
     project: Option<String>,
 }
 
 impl Native {
-    /// Whether nothing of the file is read without a mapping.
+    /// Whether the file has no role of its own.
     fn left_out(&self) -> bool {
         !self.kept && matches!(self.role, None | Some(Role::Unused(_)))
     }
@@ -77,7 +79,13 @@ fn natives<'a>(
             f.name.as_str(),
             Native {
                 role: function.and_then(assemble::role),
-                kept: function.and_then(design::meaning).is_some(),
+                kept: function.is_some_and(|function| {
+                    let what = function.first().map(|f| f.to_ascii_lowercase());
+                    matches!(
+                        what.as_deref(),
+                        Some("paste" | "solderpaste" | "assemblydrawing" | "fabricationdrawing")
+                    ) && design::meaning(function).is_some()
+                }),
                 project: own.project,
             },
         );

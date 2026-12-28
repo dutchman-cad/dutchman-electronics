@@ -73,7 +73,7 @@ struct Row {
     drawing: &'static str,
 }
 
-const ROWS: [Row; 9] = [
+const ROWS: [Row; 10] = [
     Row {
         format: "KiCad",
         board: "kicad-pcb/tests/boards/k10-feature-sweep.kicad_pcb",
@@ -116,6 +116,12 @@ const ROWS: [Row; 9] = [
             "<plain><wire x1=\"5\" y1=\"20\" x2=\"8\" y2=\"20\" width=\"0.2\" layer=\"51\"/>",
         )),
         drawing: "tDocu",
+    },
+    Row {
+        format: "Gerber",
+        board: "gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl",
+        change: None,
+        drawing: "k10-all-features-F_Fab.gbr",
     },
     Row {
         format: "IPC-2581",
@@ -191,41 +197,6 @@ fn a_drawing_layer_left_out_takes_only_its_own_objects() {
         }
         assert_eq!(out, rest, "{}", row.format);
     }
-}
-
-/// The drawing files of a Gerber set that have no role are read only for a mapping.
-#[test]
-fn a_gerber_file_without_a_role_joins_the_file_that_has_it() {
-    let board = "gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl";
-    let plain = read(board, "").unwrap().board;
-    let drawing = "k10-all-features-F_Fab.gbr";
-    assert!(!plain.layers.iter().any(|l| l.name == drawing));
-    let ink = plain.layers.iter().position(is_top_ink).unwrap();
-    let out = read(board, &format!("{drawing}=silkscreen-top"))
-        .unwrap()
-        .board;
-
-    // Its own layer comes after all others, and is empty.
-    assert_eq!(out.layers[..plain.layers.len()], plain.layers);
-    assert_eq!(out.layers.len(), plain.layers.len() + 1);
-    let mut rest = plain.graphics.iter().peekable();
-    let mut more = 0;
-    for graphic in &out.graphics {
-        if rest.peek() == Some(&graphic) {
-            rest.next();
-        } else {
-            assert_eq!(*layer_of(&mut graphic.clone()), ink);
-            more += 1;
-        }
-    }
-    assert!(rest.next().is_none(), "a drawing of the set is missing");
-    assert!(more > 0);
-    let expected = Board {
-        layers: out.layers.clone(),
-        graphics: out.graphics.clone(),
-        ..plain
-    };
-    assert_eq!(out, expected);
 }
 
 /// The legend of a Gerber set goes to the other face and joins the legend there.

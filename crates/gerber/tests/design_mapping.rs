@@ -93,7 +93,7 @@ fn an_empty_mapping_is_the_plain_design() {
 }
 
 #[test]
-fn two_copper_files_join_unless_that_shorts_two_nets() {
+fn two_copper_files_join_and_a_short_between_two_nets_is_named() {
     let plain = read(20, "").unwrap();
     let out = read(20, "bottom.gbr=copper-1").unwrap();
     let (top, bottom) = (named(&out, "top.gbr"), named(&out, "bottom.gbr"));
@@ -103,9 +103,10 @@ fn two_copper_files_join_unless_that_shorts_two_nets() {
     assert_eq!(pads(&out), pads(&plain));
 
     // The two tracks lie over each other.
-    let why = read(10, "bottom.gbr=copper-1").unwrap_err();
-    let words = "top.gbr and bottom.gbr cannot be one copper layer: copper of the nets A and B";
-    assert!(why.contains(words), "{why}");
+    let map = LayerMap::parse("bottom.gbr=copper-1").unwrap();
+    let joined = read_set_for_design_mapped("top.gbr", &set(10), &map).unwrap();
+    let words = "top.gbr and bottom.gbr are one copper layer now, and copper of the nets A and B";
+    assert!(joined.notes.iter().any(|n| n.message.contains(words)));
     // A package has one file for each role.
     let map = LayerMap::parse("bottom.gbr=copper-1").unwrap();
     let why = read_set_mapped("top.gbr", &set(20), &map).unwrap_err();
