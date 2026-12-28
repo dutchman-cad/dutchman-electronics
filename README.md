@@ -398,7 +398,8 @@ of a through pad. Moving pad copper to another copper face moves its mask openin
 with it; moving it to a drawing role removes its automatic opening. Physical drills
 and their original plating remain even when pad artwork is switched off. A drawn
 pad on a non-copper layer gains no automatic opening when mapped to copper.
-Inner copper still requires `--copper all`. Mapping supports Altium, KiCad, Gerber sets, and tscircuit.
+Inner copper still requires `--copper all`. Mapping supports Altium, KiCad, Gerber sets,
+tscircuit, Eagle XML, IPC-2581, and ODB++.
 
 The host supplies these same per-read command-line options. `info --json`
 advertises `read_options.layer` (repeatable, `layer=role`) and
