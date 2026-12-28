@@ -414,6 +414,11 @@ fn length(e: &Value, key: &str) -> Option<f64> {
     e.get(key).and_then(length_of)
 }
 
+/// The length of a side or a diameter: above zero.
+fn size(e: &Value, key: &str) -> Option<f64> {
+    length(e, key).filter(|v| *v > 0.0)
+}
+
 /// An angle in degrees: a number, or a string like "90deg" or "1.5rad" (`rotation` of the
 /// definitions' units).
 fn angle(e: &Value, key: &str) -> Option<f64> {
@@ -494,7 +499,7 @@ fn circle(center: Point, radius: f64) -> Contour {
 /// `corner` is above zero.
 fn rect(center: Point, width: f64, height: f64, rotation: f64, corner: f64) -> Contour {
     let (hw, hh) = (width / 2.0, height / 2.0);
-    let r = corner.clamp(0.0, hw.min(hh));
+    let r = corner.min(hw.min(hh)).max(0.0);
     let at = |x: f64, y: f64| {
         rotate(
             Point {
@@ -1623,22 +1628,22 @@ fn hole_contour(e: &Value, by: f64) -> Option<Contour> {
     let at = xy(e)?;
     let grow = 2.0 * by;
     match text(e, "hole_shape").unwrap_or("circle") {
-        "circle" => Some(circle(at, length(e, "hole_diameter")? / 2.0 + by)),
+        "circle" => Some(circle(at, size(e, "hole_diameter")? / 2.0 + by)),
         "square" => {
-            let d = length(e, "hole_diameter")? + grow;
+            let d = size(e, "hole_diameter")? + grow;
             Some(rect(at, d, d, 0.0, by))
         }
         "rect" => Some(rect(
             at,
-            length(e, "hole_width")? + grow,
-            length(e, "hole_height")? + grow,
+            size(e, "hole_width")? + grow,
+            size(e, "hole_height")? + grow,
             angle(e, "ccw_rotation").unwrap_or(0.0),
             by,
         )),
         "oval" | "pill" | "rotated_pill" => Some(pill(
             at,
-            length(e, "hole_width")? + grow,
-            length(e, "hole_height")? + grow,
+            size(e, "hole_width")? + grow,
+            size(e, "hole_height")? + grow,
             angle(e, "ccw_rotation").unwrap_or(0.0),
         )),
         _ => None,
@@ -1684,12 +1689,12 @@ fn cutout_contour(e: &Value) -> Option<Contour> {
     match text(e, "shape")? {
         "rect" => Some(rect(
             point(e, "center")?,
-            length(e, "width")?,
-            length(e, "height")?,
+            size(e, "width")?,
+            size(e, "height")?,
             angle(e, "rotation").unwrap_or(0.0),
             length(e, "corner_radius").unwrap_or(0.0),
         )),
-        "circle" => Some(circle(point(e, "center")?, length(e, "radius")?)),
+        "circle" => Some(circle(point(e, "center")?, size(e, "radius")?)),
         "polygon" => {
             let p = points(e, "points")?;
             (p.len() >= 3).then(|| polygon(&p))
@@ -2226,8 +2231,8 @@ fn pour_contour(e: &Value) -> Option<(Contour, Vec<Contour>)> {
         "rect" => Some((
             rect(
                 point(e, "center")?,
-                length(e, "width")?,
-                length(e, "height")?,
+                size(e, "width")?,
+                size(e, "height")?,
                 angle(e, "rotation").unwrap_or(0.0),
                 0.0,
             ),
@@ -2393,13 +2398,13 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
             )
         }
         "oval" | "pill" => {
-            let (w, h) = (length(e, "outer_width")?, length(e, "outer_height")?);
+            let (w, h) = (size(e, "outer_width")?, size(e, "outer_height")?);
             let turn = angle(e, "ccw_rotation").unwrap_or(0.0);
             let (hole, _) = Hole::slot(length(e, "hole_height")?, length(e, "hole_width")?, 0.0);
             (PadShape::Oval, w, h, turn, hole, pill(at, w, h, turn))
         }
         "circular_hole_with_rect_pad" => {
-            let (w, h) = (length(e, "rect_pad_width")?, length(e, "rect_pad_height")?);
+            let (w, h) = (size(e, "rect_pad_width")?, size(e, "rect_pad_height")?);
             let turn = angle(e, "rect_ccw_rotation").unwrap_or(0.0);
             let diameter = length(e, "hole_diameter")?;
             let corner = length(e, "rect_border_radius").unwrap_or(0.0);
@@ -2413,7 +2418,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
             )
         }
         "pill_hole_with_rect_pad" | "rotated_pill_hole_with_rect_pad" => {
-            let (w, h) = (length(e, "rect_pad_width")?, length(e, "rect_pad_height")?);
+            let (w, h) = (size(e, "rect_pad_width")?, size(e, "rect_pad_height")?);
             let turn = angle(e, "rect_ccw_rotation").unwrap_or(0.0);
             let hole_turn = angle(e, "hole_ccw_rotation").unwrap_or(turn);
             let (hole, _) = Hole::slot(
