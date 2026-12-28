@@ -20,6 +20,8 @@ mod pads;
 mod pins;
 
 pub(crate) use build::{build, Built, Request};
+#[cfg(feature = "tscircuit")]
+pub(crate) mod carried;
 pub use connectors::{Connector, ConnectorPin};
 pub(crate) use formats::{finds_surfaces, looks_beyond_leds};
 pub use model::*;

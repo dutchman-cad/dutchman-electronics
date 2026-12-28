@@ -1308,6 +1308,10 @@ pub enum RuleTarget {
     NetClass(String),
 }
 
+/// The [`DesignRule::kind`] of a rule that states only the width that new tracks should have, for
+/// the whole board, and nothing else of the source.
+pub const PREFERRED_WIDTH_RULE: &str = "PreferredTrackWidth";
+
 /// A design rule as the file states it. Storing a rule does not check the board against it.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]

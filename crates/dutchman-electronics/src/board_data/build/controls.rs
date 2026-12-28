@@ -361,7 +361,8 @@ pub(super) fn read(
     for (index, part) in request.board.components.iter().enumerate() {
         let r = part.designator.as_str();
         let duplicate = shared.contains(r);
-        if formats::is_first(request.format) && knobs::takes(part, facts, duplicate) {
+        if formats::finds_switches(request.format) && knobs::takes(request, part, facts, duplicate)
+        {
             continue;
         }
         let d = Description::read(part, facts, duplicate);

@@ -642,3 +642,17 @@ fn silkscreen_keeps_its_recorded_numbers() {
         }
     }
 }
+
+#[test]
+fn every_board_keeps_its_preferred_track_width_in_circuit_json() {
+    let trips = every(Target::Circuit);
+    let stated = trips.iter().filter(|t| !t.source.design_rules.is_empty());
+    assert!(stated.clone().count() > 0);
+    for trip in stated {
+        assert_eq!(
+            trip.back.design_rules, trip.source.design_rules,
+            "{}",
+            trip.label
+        );
+    }
+}

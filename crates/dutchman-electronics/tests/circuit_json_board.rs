@@ -7,7 +7,7 @@
     clippy::unreachable
 )]
 #![cfg(all(feature = "tscircuit", feature = "kicad"))]
-use board_model::{Contour, CopperItem, LayerKind, Segment};
+use board_model::{Board, Contour, CopperItem, LayerKind, RuleConstraint, Segment};
 use serde_json::{json, Value};
 use support::{all_near, bounds, near, numbers, through_all};
 
@@ -52,17 +52,36 @@ fn outline_thickness_layers_and_via_defaults() {
     assert_eq!(of(&out.board), Some([Some(true), Some(false)]));
     assert_eq!(of(&out.back), Some([Some(true), Some(false)]));
     // What the board model does not hold is counted by field.
-    for field in [
-        "min_via_hole_diameter",
-        "default_nominal_trace_width",
-        "allow_blind_and_buried_vias",
-    ] {
+    for field in ["min_via_hole_diameter", "allow_blind_and_buried_vias"] {
         assert!(
             out.noted(&format!("1 pcb_board field(s) {field}")),
             "{field}"
         );
     }
     assert!(out.noted("board material: fr4"));
+    assert!(out.noted("the name is not kept"));
+    // The preferred width is a design rule; KiCad's board settings have no place for it.
+    let preferred = |board: &Board| match board.design_rules.as_slice() {
+        [rule] => match rule.constraint {
+            Some(RuleConstraint::TrackWidth { preferred, .. }) => preferred,
+            _ => None,
+        },
+        _ => None,
+    };
+    assert!(near(preferred(&out.board).unwrap(), 0.15));
+    assert!(!out.noted("field(s) default_nominal_trace_width"));
+    assert!(out.noted("hold only the smallest track width"));
+    assert!(!out.noted("different values on different layers"));
+}
+
+#[test]
+fn another_material_than_fr4_is_named_as_lost() {
+    let out = through_all(&[
+        json!({"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":20,
+        "height":10,"thickness":1.6,"num_layers":2,"material":"fr1"}),
+    ]);
+    assert!(out.noted("board material: fr1"));
+    assert!(out.noted("the material is not kept"));
 }
 
 #[test]

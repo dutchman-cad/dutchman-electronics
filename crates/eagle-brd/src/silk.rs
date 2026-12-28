@@ -1,5 +1,6 @@
 //! Legend interpretation from the pinned SparkFun boards; see format-notes.md.
 use super::*;
+use board_model::crossings::CrossingBudget;
 use copper::{point, rot, transform, Attrs};
 type Shape = (String, Attrs, Vec<Attrs>);
 /// Why a shape or text is not drawn.
@@ -414,6 +415,8 @@ pub(super) fn draw(
     let mut candidate_errors = Vec::new();
     let mut work = 0usize;
     let mut mask_work = 0usize;
+    let mut mask_crossings = CrossingBudget::default();
+    let mut twice = 0usize;
     let mut emit = |tag: &str,
                     a: &Attrs,
                     vertices: &[Attrs],
@@ -515,6 +518,24 @@ pub(super) fn draw(
             });
         if mask_work > 400_000 {
             return Err(invalid("expanded mask limit exceeded"));
+        }
+        let drawn: Vec<MaskOpening> = out.board.mask_openings.drain(before..).collect();
+        for opening in drawn {
+            let filled =
+                crate::pour::twice_around(&opening.contour, &opening.holes, &mut mask_crossings);
+            let Some(pieces) = filled else {
+                out.board.mask_openings.push(opening);
+                continue;
+            };
+            twice = twice.saturating_add(1);
+            let side = opening.side;
+            out.board
+                .mask_openings
+                .extend(pieces.into_iter().map(|(contour, holes)| MaskOpening {
+                    side,
+                    contour,
+                    holes,
+                }));
         }
         Ok(())
     };
@@ -650,6 +671,17 @@ pub(super) fn draw(
             &mut out.notes,
             Severity::Dropped,
             format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper"),
+        );
+    }
+    if twice > 0 {
+        note(
+            &mut out.notes,
+            Severity::Warning,
+            format!(
+                "{twice} solder mask opening(s) whose outline goes around some area twice: we open \
+                 that area too, with straight edges in place of arcs. No test board shows what \
+                 Eagle does there: check the mask"
+            ),
         );
     }
     let selected = selection.finish(options, body_graphics, out);

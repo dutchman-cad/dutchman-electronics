@@ -99,3 +99,42 @@ fn file_units_arrive_as_millimeters_and_ccw_degrees() -> Result<(), Box<dyn std:
     assert!(near(part.rotation_deg, 90.0));
     Ok(())
 }
+
+/// Our board has the field with a blank value in its two components; we write a path of the same
+/// length over each.
+#[test]
+fn a_footprint_library_is_named_as_omitted_and_its_path_is_not_repeated(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards/variants-project/variants-board.PcbDoc");
+    let mut bytes = std::fs::read(path)?;
+    let omitted = |out: &ReadOutcome| {
+        let about = |m: &str| m.contains("library their footprint came from");
+        let found = out.notes.iter().filter(|n| about(&n.message));
+        found.map(|n| n.message.clone()).collect::<Vec<_>>()
+    };
+    assert!(omitted(&Altium.read(&bytes)?).is_empty(), "a blank value");
+
+    let blank = b"SOURCEFOOTPRINTLIBRARY=               ";
+    let named = br"SOURCEFOOTPRINTLIBRARY=C:\u\Lib.PcbLib";
+    assert_eq!(blank.len(), named.len());
+    let places: Vec<usize> = (bytes.windows(blank.len()).enumerate())
+        .filter(|(_, part)| part == blank)
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(places.len(), 2);
+    for at in places {
+        bytes[at..at + named.len()].copy_from_slice(named);
+    }
+    let out = Altium.read(&bytes)?;
+    let notes = omitted(&out);
+    assert_eq!(notes.len(), 1, "{:?}", out.notes);
+    assert!(notes[0].starts_with("2 component(s)"), "{notes:?}");
+    assert!(out.notes.iter().all(|n| !n.message.contains("PcbLib")));
+    assert!(out
+        .board
+        .components
+        .iter()
+        .all(|c| c.footprint_library.is_none()));
+    Ok(())
+}

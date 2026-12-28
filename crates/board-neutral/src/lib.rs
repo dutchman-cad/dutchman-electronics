@@ -853,6 +853,34 @@ fn listed(names: BTreeSet<String>) -> String {
     }
 }
 
+/// The neutral rule of a [`b::PREFERRED_WIDTH_RULE`], at its place `i` among the rules.
+fn preferred_width(i: usize, constraint: b::RuleConstraint, out: &mut n::Board) {
+    let b::RuleConstraint::TrackWidth {
+        min,
+        preferred,
+        max,
+    } = constraint
+    else {
+        return;
+    };
+    out.rules.insert(
+        format!("rule-{i}"),
+        n::Rule {
+            name: None,
+            attributes: Default::default(),
+            source_ref: None,
+            locked: None,
+            scope: vec![n::Selector::All],
+            priority: None,
+            constraint: n::Constraint::TrackWidth {
+                min,
+                preferred,
+                max,
+            },
+        },
+    );
+}
+
 /// Writes the design rules. A rule that is on, applies to every object, and has values we
 /// understand becomes a neutral rule. Every rule also keeps its source record, and notes name
 /// those that have nothing else: a narrower scope never becomes a board-wide rule.
@@ -893,6 +921,14 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         *rank = (*rank).max(rule.priority);
     }
     for (i, rule) in board.design_rules.iter().enumerate() {
+        // A preferred width is all that such a rule states: the neutral rule holds it whole, so
+        // there is no source record to keep, and no value that differs by layer.
+        if let Some(constraint @ b::RuleConstraint::TrackWidth { .. }) = rule.constraint {
+            if rule.kind == b::PREFERRED_WIDTH_RULE && rule.enabled && rule.board_wide {
+                preferred_width(i, constraint, out);
+                continue;
+            }
+        }
         let mut record = json!({
             "name": rule.name,
             "kind": rule.kind,
@@ -987,14 +1023,16 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         records.push(record);
     }
     least_clearance(board, out, doc);
-    doc.extensions.insert(
-        SOURCE_RULES.into(),
-        n::Extension {
-            version: "1".into(),
-            required: false,
-            value: json!({ "rules": records }),
-        },
-    );
+    if !records.is_empty() {
+        doc.extensions.insert(
+            SOURCE_RULES.into(),
+            n::Extension {
+                version: "1".into(),
+                required: false,
+                value: json!({ "rules": records }),
+            },
+        );
+    }
     doc.notes.extend(retained(
         &format!(
             "Some design rules are of a kind, or have values, that we cannot read yet, so the \
