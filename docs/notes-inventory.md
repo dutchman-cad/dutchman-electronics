@@ -521,6 +521,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/altium-pcbdoc/src/copper.rs:1260` | {} pad(s) measure their solder mask expansion from the hole's edge, which  leaves the opening smaller than the pad; read as the matching negative  expansion from the pad's edge |
 | `crates/altium-pcbdoc/src/copper.rs:1271` | {} pad(s) have a paste mask expansion of their own; the paste mask is not  drawn |
 | `crates/altium-pcbdoc/src/copper.rs` | {} pad(s) have copper that is not centered on their hole; it is read at its  own place |
+| `crates/altium-pcbdoc/src/copper.rs` | {} pad(s) without a hole have copper that is not centered on their position;  they are read at the place of their copper |
 | `crates/altium-pcbdoc/src/copper.rs:1281` | {} pad(s) have their paste turned off; the paste mask is not drawn |
 | `crates/altium-pcbdoc/src/mask.rs:124` | {} pad(s) follow a solder paste rule that is not the board-wide one; whether  they get paste is unknown |
 | `crates/altium-pcbdoc/src/copper.rs:1439` | {spans} blind or buried via(s) read with the copper layers they join |

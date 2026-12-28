@@ -789,9 +789,9 @@ fn only_square_holes_keep_a_pad_from_kicad() {
             "{board}: {left_out:?}"
         );
     }
-    // The boards do have such pads: ten octagons, chamfered, and custom pads, pad B of offset-pads,
-    // whose copper is not centered on its hole, and two whose back differs.
-    assert_eq!((drawn, layered), (11, 2));
+    // The boards do have such pads: ten octagons, chamfered, and custom pads, the five pads
+    // of offset-pads whose copper is not centered on their hole, and two whose back differs.
+    assert_eq!((drawn, layered), (15, 2));
 }
 
 /// A pad KiCad draws as a custom shape, with its numbers from README.txt.
