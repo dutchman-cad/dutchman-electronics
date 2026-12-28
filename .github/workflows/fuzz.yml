@@ -14,18 +14,120 @@ jobs:
       fail-fast: false
       matrix:
         tests:
-          - "-p dutchman-electronics --lib --bins"
-          - "-p dutchman-electronics --test '[a-e]*'"
-          - "-p dutchman-electronics --test '[f-m]*'"
-          - "-p dutchman-electronics --test '[n-z]*'"
-          - "-p gerber -p kicad-pcb -p ipc2581"
-          - "-p odbpp -p eagle-brd -p board-model -p board-neutral"
-          - "-p altium-pcbdoc -p tscircuit-json -p board-text -p board-step"
-          - "-p easyeda -p fritzing -p gencad -p librepcb -p kicad-sch -p kicad-sexpr"
-          - "-p dutchman-board-core -p dutchman-board-model -p dutchman-board-format-neutral -p dutchman-board-cli -p dutchman-board-format-kicad -p dutchman-board-format-tscircuit"
+        - -p dutchman-electronics --lib --bins
+        - -p dutchman-electronics --test '[a-e]*'
+        - -p dutchman-electronics --test '[f-m]*'
+        - -p dutchman-electronics --test '[n-z]*'
+        - -p gerber -p kicad-pcb -p ipc2581
+        - -p odbpp -p eagle-brd -p board-model -p board-neutral
+        - -p altium-pcbdoc -p tscircuit-json -p board-text -p board-step
+        - -p easyeda -p fritzing -p gencad -p librepcb -p kicad-sch -p kicad-sexpr
+        - -p dutchman-board-core -p dutchman-board-model -p dutchman-board-format-neutral -p dutchman-board-cli -p dutchman-board-format-kicad -p dutchman-board-format-tscircuit
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: cargo +1.100.1 test --locked --no-fail-fast ${{ matrix.tests }}
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - run: rustup toolchain install 1.100.1 --profile minimal
+    - run: cargo +1.100.1 test --locked --no-fail-fast ${{ matrix.tests }}
+  ci-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+    - uses: dtolnay/rust-toolchain@1.100.1
+      if: runner.environment == 'github-hosted'
+      with:
+        components: clippy, rustfmt
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: '. -> target
+
+          fuzz -> target
+
+          '
+    - run: python3 -m unittest discover -s scripts/tests -p test_fuzz_seeds.py -v
+    - run: python3 scripts/check-serial-comma.py
+    - run: python3 -m unittest discover -s scripts/tests -p test_serial_comma.py -v
+    - run: python3 -m unittest discover -s scripts/tests -p test_kicad_step_sizes.py -v
+    - run: python3 -m unittest discover -s scripts/tests -p test_release.py -v
+    - run: python3 -m unittest discover -s scripts/tests -p test_rust_version.py -v
+    - run: python3 -m unittest discover -s tools/altium-diff -p 'test_*.py' -v
+    - run: cargo fmt --all --check
+    - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
+    - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+    - uses: actions/cache@v4
+      if: ${{ !cancelled() }}
+      with:
+        path: ${{ runner.temp }}/eagle-boards
+        key: eagle-boards-${{ hashFiles('fixtures/eagle/boards.tsv') }}
+        restore-keys: eagle-boards-
+    - run: fixtures/eagle/fetch.sh "$RUNNER_TEMP/eagle-boards"
+      if: ${{ !cancelled() }}
+    - id: writers
+      if: ${{ !cancelled() }}
+      env:
+        EVENT: ${{ github.event_name }}
+      run: "if [ \"$EVENT\" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \\\n  board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \\\n  crates/kicad-pcb crates/kicad-sexpr crates/eagle-brd crates/dutchman-electronics crates/gerber \\\n  crates/tscircuit-json \\\n  scripts/kicad_acceptance.py scripts/kicad-known.json scripts/tests/test_kicad_acceptance.py \\\n  scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \\\n  scripts/tests/test_circuit_json_acceptance.py \\\n  scripts/circuit-json-check .github/workflows/ci.yml; then\n  echo \"run=false\" >> \"$GITHUB_OUTPUT\"\nelse\n  echo \"run=true\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+    - name: Convert every Altium, KiCad, and Fusion test board
+      id: convert
+      if: ${{ !cancelled() && steps.writers.outputs.run == 'true' }}
+      run: "python3 -m unittest discover -s scripts/tests -p test_kicad_acceptance.py\npython3 -m unittest discover -s scripts/tests -p test_circuit_json_acceptance.py\ncargo build --locked -p dutchman-electronics --example board_to_targets\nset -o pipefail\nmkdir -p \"$RUNNER_TEMP/written/converted\"\nfind crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' -print0 | sort -z |\n  while IFS= read -r -d '' board; do\n    target/debug/examples/board_to_targets \"$board\" \"$RUNNER_TEMP/written/converted\"\n  done\n# With this program anyone can make the same files from a board of their own.\ncp target/debug/examples/board_to_targets \"$RUNNER_TEMP/written/\"\n# Two boards with one name would overwrite each other.\nboards=$(find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' | wc -l)\nconverted=$(find \"$RUNNER_TEMP/written/converted\" -name '*.kicad_pcb' | wc -l)\necho \"$converted of $boards boards converted\"\ntest \"$converted\" -eq \"$boards\"\n# The boards of the other readers become\
+        \ Circuit JSON only.\nother() {\n  mkdir -p \"$RUNNER_TEMP/written/$1\"\n  find \"$2\" -name \"$3\" -print0 | xargs -0 -P 4 -I '{}' \\\n    target/debug/examples/board_to_targets '{}' \"$RUNNER_TEMP/written/$1\"\n  boards=$(find \"$2\" -name \"$3\" | wc -l)\n  converted=$(find \"$RUNNER_TEMP/written/$1\" -name '*.circuit.json' | wc -l)\n  echo \"$1: $converted of $boards boards converted\"\n  test \"$converted\" -eq \"$boards\"\n  # And to KiCad, which only has to open them.\n  mkdir -p \"$RUNNER_TEMP/written/opens/$1\"\n  find \"$2\" -name \"$3\" -print0 | while IFS= read -r -d '' board; do\n    name=$(basename \"${board%.*}\")\n    cargo run --locked -q -p dutchman-electronics -- convert \"$board\" --to kicad \\\n      --out \"$RUNNER_TEMP/written/opens/$1/$name.kicad_pcb\" --force > /dev/null\n  done\n  opens=$(find \"$RUNNER_TEMP/written/opens/$1\" -name '*.kicad_pcb' | wc -l)\n  test \"$opens\" -eq \"$boards\"\n}\nother kicad crates/kicad-pcb/tests '*.kicad_pcb'\nother fusion\
+        \ crates/eagle-brd/tests/boards '*.brd'\n# Hand-made boards with features that no Altium test board has, such as blind vias.\nmkdir -p \"$RUNNER_TEMP/written/examples\"\nfor name in copper-areas four-layer-vias tscircuit-connectivity tscircuit-shapes; do\n  cargo run --locked -q -p dutchman-board-cli -- write-tscircuit \\\n    \"board-format/examples/valid/$name.json\" \\\n    --out \"$RUNNER_TEMP/written/examples/$name.circuit.json\" \\\n    --report \"$RUNNER_TEMP/written/examples/$name.report.json\"\n  cp \"board-format/examples/valid/$name.json\" \\\n    \"$RUNNER_TEMP/written/examples/$name.neutral.json\"\ndone\n"
+    - name: Open the KiCad boards in KiCad
+      if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+      env:
+        KICAD_IMAGE: docker.io/kicad/kicad@sha256:95b9db852c7025111dcbe2cd774e2a102522fad71d74c0257807368513180793
+      run: "status=0\ndocker run --rm --network none --user 0 \\\n  -v \"$PWD/scripts:/scripts:ro\" -v \"$RUNNER_TEMP/written:/written\" \"$KICAD_IMAGE\" \\\n  python3 /scripts/kicad_acceptance.py /written/converted /written \\\n    --opens /written/opens/kicad --opens /written/opens/fusion || status=$?\nif [ -f \"$RUNNER_TEMP/written/kicad-acceptance.md\" ]; then\n  cat \"$RUNNER_TEMP/written/kicad-acceptance.md\" >> \"$GITHUB_STEP_SUMMARY\"\nfi\nexit \"$status\"\n"
+    - name: Compare the Circuit JSON with the source boards
+      if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+      run: "status=0\npython3 scripts/circuit_json_acceptance.py \"$RUNNER_TEMP/written\" \\\n  \"$RUNNER_TEMP\"/written/{converted,kicad,fusion,examples} || status=$?\nif [ -f \"$RUNNER_TEMP/written/circuit-json-acceptance.md\" ]; then\n  cat \"$RUNNER_TEMP/written/circuit-json-acceptance.md\" >> \"$GITHUB_STEP_SUMMARY\"\nfi\nexit \"$status\"\n"
+    - name: Read the Circuit JSON with tscircuit's parser
+      if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+      run: "npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/circuit-json-check\ntable=\"$RUNNER_TEMP/written/circuit-json-check.md\"\nstatus=0\nnode scripts/circuit-json-check/check.mjs \\\n  \"$RUNNER_TEMP\"/written/{converted,kicad,fusion,examples} > \"$table\" || status=$?\ncat \"$table\"\ncat \"$table\" >> \"$GITHUB_STEP_SUMMARY\"\nexit \"$status\"\n"
+    - uses: actions/upload-artifact@v4
+      if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+      with:
+        name: written-boards
+        path: ${{ runner.temp }}/written
+    timeout-minutes: 75
+  ci-layer-compare:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: dtolnay/rust-toolchain@1.100.1
+    - uses: Swatinem/rust-cache@v2
+    - run: python3 -m pip install -r tools/manifest-schema/requirements.txt
+    - run: python3 -m unittest discover -s tools/manifest-schema -p 'test_*.py' -v
+    - run: cargo build -p dutchman-electronics
+    - run: python3 tools/manifest-schema/check.py target/debug/dutchman-electronics
+    timeout-minutes: 75
+  ci-board-step-readers:
+    runs-on: ubuntu-24.04
+    env:
+      SOLIDCRAFT_VERSIONS: 0.46.2 0.47.0
+      CADMPEG_VERSION: 0.6.12
+    steps:
+    - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@1.100.1
+      if: runner.environment == 'github-hosted'
+    - uses: Swatinem/rust-cache@v2
+    - run: cargo build --release -p dutchman-electronics
+    - name: Cache the readers
+      id: readers
+      uses: actions/cache@v4
+      with:
+        path: readers
+        key: readers-solidcraft-${{ env.SOLIDCRAFT_VERSIONS }}-cadmpeg-${{ env.CADMPEG_VERSION }}
+    - name: Download the readers (checksums verified)
+      if: steps.readers.outputs.cache-hit != 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "set -euo pipefail\nmkdir -p readers && cd readers\nfor v in $SOLIDCRAFT_VERSIONS; do\n  sc=\"solidcraft-${v}-linux-x86_64.tar.gz\"\n  gh release download \"v${v}\" -R tangency-labs/solidcraft -p \"$sc\" -p SHA256SUMS.txt --clobber\n  grep \" ${sc}\\$\" SHA256SUMS.txt | sha256sum -c -\n  tar -xzf \"$sc\" && rm \"$sc\" SHA256SUMS.txt\ndone\ncm=\"cadmpeg-x86_64-unknown-linux-gnu.tar.xz\"\ngh release download \"v${CADMPEG_VERSION}\" -R cadmpeg/cadmpeg -p \"$cm\" -p \"$cm.sha256\"\necho \"$(cut -d' ' -f1 \"$cm.sha256\")  $cm\" | sha256sum -c -\ntar -xf \"$cm\" && rm \"$cm\"\n"
+    - name: Open every test board (Altium and KiCad) in each SolidCraft and in cadmpeg
+      run: "set -euo pipefail\nfor v in $SOLIDCRAFT_VERSIONS; do\n  echo \"=== SolidCraft $v\"\n  scripts/check-board-step.sh target/release/dutchman-electronics \\\n    \"readers/solidcraft-${v}-linux-x86_64/bin/solidcraft-cli\" \\\n    readers/cadmpeg-x86_64-unknown-linux-gnu/cadmpeg\ndone\n"
+    timeout-minutes: 75
