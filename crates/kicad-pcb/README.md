@@ -20,6 +20,11 @@ what KiCad 10.0.9 saved for the hand-written boards `k5-board`, `k5-names`, and 
 with its `-upgraded` copy); the [support page](../../docs/support/kicad.md#boards-of-kicad-4-and-5)
 lists them.
 
+KiCad 4 and 5 save no `drill` for a via that has its net class's drill. We give such a via the
+`via_drill` of its net's class (a micro via the `uvia_drill`), and `Default` for a net that no
+class lists. KiCad 11.0.0-rc1, run on a board of ours, drilled those sizes; the board is in the
+test `a_via_without_a_drill_has_the_drill_of_its_net_class` (`tests/kicad5.rs`).
+
 The original hand-written `older-k6-` through `older-k9-` probes cover graphic `width`
 versus `stroke`, `fp_text` reference/value versus `property`, `tstamp` versus `uuid`,
 old layer numbering with canonical names and display aliases, through-hole pads, board

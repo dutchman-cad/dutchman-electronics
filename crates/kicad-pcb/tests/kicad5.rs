@@ -396,3 +396,56 @@ fn every_read_version_reads_and_the_others_say_what_to_do() {
         assert!(outcome.notes[0].message.contains("KiCad 6 or newer"));
     }
 }
+
+/// A board of our own in the form KiCad 5 saves, whose vias mostly state no drill. KiCad
+/// 11.0.0-rc1, run as a program on it (`kicad-cli pcb upgrade` and `pcb export drill`), gives
+/// each via without one the drill of its net's class: 0.4 (Default) for `GND`, for `LOOSE`,
+/// which no class lists, and for no net, 0.6 (Power) for `VCC`, and Power's `uvia_drill` of 0.2
+/// for the micro via. The `via_drill` of 0.25 under `setup` is used for none of them.
+#[test]
+fn a_via_without_a_drill_has_the_drill_of_its_net_class() {
+    let classes = |power: &str| {
+        format!(
+            "(kicad_pcb (version 20171130) (host pcbnew \"(5.1.12)\")
+  (layers (0 F.Cu signal) (1 In1.Cu signal) (2 In2.Cu signal) (31 B.Cu signal))
+  (setup (via_size 0.8) (via_drill 0.25) (uvia_size 0.5) (uvia_drill 0.12))
+  (net 0 \"\") (net 1 GND) (net 2 VCC) (net 3 LOOSE)
+  (net_class Default \"\" (via_dia 0.8) (via_drill 0.4) (uvia_drill 0.15) (add_net GND))
+  (net_class Power \"\" (via_dia 1.2) {power} (add_net VCC))
+  (via (at 110 110) (size 0.8) (layers F.Cu B.Cu) (net 1))
+  (via (at 120 110) (size 1.2) (layers F.Cu B.Cu) (net 2))
+  (via (at 130 110) (size 1.2) (drill 0.3) (layers F.Cu B.Cu) (net 2))
+  (via (at 140 110) (size 0.8) (layers F.Cu B.Cu) (net 3))
+  (via (at 150 110) (size 0.8) (layers F.Cu B.Cu) (net 0))
+  (via micro (at 110 120) (size 0.6) (layers F.Cu In1.Cu) (net 2))
+  (via blind (at 120 120) (size 1.2) (layers F.Cu In2.Cu) (net 2))
+)"
+        )
+    };
+    let drills = |text: String| {
+        let outcome = KiCad.read(text.as_bytes()).unwrap();
+        let drills: Vec<f64> = outcome
+            .board
+            .copper
+            .iter()
+            .filter_map(|item| match item {
+                CopperItem::Via { drill, .. } => Some(*drill),
+                _ => None,
+            })
+            .collect();
+        let dropped = outcome
+            .notes
+            .iter()
+            .any(|n| n.message.contains("via(s) with unreadable numbers"));
+        (drills, dropped)
+    };
+    assert_eq!(
+        drills(classes("(via_drill 0.6) (uvia_drill 0.2)")),
+        (vec![0.4, 0.6, 0.3, 0.4, 0.4, 0.2, 0.6], false)
+    );
+    // A class that states no drill: we don't guess one for its vias, and say so.
+    assert_eq!(
+        drills(classes("(uvia_drill 0.2)")),
+        (vec![0.4, 0.3, 0.4, 0.4, 0.2], true)
+    );
+}

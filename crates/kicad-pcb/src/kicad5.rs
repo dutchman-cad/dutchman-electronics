@@ -44,11 +44,63 @@ pub(crate) struct Old {
 pub(crate) fn upgrade(root: &mut Node) -> Old {
     let layers = copper_layer_names(root);
     let rules = board_rules(root);
+    via_drills(root);
     if let Node::List(items) = root {
         items.retain(|n| !matches!(n.head(), Some("host" | "page" | "net_class")));
     }
     rewrite(root, &layers);
     Old { rules }
+}
+
+/// KiCad 4 and 5 save no `drill` for a via that has its net class's drill. Writes it in: the
+/// `uvia_drill` of the class for a micro via, else its `via_drill`. A net that no class lists is
+/// in `Default`, whatever `setup` says (`kicad5.rs` tests have the numbers of our board). A via
+/// whose class states no drill stays without one, and the reader reports it.
+fn via_drills(root: &mut Node) {
+    let mut default = [None, None];
+    let mut of_net = HashMap::new();
+    for class in root.children("net_class") {
+        let drills = ["via_drill", "uvia_drill"].map(|key| {
+            class
+                .child(key)
+                .and_then(|c| c.num(0))
+                .filter(|v| *v > 0.0 && *v <= MAX_COORDINATE)
+        });
+        if class.str_at(0) == Some("Default") {
+            default = drills;
+        }
+        for net in class.children("add_net").filter_map(|n| n.str_at(0)) {
+            of_net.insert(net.to_string(), drills);
+        }
+    }
+    let names: HashMap<String, String> = root
+        .children("net")
+        .filter_map(|n| Some((n.str_at(0)?.to_string(), n.str_at(1)?.to_string())))
+        .collect();
+    let Node::List(items) = root else { return };
+    for via in items.iter_mut().filter(|n| n.head() == Some("via")) {
+        if via.child("drill").is_some() {
+            continue;
+        }
+        let drills = via
+            .child("net")
+            .and_then(|n| n.str_at(0))
+            .and_then(|number| names.get(number))
+            .and_then(|name| of_net.get(name))
+            .unwrap_or(&default);
+        let [through, micro] = *drills;
+        let drill = if via.has_flag("micro") {
+            micro
+        } else {
+            through
+        };
+        let Some(drill) = drill else {
+            continue;
+        };
+        if let Node::List(fields) = via {
+            fields.push(list("drill", vec![Node::Atom(drill.to_string())]));
+        }
+    }
 }
 
 fn atom(word: &str) -> Node {
