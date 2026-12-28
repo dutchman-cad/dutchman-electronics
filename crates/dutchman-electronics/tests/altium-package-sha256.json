@@ -677,6 +677,21 @@
     "model-1.step": "68e1314f0d4cf07298c12ee15ce5fe59813727dd3a48b4149b817182acc6ac17",
     "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6"
   },
+  "offset-pads.PcbDoc/default": {
+    "board.step": "910c4af26a98607f4d492677dc1e5ed39ec0cc4008b00b48cea5590f608c07ac",
+    "manifest.json": "9ed5fdf892555599e6c1791080161a1970aa39b6f8538847bf97a5f2b9acd37e",
+    "plating.step": "67b2b96f6b64c55251cde3e672b9d3bc15a164a08a12c878bdcc477cd8cdf587"
+  },
+  "offset-pads.PcbDoc/laminate-all-conformal": {
+    "board.step": "910c4af26a98607f4d492677dc1e5ed39ec0cc4008b00b48cea5590f608c07ac",
+    "manifest.json": "64c4172f508979b62c3db8a97c0d5ef35f4d6424309c58d7dfed34e82a413d71",
+    "plating.step": "67b2b96f6b64c55251cde3e672b9d3bc15a164a08a12c878bdcc477cd8cdf587"
+  },
+  "offset-pads.PcbDoc/laminate-all-flat": {
+    "board.step": "910c4af26a98607f4d492677dc1e5ed39ec0cc4008b00b48cea5590f608c07ac",
+    "manifest.json": "c55d2afcb956b291a7868da6761f19e203eb4bc14a438bea389fe9d350fd18c7",
+    "plating.step": "67b2b96f6b64c55251cde3e672b9d3bc15a164a08a12c878bdcc477cd8cdf587"
+  },
   "one-arc.PcbDoc/default": {
     "board.step": "868de3468f3a35a8fdce87e9452b337c84e233e7fe18b82a4c7fb3a108d7a9e8",
     "manifest.json": "227f084d8afaf17b479f83f11758223c8d6c1ce20f7c4887dc80e9813b6cdc94"

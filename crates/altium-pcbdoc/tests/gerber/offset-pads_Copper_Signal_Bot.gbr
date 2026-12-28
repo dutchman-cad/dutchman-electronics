@@ -1,0 +1,46 @@
+%TF.GenerationSoftware,Altium Limited,Altium Designer,26.12.2 (9)*%
+G04 Layer_Physical_Order=2*
+G04 Layer_Color=16711680*
+G04 Board_Origin=0|0*
+%FSLAX45Y45*%
+%MOMM*%
+%TF.SameCoordinates,00000000-0000-0000-0000-000000000000*%
+%TF.FilePolarity,Positive*%
+%TF.FileFunction,Copper,L2,Bot,Signal*%
+%TF.Part,Single*%
+G01*
+G75*
+%TA.AperFunction,ConnectorPad*%
+G04:AMPARAMS|DCode=10|XSize=1.65mm|YSize=4mm|CornerRadius=0mm|HoleSize=0mm|Usage=FLASHONLY|Rotation=20.000|XOffset=0mm|YOffset=0mm|HoleType=Round|Shape=Rectangle|*
+%AMROTATEDRECTD10*
+4,1,4,-0.09121,-2.16155,-1.45929,1.59722,0.09121,2.16155,1.45929,-1.59722,-0.09121,-2.16155,0.0*
+%
+%ADD10ROTATEDRECTD10*%
+
+%TA.AperFunction,ViaPad*%
+G04:AMPARAMS|DCode=11|XSize=1.5mm|YSize=2.6mm|CornerRadius=0mm|HoleSize=0mm|Usage=FLASHONLY|Rotation=30.000|XOffset=0mm|YOffset=0mm|HoleType=Round|Shape=Rectangle|*
+%AMROTATEDRECTD11*
+4,1,4,0.00048,-1.50083,-1.29952,0.75083,-0.00048,1.50083,1.29952,-0.75083,0.00048,-1.50083,0.0*
+%
+%ADD11ROTATEDRECTD11*%
+
+%ADD12R,2.60000X1.50000*%
+%ADD13R,1.50000X2.60000*%
+D10*
+X7958958Y4112763D02*
+D03*
+D11*
+X3998481Y4062631D02*
+D03*
+D12*
+X1945000Y4030000D02*
+D03*
+D13*
+X6030000Y2055000D02*
+D03*
+X4000000D02*
+D03*
+X2030000Y2000000D02*
+D03*
+%TF.MD5,6447949c1518038f787cd0b9fae3c9e0*%
+M02*
