@@ -405,7 +405,7 @@ fn outline_without_width(
                     let said = layer.attributes.get(*key);
                     said.is_some_and(|said| said.split([';', ',']).any(none))
                 })
-                .map(move |key| format!("{path}/layers/{}/attributes/{key}", escaped(id)))
+                .map(move |key| format!("{path}/layers/{}/attributes/{key}", path_step(id)))
         })
         .collect();
     if paths.is_empty() {
@@ -1521,7 +1521,7 @@ fn write_board(
     let common_width = outline_width(board);
     let own_widths = outline_widths(board, common_width);
     if !board.boundary.is_empty() {
-        let path = format!("/boards/{}", escaped(id));
+        let path = board_path(id);
         notes.extend(outline_without_width(board, &path, common_width));
     }
     let mut outline_meter = WorkMeter::new(budget);
