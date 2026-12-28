@@ -391,8 +391,8 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
     }
     if work.is_none() {
         rules.problems.push(
-            "The net class patterns take too long to match or put too many nets in classes; some nets \
-             may be missing from their classes"
+            "The net class patterns take too long to match or put too many nets in classes: what is \
+             past that is omitted, and some nets may be missing from their classes"
                 .to_string(),
         );
     }

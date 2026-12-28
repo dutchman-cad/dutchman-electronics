@@ -1075,6 +1075,7 @@ The new notes are below; each reason names references together, up to the existi
 | `crates/gerber/src/design.rs` | {bodies} body outline(s) of parts in the component layers are drawn on the assembly drawing of their side |
 | `crates/gerber/src/design.rs` | draws on the silkscreen and drawing layers that are kept as filled areas, not as lines: {} |
 | `crates/gerber/src/design.rs` | {} draw(s) on the silkscreen and drawing layers with a round aperture of size zero leave no ink and were omitted |
+| `crates/gerber/src/design.rs` | {long} part(s) have a name longer than {MAX_OWNER_NAME} bytes: the tie of drawings to them is omitted |
 | `crates/gerber/src/design.rs` | {} drawing(s) of parts are combined with others by clear objects or a negative layer: what they draw is kept, and their tie to a part was omitted |
 | `crates/gerber/src/design.rs` | {strays} drawing(s) name a part that the board does not have, or has more than once, so their tie to it was omitted: {} |
 
