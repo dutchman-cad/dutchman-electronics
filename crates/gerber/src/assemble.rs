@@ -1567,7 +1567,7 @@ pub(crate) fn read_set(
                     }
                 }
                 if !stated_nets {
-                    name_nets(&mut board.copper, &islands, &given, from, &mut notes);
+                    name_nets(&mut board.copper, &islands, &given, from, &mut notes)?;
                 }
             }
             Err(e) => notes.add(
@@ -1741,12 +1741,13 @@ fn name_nets(
     given: &BTreeMap<usize, Option<std::sync::Arc<str>>>,
     from: Option<&str>,
     notes: &mut Notes,
-) {
+) -> Result<(), ReadError> {
     let taken: BTreeSet<&str> = given.values().filter_map(Option::as_deref).collect();
     let mut number = 0usize;
     let mut count = 0usize;
     let mut listed = 0usize;
     let mut in_none = 0usize;
+    let mut copied = 0usize;
     for (k, island) in islands.iter().enumerate() {
         let name = match given.get(&k) {
             Some(Some(name)) => {
@@ -1777,6 +1778,11 @@ fn name_nets(
                 }
             }
         };
+        // A test netlist gives a long name once; each object of its island gets a copy.
+        copied = copied.saturating_add(name.len().saturating_mul(island.len()));
+        if copied > MAX_COPIED_NAMES {
+            return Err(too_many_names());
+        }
         for i in island {
             if let Some(net) = copper.get_mut(*i).map(netlist::net_of) {
                 *net = Some(name.clone());
@@ -1810,6 +1816,7 @@ fn name_nets(
             ),
         );
     }
+    Ok(())
 }
 
 /// The bytes of names that the board copies from a copper layer's objects, at most: the net of each
@@ -2961,5 +2968,22 @@ mod appearance_tests {
         assert_eq!(bottom, Some((10, 20, 30)));
         assert!(!look.default_colors);
         assert_eq!(look.finish_names[0].as_deref(), Some("ENIG"));
+    }
+}
+
+#[cfg(test)]
+mod name_limit_tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    use super::*;
+
+    /// A test netlist gives a long net name once, and every object of its island would copy it.
+    #[test]
+    fn a_long_net_name_on_a_large_island_is_refused() {
+        let name: std::sync::Arc<str> = "N".repeat(1 << 20).into();
+        let given = BTreeMap::from([(0, Some(name))]);
+        let islands = [vec![0; MAX_COPIED_NAMES / (1 << 20) + 1]];
+        let mut notes = Notes::default();
+        let refused = name_nets(&mut [], &islands, &given, None, &mut notes);
+        assert!(refused.unwrap_err().to_string().contains("names of nets"));
     }
 }
