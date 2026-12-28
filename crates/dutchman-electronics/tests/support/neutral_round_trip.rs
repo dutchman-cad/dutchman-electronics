@@ -1059,6 +1059,11 @@ impl Trip {
             } else {
                 c.comment.as_str()
             };
+            // What a KiCad board names the footprint: with its library in front.
+            let id = match &c.footprint_library {
+                Some(library) => format!("{library}:{}", c.footprint),
+                None => c.footprint.clone(),
+            };
             let same = |b: &Placement| {
                 b.designator == designator
                     && close(b.at, c.at)
@@ -1069,7 +1074,9 @@ impl Trip {
                         b.comment == value && b.footprint == name
                     } else {
                         b.comment == c.comment
-                            && Some(b.footprint.as_str()) == c.footprint.rsplit(':').next()
+                            && Some(b.footprint.as_str()) == id.rsplit(':').next()
+                            && b.footprint_library.as_deref()
+                                == id.rsplit_once(':').map(|(library, _)| library)
                     }
             };
             assert!(

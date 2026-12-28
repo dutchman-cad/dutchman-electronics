@@ -277,6 +277,7 @@ mod tests {
         });
         Placement {
             models_hidden: false,
+            footprint_library: None,
             hidden_models: Vec::new(),
             source_kind: String::new(),
             designator: "D1".into(),

@@ -1093,6 +1093,14 @@ pub struct Placement {
     pub designator: String,
     /// The footprint name, e.g. "0603".
     pub footprint: String,
+    /// The library the source names in front of the footprint's name (KiCad's
+    /// `library:name`), apart from [`footprint`](Self::footprint): a writer that can name it
+    /// joins the two again. `None` when the source names none; it may be empty.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub footprint_library: Option<String>,
     pub at: Point,
     pub rotation_deg: f64,
     pub side: Side,

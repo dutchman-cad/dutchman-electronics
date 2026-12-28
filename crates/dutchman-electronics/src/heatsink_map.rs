@@ -237,6 +237,7 @@ mod tests {
             side: Side::Top,
             models: Vec::new(),
             models_hidden: false,
+            footprint_library: None,
             hidden_models: Vec::new(),
             source_kind: String::new(),
             fitted: true,

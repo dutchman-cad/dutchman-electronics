@@ -125,6 +125,10 @@ Many-to-one mappings must list collisions and preserve original associations.
 
 ## Components, pads, and drilling
 
+A footprint's name does not include the library it comes from. When the source names one, such as
+the nickname in KiCad's `library:name`, the footprint holds it in the attribute `library`; the
+value may be empty. Two placements of one name from different libraries keep their own.
+
 A component occurrence references a footprint definition, reference designator,
 value, properties, placement, fitted state, optional schematic identity, and model
 instances. A footprint owns local pads, graphics, texts, rule areas, and anchors.

@@ -2654,6 +2654,7 @@ mod tests {
     fn part(designator: &str, file: &str, checksum: Option<u32>) -> Placement {
         Placement {
             models_hidden: false,
+            footprint_library: None,
             hidden_models: Vec::new(),
             source_kind: String::new(),
             designator: designator.into(),

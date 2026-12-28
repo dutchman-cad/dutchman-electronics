@@ -411,6 +411,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<Strin
             side,
             models: Vec::new(),
             models_hidden: false,
+            footprint_library: None,
             hidden_models: Vec::new(),
             source_kind: String::new(),
             comment,

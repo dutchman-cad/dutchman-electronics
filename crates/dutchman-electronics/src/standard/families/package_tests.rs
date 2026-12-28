@@ -197,6 +197,7 @@ fn numbered_pads_and_values_reach_the_body_in_the_part_frame() {
             rotation_deg: 90.,
             models: Vec::new(),
             models_hidden: false,
+            footprint_library: None,
             hidden_models: Vec::new(),
             source_kind: String::new(),
             fitted: true,

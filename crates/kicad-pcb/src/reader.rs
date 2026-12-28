@@ -3229,7 +3229,12 @@ impl Reader {
             return;
         }
         let lib_id = fp.str_at(0).unwrap_or("");
-        let name = lib_id.rsplit(':').next().unwrap_or(lib_id).to_string();
+        // The name follows the last colon; what stands before it is the library, which may be
+        // empty and may hold colons itself. Both are kept, so `library:name` can be written again.
+        let (footprint_library, name) = match lib_id.rsplit_once(':') {
+            Some((library, name)) => (Some(library.to_string()), name.to_string()),
+            None => (None, lib_id.to_string()),
+        };
 
         for item in fp.args() {
             let Some(head) = item.head() else { continue };
@@ -3502,6 +3507,7 @@ impl Reader {
             side: if bottom { Side::Bottom } else { Side::Top },
             models,
             models_hidden,
+            footprint_library,
             hidden_models,
             source_kind,
             comment,
