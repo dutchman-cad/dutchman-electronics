@@ -22,6 +22,16 @@
 //!   read.
 //! - `LAYER=TOP` or `BOTTOM` (`one-pour`, `small-board`).
 //! - `NET`, an index into `/Nets6/Data` (see `docs/altium-region-nets.md`).
+//! - `NECKWIDTHTHRESHOLD`, a length, with `REMOVENECKS=TRUE`: copper narrower than this is removed.
+//!   With `FALSE` every neck stays, so the pour states no minimum width. With
+//!   `NECKWIDTHFROMRULE=TRUE` ("Obey Rules") the length is the one of the Width rule: Altium
+//!   wrote 10mil, the rule's minimum, into it, and removed the necks below that.
+//! - `POUROVERSTYLE=1` covers tracks of the pour's net; `2` leaves the clearance around them. Both
+//!   join vias by thermal reliefs. KiCad has no such setting, so we only say so.
+//! - `REMOVEDEAD=TRUE`: every piece that reaches nothing of the net is removed. Otherwise
+//!   `REMOVEISLANDSBYAREA=TRUE` removes the pieces smaller than `AREATHRESHOLD`, in squares of
+//!   1/10000 mil, and `FALSE` keeps them all. `pour-settings` has pours that differ in one of
+//!   these settings each, with necks and islands on both sides of the limits.
 //!
 //! A region, track, arc, or fill names its pour in body bytes 5..7 (the same file). A pour is
 //! listed only when we know it whole: everything that names it is a saved copper region, on one
@@ -33,8 +43,8 @@
 //! that overlap, so we do not know which one wins, and we give no order.
 
 use board_model::{
-    Contour, CopperItem, DesignRule, Note, Point, Pour, PourFill, PourThermal, RuleConstraint,
-    Segment, Severity, Side,
+    Contour, CopperItem, DesignRule, Note, Point, Pour, PourFill, PourIslands, PourThermal,
+    RuleConstraint, Segment, Severity, Side,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +62,11 @@ const POLYGON_INDEX_AT: usize = 5;
 const MAX_CORNERS: usize = 100_000;
 /// The most edge tests spent placing saved copper in outlines, for all pours together.
 const MAX_EDGE_TESTS: usize = 50_000_000;
+/// The side of the square that `AREATHRESHOLD` counts, 1/10000 mil, in mm.
+const AREA_UNIT_MM: f64 = 0.0254 / 10_000.0;
+/// What we say about each pour that a program can fill again.
+const REFILL: &str = "Where Altium left gaps around tracks and vias of this pour's own net, KiCad \
+     fills them when it fills the zone again";
 /// The repository's measurement tolerance, in mm.
 const TOLERANCE: f64 = 0.001;
 
@@ -68,6 +83,8 @@ pub(crate) struct Streams<'a> {
 pub(crate) struct Pours {
     pub pours: Vec<Pour>,
     pub notes: Vec<Note>,
+    /// What holds for one pour alone, by its place in `pours`.
+    pub own_notes: BTreeMap<usize, Vec<Note>>,
 }
 
 /// Why a pour is not listed. The order is the order of the notes.
@@ -191,6 +208,15 @@ pub(crate) fn read(
             if !inside(&edges(&outline), items, copper, &mut tests) {
                 break 'pour Left::NotWhole;
             }
+            let min_width = min_width(record);
+            if min_width.is_some() && clearance.is_some() && thermal.is_some() {
+                // Only such a pour states all that a refill follows.
+                let own = found.own_notes.entry(found.pours.len()).or_default();
+                own.push(Note {
+                    severity: Severity::Info,
+                    message: REFILL.into(),
+                });
+            }
             found.pours.push(Pour {
                 outline,
                 layers: BTreeSet::from([layer]),
@@ -199,9 +225,9 @@ pub(crate) fn read(
                 copper: items.to_vec(),
                 clearance,
                 thermal,
-                // No test board of ours differs in only one of these settings.
-                min_width: None,
-                islands: None,
+                min_width,
+                islands: islands(record),
+                // No board of ours has two pours that overlap.
                 priority: None,
             });
             continue 'designed;
@@ -219,10 +245,21 @@ pub(crate) fn read(
     }
     let count = found.pours.len();
     if count > 0 {
-        found.notes.push(note(format!(
-            "{count} solid pour(s): island removal and the minimum width are omitted, so \
-             filling them again follows the rules of the program that does it"
-        )));
+        let wide = found.pours.iter().filter(|p| p.min_width.is_none()).count();
+        if wide > 0 {
+            found.notes.push(note(format!(
+                "{wide} solid pour(s): the minimum width is omitted, because the pour keeps narrow \
+                 necks or its neck width is not readable, so filling them again follows the rules \
+                 of the program that does it"
+            )));
+        }
+        let unsaid = found.pours.iter().filter(|p| p.islands.is_none()).count();
+        if unsaid > 0 {
+            found.notes.push(note(format!(
+                "{unsaid} solid pour(s): island removal is omitted, because its settings are not \
+                 readable, so filling them again follows the rules of the program that does it"
+            )));
+        }
         if clearance.is_none() {
             found.notes.push(note(format!(
                 "{count} solid pour(s): the clearance is omitted, because the board does not \
@@ -238,6 +275,34 @@ pub(crate) fn read(
         }
     }
     Ok(found)
+}
+
+/// The value of a switch, which our boards write as `TRUE` or `FALSE`.
+fn switch(record: &Properties, key: &str) -> Option<bool> {
+    match record.get(key)?.trim() {
+        "TRUE" => Some(true),
+        "FALSE" => Some(false),
+        _ => None,
+    }
+}
+
+/// The narrowest copper that filling the pour keeps, in mm.
+fn min_width(record: &Properties) -> Option<f64> {
+    let width = record.length_mm("NECKWIDTHTHRESHOLD").ok().flatten()?;
+    (switch(record, "REMOVENECKS")? && width > 0.0).then_some(width)
+}
+
+/// What filling the pour does with a piece that reaches nothing of its net.
+fn islands(record: &Properties) -> Option<PourIslands> {
+    if switch(record, "REMOVEDEAD")? {
+        return Some(PourIslands::Remove);
+    }
+    if !switch(record, "REMOVEISLANDSBYAREA")? {
+        return Some(PourIslands::Keep);
+    }
+    let units: f64 = record.get("AREATHRESHOLD")?.trim().parse().ok()?;
+    let area = units * AREA_UNIT_MM * AREA_UNIT_MM;
+    (area.is_finite() && area >= 0.0).then_some(PourIslands::RemoveSmaller(area))
 }
 
 fn note(message: String) -> Note {
