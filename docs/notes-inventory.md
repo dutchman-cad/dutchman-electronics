@@ -268,7 +268,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2713` | board(s) whose stack-up has no dielectric thickness: the board thickness was used instead |
 | `crates/kicad-pcb/src/reader.rs:2792` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/tscircuit-json/src/lib.rs:635` | Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper |
-| `crates/tscircuit-json/src/lib.rs:638` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance |
+| `crates/tscircuit-json/src/lib.rs` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance, and the name is not kept: a file without a material means fr4 |
+| `crates/tscircuit-json/src/lib.rs` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance, and the material is not kept: we hold a material only on a sheet of the stack, and this file lists no sheets |
 | `crates/tscircuit-json/src/lib.rs:1112` | {ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view |
 | `crates/tscircuit-json/src/lib.rs:1122` | {open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them |
 | `crates/tscircuit-json/src/lib.rs` | trace route via(s) that join an inner layer: read as through, since a route does not say how deep the hole goes |

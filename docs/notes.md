@@ -10,7 +10,7 @@ the note's severity (`Dropped`, `Warning`, or `Info`).
 | Assumed values | We substitute a default or approximate a value or shape. | `no stack-up: default stack-up assumed; inner copper placed evenly` |
 | Unsupported records | We omit records or fields we do not support. | `3 pcb_example elements omitted (not supported yet)` |
 | Limits reached | We stop at a stated resource limit and report the remainder. | `embedded file(s) past the first 64 were omitted` |
-| Retained information | We describe retained metadata, appearance, or interpretation. | `Circuit JSON board material: FR4; substrate uses the default FR4 appearance` |
+| Retained information | We describe retained metadata, appearance, or interpretation. | `Circuit JSON board material: FR4; substrate uses the default FR4 appearance, and the name is not kept: a file without a material means fr4` |
 
 We use **omitted** for data excluded from the result, retain the count and reason,
 and say when a feature is not supported yet. Approximations and assumed values

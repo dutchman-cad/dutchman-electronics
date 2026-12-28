@@ -17,9 +17,10 @@
 use std::collections::BTreeMap;
 
 use board_model::{
-    Appearance, Board, Contour, CopperItem, Detection, Graphic, Hole, InputFormat, Layer,
-    LayerKind, MaskOpening, Note, Outline, PadShape, Placement, Point, ReadError, ReadOutcome,
-    Segment, Severity, Side, SurfaceFinish, MAX_INPUT_BYTES,
+    Appearance, Board, Contour, CopperItem, DesignRule, Detection, Graphic, Hole, InputFormat,
+    Layer, LayerKind, MaskOpening, Note, Outline, PadShape, Placement, Point, ReadError,
+    ReadOutcome, RuleConstraint, Segment, Severity, Side, SurfaceFinish, MAX_INPUT_BYTES,
+    PREFERRED_WIDTH_RULE,
 };
 
 mod alphabet;
@@ -462,6 +463,23 @@ fn size(e: &Value, key: &str) -> Option<f64> {
     length(e, key).filter(|v| *v > 0.0)
 }
 
+/// `default_nominal_trace_width` of a `pcb_board` as the board's design rule.
+fn preferred_width(board: &Value) -> Option<DesignRule> {
+    let width = size(board, "default_nominal_trace_width")?;
+    Some(DesignRule {
+        name: "default_nominal_trace_width".into(),
+        kind: PREFERRED_WIDTH_RULE.into(),
+        board_wide: true,
+        enabled: true,
+        constraint: Some(RuleConstraint::TrackWidth {
+            min: None,
+            preferred: Some(width),
+            max: None,
+        }),
+        ..DesignRule::default()
+    })
+}
+
 /// An angle in degrees: a number, or a string like "90deg" or "1.5rad" (`rotation` of the
 /// definitions' units).
 fn angle(e: &Value, key: &str) -> Option<f64> {
@@ -835,10 +853,25 @@ impl Reader {
         self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper".into() });
         self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON unspecified or unrecognized appearance uses the look of tscircuit's own 3D view: solder mask #0f4f30 (opaque, #17613b over copper), pads #ffe066, bare board #c9a26e, silkscreen #ffffff, board edge #386f50; silkscreen text in tscircuit's own stroke alphabet".into() });
         if let Some(material) = text(board, "material") {
+            // The definitions give a board without a material "fr4" (pcb_board.ts), so only
+            // another material is lost.
+            let (severity, kept) = if material.eq_ignore_ascii_case("fr4") {
+                (
+                    Severity::Info,
+                    "the name is not kept: a file without a material means fr4",
+                )
+            } else {
+                (
+                    Severity::Dropped,
+                    "the material is not kept: we hold a material only on a sheet of the stack, \
+                     and this file lists no sheets",
+                )
+            };
             self.notes.push(Note {
-                severity: Severity::Info,
+                severity,
                 message: format!(
-                    "Circuit JSON board material: {}; substrate uses the default FR4 appearance",
+                    "Circuit JSON board material: {}; substrate uses the default FR4 appearance, \
+                     and {kept}",
                     brief(material, MAX_NOTE_NAME)
                 ),
             });
@@ -1706,6 +1739,7 @@ impl Reader {
                 },
                 // tscircuit's view opens the mask exactly over an uncovered pad or via.
                 solder_mask_expansion: Some(0.0),
+                design_rules: preferred_width(board).into_iter().collect(),
                 ..Board::default()
             },
             notes: self.notes,
