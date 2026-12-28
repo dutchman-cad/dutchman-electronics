@@ -1237,8 +1237,10 @@ impl Reader {
                     let footprint = text(e, "pcb_component_id")
                         .and_then(|id| footprints.get(id).copied())
                         .or_else(|| {
-                            e.pointer("/metadata/kicad_footprint/footprintName")
-                                .and_then(Value::as_str)
+                            e.get("metadata")?
+                                .get("kicad_footprint")?
+                                .get("footprintName")?
+                                .as_str()
                         })
                         .unwrap_or_default();
                     let source_kind = text(e, "source_component_id")

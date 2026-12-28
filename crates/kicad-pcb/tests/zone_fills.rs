@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 
 fn text(n: &Node) -> String {
     match n {
-        Node::Atom(s) => s.clone(),
+        Node::Atom(s) => s.to_string(),
         Node::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
         Node::List(items) => format!("({})", items.iter().map(text).collect::<Vec<_>>().join(" ")),
     }

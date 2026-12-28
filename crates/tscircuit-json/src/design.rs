@@ -494,7 +494,7 @@ fn drawing(
     let filled = e.get("is_filled").and_then(Value::as_bool) == Some(true);
     if ["is_dashed", "is_stroke_dashed"]
         .iter()
-        .any(|k| e.get(*k).and_then(Value::as_bool) == Some(true))
+        .any(|k| e.get(k).and_then(Value::as_bool) == Some(true))
     {
         reader.assume("dashed note drawing(s): drawn solid");
     }
