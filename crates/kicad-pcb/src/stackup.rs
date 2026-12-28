@@ -9,7 +9,7 @@ use crate::sexpr::Node;
 // avoids inventing electrical defaults or translating a material name into a guessed material.
 fn value(node: &Node) -> String {
     match node {
-        Node::Atom(s) => s.clone(),
+        Node::Atom(s) => s.as_str().to_owned(),
         Node::Str(s) => format!("{s:?}"),
         Node::List(items) => format!(
             "({})",

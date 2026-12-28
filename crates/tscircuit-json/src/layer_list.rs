@@ -4,9 +4,13 @@ use board_model::{DrawnAs, LayerCounts, LayerListing};
 
 pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerListing>, ReadError> {
     // Reuse the reader's input limits, board choice and stack validation before examining records.
-    let all = parse(bytes)?;
-    let (elements, _) = board_elements(&all, selection)?;
+    let (elements, _) = board_elements(parse(bytes)?, selection)?;
     let board = Reader::default().read(&elements)?.board;
+    Ok(rows(&elements, &board))
+}
+
+/// The rows for the elements of a board and what [`Reader::read`] made of them.
+pub(super) fn rows(elements: &[Value], board: &Board) -> Vec<LayerListing> {
     let stack = board_model::copper_stack(&board.layers);
     let mut rows: BTreeMap<String, LayerListing> = BTreeMap::new();
     let mut add = |name: String, drawn_as: DrawnAs, side: Option<Side>, counts: LayerCounts| {
@@ -35,7 +39,7 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
             .position(|l| l.name == name)
             .map(|i| DrawnAs::Copper(Some(i.saturating_add(1))))
     };
-    for e in elements.iter() {
+    for e in elements {
         let kind = text(e, "type").unwrap_or("");
         let name = layer_name(e).unwrap_or("top");
         let side = match name {
@@ -178,7 +182,7 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
             },
         );
     }
-    let courtyards = courtyard::read(&elements).0;
+    let courtyards = courtyard::read(elements).0;
     for c in &courtyards {
         let mut counts = LayerCounts::default();
         for segment in &c.contour.segments {
@@ -207,5 +211,5 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
         }
     }
     listed.extend(rows.into_values());
-    Ok(listed)
+    listed
 }

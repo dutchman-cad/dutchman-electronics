@@ -57,7 +57,7 @@ fn shown(tag: &str) -> String {
 /// Reads the profile of a job whose unit is `job`.
 pub(super) fn parse_profile(bytes: &[u8], job: Units) -> Result<Profile, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "profile")?;
-    let units = Units::of_file(&all, job, "the profile")?;
+    let units = Units::of_file(all.clone(), job, "the profile")?;
     let (mut surfaces, mut in_surface) = (0usize, false);
     let mut current: Option<(bool, Vec<Point>)> = None;
     let mut islands: Vec<Vec<Point>> = Vec::new();
@@ -179,7 +179,7 @@ fn donut_radius(name: &str, units: Units) -> Option<f64> {
 /// Reads the outline layer of a job whose unit is `job`.
 pub(super) fn parse_edges(bytes: &[u8], job: Units) -> Result<Edges, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "the outline layer")?;
-    let units = Units::of_file(&all, job, "the outline layer")?;
+    let units = Units::of_file(all.clone(), job, "the outline layer")?;
     let mut out = Edges::default();
     let mut symbols: BTreeMap<usize, String> = BTreeMap::new();
     for line in all {

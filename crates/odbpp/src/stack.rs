@@ -64,7 +64,7 @@ fn note(severity: Severity, message: String) -> Note {
 /// What a layer's `attrlist` says of its sheet.
 fn read_sheet(bytes: &[u8], units: Units) -> Result<Sheet, ReadError> {
     let all = text_lines(bytes, MAX_ATTRLIST_BYTES, "an attrlist")?;
-    if all.len() > MAX_ATTRIBUTES {
+    if all.clone().count() > MAX_ATTRIBUTES {
         return Err(bad("an attrlist has too many lines"));
     }
     let mut thickness = None;

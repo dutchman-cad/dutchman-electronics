@@ -111,7 +111,8 @@ fn k10_object_nets_match_kicad_counts_and_positions() {
                     let (a, b) = shape::ends(s);
                     ("draw", vec![a, b])
                 }
-                Some(Path::Region(c)) => ("region", corners(c)),
+                Some(Path::Region(Some(c))) => ("region", corners(c)),
+                Some(Path::Region(None)) => panic!("a region without its contour"),
                 None => {
                     let bounds = object.areas.first().unwrap().bounds().unwrap();
                     (

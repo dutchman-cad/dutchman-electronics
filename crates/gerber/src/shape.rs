@@ -11,7 +11,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 #[path = "joined.rs"]
 mod joined;
 
+use board_model::crossings::{CrossingBudget, Edge};
 use board_model::{Contour, Point, Segment};
+use geo::algorithm::bool_ops::FillRule;
 use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon};
 
 /// The most an arc is allowed to stray from its polygon when flattened, in mm.
@@ -848,9 +850,78 @@ pub(crate) fn subtract(base: &[Area], cuts: &[&Area]) -> Result<Vec<Area>, Boole
     Ok(from_multi(&result))
 }
 
+/// Why a region has no areas.
+#[derive(Debug)]
+pub(crate) enum Unresolved {
+    /// It crosses itself more often than what is left for the set allows, or has too many edges in
+    /// one place.
+    Crossings,
+    Failed,
+}
+
+/// Takes the crossings of a contour from `left`, and says where one of them is, if it has any.
+/// `None` when there are too many of them to unite the contour with anything, itself included.
+pub(crate) fn crossings(left: &mut CrossingBudget, contour: &Contour) -> Option<Option<Point>> {
+    let points = flatten(contour);
+    let edges: Vec<Edge> = edges(&points).collect();
+    // Flattened points lie as far off as `CHORD`, so what is closer than twice that is one place.
+    left.find(&edges, 2.0 * CHORD)
+}
+
+/// What a contour that crosses itself fills when no lobe may get lost: every point it goes around,
+/// whichever way and however often (the nonzero rule). `None` when that is one area without holes,
+/// as large as the contour says: its crossings then change nothing, and it is read like any other.
+pub(crate) fn every_lobe(contour: &Contour) -> Result<Option<Vec<Area>>, BooleanFailed> {
+    let whole = Area::solid(contour.clone());
+    check_areas(&[&whole], MAX_BOOLEAN_POINTS)?;
+    let Some(polygon) = to_polygon(&whole) else {
+        return Ok(None);
+    };
+    let length: f64 = polygon
+        .exterior()
+        .lines()
+        .map(|l| (l.end.x - l.start.x).hypot(l.end.y - l.start.y))
+        .sum();
+    let nothing = MultiPolygon::<f64>::new(Vec::new());
+    let filled = guarded(|| polygon.union_with_fill_rule(&nothing, FillRule::NonZero))?;
+    check_multi(&filled)?;
+    // Straight pieces stand for arcs, so the two areas may differ by what lies between.
+    let same = matches!(filled.0.as_slice(), [one] if one.interiors().is_empty()
+        && (geo::Area::unsigned_area(one) - contour_area(contour).abs()).abs() <= length * CHORD);
+    Ok((!same).then(|| from_multi(&filled)))
+}
+
+/// The areas a region contour fills, and where it crosses itself if that decided them.
+#[derive(Debug)]
+pub(crate) struct Resolved {
+    pub areas: Vec<Area>,
+    pub crossed: Option<Point>,
+}
+
 /// Resolve cut-ins before the exact-area fast path can retain their doubled bridges.
-/// Simple contours with circular arcs keep their arcs and original coordinates.
-pub(crate) fn resolve_region(contour: &Contour) -> Result<Vec<Area>, BooleanFailed> {
+/// Simple contours with circular arcs keep their arcs and original coordinates. A contour that
+/// crosses itself keeps every lobe ([`every_lobe`]).
+pub(crate) fn resolve_region(
+    contour: &Contour,
+    left: &mut CrossingBudget,
+) -> Result<Resolved, Unresolved> {
+    // A contour with more points is never united: the boolean operations refuse it.
+    let mut crossing = None;
+    if flattened_points(contour) <= MAX_BOOLEAN_POINTS {
+        crossing = crossings(left, contour).ok_or(Unresolved::Crossings)?;
+    }
+    if let Some(at) = crossing {
+        if let Some(areas) = every_lobe(contour).map_err(|_| Unresolved::Failed)? {
+            return Ok(Resolved {
+                areas,
+                crossed: Some(at),
+            });
+        }
+    }
+    let plain = |areas| Resolved {
+        areas,
+        crossed: None,
+    };
     let mut seen = std::collections::BTreeSet::new();
     let repeated = contour.segments.iter().any(|segment| {
         let p = ends(segment).0;
@@ -865,8 +936,10 @@ pub(crate) fn resolve_region(contour: &Contour) -> Result<Vec<Area>, BooleanFail
         .any(|s| matches!(s, Segment::Arc { .. }));
     if repeated || !has_arcs {
         render(&[(true, &area)])
+            .map(plain)
+            .map_err(|_| Unresolved::Failed)
     } else {
-        Ok(vec![area])
+        Ok(plain(vec![area]))
     }
 }
 

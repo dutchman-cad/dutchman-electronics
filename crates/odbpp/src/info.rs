@@ -36,9 +36,13 @@ impl Units {
     /// The unit of one file: the one its own `UNITS=` line states, else `job`'s. A file that
     /// states two different units is refused, because we could not tell which of its numbers are
     /// in which.
-    pub(super) fn of_file(lines: &[&str], job: Self, what: &str) -> Result<Self, ReadError> {
+    pub(super) fn of_file<'a>(
+        lines: impl Iterator<Item = &'a str>,
+        job: Self,
+        what: &str,
+    ) -> Result<Self, ReadError> {
         let mut stated = None;
-        for value in lines.iter().filter_map(|l| l.strip_prefix("UNITS=")) {
+        for value in lines.filter_map(|l| l.strip_prefix("UNITS=")) {
             let units = Self::parse(value, what)?;
             if stated.is_some_and(|before| before != units) {
                 return Err(bad(format!("{what} states two different units")));

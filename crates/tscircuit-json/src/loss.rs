@@ -1,10 +1,9 @@
 //! Specific design instructions that have no neutral-model counterpart.
 use std::collections::BTreeMap;
 
-use board_model::{Note, Severity};
-use serde_json::Value;
-
+use crate::json::Value;
 use crate::{brief, MAX_KINDS, MAX_NOTE_NAME};
+use board_model::{Note, Severity};
 
 /// Counts one element or field. The file names both, so only so many of them get their own note.
 fn count(counts: &mut BTreeMap<String, usize>, what: String) {
@@ -35,19 +34,19 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
         if let Some(fields) = e.as_object() {
             for key in fields.keys().filter(|key| {
                 // A component's own mark becomes its fitted state.
-                if kind == "pcb_component" && key.as_str() == "do_not_place" {
+                if kind == "pcb_component" && *key == "do_not_place" {
                     return false;
                 }
                 // Its part number becomes a field of the part.
                 if kind == "source_component"
-                    && key.as_str() == "manufacturer_part_number"
-                    && fields.get(key.as_str()).is_some_and(Value::is_string)
+                    && *key == "manufacturer_part_number"
+                    && fields.get(key).is_some_and(Value::is_string)
                 {
                     return false;
                 }
                 key.starts_with("min_")
                     || matches!(
-                        key.as_str(),
+                        *key,
                         "do_not_place"
                             | "clearance"
                             | "solder_paste_margin"
@@ -80,7 +79,8 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                 );
             }
             // Of a part's KiCad footprint metadata we read its name only.
-            let footprint = e.pointer("/metadata/kicad_footprint");
+            let metadata = e.get("metadata");
+            let footprint = metadata.and_then(|m| m.get("kicad_footprint"));
             if footprint
                 .and_then(Value::as_object)
                 .is_some_and(|f| f.keys().any(|key| key != "footprintName"))

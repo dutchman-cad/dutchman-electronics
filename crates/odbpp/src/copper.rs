@@ -326,7 +326,7 @@ pub(super) fn parse_as(
     mask: bool,
 ) -> Result<Layer, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "a layer")?;
-    let units = Units::of_file(&all, job, "a layer's features file")?;
+    let units = Units::of_file(all.clone(), job, "a layer's features file")?;
     let point = |x: Option<&&str>, y: Option<&&str>| units.point(x?, y?);
     let mut out = Layer::default();
     let mut symbols: BTreeMap<usize, Option<Symbol>> = BTreeMap::new();
@@ -751,9 +751,10 @@ pub(super) fn parse_nets(bytes: &[u8]) -> Result<Nets, ReadError> {
 
 pub(super) fn contour(points: &[Point]) -> Contour {
     Contour {
+        // An iterator that knows its length, so that the list has no spare room.
         segments: points
-            .windows(2)
-            .filter_map(|w| w.first().zip(w.get(1)))
+            .iter()
+            .zip(points.iter().skip(1))
             .map(|(a, b)| Segment::Line { from: *a, to: *b })
             .collect(),
     }
@@ -830,6 +831,8 @@ pub(super) fn read(
             ReadError::Invalid(s) => bad(format!("{}: {s}", signal.name)),
             other => other,
         })?;
+        // The records hold copies of all they need from the file.
+        drop(bytes);
         let Some(index) = board
             .layers
             .iter()

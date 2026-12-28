@@ -11,7 +11,7 @@ const BOARD: &[u8] = include_bytes!("boards/k10-dims-tables.kicad_pcb");
 
 fn serialize(node: &Node) -> String {
     match node {
-        Node::Atom(s) => s.clone(),
+        Node::Atom(s) => s.to_string(),
         Node::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
         Node::List(nodes) => format!(
             "({})",

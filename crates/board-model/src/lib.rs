@@ -13,6 +13,7 @@
 
 pub mod circuit;
 pub mod connectivity;
+pub mod crossings;
 
 mod board_mapping;
 pub use board_mapping::{map_board, settle_layers, MappedBoard};

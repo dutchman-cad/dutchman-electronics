@@ -382,11 +382,17 @@ fn hostile_input_is_an_error_not_a_panic() {
 
 #[test]
 fn lengths_with_units() {
-    assert_eq!(length_of(&Value::from("2mm")), Some(2.0));
-    assert!(close(length_of(&Value::from("100mil")).unwrap(), 2.54));
-    assert!(close(length_of(&Value::from("0.1in")).unwrap(), 2.54));
-    assert_eq!(length_of(&Value::from(1.5)), Some(1.5));
-    assert_eq!(length_of(&Value::from("abc")), None);
+    assert_eq!(length_of(&Value::from(serde_json::json!("2mm"))), Some(2.0));
+    assert!(close(
+        length_of(&Value::from(serde_json::json!("100mil"))).unwrap(),
+        2.54
+    ));
+    assert!(close(
+        length_of(&Value::from(serde_json::json!("0.1in"))).unwrap(),
+        2.54
+    ));
+    assert_eq!(length_of(&Value::from(serde_json::json!(1.5))), Some(1.5));
+    assert_eq!(length_of(&Value::from(serde_json::json!("abc"))), None);
 }
 
 #[test]
@@ -1178,8 +1184,7 @@ fn wrl_uses_the_step_placement_frame_on_both_sides() {
 #[test]
 fn source_records_and_unretained_fields_are_counted() {
     let fixture = include_bytes!("../tests/boards/components.circuit.json");
-    let elements: Value = serde_json::from_slice(fixture).unwrap();
-    let elements = elements.as_array().unwrap();
+    let elements = parse(fixture).unwrap();
     let read = CircuitJson.read(fixture).unwrap();
     {
         let kind = "schematic_component";
@@ -1290,10 +1295,12 @@ fn filled_ink_does_not_require_a_positive_outline_pen() {
         e["center"] = serde_json::json!({"x": 10, "y": 20});
         e["is_filled"] = true.into();
         e["stroke_width"] = 0.into();
-        let g = silk_graphics(&e, kind, 3).unwrap().graphics;
+        let g = silk_graphics(&Value::from(e.clone()), kind, 3)
+            .unwrap()
+            .graphics;
         assert!(matches!(&g[0], Graphic::Area { layer: 3, holes, .. } if holes.is_empty()));
         e["is_filled"] = false.into();
-        assert!(silk_graphics(&e, kind, 3).is_none());
+        assert!(silk_graphics(&Value::from(e), kind, 3).is_none());
     }
 }
 
@@ -1301,6 +1308,7 @@ fn filled_ink_does_not_require_a_positive_outline_pen() {
 fn route_only_via_keeps_exported_diameters() {
     let e = serde_json::json!({"route": [{"route_type":"via", "x":20, "y":0,
         "hole_diameter":0.7, "outer_diameter":1.3, "from_layer":"top", "to_layer":"bottom"}]});
+    let e = Value::from(e);
     let vias = traces(&e, &Value::Null, &|_| Some(0)).unwrap().vias;
     assert!(matches!(&vias[0], CopperItem::Via { diameter, drill, .. }
         if close(*diameter, 1.3) && close(*drill, 0.7)));
@@ -1310,8 +1318,8 @@ fn route_only_via_keeps_exported_diameters() {
 fn a_trace_that_stays_at_one_place_is_named() {
     let wire =
         |x: f64| serde_json::json!({"route_type":"wire", "x":x, "y":0, "width":0.2, "layer":"top"});
-    let read = |points: Vec<Value>| {
-        let e = serde_json::json!({ "route": points });
+    let read = |points: Vec<serde_json::Value>| {
+        let e = Value::from(serde_json::json!({ "route": points }));
         traces(&e, &Value::Null, &|_| Some(0)).unwrap()
     };
     let dot = read(vec![wire(1.0), wire(1.0)]);
@@ -1387,7 +1395,7 @@ fn panel_selection_keeps_second_board_position_and_rejects_unknown() {
 
 #[test]
 fn panel_unassigned_geometry_is_dropped_and_nested_geometry_is_selected() {
-    let mut elements: Vec<Value> = serde_json::from_slice(include_bytes!(
+    let mut elements: Vec<serde_json::Value> = serde_json::from_slice(include_bytes!(
         "../tests/boards/feature-sweep/panel.circuit.json"
     ))
     .unwrap();
@@ -1568,7 +1576,8 @@ fn an_outline_that_cannot_be_read_is_named() {
 fn tracks_lost_at_a_missing_layer_are_named() {
     let layer_of = |name: Option<&str>| ["top", "bottom"].iter().position(|l| Some(*l) == name);
     let read = |points: &str| {
-        let e: Value = serde_json::from_str(&format!(r#"{{"route":[{points}]}}"#)).unwrap();
+        let route = format!(r#"{{"route":[{points}]}}"#);
+        let e = Value::from(serde_json::from_str::<serde_json::Value>(&route).unwrap());
         traces(&e, &Value::Null, &layer_of).unwrap()
     };
     let start = r#"{"route_type":"wire","x":0,"y":0,"width":0.2,"layer":"top"}"#;
@@ -1633,8 +1642,8 @@ fn a_route_via_to_an_inner_layer_is_read_as_through_with_a_note() {
 /// The definitions require a width at every route point, so ours is a guess.
 #[test]
 fn a_trace_without_a_width_is_drawn_with_a_note() {
-    let read = |points: Value| {
-        let e = serde_json::json!({ "route": points });
+    let read = |points: serde_json::Value| {
+        let e = Value::from(serde_json::json!({ "route": points }));
         traces(&e, &Value::Null, &|_| Some(0)).unwrap()
     };
     let route = read(serde_json::json!([
@@ -1664,8 +1673,9 @@ fn the_boards_of_a_panel_are_found_by_their_id() {
     let named = |id: &str| serde_json::json!({"type":"pcb_board","pcb_board_id":id,"width":20,"height":20,"num_layers":2});
     let hole = |id: &str| serde_json::json!({"type":"pcb_hole","pcb_board_id":id,"x":0,"y":0,"hole_shape":"circle","hole_diameter":1});
     let (last, nameless) = (named("c"), serde_json::json!({"type":"pcb_board"}));
+    let [a, b, c] = [&same, &nameless, &last].map(|board| Value::from(board.clone()));
     assert_eq!(
-        board_ids(&[&same, &nameless, &same, &last]),
+        board_ids(&[&a, &b, &a, &c]),
         BTreeMap::from([("b", 0), ("c", 3)])
     );
     let bytes = serde_json::to_vec(&[

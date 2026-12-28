@@ -2002,7 +2002,7 @@ impl Reader {
         );
         let strokes = lines.len();
         for (a, b, width) in lines {
-            let number = |v: f64| Node::Atom(v.to_string());
+            let number = |v: f64| Node::Atom(v.to_string().into());
             let line = Node::List(vec![
                 Node::Atom("gr_line".into()),
                 Node::List(vec![Node::Atom("start".into()), number(a.0), number(a.1)]),
@@ -2197,7 +2197,7 @@ impl Reader {
                 )) {
                     continue;
                 }
-                let number = |v: f64| Node::Atom(v.to_string());
+                let number = |v: f64| Node::Atom(v.to_string().into());
                 let line = Node::List(vec![
                     Node::Atom("gr_line".into()),
                     Node::List(vec![Node::Atom("start".into()), number(x1), number(y1)]),

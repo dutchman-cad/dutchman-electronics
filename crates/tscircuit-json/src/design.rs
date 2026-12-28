@@ -478,12 +478,10 @@ fn drawing(
         if given(e, "text").is_none() {
             return Ok(());
         }
-        let mut element = e.clone();
-        if let Some(mirrored) = e.get("is_mirrored_from_top_view").cloned() {
-            if let Some(fields) = element.as_object_mut() {
-                fields.insert("is_mirrored".into(), mirrored);
-            }
-        }
+        let element = match e.get("is_mirrored_from_top_view") {
+            Some(mirrored) => e.with("is_mirrored", mirrored.clone()),
+            None => e.clone(),
+        };
         let at = point(e, "anchor_position").unwrap_or_default();
         let bottom = side == Side::Bottom;
         return text_strokes(reader, &element, (at, TEXT_SIZE), (index, bottom), parts);
@@ -496,12 +494,15 @@ fn drawing(
     let filled = e.get("is_filled").and_then(Value::as_bool) == Some(true);
     if ["is_dashed", "is_stroke_dashed"]
         .iter()
-        .any(|k| e.get(*k).and_then(Value::as_bool) == Some(true))
+        .any(|k| e.get(k).and_then(Value::as_bool) == Some(true))
     {
         reader.assume("dashed note drawing(s): drawn solid");
     }
     // Each segment of a path carries the name; a rectangle is a few lines and arcs.
-    let segments = e.get("route").and_then(Value::as_array).map_or(0, Vec::len);
+    let segments = e
+        .get("route")
+        .and_then(Value::as_array)
+        .map_or(0, <[Value]>::len);
     let owner = owner(reader, e, parts, segments.saturating_add(10))?;
     let line = |from: Point, to: Point, width: f64| Graphic::Line {
         layer: index,

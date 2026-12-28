@@ -837,3 +837,103 @@ fn repeating_nothing_very_often_costs_nothing() {
     );
     layer("empty step and repeat", text.as_bytes());
 }
+
+/// The corners of a star polygon of `corners` corners (an odd number) around (100, 100) mm, in
+/// millionths of a millimeter. Each edge crosses all others but its two neighbors.
+fn star(corners: u32) -> Vec<(i64, i64)> {
+    (0..corners)
+        .map(|i| {
+            let turns = f64::from(i * (corners / 2) % corners) / f64::from(corners);
+            let (sin, cos) = (turns * std::f64::consts::TAU).sin_cos();
+            let at = |v: f64| ((100.0 + 20.0 * v) * 1e6).round() as i64;
+            (at(cos), at(sin))
+        })
+        .collect()
+}
+
+fn region(corners: &[(i64, i64)]) -> String {
+    let mut text = String::from("G36*\n");
+    for (i, (x, y)) in corners.iter().chain(corners.first()).enumerate() {
+        text.push_str(&format!("X{x}Y{y}D0{}*\n", if i == 0 { 2 } else { 1 }));
+    }
+    text.push_str("G37*\n");
+    text
+}
+
+#[test]
+fn a_region_that_crosses_itself_too_often_is_left_out_by_name() {
+    let square = region(&[
+        (0, 0),
+        (10_000_000, 0),
+        (10_000_000, 10_000_000),
+        (0, 10_000_000),
+    ]);
+    let head = format!("%TF.FileFunction,Copper,L1,Top*%\n{MM}");
+    let read = |body: String| {
+        let text = format!("{head}{body}M02*\n");
+        read_set("top.gbr", &[file("top.gbr", text)]).unwrap()
+    };
+    // 2,001 corners, about 50 kB, make almost two million crossings, 30 times.
+    let hostile = region(&star(2_001)).repeat(30);
+    let out = read(format!("%TO.N,STAR*%\n{hostile}%TD*%\n{square}"));
+    let named = |words: &str| {
+        let with = out.notes.iter().filter(|n| n.message.contains(words));
+        with.count()
+    };
+    assert_eq!(
+        named("a region of net STAR around (100.000, 100.000) mm with 2001 edges was omitted"),
+        1,
+        "{:?}",
+        out.notes
+    );
+    assert_eq!(named("10 more region(s) whose outline crosses itself"), 1);
+    // The square after them is read as if they were not there.
+    assert_eq!(out.board.copper, read(square.clone()).board.copper);
+    assert_eq!(out.board.copper.len(), 1);
+    // A star of five corners is filled.
+    let out = read(region(&star(5)));
+    assert!(
+        !out.notes.iter().any(|n| n.message.contains("crosses")),
+        "{:?}",
+        out.notes
+    );
+    assert!(!out.board.copper.is_empty());
+}
+
+#[test]
+fn a_macro_outline_that_crosses_itself_too_often_is_refused() {
+    let corners: Vec<String> = star(2_001)
+        .iter()
+        .cycle()
+        .take(2_002)
+        .map(|(x, y)| format!("{:.4},{:.4}", *x as f64 / 1e6, *y as f64 / 1e6))
+        .collect();
+    let text = format!(
+        "%TF.FileFunction,Copper,L1,Top*%\n{MM}%AMSTAR*4,1,2001,{},0*%\n%ADD10STAR*%\nD10*\n\
+         X0Y0D03*\nM02*\n",
+        corners.join(",")
+    );
+    let said = match read_set("top.gbr", &[file("top.gbr", text)]) {
+        Ok(out) => format!("{:?}", out.notes),
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        said.contains("its outline crosses itself too many times"),
+        "{said}"
+    );
+}
+
+#[test]
+fn no_region_of_our_own_boards_is_left_out_for_its_crossings() {
+    for (name, files) in all_boards() {
+        let Ok(out) = read_set(&job_or_layer(&files), &files) else {
+            continue;
+        };
+        assert!(
+            !out.notes
+                .iter()
+                .any(|n| n.message.contains("crosses itself")),
+            "{name}"
+        );
+    }
+}

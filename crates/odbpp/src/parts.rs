@@ -139,12 +139,13 @@ pub(super) fn read(
         }
         files.push((side, code, mirror, bytes));
     }
-    for (side, code, mirror, bytes) in &files {
-        let (side, code, mirror) = (*side, *code, *mirror);
+    // Each file is let go when its parts are read, before `eda/data` is loaded.
+    let codes: Vec<&str> = files.iter().map(|file| file.1).collect();
+    for (side, code, mirror, bytes) in files {
         let mut current = None;
         let mut count = 0usize;
-        let all = text_lines(bytes, MAX_FEATURE_BYTES, "components")?;
-        let units = Units::of_file(&all, job.info.units, "the components file")?;
+        let all = text_lines(&bytes, MAX_FEATURE_BYTES, "components")?;
+        let units = Units::of_file(all.clone(), job.info.units, "the components file")?;
         // The number of the attribute of a part that is not to be placed.
         let mut no_pop = None;
         for line in all {
@@ -311,7 +312,7 @@ pub(super) fn read(
                         }
                         key.and_then(|key| {
                             let pin = pins.get(&key);
-                            if pin.is_none() && !files.iter().any(|f| f.1 == key.0) {
+                            if pin.is_none() && !codes.iter().any(|code| *code == key.0) {
                                 lose(&mut lost, "pin links to a side without a components file");
                             }
                             owner_key = pin.map(|_| key);

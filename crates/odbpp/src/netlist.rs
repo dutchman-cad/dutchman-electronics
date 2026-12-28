@@ -51,8 +51,9 @@ pub(super) fn read(
         message,
     };
     // The file states no unit, so it has the job's.
-    let lines = text_lines(&bytes, MAX_FEATURE_BYTES, "cadnet netlist")
-        .and_then(|lines| Units::of_file(&lines, job, "the cadnet netlist").map(|u| (lines, u)));
+    let lines = text_lines(&bytes, MAX_FEATURE_BYTES, "cadnet netlist").and_then(|lines| {
+        Units::of_file(lines.clone(), job, "the cadnet netlist").map(|u| (lines, u))
+    });
     let Ok((lines, units)) = lines else {
         return Ok(vec![dropped(
             "ODB++: the cadnet netlist cannot be read and is omitted".into(),
