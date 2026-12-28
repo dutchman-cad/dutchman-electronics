@@ -11,28 +11,44 @@ use crate::note::Note;
 pub const MAX_LISTED: usize = 10_000;
 
 /// Different objects of one kind, for one note: their exact number, and the paths of the first
-/// [`MAX_LISTED`]. An object that is added again, such as a pad of a footprint that two parts use,
-/// counts once.
+/// [`MAX_LISTED`]. [`Listed::add`] counts an object once. [`Listed::add_times`] counts it each
+/// time, as for a pad of a footprint that two parts use, and still lists its path once.
 #[derive(Debug, Clone, Default)]
 pub struct Listed {
     paths: Vec<String>,
     /// The hash of each path, so that a long list does not hold every path twice.
     known: HashSet<u64>,
+    /// How often an object was counted beyond its first time.
+    again: u64,
 }
 
 impl Listed {
     pub fn add(&mut self, path: impl Into<String>) {
-        let path = path.into();
-        let mut hasher = DefaultHasher::new();
-        path.hash(&mut hasher);
-        if self.known.insert(hasher.finish()) && self.paths.len() < MAX_LISTED {
-            self.paths.push(path);
+        self.insert(path.into());
+    }
+
+    /// Counts the object `times` more, and lists its path once.
+    pub fn add_times(&mut self, path: impl Into<String>, times: u64) {
+        if times > 0 {
+            let first = u64::from(self.insert(path.into()));
+            self.again = self.again.saturating_add(times.saturating_sub(first));
         }
     }
 
-    /// How many different objects there are.
+    /// Whether the object is new.
+    fn insert(&mut self, path: String) -> bool {
+        let mut hasher = DefaultHasher::new();
+        path.hash(&mut hasher);
+        let new = self.known.insert(hasher.finish());
+        if new && self.paths.len() < MAX_LISTED {
+            self.paths.push(path);
+        }
+        new
+    }
+
+    /// How many there are: each object once, and each further time of [`Listed::add_times`].
     pub fn count(&self) -> u64 {
-        self.known.len() as u64
+        (self.known.len() as u64).saturating_add(self.again)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -43,7 +59,7 @@ impl Listed {
     pub fn note(self, mut note: Note) -> Note {
         note.count = self.count();
         note.omitted_examples = note.count.saturating_sub(self.paths.len() as u64);
-        if note.omitted_examples > 0 {
+        if self.known.len() > self.paths.len() {
             let said = note.message.trim_end_matches('.');
             note.message = format!("{said}. This note lists only the first {MAX_LISTED} of them");
         }
@@ -84,6 +100,19 @@ mod tests {
             .collect::<Listed>()
             .note(lost());
         assert_eq!((note.count, note.omitted_examples), (2, 0));
+        assert_eq!(note.field_paths, ["/a", "/b"]);
+        assert_eq!(note.message, "Tracks are lost.");
+    }
+
+    #[test]
+    fn an_object_counted_each_time_is_listed_once() {
+        let mut listed = Listed::default();
+        listed.add_times("/a", 2);
+        listed.add_times("/b", 1);
+        listed.add_times("/a", 1);
+        listed.add_times("/c", 0);
+        let note = listed.note(lost());
+        assert_eq!((note.count, note.omitted_examples), (4, 2));
         assert_eq!(note.field_paths, ["/a", "/b"]);
         assert_eq!(note.message, "Tracks are lost.");
     }
