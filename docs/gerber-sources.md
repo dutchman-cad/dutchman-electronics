@@ -91,6 +91,14 @@ and its pins, with a number and no function. The same board exported without att
 `-B_Courtyard`, `-Margin`, `-User_1` (or another number), `-User_Comments`, and `-User_Drawings`. A
 name makes nothing a courtyard: these two files are drawings here as well.
 
+The same export shows what a line is there. KiCad plots each line of the board's drawings as a draw
+with a circle aperture as wide as the line, between the line's own ends, and the four sides of a
+rectangle as four draws that go on from each other. It plots a filled circle of radius 0.2 without an
+edge as two half circles of radius 0.1, drawn 0.2 wide. Before the drawings of a part it writes `.C`
+with the part's designator, on the glue, fabrication, and courtyard layers. So `convert` keeps such
+draws as lines and arcs of that width, and as drawings of that part. That other apertures, clear
+objects, and negative layers give no plain line is our own caution, not a statement of the format.
+
 ## Component layers (Gerber X3)
 
 The parts of a set come from its component layers (issue #316). What we took from the Layer

@@ -21,9 +21,10 @@ so much of what a design file holds is not there to be kept.
 | Parts | When the set has component layers, or a placement file (`.pos`, `.csv`) lies beside it | Designator, footprint name, value, place, turn, and side |
 | Through-hole pads | Flashes on both outer layers at a plated through hole | Pads with the shape of each face |
 | Outlines and pins of parts | Only in component layers | A line for each outline; a mark with its number and function for each pin |
-| Glue, drill maps, and drawings | One file each | Filled shapes on a layer with the side and the purpose the file states |
+| Glue, drill maps, and drawings | One file each | Lines and arcs with their width, and filled shapes for the rest, on a layer with the side and the purpose the file states. Each belongs to the part it names |
 | Pads of parts | Only when the copper names the part and the pad, and every pad of that part is a flash that can be taken whole | Pads with their number and outline. All others stay filled shapes |
-| Silkscreen and solder mask | One file for each side | Filled shapes |
+| Silkscreen | One file for each side | In `convert`, lines and arcs with their width, and filled shapes for the rest. A package reads filled shapes |
+| Solder mask | One file for each side | Filled shapes |
 | Texts, zones, variants, and design rules | Never. Texts and zones are only drawn | Nothing |
 | Via filling, capping, plugging, and covering | Not in our sets | A note |
 
@@ -40,7 +41,7 @@ so much of what a design file holds is not there to be kept.
 | Surface pads of parts | Kept with number, net, and outline | Kept with number, net, and outline. The arcs of a drawn pad become chords, with a note |
 | Parts | Designator, footprint name, value, place, turn, and side | The same. A footprint name of more than 256 bytes gets a note |
 | Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
-| Silkscreen | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
+| Silkscreen, as a package reads it | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 
 `convert` also keeps the solder paste (on the pads whose own shape an opening is, else as filled
@@ -50,11 +51,12 @@ shapes) and the part data fields of the component layers
 
 | In the set | In KiCad | In Circuit JSON |
 |---|---|---|
-| Glue of a side | `F.Adhes` or `B.Adhes` | A note |
-| Assembly drawing of a side | `F.Fab` or `B.Fab` | Fabrication paths |
+| Silkscreen: lines and arcs with their width, and filled shapes for the rest | `F.SilkS` or `B.SilkS`; in the footprint of the part, when the drawing names one | Silkscreen lines and paths, and the filled shapes as in the table above |
+| Glue of a side | `F.Adhes` or `B.Adhes` | Note lines and paths with the name of the file; a note for filled shapes |
+| Assembly drawing of a side, and the bodies of its parts in a component layer | `F.Fab` or `B.Fab`, in the footprint of the part it names | Fabrication paths |
 | Courtyards of a component layer | `F.CrtYd` or `B.CrtYd`, in the footprint of the part | Courtyard outlines of the part |
 | Other outlines, and pins with their number and function | A user layer with the name of the file and of what it is | Notes with lines and texts; a note for the marks |
-| Drill maps and every other drawing | A user layer with the file's name | A note |
+| Drill maps and every other drawing without a side | A user layer with the file's name | A note: Circuit JSON puts each drawing on the top or the bottom |
 
 A file is a courtyard only when it says so. KiCad's own export calls its courtyard layers "user", so
 they come back as user layers, beside the courtyards of the component layers.

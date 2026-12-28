@@ -6,21 +6,27 @@
 //! A pad whose own shape is a paste opening says it has paste ([`PadPaste::Own`] of 0) and the
 //! opening is not drawn a second time; the other pads of a side with a paste file say they have
 //! none, and every opening that is not a pad's shape stays a filled area of its own.
+//!
+//! On the silkscreen and the other layers, a draw with a round aperture is a line or an arc as
+//! wide as the aperture, and draws that go on where the last one ended are one path. Our board
+//! `tests/fab-set` shows it: KiCad 10.0.9 plots each of its lines as such a draw, with the line's
+//! own ends and width. What would look different as a line stays a filled area.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use board_model::{
     Board, Contour, CopperItem, Graphic, HorizontalAnchor, Layer, LayerKind, LayerPurpose,
-    PadPaste, Severity, Side, StrokeFont, Text, TextAnchor, TextFont, VerticalAnchor,
+    PadPaste, Segment, Severity, Side, StrokeFont, Text, TextAnchor, TextFont, VerticalAnchor,
     KICAD_LINE_PITCH,
 };
 
-use crate::assemble::{areas_of, Notes};
+use crate::assemble::{areas_of, image, uncut, Notes};
 use crate::component::listed;
-use crate::layer::{Fields, LayerFile, OutlineDraw};
+use crate::layer::{Fields, LayerFile, Object, OutlineDraw, Path};
 use crate::shape::{self, Area, Bounds};
 
-/// The most areas the paste and drawing layers of one set add together.
+/// The most areas, lines, and arcs the paste and drawing layers of one set add together.
 const MAX_DRAWN: usize = 500_000;
 /// The grid, in mm, on which pads are looked up by the middle of their box.
 const CELL: f64 = 0.01;
@@ -38,8 +44,10 @@ const MAX_MERGED: usize = 20_000;
 /// place of a pin; both sizes are ours.
 const PIN_TEXT: f64 = 0.3;
 const PIN_PEN: f64 = 0.05;
-/// Ends of an outline's draws this close (mm) meet: an arc's ends are rounded with its center.
-const JOINED: f64 = 1e-3;
+/// Ends of draws this close (mm) meet: an arc's ends are rounded with its center. A little under
+/// 0.001 mm, the tolerance of this repository, so that rounding never makes a joined path one with
+/// a gap.
+const JOINED: f64 = 9e-4;
 /// The most letters of a pin's number and function that are written beside it.
 const MAX_PIN_TEXT: usize = 64;
 
@@ -195,6 +203,262 @@ fn groups(
         .map(|areas| areas.into_iter().map(|a| vec![a]).collect()))
 }
 
+/// One thing on a drawing layer, with the part its `.C` names.
+enum Piece {
+    /// A line or arc of a round pen of this width.
+    Line {
+        segment: Segment,
+        width: f64,
+        part: Option<Arc<str>>,
+    },
+    Fill {
+        areas: Vec<Area>,
+        part: Option<Arc<str>>,
+    },
+}
+
+/// The draws of the silkscreen and drawing layers that did not become lines, by the reason, and
+/// the drawings that lost their part with it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Kept {
+    /// Drawn with an aperture that is not a circle.
+    odd: usize,
+    /// They end where they start: a dot has no line.
+    dots: usize,
+    /// A clear object after them may take a part of them away.
+    cut: usize,
+    /// On a layer that draws what is not there.
+    negative: usize,
+    /// Drawn with a circle of size zero, which leaves no ink.
+    nothing: usize,
+    /// Drawings with a `.C` that are cut or on a negative layer.
+    untied: usize,
+}
+
+impl Kept {
+    fn add(&mut self, more: Kept) {
+        for (count, more) in [
+            (&mut self.odd, more.odd),
+            (&mut self.dots, more.dots),
+            (&mut self.cut, more.cut),
+            (&mut self.negative, more.negative),
+            (&mut self.nothing, more.nothing),
+            (&mut self.untied, more.untied),
+        ] {
+            *count = count.saturating_add(more);
+        }
+    }
+
+    fn notes(&self, notes: &mut Notes) {
+        let reasons = [
+            (self.odd, "drawn with an aperture that is not round"),
+            (self.dots, "dots, which end where they start"),
+            (self.cut, "where a clear object can cut them"),
+            (self.negative, "on a layer that draws what is not there"),
+        ];
+        let said: Vec<String> = reasons
+            .iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, why)| format!("{count} {why}"))
+            .collect();
+        if !said.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "draws on the silkscreen and drawing layers that are kept as filled areas, not \
+                     as lines: {}",
+                    board_model::english_list(&said, board_model::Conjunction::And)
+                ),
+            );
+        }
+        if self.nothing > 0 {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "{} draw(s) on the silkscreen and drawing layers with a round aperture of size \
+                     zero leave no ink and were omitted",
+                    self.nothing
+                ),
+            );
+        }
+        if self.untied > 0 {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{} drawing(s) of parts are combined with others by clear objects or a \
+                     negative layer: what they draw is kept, and their tie to a part was omitted",
+                    self.untied
+                ),
+            );
+        }
+    }
+}
+
+/// Whether an object is a draw, not a flash or a region.
+fn is_draw(object: &Object) -> bool {
+    matches!(object.path, Some(Path::Stroke(_)))
+}
+
+/// What a dark object that nothing cuts is in the design.
+fn piece(object: &Object, kept: &mut Kept) -> Option<Piece> {
+    let part = object.part.clone();
+    if let Some(Path::Stroke(segment)) = &object.path {
+        let moves = match segment {
+            Segment::Line { from, to } => shape::dist(*from, *to) > shape::SAME,
+            // An arc that ends where it starts is a whole circle.
+            Segment::Arc { .. } => true,
+        };
+        let count = match object.pen {
+            Some(width) if width > 0.0 && moves => {
+                return Some(Piece::Line {
+                    segment: segment.clone(),
+                    width,
+                    part,
+                });
+            }
+            Some(width) if width > 0.0 => &mut kept.dots,
+            Some(_) => {
+                kept.nothing = kept.nothing.saturating_add(1);
+                return None;
+            }
+            None => &mut kept.odd,
+        };
+        *count = count.saturating_add(1);
+    }
+    Some(Piece::Fill {
+        areas: object.areas.clone(),
+        part,
+    })
+}
+
+/// The silkscreens of a set with what each holds, by their index in [`Board::layers`]. They are
+/// read with the layers of the board and drawn when all parts are known.
+#[derive(Default)]
+pub(crate) struct Legends {
+    layers: Vec<(usize, Vec<Piece>)>,
+    kept: Kept,
+}
+
+impl Legends {
+    /// Reads a silkscreen that draws its ink.
+    pub(crate) fn read(
+        &mut self,
+        layer: usize,
+        objects: &[Object],
+    ) -> Result<(), shape::BooleanFailed> {
+        let found = apart(objects, &mut self.kept)?;
+        self.layers.push((layer, found));
+        Ok(())
+    }
+}
+
+/// What a drawing layer holds; a negative one is one picture. `None` when a negative layer has no
+/// board area.
+fn pieces(
+    extra: &Extra<'_>,
+    board_area: Option<&Area>,
+    kept: &mut Kept,
+) -> Result<Option<Vec<Piece>>, shape::BooleanFailed> {
+    let objects = &extra.file.objects;
+    if !extra.negative {
+        return apart(objects, kept).map(Some);
+    }
+    let Some(groups) = groups(extra, board_area)? else {
+        return Ok(None);
+    };
+    kept.add(Kept {
+        negative: objects.iter().filter(|o| is_draw(o)).count(),
+        untied: objects.iter().filter(|o| o.part.is_some()).count(),
+        ..Kept::default()
+    });
+    Ok(Some(groups.into_iter().map(fill).collect()))
+}
+
+/// Areas of no part.
+fn fill(areas: Vec<Area>) -> Piece {
+    Piece::Fill { areas, part: None }
+}
+
+/// What the objects of a layer draw. Those that a clear one can cut become one picture; the others
+/// stay apart.
+fn apart(objects: &[Object], kept: &mut Kept) -> Result<Vec<Piece>, shape::BooleanFailed> {
+    let mut counts = Kept::default();
+    let mut out = Vec::new();
+    let mut others: Vec<Object> = Vec::new();
+    for (object, whole) in objects.iter().zip(uncut(objects)) {
+        if whole {
+            out.extend(piece(object, &mut counts));
+            continue;
+        }
+        if object.dark {
+            counts.cut = counts.cut.saturating_add(usize::from(is_draw(object)));
+            let named = usize::from(object.part.is_some());
+            counts.untied = counts.untied.saturating_add(named);
+        }
+        others.push(object.clone());
+    }
+    // Clear objects alone draw nothing.
+    if others.iter().any(|o| o.dark) {
+        out.extend(image(&others)?.into_iter().map(|area| fill(vec![area])));
+    }
+    kept.add(counts);
+    Ok(out)
+}
+
+/// Whether a run of draws ends where it starts.
+fn closed(contour: &Contour) -> bool {
+    match (contour.segments.first(), contour.segments.last()) {
+        (Some(first), Some(last)) => {
+            shape::dist(shape::ends(first).0, shape::ends(last).1) <= JOINED
+        }
+        _ => false,
+    }
+}
+
+/// Whether `next` starts where the last draw of an open run ended.
+fn goes_on(contour: &Contour, next: &Segment) -> bool {
+    !closed(contour)
+        && contour
+            .segments
+            .last()
+            .is_some_and(|last| shape::dist(shape::ends(last).1, shape::ends(next).0) <= JOINED)
+}
+
+/// Draws a line or arc: as the next piece of the last path when it goes on from there on the same
+/// layer, as wide and of the same part, else as a path of its own.
+fn draw(
+    graphics: &mut Vec<Graphic>,
+    layer: usize,
+    segment: Segment,
+    width: f64,
+    owner: Option<String>,
+) {
+    if let Some(Graphic::Path {
+        layer: last_layer,
+        contour,
+        width: last_width,
+        owner: last_owner,
+    }) = graphics.last_mut()
+    {
+        if *last_layer == layer
+            && *last_width == width
+            && *last_owner == owner
+            && goes_on(contour, &segment)
+        {
+            contour.segments.push(segment);
+            return;
+        }
+    }
+    graphics.push(Graphic::Path {
+        layer,
+        contour: Contour {
+            segments: vec![segment],
+        },
+        width,
+        owner,
+    });
+}
+
 /// A surface pad that may be a paste opening's shape.
 struct Candidate<'a> {
     /// Its index in [`Board::copper`].
@@ -344,13 +608,53 @@ fn same(pad: &[Contour], opening: &[Area], compared: &mut usize) -> bool {
     .all(|left| left.is_ok_and(|left| size(&left) <= slack))
 }
 
-/// Adds the extra layers to the board.
+/// Draws the silkscreens, and adds the extra layers to the board.
 pub(crate) fn add(
     board: &mut Board,
+    legends: Legends,
     extras: &[Extra<'_>],
     board_area: Option<&Area>,
     notes: &mut Notes,
 ) {
+    let parts = parts_by_name(board);
+    let mut kept = legends.kept;
+    // The drawings whose part is not there, or there more than once, and the names of those parts.
+    let mut strays = 0usize;
+    let mut strange: BTreeSet<String> = BTreeSet::new();
+    let mut tie = |part: Option<Arc<str>>| {
+        let name = part?;
+        if parts.get(&*name).copied().flatten().is_some() {
+            return Some(name.to_string());
+        }
+        strays = strays.saturating_add(1);
+        if !strange.contains(&*name) {
+            strange.insert(name.to_string());
+        }
+        None
+    };
+    // The limits of the file and the set bound the silkscreens, as they do in a package.
+    for (layer, found) in legends.layers {
+        for piece in found {
+            match piece {
+                Piece::Line {
+                    segment,
+                    width,
+                    part,
+                } => draw(&mut board.graphics, layer, segment, width, tie(part)),
+                Piece::Fill { areas, part } => {
+                    let owner = tie(part);
+                    board
+                        .graphics
+                        .extend(areas.into_iter().map(|a| Graphic::Area {
+                            layer,
+                            contour: a.outer,
+                            holes: a.holes,
+                            owner: owner.clone(),
+                        }));
+                }
+            }
+        }
+    }
     let mut pads = Pads::new(&board.copper, &board.layers);
     // The sides, top first, that have a paste file, and those whose openings are not all read.
     let mut pasted = [false; 2];
@@ -362,8 +666,14 @@ pub(crate) fn add(
         let paste = extra.meaning.kind == LayerKind::Paste;
         let top = extra.meaning.side == Some(Side::Top);
         let at = usize::from(!top);
-        let groups = match groups(extra, board_area) {
-            Ok(Some(groups)) => groups,
+        let found = if paste {
+            groups(extra, board_area)
+                .map(|groups| groups.map(|g| g.into_iter().map(fill).collect::<Vec<_>>()))
+        } else {
+            pieces(extra, board_area, &mut kept)
+        };
+        let found = match found {
+            Ok(Some(found)) => found,
             failed => {
                 let why = if failed.is_ok() {
                     "it is drawn as what is not there, and the set has no profile to take it from"
@@ -386,7 +696,7 @@ pub(crate) fn add(
         if let (true, Some(side)) = (paste, pasted.get_mut(at)) {
             *side = true;
         }
-        if let Some(work) = extra.meaning.work.filter(|_| !groups.is_empty()) {
+        if let Some(work) = extra.meaning.work.filter(|_| !found.is_empty()) {
             notes.add(
                 Severity::Warning,
                 format!(
@@ -405,7 +715,24 @@ pub(crate) fn add(
             pair: None,
             counts: None,
         });
-        for group in groups {
+        for piece in found {
+            let (group, part) = match piece {
+                Piece::Fill { areas, part } => (areas, part),
+                Piece::Line {
+                    segment,
+                    width,
+                    part,
+                } => {
+                    if drawn >= MAX_DRAWN {
+                        over = over.saturating_add(1);
+                    } else {
+                        drawn += 1;
+                        draw(&mut board.graphics, layer, segment, width, tie(part));
+                    }
+                    continue;
+                }
+            };
+            let owner = tie(part);
             if paste {
                 if let Some(index) = pads.take(top, &group) {
                     board.pad_paste.insert(index, PadPaste::Own(0.0));
@@ -425,7 +752,7 @@ pub(crate) fn add(
                     layer,
                     contour: area.outer,
                     holes: area.holes,
-                    owner: None,
+                    owner: owner.clone(),
                 });
             }
         }
@@ -442,8 +769,20 @@ pub(crate) fn add(
         notes.add(
             Severity::Dropped,
             format!(
-                "{over} area(s) of the paste and drawing layers past the first {MAX_DRAWN} were \
-                 omitted"
+                "{over} area(s) and line(s) of the paste and drawing layers past the first \
+                 {MAX_DRAWN} were omitted"
+            ),
+        );
+    }
+    kept.notes(notes);
+    if strays > 0 {
+        let names: Vec<String> = strange.into_iter().collect();
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{strays} drawing(s) name a part that the board does not have, or has more than \
+                 once, so their tie to it was omitted: {}",
+                listed(&names)
             ),
         );
     }
@@ -482,22 +821,14 @@ struct Chain<'a> {
 
 impl Chain<'_> {
     fn closed(&self) -> bool {
-        match (self.contour.segments.first(), self.contour.segments.last()) {
-            (Some(first), Some(last)) => {
-                shape::dist(shape::ends(first).0, shape::ends(last).1) <= JOINED
-            }
-            _ => false,
-        }
+        closed(&self.contour)
     }
 
     fn takes(&self, draw: &OutlineDraw) -> bool {
         self.first.function == draw.function
             && self.first.part == draw.part
             && self.first.width == draw.width
-            && !self.closed()
-            && self.contour.segments.last().is_some_and(|last| {
-                shape::dist(shape::ends(last).1, shape::ends(&draw.segment).0) <= JOINED
-            })
+            && goes_on(&self.contour, &draw.segment)
     }
 }
 
@@ -536,7 +867,17 @@ fn pin_text(pin: &Fields) -> (String, bool) {
     )
 }
 
+/// The layer of the assembly drawing of a side, when the set has one.
+fn assembly_layer(board: &Board, side: Side) -> Option<usize> {
+    board.layers.iter().position(|l| {
+        l.kind == LayerKind::Other
+            && l.side == Some(side)
+            && l.purpose == Some(LayerPurpose::Assembly)
+    })
+}
+
 /// Draws the outlines and the pins of the component layers (6.9), each kind on a layer of its own.
+/// The body of a part belongs on the assembly drawing of its side, when the set has one.
 /// A pin is only a place with a name here: it does not make the copper there a pad of the part,
 /// which only the copper file's own `.P` does.
 pub(crate) fn add_components(
@@ -546,6 +887,8 @@ pub(crate) fn add_components(
 ) {
     let parts = parts_by_name(board);
     let (mut outlines, mut pins, mut over, mut shortened) = (0usize, 0usize, 0usize, 0usize);
+    // The outlines that are on an assembly drawing.
+    let mut bodies = 0usize;
     let mut open: Vec<String> = Vec::new();
     let mut unowned: BTreeSet<String> = BTreeSet::new();
     let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
@@ -578,6 +921,7 @@ pub(crate) fn add_components(
         let chains = chains(&file.outlines);
         let kind = |chain: &Chain<'_>| chain.first.function.get(1).cloned().unwrap_or_default();
         let types = outline_types();
+        let assembly = assembly_layer(board, *side);
         for (word, purpose, words) in &types {
             let mut layer = None;
             for chain in chains.iter().filter(|c| kind(c) == *word) {
@@ -585,10 +929,17 @@ pub(crate) fn add_components(
                     over = over.saturating_add(1);
                     continue;
                 }
-                let layer = *layer.get_or_insert_with(|| {
-                    add_layer(board, format!("{name} ({words})"), *side, purpose.clone())
-                });
                 let owner = part(chain.first.part.as_ref()).map(|(_, refdes)| refdes);
+                let body = *purpose == LayerPurpose::Body3D && owner.is_some();
+                let layer = match assembly.filter(|_| body) {
+                    Some(assembly) => {
+                        bodies = bodies.saturating_add(1);
+                        assembly
+                    }
+                    None => *layer.get_or_insert_with(|| {
+                        add_layer(board, format!("{name} ({words})"), *side, purpose.clone())
+                    }),
+                };
                 if !chain.closed() {
                     open.push(owner.clone().unwrap_or_else(|| "(no part)".into()));
                 }
@@ -670,11 +1021,21 @@ pub(crate) fn add_components(
             });
         }
     }
-    if outlines > 0 || pins > 0 {
+    if bodies > 0 {
         notes.add(
             Severity::Info,
             format!(
-                "{outlines} outline(s) and {pins} pin(s) of the component layers are drawn on \
+                "{bodies} body outline(s) of parts in the component layers are drawn on the \
+                 assembly drawing of their side"
+            ),
+        );
+    }
+    let own = outlines.saturating_sub(bodies);
+    if own > 0 || pins > 0 {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{own} outline(s) and {pins} pin(s) of the component layers are drawn on \
                  layers of their own; a pin's number and function stand beside it in letters of \
                  {PIN_TEXT} mm, and its copper is no pad of the part unless the copper file says so"
             ),
@@ -732,3 +1093,7 @@ pub(crate) fn add_components(
         );
     }
 }
+
+#[cfg(test)]
+#[path = "design_tests.rs"]
+mod design_tests;

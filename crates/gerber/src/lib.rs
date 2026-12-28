@@ -31,7 +31,8 @@
 //! flash that matches no hole so is named in an Info note, and a set with no X2 drill file says
 //! that square holes read as round. Dark and clear polarity, negative layers, step-and-repeat and
 //! block apertures are resolved into plain areas. Paste and other roles are left out with a note,
-//! except by [`read_set_for_design`], which keeps paste and assembly and fabrication drawings.
+//! except by [`read_set_for_design`], which keeps paste and drawings, and the draws of a round
+//! aperture on the silkscreen and the drawing layers as lines and arcs.
 //!
 //! Gerber X3 component layers (`.FileFunction` `Component,L<p>,(Top|Bot)`, Layer Format 6.9) give
 //! the parts: one [`board_model::Placement`] per `ComponentMain` flash, from its object attributes

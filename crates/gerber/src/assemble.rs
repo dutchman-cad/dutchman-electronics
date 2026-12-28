@@ -1155,6 +1155,7 @@ pub(crate) fn read_set(
     let none_taken = BTreeSet::new();
     let mut region_checks_left = MAX_REGION_NET_CHECKS;
     let mut unnamed_areas = 0usize;
+    let mut legends = design::Legends::default();
 
     for (key, (role, name, file)) in &by_role {
         let negative = is_negative(role, name, file);
@@ -1258,7 +1259,14 @@ pub(crate) fn read_set(
                 .collect();
             rest.as_slice()
         };
-        let areas = match areas_of(objects, want_image, board_area.as_ref()) {
+        // A design file has the lines of a silkscreen, which are drawn once the parts are known.
+        let areas = if design && want_image && matches!(role, Role::Legend(_)) {
+            let read = legends.read(board.layers.len(), objects);
+            read.map(|()| Some(Vec::new()))
+        } else {
+            areas_of(objects, want_image, board_area.as_ref())
+        };
+        let areas = match areas {
             Ok(Some(a)) => a,
             Ok(None) => {
                 notes.add(
@@ -1564,7 +1572,13 @@ pub(crate) fn read_set(
         .chain(placements.iter().map(|(n, _)| n.to_string()))
         .chain(extras.iter().map(|e| e.name.to_string()))
         .collect();
-    design::add(&mut board, &extras, board_area.as_ref(), &mut notes);
+    design::add(
+        &mut board,
+        legends,
+        &extras,
+        board_area.as_ref(),
+        &mut notes,
+    );
     if design {
         design::add_components(&mut board, &component_files, &mut notes);
     }
@@ -1793,23 +1807,43 @@ pub(crate) fn areas_of(
     shape::subtract(std::slice::from_ref(board_area), &cuts).map(Some)
 }
 
-/// The image of a layer's objects. A dark object that no later clear object can touch is kept
-/// with its exact arcs; the others, and the clear ones, go through the boolean operations.
-pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
-    let bounds: Vec<Option<Bounds>> = objects
-        .iter()
-        .map(|o| o.areas.iter().filter_map(Area::bounds).reduce(Bounds::join))
-        .collect();
+fn bounds_of(object: &Object) -> Option<Bounds> {
+    let areas = object.areas.iter();
+    areas.filter_map(Area::bounds).reduce(Bounds::join)
+}
+
+/// Whether each object is a dark one that no later clear object can touch, so that what it draws
+/// is there whole. Past the limit on checks, no object of a layer with clear ones is.
+pub(crate) fn uncut(objects: &[Object]) -> Vec<bool> {
     let clear: Vec<(usize, Bounds)> = objects
         .iter()
         .enumerate()
         .filter(|(_, o)| !o.dark)
-        .filter_map(|(i, _)| bounds.get(i).copied().flatten().map(|b| (i, b)))
+        .filter_map(|(i, o)| bounds_of(o).map(|b| (i, b)))
         .collect();
+    let dark = objects.iter().filter(|o| o.dark).count();
+    let check_all = dark.saturating_mul(clear.len()) <= MAX_OVERLAP_CHECKS;
+    let touched = |i: usize, o: &Object| {
+        !clear.is_empty()
+            && (!check_all
+                || bounds_of(o)
+                    .is_some_and(|b| clear.iter().any(|(j, cb)| *j > i && cb.overlaps(&b))))
+    };
+    objects
+        .iter()
+        .enumerate()
+        .map(|(i, o)| o.dark && !touched(i, o))
+        .collect()
+}
+
+/// The image of a layer's objects. A dark object that no later clear object can touch is kept
+/// with its exact arcs; the others, and the clear ones, go through the boolean operations.
+pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
+    let no_clear = !objects.iter().any(|o| !o.dark && bounds_of(o).is_some());
     // Bound preprocessing separately from the writer's drawing budget. If union
     // would require too much tessellation, retain exact areas for the writer to
     // charge and report, rather than allocating an unbounded polygon union.
-    let union_points = if clear.is_empty() && objects.len() > 1000 {
+    let union_points = if no_clear && objects.len() > 1000 {
         objects
             .iter()
             .flat_map(|o| &o.areas)
@@ -1821,7 +1855,7 @@ pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFaile
     } else {
         usize::MAX
     };
-    if clear.is_empty() && objects.len() > 1000 && union_points <= 2_000_000 {
+    if no_clear && objects.len() > 1000 && union_points <= 2_000_000 {
         // Dense plotted curves share round ends. Union before the writer charges its
         // drawing budget, rather than charging every overlapping stadium separately.
         // Parser object/segment limits still bound this operation.
@@ -1832,29 +1866,19 @@ pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFaile
             .collect();
         return shape::render(&draws);
     }
-    if clear.is_empty() {
+    if no_clear {
         return Ok(objects
             .iter()
             .flat_map(|o| o.areas.iter().cloned())
             .collect());
     }
-    let dark = objects.iter().filter(|o| o.dark).count();
-    let check_all = dark.saturating_mul(clear.len()) <= MAX_OVERLAP_CHECKS;
     let mut exact: Vec<Area> = Vec::new();
     let mut involved: Vec<(bool, &Area)> = Vec::new();
-    for (i, o) in objects.iter().enumerate() {
-        if !o.dark {
-            involved.extend(o.areas.iter().map(|a| (false, a)));
-            continue;
-        }
-        let Some(b) = bounds.get(i).copied().flatten() else {
-            continue;
-        };
-        let touched = !check_all || clear.iter().any(|(j, cb)| *j > i && cb.overlaps(&b));
-        if touched {
-            involved.extend(o.areas.iter().map(|a| (true, a)));
-        } else {
+    for (o, whole) in objects.iter().zip(uncut(objects)) {
+        if whole {
             exact.extend(o.areas.iter().cloned());
+        } else {
+            involved.extend(o.areas.iter().map(|a| (o.dark, a)));
         }
     }
     exact.extend(shape::render(&involved)?);
@@ -2719,6 +2743,8 @@ mod crosscheck_tests {
                 areas: vec![Area::solid(contour.clone())],
                 path: Some(Path::Region(contour)),
                 net: Some(net.into()),
+                pen: None,
+                part: None,
             }
         };
         let region_net = |area: &Area, objects: &[Object]| {
@@ -2788,6 +2814,8 @@ mod crosscheck_tests {
                 dark: true,
                 path: None,
                 net: None,
+                pen: None,
+                part: None,
                 areas: vec![Area::solid(shape::circle(Point::default(), 1_000_000.0))],
             };
             1001
@@ -2806,6 +2834,8 @@ mod crosscheck_tests {
                 dark: true,
                 path: None,
                 net: None,
+                pen: None,
+                part: None,
                 areas: vec![Area::solid(shape::stadium(
                     Point {
                         x: f64::from(i) * 0.01,
