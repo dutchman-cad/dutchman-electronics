@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use board_model::crossings::CrossingBudget;
 use board_model::{Contour, Point, Segment};
 
 use crate::aperture::{self, Aperture, Macro, MacroWork};
@@ -47,6 +48,10 @@ pub(crate) const MAX_ATTRIBUTE_VALUE: usize = 1024;
 pub(crate) const MAX_ATTRIBUTE_FIELDS: usize = 64;
 /// The most distinct unused attribute names one file's information note lists.
 const MAX_UNUSED_NAMES: usize = 32;
+/// The most regions left out for their crossings that get a note of their own; more are counted.
+const MAX_NAMED_REGIONS: usize = 20;
+/// The most characters of a net's name in such a note.
+const MAX_NAMED_NET: usize = 200;
 /// Object attributes the reader takes (5.6): net, pin, and component. Those of the component
 /// family (`.C…`) are counted by the component notes.
 const READ_OBJECT: [&str; 3] = [".N", ".P", ".C"];
@@ -305,6 +310,8 @@ struct Counts {
     outlines_left_out: usize,
     /// `ComponentPin` flashes without a `.P`, clear, or inside a block or step and repeat.
     pins_left_out: usize,
+    /// Region contours that cross themselves too often, so that they were left out.
+    crossed_regions: usize,
     /// Attribute commands (and aperture functions) read into no part of the board, by what they
     /// are called, for one information note; at most [`MAX_UNUSED_NAMES`] names, the rest in
     /// `unused_more`.
@@ -385,6 +392,8 @@ pub(crate) struct SetBudget {
     segments: usize,
     points: usize,
     macros: MacroWork,
+    /// The crossings that the regions of all files may have.
+    crossings: CrossingBudget,
 }
 
 impl Default for SetBudget {
@@ -394,6 +403,7 @@ impl Default for SetBudget {
             segments: MAX_SET_SEGMENTS,
             points: MAX_SET_POINTS,
             macros: MacroWork::default(),
+            crossings: CrossingBudget::default(),
         }
     }
 }
@@ -476,6 +486,7 @@ fn read_within(
     set.segments = set.segments.saturating_sub(r.total_segments);
     set.points = set.points.saturating_sub(r.total_points);
     set.macros = r.set.macros;
+    set.crossings = r.set.crossings;
     result
 }
 
@@ -1656,11 +1667,20 @@ impl Reader {
                 continue;
             }
             let net = self.region_net();
+            let areas = match shape::resolve_region(&c, &mut self.set.crossings) {
+                Ok(areas) => areas,
+                Err(shape::Unresolved::Crossings) => {
+                    self.leave_out_region(&c, net.as_deref());
+                    continue;
+                }
+                Err(shape::Unresolved::Failed) => {
+                    return Err("a region could not be resolved into filled areas".into());
+                }
+            };
             let part = self.part();
             self.push(Object {
                 dark: self.dark,
-                areas: shape::resolve_region(&c)
-                    .map_err(|_| "a region could not be resolved into filled areas".to_string())?,
+                areas,
                 path: Some(Path::Region(c)),
                 net,
                 pen: None,
@@ -1671,6 +1691,36 @@ impl Reader {
             }
         }
         Ok(())
+    }
+
+    /// Names a region contour that crosses itself too often to be filled, by its place and net.
+    fn leave_out_region(&mut self, contour: &Contour, net: Option<&str>) {
+        self.counts.crossed_regions = self.counts.crossed_regions.saturating_add(1);
+        if self.counts.crossed_regions > MAX_NAMED_REGIONS {
+            return;
+        }
+        let what = if self.dark {
+            "region"
+        } else {
+            "clearing region"
+        };
+        let of = match net {
+            Some(net) => {
+                let shown: String = net.chars().take(MAX_NAMED_NET).collect();
+                format!(" of net {shown}")
+            }
+            None => String::new(),
+        };
+        let at = shape::contour_bounds(contour).map_or(self.contour_start, |b| {
+            pt((b.min.x + b.max.x) / 2.0, (b.min.y + b.max.y) / 2.0)
+        });
+        self.note(format!(
+            "a {what}{of} around ({:.3}, {:.3}) mm with {} edges was omitted: its outline crosses \
+             itself too many times, or has too many edges in one place",
+            at.x,
+            at.y,
+            contour.segments.len()
+        ));
     }
 
     fn finish(&mut self) -> Result<LayerFile, String> {
@@ -1702,6 +1752,12 @@ impl Reader {
             let n = self.counts.odd_draws;
             self.note(format!(
                 "{n} draw(s) or arc(s) with an aperture that cannot draw them were omitted"
+            ));
+        }
+        if self.counts.crossed_regions > MAX_NAMED_REGIONS {
+            let n = self.counts.crossed_regions - MAX_NAMED_REGIONS;
+            self.note(format!(
+                "{n} more region(s) whose outline crosses itself too many times were omitted"
             ));
         }
         if self.counts.uneven_arcs > 0 {
@@ -1889,6 +1945,7 @@ mod tests {
             segments: 100,
             points: 1_000,
             macros: MacroWork::default(),
+            crossings: CrossingBudget::default(),
         };
         let first = read_in_set(text.as_bytes(), &mut set).expect("fits");
         assert_eq!(first.objects.len(), 4);
@@ -1902,6 +1959,30 @@ mod tests {
         assert!(own.objects.is_empty());
         assert_eq!(own.function, first.function);
         assert_eq!(own.drawing_counts, first.drawing_counts);
+    }
+
+    // Original hand-written CC0 text: a figure eight, which crosses itself once.
+    #[test]
+    fn the_files_of_a_set_share_one_budget_of_crossings() {
+        let text = format!(
+            "{HEAD}G36*X0Y0D02*X4000000Y4000000D01*X4000000Y0D01*X0Y5000000D01*X0Y0D01*G37*M02*"
+        );
+        let mut set = SetBudget {
+            crossings: CrossingBudget::of(1),
+            ..SetBudget::default()
+        };
+        let first = read_in_set(text.as_bytes(), &mut set).expect("fits");
+        assert_eq!((first.objects.len(), first.warnings.len()), (1, 0));
+        assert_eq!(set.crossings.crossings(), 0);
+        let second = read_in_set(text.as_bytes(), &mut set).expect("the region is left out");
+        assert!(second.objects.is_empty());
+        assert_eq!(
+            second.warnings,
+            [
+                "a region around (2.000, 2.500) mm with 4 edges was omitted: its outline crosses \
+                 itself too many times, or has too many edges in one place"
+            ]
+        );
     }
 
     // Original hand-written CC0 text: one square, whose 4 lines count as 5 points.

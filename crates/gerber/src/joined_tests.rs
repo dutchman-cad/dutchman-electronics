@@ -18,7 +18,7 @@ fn self_touching_region_counters_survive_rendering() {
         pt(1.0, 1.0),
         pt(0.0, 0.0),
     ]);
-    let result = resolve_region(&outline).unwrap();
+    let result = resolve_region(&outline, &mut CrossingBudget::default()).unwrap();
     let size: f64 = result
         .iter()
         .map(|a| to_polygon(a).unwrap().unsigned_area())

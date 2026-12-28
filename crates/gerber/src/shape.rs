@@ -11,6 +11,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 #[path = "joined.rs"]
 mod joined;
 
+use board_model::crossings::{CrossingBudget, Edge};
 use board_model::{Contour, Point, Segment};
 use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon};
 
@@ -848,9 +849,34 @@ pub(crate) fn subtract(base: &[Area], cuts: &[&Area]) -> Result<Vec<Area>, Boole
     Ok(from_multi(&result))
 }
 
+/// Why a region has no areas.
+#[derive(Debug)]
+pub(crate) enum Unresolved {
+    /// It crosses itself more often than what is left for the set allows, or has too many edges in
+    /// one place.
+    Crossings,
+    Failed,
+}
+
+/// Takes the crossings of a contour from `left`. False when there are too many of them to unite
+/// the contour with anything, itself included.
+pub(crate) fn allows(left: &mut CrossingBudget, contour: &Contour) -> bool {
+    let points = flatten(contour);
+    let edges: Vec<Edge> = edges(&points).collect();
+    // Flattened points lie as far off as `CHORD`, so what is closer than twice that is one place.
+    left.allows(&edges, 2.0 * CHORD)
+}
+
 /// Resolve cut-ins before the exact-area fast path can retain their doubled bridges.
 /// Simple contours with circular arcs keep their arcs and original coordinates.
-pub(crate) fn resolve_region(contour: &Contour) -> Result<Vec<Area>, BooleanFailed> {
+pub(crate) fn resolve_region(
+    contour: &Contour,
+    left: &mut CrossingBudget,
+) -> Result<Vec<Area>, Unresolved> {
+    // A contour with more points is never united: the boolean operations refuse it.
+    if flattened_points(contour) <= MAX_BOOLEAN_POINTS && !allows(left, contour) {
+        return Err(Unresolved::Crossings);
+    }
     let mut seen = std::collections::BTreeSet::new();
     let repeated = contour.segments.iter().any(|segment| {
         let p = ends(segment).0;
@@ -864,7 +890,7 @@ pub(crate) fn resolve_region(contour: &Contour) -> Result<Vec<Area>, BooleanFail
         .iter()
         .any(|s| matches!(s, Segment::Arc { .. }));
     if repeated || !has_arcs {
-        render(&[(true, &area)])
+        render(&[(true, &area)]).map_err(|_| Unresolved::Failed)
     } else {
         Ok(vec![area])
     }
