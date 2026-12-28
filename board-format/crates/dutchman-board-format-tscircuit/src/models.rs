@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
 use dutchman_board_model::{
-    Component, Document, Id, ModelFile, ModelFiles, ModelInstance, NoModelFile, Point, Side,
-    MODEL_FOLDER,
+    object_path, Component, Document, Id, ModelFile, ModelFiles, ModelInstance, NoModelFile, Point,
+    Side, MODEL_FOLDER,
 };
 use serde_json::{json, Value};
 
@@ -148,10 +148,11 @@ impl Models {
             }
         } else {
             for (id, resource) in resources {
+                let path = object_path("", "resources", id);
                 if !self.used.contains(id) {
-                    loss(notes, &format!("/resources/{id}"));
+                    loss(notes, &path);
                 } else if resource.license.is_some() {
-                    loss(notes, &format!("/resources/{id}/license"));
+                    loss(notes, &format!("{path}/license"));
                 }
                 growth.report(notes)?;
             }

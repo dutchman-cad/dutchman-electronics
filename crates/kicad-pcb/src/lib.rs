@@ -169,6 +169,29 @@ pub fn read_for_design(bytes: &[u8], variables: &Variables) -> Result<ReadOutcom
     )
 }
 
+/// [`read_for_design`] with explicit board-layer roles. All that is not on a mapped layer is as
+/// without the mapping ([`board_model::map_design`]): the notes for people, the zones and their
+/// settings, the locks, and the groups.
+pub fn read_for_design_mapped(
+    bytes: &[u8],
+    variables: &Variables,
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, ReadError> {
+    if mapping.0.is_empty() {
+        return read_for_design(bytes, variables);
+    }
+    let (root, old) = match parse(bytes)? {
+        Parsed::Board(root, old) => (root, old),
+        Parsed::Unsupported(message) => return Ok(unsupported(message)),
+    };
+    let listed = reader::layer_list::list(&root);
+    let named = mapping.checked(&listed)?;
+    let mut out = reader::read(root, old.as_ref(), variables, false, true, &named)?;
+    let how = board_model::DesignMapping::default();
+    board_model::map_design(&mut out, &listed, mapping, how)?;
+    Ok(out)
+}
+
 /// Reads texts as KiCad STEP displays them: board-level properties are not expanded.
 /// The ordinary reader retains the editor display behavior.
 pub fn read_for_step(bytes: &[u8], variables: &Variables) -> Result<ReadOutcome, ReadError> {
@@ -195,14 +218,18 @@ fn read_for_display(
         Parsed::Board(root, old) => {
             reader::read(root, old.as_ref(), variables, step, design, mapping)
         }
-        // The command line reports a Dropped note on an empty board as the reason.
-        Parsed::Unsupported(message) => Ok(ReadOutcome {
-            notes: vec![board_model::Note {
-                severity: board_model::Severity::Dropped,
-                message,
-            }],
-            ..ReadOutcome::default()
-        }),
+        Parsed::Unsupported(message) => Ok(unsupported(message)),
+    }
+}
+
+/// An empty board. The command line reports the Dropped note on it as the reason.
+fn unsupported(message: String) -> ReadOutcome {
+    ReadOutcome {
+        notes: vec![board_model::Note {
+            severity: board_model::Severity::Dropped,
+            message,
+        }],
+        ..ReadOutcome::default()
     }
 }
 

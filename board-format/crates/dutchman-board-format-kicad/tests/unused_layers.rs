@@ -203,8 +203,8 @@ fn notes_say_where_kicad_goes_by_connection() {
         ("vias/named", 1),
         ("vias/blind", 1),
         ("vias/bare", 1),
-        ("components/c/pads/1", 0),
-        ("components/c/pads/2", 1),
+        ("footprints/f/pads/1", 0),
+        ("footprints/f/pads/2", 1),
     ] {
         assert_eq!(flattened(&notes, path), count, "{path}");
     }
@@ -262,7 +262,7 @@ fn a_plated_pad_needs_copper_on_both_faces() {
     value["boards"]["b"]["footprints"]["f"]["pads"]["1"] = pad("1", 5.0, &["top"]);
     let (text, notes) = write(&value);
     assert_eq!(lists(&text, "pad").len(), 1);
-    let path = "/boards/b/components/c/pads/1".to_string();
+    let path = "/boards/b/footprints/f/pads/1".to_string();
     assert!(notes
         .iter()
         .any(|n| n.code == "target.feature_dropped" && n.field_paths.contains(&path)));
@@ -382,5 +382,5 @@ fn a_pad_keeps_its_rings_for_copper_that_reaches_only_them() {
     ] {
         assert!(pad.contains(layer), "{pad}");
     }
-    assert_eq!(flattened(&notes, "components/c/pads/2"), 0);
+    assert_eq!(flattened(&notes, "footprints/f/pads/2"), 0);
 }

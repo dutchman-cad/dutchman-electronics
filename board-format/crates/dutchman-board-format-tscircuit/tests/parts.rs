@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 const VALUE: &str = "/boards/b/components/c/value";
 const KIND: &str = "/boards/b/components/c/properties/source_kind";
-const NAME: &str = "/boards/b/components/c/footprint/name";
+const NAME: &str = "/boards/b/footprints/fp/name";
 
 struct Written {
     elements: Vec<Value>,

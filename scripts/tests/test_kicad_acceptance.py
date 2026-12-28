@@ -373,6 +373,33 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.nets([bare, via], data=data)['result'], 'wrong')
         self.assertEqual(self.nets([bare, via], self.PAD + '/net', data=data)['result'], 'noted')
 
+    def test_the_note_on_unknown_nets_accepts_the_objects_that_it_names(self):
+        data = board()
+        data['vias']['v']['net'] = {'state': 'unknown'}
+        data['components']['c']['pad_nets'] = {}
+        via, pad = record(None, 'VIA', '', 10, 20), record(None, 'R1', '2', 30, 21)
+
+        def nets(records, *paths, of=data, words='The original does not say which net this copper '
+                                                 'is on, so it has no net in the KiCad board.'):
+            said = check.Losses([{'message': words, 'paths': [f'{path}/net' for path in paths]}])
+            return check.compare_nets(check.neutral_points('b', of), records, said).result()
+
+        both = nets([via, pad], self.VIA, self.PAD)
+        self.assertEqual((both['result'], both['wrong'], len(both['noted'])), ('noted', [], 2))
+        # The command's own words for the pads of a KiCad board.
+        words = 'The original does not say which net this pad is on, and the new file says the same'
+        self.assertEqual(nets([via, pad], self.VIA, self.PAD, words=words)['wrong'], [])
+        # An object that the note does not name.
+        self.assertEqual(nets([via, pad], self.VIA)['wrong'],
+                         ['R1 p at (30, 21): unknown net became no net'])
+        # The note says that the pad has no net, so one that it has is made up.
+        self.assertEqual(nets([via, {**pad, 'net': 'GND'}], self.VIA, self.PAD)['wrong'],
+                         ['R1 p at (30, 21): unknown net became GND'])
+        # It is no excuse for a net that the document states and the file does not have.
+        self.assertEqual(nets([via, pad], self.VIA, self.PAD, of=board())['wrong'],
+                         ['R1 p at (30, 21): net none, expected GND',
+                          'via v at (10, 20): net none, expected SIG'])
+
     def test_bottom_parts_are_mirrored(self):
         placement = {'position': {'x': 5, 'y': 5}, 'rotation': 90, 'side': 'bottom'}
         x, y = check.placed(placement, 1, 2)
@@ -443,6 +470,50 @@ class CompareTests(unittest.TestCase):
         renamed = json.loads(json.dumps(JOB).replace('"Name": "F.Cu"}', '"Name": "Top side"}'))
         self.assertEqual(self.stackup(named, job=renamed)['text'], 'right')
         self.assertIn('F.Cu in place of Top side', self.stackup(named)['text'])
+
+    def test_a_source_without_a_stack(self):
+        def bare(**changes):
+            data = board()
+            data['stackup'] = {'nominal_thickness': 1.6, 'strata': [
+                {'id': 'a', 'layer': 'top', 'attributes': {}},
+                {'id': 'c', 'layer': 'bottom', 'attributes': {}},
+                {'id': 'unresolved-interior', 'attributes': {}}], **changes}
+            return data
+
+        def result(data, saved=None, stated=False, **general):
+            job = {**JOB, 'GeneralSpecs': {**JOB['GeneralSpecs'], **general}}
+            return check.compare_stackup('b', data, check.parse_job(json.dumps(job)), False,
+                                         losses(), saved, stated).result()
+        found = result(bare(), parsed())
+        self.assertEqual((found['text'], found['compared']), ('right', 3))
+        # The thickness and the copper layers must still agree.
+        self.assertEqual(result(bare(), BoardThickness=1.0)['text'],
+                         'wrong: board thickness 1.0 mm, expected 1.6 mm')
+        self.assertEqual(result(bare(), LayerNumber=4)['text'],
+                         'wrong: 4 copper layers, expected 2')
+        four = check.parse_board('(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) '
+                                 '(2 "B.Cu" signal)))')
+        self.assertIn('the copper layers are F.Cu, In1.Cu, B.Cu', result(bare(), four)['text'])
+        named = check.parse_board('(kicad_pcb (layers (0 "F.Cu" signal "Top side") '
+                                  '(2 "B.Cu" signal)))')
+        self.assertEqual(result(bare(), named)['text'], 'wrong: Top side in place of F.Cu')
+        data = bare()
+        data['layers']['top']['attributes'] = {'shown_name': 'Top side'}
+        self.assertEqual(result(data, named)['text'], 'right')
+        # Anything that the source does say of its stack is lost without one.
+        gone = 'wrong: no stack in the file'
+        strata = bare()['stackup']['strata']
+        self.assertEqual(result(bare(), stated=True)['text'], gone)
+        self.assertEqual(result(bare(edge_plating=True))['text'], gone)
+        self.assertEqual(result(bare(strata=strata[:2]))['text'], gone)
+        self.assertEqual(result(bare(strata=[*strata, {'id': 'd'}]))['text'], gone)
+        for key, value in [('thickness', 0.035), ('material', 'FR4'), ('finish', 'ENIG')]:
+            for i in range(3):
+                said = [{**sheet, key: value} if j == i else sheet
+                        for j, sheet in enumerate(strata)]
+                self.assertEqual(result(bare(strata=said))['text'], gone, (key, i))
+        self.assertTrue(check.has_stack(parsed(STACK)))
+        self.assertFalse(check.has_stack(parsed('(setup (pad_to_mask_clearance 0))')))
 
     def test_zones(self):
         data = board()
@@ -1512,6 +1583,126 @@ class ObjectTests(unittest.TestCase):
         other = '(fp_line (start 1 -7) (end 3 -7) (stroke (width 0.2)) (layer "F.Cu"))'
         self.assertEqual(tracks(other)['wrong'], ['track on F.Cu at (2, 7) is extra'])
 
+    def test_each_copper_line_of_a_part_is_compared_in_one_column(self):
+        owner = {'kind': 'component', 'id': 'c'}
+        arc = {'curve': {'type': 'arc', 'center': {'x': 10, 'y': 10}, 'radius': 2,
+                         'start_angle': 0, 'sweep': 90}}
+        triangle = [line((20, 5), (22, 5)), line((22, 5), (22, 7)), line((22, 7), (20, 5))]
+        none = {'state': 'unconnected'}
+        width = {'type': 'fixed', 'width': 0.2}
+        for name in ('R1', ''):
+            data = {**board(), 'components': {'c': {'designator': name}},
+                    'routes': {
+                        'r': {'layer': 'top', 'net': none, 'width': width, 'owner': owner,
+                              'path': [line((1, 5), (3, 5))]},
+                        'a': {'layer': 'top', 'net': none, 'width': width, 'owner': owner,
+                              'path': [arc]}},
+                    'graphics': {'g': {
+                        'layer': 'top', 'stroke': {'width': 0.2}, 'owner': owner,
+                        'geometry': {'type': 'path', 'path': [line((1, 8), (3, 8))]}}},
+                    'copper_regions': {'p': {'layer': 'top', 'net': none, 'owner': owner,
+                                             'regions': [{'outer': triangle}]}}}
+            pen = '(stroke (width 0.2)) (layer "F.Cu")'
+            route = f'(fp_line (start 1 -5) (end 3 -5) {pen})'
+            round_one = ('(fp_arc (start 12 -10) (mid 11.414214 -11.414214) (end 10 -12) '
+                         f'{pen})')
+            drawing = f'(fp_line (start 1 -8) (end 3 -8) {pen})'
+            area = ('(fp_poly (pts (xy 20 -5) (xy 22 -5) (xy 22 -7)) (stroke (width 0)) '
+                    '(fill yes) (layer "F.Cu"))')
+
+            def both(*items):
+                kept = parsed(f'(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" '
+                              f'"{name}") {" ".join(items)})')
+                strokes = check.neutral_drawings('b', data, ('.Cu',))[0]
+                routes = check.neutral_tracks('b', data)
+                alone = check.tracks_alone(check.file_tracks(kept), strokes, routes)
+                zones = check.compare_zones('b', data, [], check.filled_copper(kept), losses(),
+                                            kept)
+                return (check.compare_tracks(routes, alone, losses()).result()['wrong'],
+                        zones.result()['wrong'])
+
+            with self.subTest(name=name):
+                self.assertEqual(both(route, round_one, drawing, area), ([], []))
+                # A missing one, in the column that it belongs to.
+                self.assertEqual(both(round_one, drawing, area),
+                                 (['track r at (2, 5) is missing'], []))
+                self.assertEqual(both(route, drawing, area),
+                                 (['track a at (11.414, 11.414) is missing'], []))
+                self.assertEqual(both(route, round_one, area),
+                                 ([], ['drawing g at (2, 8) is missing']))
+                self.assertEqual(both(route, round_one, drawing),
+                                 ([], ['copper p on F.Cu at (20, 5) is missing']))
+                # A doubled one counts once.
+                self.assertEqual(both(route, route, round_one, drawing, area),
+                                 (['track on F.Cu at (2, 5) is extra'], []))
+                tracks, zones = both(route, round_one, drawing, area, area)
+                self.assertEqual((tracks, len(zones)), ([], 1))
+                self.assertIn('is extra', zones[0])
+                # Another width, on a route and on a drawing.
+                thick = pen.replace('0.2', '0.3')
+                tracks, zones = both(route.replace(pen, thick), round_one, drawing, area)
+                self.assertEqual((len(tracks), zones), (1, []))
+                self.assertIn('0.3 mm wide, expected 0.2 mm', tracks[0])
+                tracks, zones = both(route, round_one, drawing.replace(pen, thick), area)
+                self.assertEqual((tracks, len(zones)), ([], 1))
+                self.assertIn('0.3 mm wide, expected 0.2 mm', zones[0])
+
+    def test_filled_copper_has_the_part_and_the_lock_of_its_region(self):
+        triangle = [line((20, 5), (22, 5)), line((22, 5), (22, 7)), line((22, 7), (20, 5))]
+        data = {**board(), 'copper_regions': {'p': {
+            'layer': 'top', 'net': {'state': 'unconnected'}, 'locked': True,
+            'owner': {'kind': 'component', 'id': 'c'}, 'regions': [{'outer': triangle}]}}}
+        text = ('(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" "R1") '
+                '(fp_poly (pts (xy 20 -5) (xy 22 -5) (xy 22 -7)) (stroke (width 0)) (fill yes) '
+                '(locked yes) (layer "F.Cu")))')
+
+        def wrong(written, *paths):
+            cell = check.Cell()
+            left = check.compare_copper(cell, 'b', data, check.filled_copper(parsed(written)),
+                                        losses(*paths))
+            self.assertEqual(left, [])
+            return cell.wrong
+        self.assertEqual(wrong(text), [])
+        self.assertEqual(wrong(text.replace('"R1"', '"Z9"')),
+                         ['copper p on F.Cu: in Z9, expected R1'])
+        unlocked = text.replace('(locked yes) ', '')
+        self.assertEqual(wrong(unlocked), ['copper p on F.Cu: not locked'])
+        self.assertEqual(wrong(unlocked, '/boards/b/copper_regions/p/locked'), [])
+        # Of two equal shapes, the one in the right part is taken.
+        cell = check.Cell()
+        both = parsed(text.replace('"R1"', '"Z9"'), text)
+        left = check.compare_copper(cell, 'b', data, check.filled_copper(both), losses())
+        self.assertEqual((cell.wrong, [shape['part'] for shape in left]), ([], ['Z9']))
+
+    def test_a_copper_line_in_another_part_is_wrong(self):
+        data = {**board(), 'routes': {'r': {
+            'layer': 'top', 'net': {'state': 'unconnected'}, 'width': {'width': 0.2},
+            'owner': {'kind': 'component', 'id': 'c'}, 'path': [line((1, 5), (3, 5))]}}}
+        kept = parsed('(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" "Z9") '
+                      '(fp_line (start 1 -5) (end 3 -5) (stroke (width 0.2)) (layer "F.Cu")))')
+        routes = check.neutral_tracks('b', data)
+        alone = check.tracks_alone(check.file_tracks(kept), [], routes)
+        self.assertEqual(check.compare_tracks(routes, alone, losses()).result()['wrong'],
+                         ['track r at (2, 5): in Z9, expected R1'])
+
+    def test_the_decimal_sign_of_a_dimension(self):
+        def same(wanted, shown, **words):
+            words = {'prefix': '', 'suffix': '', 'override_value': None, **words}
+            return check.same_measure({'format': words}, wanted, shown)
+        self.assertTrue(same('57,15 mm', '57.15 mm'))
+        self.assertTrue(same('57,15', '57,15'))
+        self.assertTrue(same('R 5,2', 'R 5.2', prefix='R '))
+        self.assertTrue(same('2,5x 3,2 mm', '2,5x 3.2 mm', prefix='2,5x '))
+        # Another number, precision, or unit, and other words.
+        for shown in ('57.16 mm', '57.1 mm', '57.150 mm', '5715 mm', '571.5 mm', '57.15 in',
+                      '57.15', '57;15 mm'):
+            self.assertFalse(same('57,15 mm', shown), shown)
+        self.assertFalse(same('57.15 mm', '57,15 mm'))
+        self.assertFalse(same('2,5x 3,2', '2.5x 3.2', prefix='2,5x '))
+        self.assertFalse(same('1,2,3', '1.2.3'))
+        # KiCad does not touch words that stand in place of the number.
+        self.assertFalse(same('57,15', '57.15', override_value='57,15'))
+
     def test_a_dimension_stands_for_its_lines_and_text(self):
         data = {**board(), 'texts': {'t': {'text': '57.15'}, 'u': {'text': 'other'}},
                 'graphics': {'a': {}, 'b': {}, 'c': {}}}
@@ -1530,6 +1721,12 @@ class ObjectTests(unittest.TestCase):
         self.assertEqual(found(''), (['a', 'b', 'c'], ['t', 'u'], []))
         self.assertEqual(found(text.replace('57.15', '58'))[2],
                          ["dimension at (1, 2): shows ['58'], expected '57.15'"])
+        # The same number with a decimal comma, and another one.
+        data['texts']['t']['text'] = '57,15'
+        self.assertEqual(found(text)[2], [])
+        self.assertEqual(found(text.replace('57.15', '57.25'))[2],
+                         ["dimension at (1, 2): shows ['57.25'], expected '57,15'"])
+        data['texts']['t']['text'] = '57.15'
         self.assertEqual(found(text.replace('height -3', 'height -4'))[2],
                          ['dimension at (1, 2): height -4, expected -3 mm'])
         self.assertEqual(found(text + text)[2], ['dimension at (1, 2) is extra'])
@@ -2320,6 +2517,37 @@ def kicad(*items):
 
 class UnseenLossTests(unittest.TestCase):
     """Faults that once came out right."""
+
+    def test_a_note_on_a_pad_of_a_footprint_is_for_each_part_that_uses_it(self):
+        value = board()
+        part = value['components']['c']
+        value['components'] = {'c': part, 'd': part, 'other': {**part, 'footprint': 'g/1'}}
+        note = {'code': 'target.feature_dropped', 'count': 5, 'paths': [
+            '/boards/b/footprints/f/pads/p/padstack/margins/mask',
+            '/boards/b/components/c/pad_nets/p', '/boards/b/footprints/f/name',
+            '/boards/b/footprints/g~11/texts/t', '/boards/b/footprints/unused/pads/p']}
+        [placed] = check.at_parts([note], value)
+        self.assertEqual(placed['paths'], [
+            '/boards/b/components/c/pads/p/padstack/margins/mask',
+            '/boards/b/components/d/pads/p/padstack/margins/mask',
+            '/boards/b/components/c/pads/p/net',
+            '/boards/b/footprints/f/name', '/boards/b/components/c/footprint/name',
+            '/boards/b/components/d/footprint/name',
+            '/boards/b/components/other/texts/t', '/boards/b/footprints/unused/pads/p'])
+        self.assertEqual(note['paths'][0], '/boards/b/footprints/f/pads/p/padstack/margins/mask')
+        # The pads that we compare have these paths.
+        said = check.Losses([placed])
+        for path, _, _, _ in check.pads('b', {**value, 'footprints': {
+                **value['footprints'], 'g/1': {'pads': {}}}}):
+            self.assertTrue(said.cover(path + '/padstack/margins/mask/absolute'), path)
+        self.assertTrue(said.cover('/boards/b/components/c/pads/p/net'))
+        self.assertFalse(said.cover('/boards/b/components/d/pads/p/net'))
+
+    def test_the_report_of_the_writer_names_fields_the_same_way(self):
+        note = {'field_paths': ['/boards/b/components/c/pad_nets/p', '/boards/b/vias/v']}
+        [placed] = check.at_parts([note], board())
+        self.assertEqual(placed, {'field_paths': ['/boards/b/components/c/pads/p/net',
+                                                  '/boards/b/vias/v']})
 
     def test_a_note_on_a_whole_object_does_not_explain_another_value(self):
         said = losses('/boards/b/components/c', '/boards/b/components/c/pads/p',

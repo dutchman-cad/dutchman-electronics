@@ -263,7 +263,7 @@ fn margins_of_an_unclear_origin_are_written_on_the_pads() {
     assert_eq!(counted[0].count, 2);
     for pad in ["p1", "p2"] {
         let path = format!(
-            "/boards/b1/components/masked/pads/{pad}/padstack/margins/top_mask/inherited_from"
+            "/boards/b1/footprints/masked/pads/{pad}/padstack/margins/top_mask/inherited_from"
         );
         assert!(counted[0].field_paths.contains(&path), "{path}");
     }
@@ -299,7 +299,7 @@ fn far(tenting: Value, margins: Value) -> [usize; 2] {
     .unwrap();
     let (_, result) = write(&doc);
     ["tenting", "margins"].map(|field| {
-        let path = format!("/boards/b/components/c/pads/p/padstack/{field}/bottom_mask");
+        let path = format!("/boards/b/footprints/f/pads/p/padstack/{field}/bottom_mask");
         lost(&result, &path).len()
     })
 }

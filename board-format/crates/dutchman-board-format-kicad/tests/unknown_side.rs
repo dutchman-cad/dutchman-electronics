@@ -69,8 +69,8 @@ fn copper_without_a_side_is_written_on_no_other_layer() {
         "routes/ru",
         "copper_regions/pu",
         "graphics/gu",
-        "components/c/pads/only",
-        "components/c/pads/both",
+        "footprints/f/pads/only",
+        "footprints/f/pads/both",
         "vias/vu",
     ] {
         assert!(noted(&notes, path), "{path}: {notes:?}");
@@ -85,7 +85,11 @@ fn copper_outside_the_stack_is_left_out_with_a_note() {
     });
     assert_eq!(text.matches("(segment ").count(), 1);
     assert!(noted(&notes, "routes/rs"));
-    assert!(noted(&notes, "layers/spare"));
+    // The note on the layer names what was on it.
+    let own = notes
+        .iter()
+        .find(|n| n.message.contains("copper layer \"spare\""));
+    assert_eq!(own.unwrap().field_paths, ["/boards/b/routes/rs"]);
 }
 
 #[test]

@@ -24,12 +24,12 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 
-from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, ParseError, Shape, TOLERANCE,
-                              TooMuchCopper, cell_text, copper_groups, evidence_of, find_shorts,
-                              kicad_text_size, near, neutral_holes, neutral_openings,
-                              neutral_pads, open_count, pads, pair, placed, rename_nets,
-                              segment_distance, short_text, source_connections, source_nodes,
-                              the_board, turned, where, with_spot)
+from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, PAD_NET, ParseError, Shape,
+                              TOLERANCE, TooMuchCopper, at_parts, cell_text, copper_groups,
+                              evidence_of, find_shorts, kicad_text_size, near, neutral_holes,
+                              neutral_openings, neutral_pads, open_count, pads, pair, placed,
+                              rename_nets, segment_distance, short_text, source_connections,
+                              source_nodes, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
            'paste', 'parts', 'mask', 'connections', 'shorts', 'keepouts', 'models',
@@ -1652,7 +1652,11 @@ def written_parts(elements):
 ADAPTED = (
     # The adapter's own notes have the number of a part in the source.
     (re.compile(r'/components/(\d+)(/.*)?'), '/boards/board/components/component-{}{}'),
-    (re.compile(r'/boards/board/components/[^/]+/pads/pad-(\d+)(/.*)?'), '/copper/{}{}'),
+    # Both where the pad is, in its footprint, and at the part that uses it.
+    (re.compile(r'/boards/board/(?:components|footprints)/[^/]+/pads/pad-(\d+)(/.*)?'),
+     '/copper/{}{}'),
+    (re.compile(r'/boards/board/footprints/footprint-(\d+)(/name)'),
+     '/boards/board/components/component-{}/footprint{}'),
     (re.compile(r'/boards/board/(?:routes|vias|copper_regions)/copper-(\d+)(/.*)?'), '/copper/{}{}'),
     (re.compile(r'/boards/board/copper_regions/copper-text-(\d+)(/.*)?'), '/texts/{}{}'),
     (re.compile(r'/boards/board/graphics/graphic-(\d+)(/.*)?'), '/graphics/{}{}'),
@@ -1661,7 +1665,6 @@ ADAPTED = (
     # The document has a list of outlines, and the source one outline.
     (re.compile(r'/boards/board/boundary/0/holes/(\d+)(/.*)?'), '/boards/board/boundary/holes/{}{}'),
 )
-PAD_NET = re.compile(r'(/boards/[^/]+/components/[^/]+)/pad_nets/([^/]+)')
 
 
 class Notes:
@@ -3172,7 +3175,7 @@ def compare_paste(source, elements, notes):
         if paste.get('ratio'):
             # A pad that is left out, or one of its layers, takes its paste with it.
             own = f'/padstack/layers/{paste["id"]}' if paste['id'] else '/padstack/layers/'
-            cell.differ(notes.on(paste['key'], '/paste') or notes.left_out(paste['key'], '', own),
+            cell.differ(notes.on(paste['key'], '/padstack') or notes.left_out(paste['key'], '', own),
                         f'{label}: paste by ratio is not written')
             continue
         if paste.get('unheld'):
@@ -3185,7 +3188,7 @@ def compare_paste(source, elements, notes):
         # so that the piece in its middle is not taken for the whole pad. When one element has the
         # whole shape, nothing else is a piece of it: what else lies inside is other paste.
         if (isinstance(paste['shape'], list) and paste['known']
-                and not notes.left_out(paste['key'], '/paste')
+                and not notes.left_out(paste['key'], '/padstack')
                 and not any(written.items[i]['layer'] == paste['layer']
                             and same_shape(paste['shape'], written.items[i]['shape'])
                             for i in written.at(center(paste['shape'])))):
@@ -3207,7 +3210,7 @@ def compare_paste(source, elements, notes):
     def said(paste):
         # Without its copper, the pad has nothing to put paste on.
         own = (f'/padstack/layers/{paste["id"]}',) if paste['id'] else ()
-        return notes.left_out(paste['key'], '', '/paste', *own)
+        return notes.left_out(paste['key'], '', '/padstack', *own)
     pairs, missing, extra = pair(wanted, written.rest(), lambda p: center(p['shape']), TOLERANCE,
                                  lambda a, b: 4 * (a['layer'] == b['layer'])
                                  + 2 * same_shape(a['shape'], b['shape']) + (not said(a)))
@@ -3219,7 +3222,7 @@ def compare_paste(source, elements, notes):
             cell.wrong.append(f'{label}: {describe(b["shape"])}, but nothing says its shape')
         elif not same_shape(a['shape'], b['shape']):
             cell.wrong.append(f'{label}: {describe(b["shape"])}, expected {describe(a["shape"])}')
-        elif notes.left_out(a['key'], '/paste'):
+        elif notes.left_out(a['key'], '/padstack'):
             cell.wrong.append(f'{label} is there, but a note says that it is left out')
     for paste in missing:
         cell.differ(said(paste) or notes.spare(paste.get('group')),
@@ -4669,18 +4672,21 @@ def check_board(path):
             raw = load(beside('source'))
             source = {**source_board(raw), 'raw': raw}
             stated = load(beside('notes'))
-            notes = adapted_notes(stated)
             if beside('neutral').exists():
                 source['document'] = load(beside('neutral'))
                 changes, misnamed = rename_nets(*the_board(source['document']),
                                                 stated['circuit_json'])
+                stated = {stage: at_parts(own, the_board(source['document'])[1])
+                          for stage, own in stated.items()}
                 renamed_source(source, changes)
                 source['renamed'] = {new: old for old, new in changes}
                 mark_zones(source['areas'], source['document'])
+            notes = adapted_notes(stated)
         else:
             document = load(beside('neutral'))
             report = load(beside('report'))['notes']
             changes, misnamed = rename_nets(*the_board(document), report)
+            report = at_parts(report, the_board(document)[1])
             source = {**neutral_source(document), 'document': document,
                       'renamed': {new: old for old, new in changes}}
             notes = Notes([(note['code'], path, note.get('error_bound'))

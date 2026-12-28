@@ -13,8 +13,8 @@ use dutchman_board_core::{Budget, Note};
 use dutchman_board_format_tscircuit::encode;
 use serde_json::{json, Value};
 
-const PAD: &str = "/boards/b/components/c/pads/p";
-const PLATED: &str = "/boards/b/components/c/pads/plated";
+const PAD: &str = "/boards/b/footprints/fp/pads/p";
+const PLATED: &str = "/boards/b/footprints/fp/pads/plated";
 const DROPPED: &str = "target.feature_dropped";
 const FLATTENED: &str = "target.intent_flattened";
 const CHORDS: &str = "geometry.approximated";
@@ -299,7 +299,7 @@ fn what_is_lost_of_two_pieces_is_said_once() {
         assert!(pad.get("soldermask_margin").is_none());
     }
     assert!(!elements.iter().any(|e| e["type"] == "pcb_solder_paste"));
-    assert_eq!(count(&notes, DROPPED, &format!("{PAD}/paste")), 1);
+    assert_eq!(count(&notes, DROPPED, &format!("{PAD}/padstack")), 1);
     assert_eq!(
         count(&notes, DROPPED, &format!("{PAD}/padstack/margins")),
         1

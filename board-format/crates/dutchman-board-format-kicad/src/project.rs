@@ -10,12 +10,13 @@
 use crate::distances;
 use crate::net_rules::{self, Planned};
 use crate::sizes::{self, millimeters, steps, Sizes};
-use crate::{escaped, meaningful, nets_apart, refuse, write_board, Encoded, Growth, ModelFile};
+use crate::{meaningful, nets_apart, refuse, write_board, Encoded, Growth, ModelFile};
 use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
 use dutchman_board_model::{
-    name_net_classes, name_nets, Board, BoardMinimum, Constraint, Document, NetClass, Selector,
+    board_path, name_net_classes, name_nets, path_step, Board, BoardMinimum, Constraint, Document,
+    NetClass, Selector,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,7 +149,7 @@ fn text_variables(
         } else {
             dropped(
                 notes,
-                format!("/project/attributes/{}", escaped(name)),
+                format!("/project/attributes/{}", path_step(name)),
                 "A KiCad text cannot name this attribute as a text variable",
             );
         }
@@ -287,7 +288,7 @@ fn classes<'a>(
     let mut taken = BTreeSet::new();
     for (id, class) in &board.netclasses {
         growth.report(notes)?;
-        let path = format!("{base}/netclasses/{}", escaped(id));
+        let path = format!("{base}/netclasses/{}", path_step(id));
         let name = class.name.as_deref().unwrap_or(id);
         if name.is_empty() {
             dropped(notes, path, "KiCad needs a name for a net class");
@@ -351,7 +352,7 @@ fn assignments(
     growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
-    let path = |id: &str| format!("{base}/nets/{}/classes", escaped(id));
+    let path = |id: &str| format!("{base}/nets/{}/classes", path_step(id));
     let mut joined: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut members = Vec::new();
     let mut bytes: usize = 0;
@@ -437,7 +438,7 @@ fn saved_minimums<'a>(
         if part != "minimums" {
             dropped(
                 notes,
-                format!("{base}/{}", escaped(part)),
+                format!("{base}/{}", path_step(part)),
                 "We do not know where a KiCad project file holds this setting, so it is left \
                  out. Set it in KiCad",
             );
@@ -453,7 +454,7 @@ fn saved_minimums<'a>(
             } else {
                 dropped(
                     notes,
-                    format!("{base}/minimums/{}", escaped(key)),
+                    format!("{base}/minimums/{}", path_step(key)),
                     "KiCad cannot keep this board-wide minimum, so it is left out. Check the \
                      design rules there",
                 );
@@ -486,7 +487,7 @@ fn saved_severities(
         } else {
             dropped(
                 notes,
-                format!("/extensions/{DESIGN_RULES}/severities/{}", escaped(check)),
+                format!("/extensions/{DESIGN_RULES}/severities/{}", path_step(check)),
                 "We cannot set how strongly KiCad reports this check, so KiCad uses its own \
                  setting",
             );
@@ -522,7 +523,7 @@ fn minimums(
     let own: BTreeMap<&str, Planned> = net_rules::plan(board, growth.budget)?.into_iter().collect();
     for (id, rule) in &board.rules {
         growth.report(notes)?;
-        let path = format!("{base}/rules/{}", escaped(id));
+        let path = format!("{base}/rules/{}", path_step(id));
         match own.get(id.as_str()) {
             Some(Planned::Written(_)) => {
                 derived(
@@ -677,7 +678,7 @@ fn minimums(
                         minimum.what
                     );
                     for stating in &minimums {
-                        let rule = escaped(stating.rule);
+                        let rule = path_step(stating.rule);
                         notes.push(
                             Note::new("target.intent_flattened", Stage::Encode, message.clone())
                                 .with_path(format!(
@@ -696,7 +697,7 @@ fn minimums(
         };
         if let Some(message) = refused {
             for minimum in minimums {
-                let rule = escaped(minimum.rule);
+                let rule = path_step(minimum.rule);
                 let path = format!("{base}/rules/{rule}/constraint/{}", minimum.field);
                 dropped(notes, path, message);
                 growth.report(notes)?;
@@ -744,7 +745,7 @@ fn electrical(
     growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<(), Refusal> {
-    let base = format!("/boards/{}", escaped(id));
+    let base = board_path(id);
     let rules = minimums(board, written, saved, &base, growth, notes)?;
     // A project of the source without a class named Default had KiCad's own, not one with its
     // smallest clearance.
@@ -766,7 +767,7 @@ fn electrical(
         }
         dropped(
             notes,
-            format!("{base}/differential_pairs/{}", escaped(pair_id)),
+            format!("{base}/differential_pairs/{}", path_step(pair_id)),
             "KiCad will not recognize this differential pair: it pairs nets by name only, where \
              the names differ by P for the positive and N for the negative net, or by + and -, \
              before any digits and underscores at the end; a project file has no other place \
@@ -963,8 +964,9 @@ pub fn combine_notes(document: &Document, board: Vec<Note>, project: Vec<Note>) 
     ];
     let mut nets = Vec::new();
     for id in document.boards.keys() {
-        covered.extend(COLLECTIONS.iter().map(|c| format!("/boards/{id}/{c}")));
-        nets.push(format!("/boards/{id}/nets/"));
+        let at = board_path(id);
+        covered.extend(COLLECTIONS.iter().map(|c| format!("{at}/{c}")));
+        nets.push(format!("{at}/nets/"));
     }
     let within = |path: &String| {
         let below = |prefix: &String| {

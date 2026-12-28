@@ -1,6 +1,12 @@
-//! Roles apply after board selection, using the same resolver and pad policy as our KiCad reader.
+//! Roles apply after board selection, by the rules that every reader shares ([`apply_roles`]).
 use super::*;
-use board_model::{DrawnAs, LayerListing, LayerMap};
+use board_model::{apply_roles, DrawnAs, LayerListing, LayerMap, RoleRules};
+
+/// The silkscreen layers: their names in the read board, and in the listing.
+pub(super) const SILKSCREEN: [(&str, &str); 2] = [
+    ("top silkscreen", "silkscreen-top"),
+    ("bottom silkscreen", "silkscreen-bottom"),
+];
 
 pub(super) fn apply(
     out: &mut ReadOutcome,
@@ -8,14 +14,11 @@ pub(super) fn apply(
     map: &LayerMap,
 ) -> Result<(), ReadError> {
     let board = &mut out.board;
-    let original = board.layers.clone();
-    let mut sources = original.clone();
+    let mut sources = board.layers.clone();
     for layer in &mut sources {
-        layer.name = match layer.name.as_str() {
-            "top silkscreen" => "silkscreen-top".into(),
-            "bottom silkscreen" => "silkscreen-bottom".into(),
-            _ => layer.name.clone(),
-        };
+        if let Some((_, listed)) = SILKSCREEN.iter().find(|(read, _)| *read == layer.name) {
+            layer.name = (*listed).into();
+        }
     }
     for row in listed {
         if !sources.iter().any(|l| l.name == row.name) {
@@ -34,9 +37,7 @@ pub(super) fn apply(
         }
     }
     if map.names_by_name("outline") {
-        return Err(ReadError::Invalid(
-            "layer mapping: outline is the board edge and keeps its role".into(),
-        ));
+        return Err(outline_keeps_its_role());
     }
     let mut canonical = map.clone();
     for (name, role) in &mut canonical.0 {
@@ -57,117 +58,41 @@ pub(super) fn apply(
     }
     let resolved = canonical.resolve(&sources, &mut out.notes)?;
     board.layers = sources.clone();
+    let mapped = resolved.iter().map(|(index, _)| *index).collect();
     for (index, target) in resolved {
         if let Some(layer) = board.layers.get_mut(index) {
             *layer = target;
         }
     }
-    // Mask openings become ordinary filled artwork so that they can move to any role.
-    for opening in std::mem::take(&mut board.mask_openings) {
-        let name = DrawnAs::Mask(opening.side).name();
-        if let Some(layer) = sources
+    let rules = RoleRules {
+        mapped,
+        openings: board
+            .mask_openings
             .iter()
-            .position(|l| l.name == name)
-            .filter(|_| map.names_by_name(&name))
-        {
-            board.graphics.push(Graphic::Area {
-                layer,
-                contour: opening.contour,
-                holes: opening.holes,
-                owner: None,
-            });
-        } else {
-            board.mask_openings.push(opening);
-        }
-    }
-    board_model::map_pad_roles(
-        &mut board.copper,
-        &mut board.graphics,
-        &original,
-        &board.layers,
-        &mut out.notes,
-    )?;
-    let mut retained = Vec::new();
-    for item in std::mem::take(&mut board.copper) {
-        let layer = match &item {
-            CopperItem::Track { layer, .. }
-            | CopperItem::TrackArc { layer, .. }
-            | CopperItem::Region { layer, .. } => Some(*layer),
-            _ => None,
-        };
-        if !layer.is_some_and(|i| {
-            board
-                .layers
-                .get(i)
-                .is_some_and(|l| !matches!(l.kind, LayerKind::Copper | LayerKind::Plane))
-        }) {
-            retained.push(item);
-            continue;
-        }
-        let graphic = match item {
-            CopperItem::Track {
-                layer,
-                from,
-                to,
-                width,
-                ..
-            } => Graphic::Line {
-                layer,
-                from,
-                to,
-                width,
-                owner: None,
-            },
-            CopperItem::TrackArc {
-                layer,
-                center,
-                radius,
-                start_deg,
-                end_deg,
-                width,
-                ..
-            } => Graphic::Arc {
-                layer,
-                center,
-                radius,
-                start_deg,
-                end_deg,
-                width,
-                owner: None,
-            },
-            CopperItem::Region {
-                layer,
-                contour,
-                holes,
-                net,
-            } => {
-                if net.is_some() {
-                    out.notes.push(Note {
-                        severity: Severity::Dropped,
-                        message: "A copper pour's net was omitted when its layer was mapped away from copper.".into(),
-                    });
-                }
-                Graphic::Area {
-                    layer,
-                    contour,
-                    holes,
-                    owner: None,
-                }
-            }
-            _ => continue,
-        };
-        board.graphics.push(graphic);
-    }
-    board.copper = retained;
+            .map(|opening| {
+                let name = DrawnAs::Mask(opening.side).name();
+                sources.iter().position(|l| l.name == name)
+            })
+            .collect(),
+        // The courtyards; `courtyard::recount` says which are drawn.
+        keeps_drawings: (0..sources.len()).collect(),
+        ..RoleRules::default()
+    };
+    apply_roles(board, &sources, &rules, &mut out.notes)?;
+    let layers = &board.layers;
     board.graphics.retain(|g| {
         let (Graphic::Line { layer, .. }
         | Graphic::Arc { layer, .. }
         | Graphic::Path { layer, .. }
         | Graphic::Area { layer, .. }) = g;
-        board
-            .layers
+        layers
             .get(*layer)
             .is_some_and(|l| l.kind != LayerKind::Other)
     });
     Ok(())
+}
+
+/// The refusal of an entry for the outline, the same for a package and a design.
+pub(crate) fn outline_keeps_its_role() -> ReadError {
+    ReadError::Invalid("layer mapping: outline is the board edge and keeps its role".into())
 }

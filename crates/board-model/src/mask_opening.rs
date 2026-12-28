@@ -1,4 +1,7 @@
-use crate::{Contour, CopperItem, Hole, MaskOpening, Point, ReadError, Segment, Side};
+use crate::{
+    Board, Contour, CopperItem, Graphic, Hole, LayerKind, MaskOpening, Point, ReadError, Segment,
+    Side,
+};
 
 impl MaskOpening {
     /// Opens a round-ended stroke. The returned areas are united by the drawing code.
@@ -177,6 +180,65 @@ impl MaskReach {
     fn holds(&self, p: Point) -> bool {
         (self.min.x..=self.max.x).contains(&p.x) && (self.min.y..=self.max.y).contains(&p.y)
     }
+}
+
+/// The boxes around the areas and strokes drawn on the solder mask, on the layers that `counts` takes.
+pub fn mask_reaches(board: &Board, counts: impl Fn(usize) -> bool) -> Vec<MaskReach> {
+    let mut reaches = Vec::new();
+    for graphic in &board.graphics {
+        let layer = match graphic {
+            Graphic::Area { layer, .. }
+            | Graphic::Path { layer, .. }
+            | Graphic::Line { layer, .. }
+            | Graphic::Arc { layer, .. } => *layer,
+        };
+        let Some(side) = board
+            .layers
+            .get(layer)
+            .filter(|l| l.kind == LayerKind::SolderMask && counts(layer))
+            .and_then(|l| l.side)
+        else {
+            continue;
+        };
+        let mut add = |segments: &[Segment], half: f64| {
+            reaches.extend(MaskReach::of(side, segments, half));
+        };
+        match graphic {
+            Graphic::Area { contour, .. } => add(&contour.segments, 0.0),
+            Graphic::Path { contour, width, .. } => {
+                for segment in &contour.segments {
+                    add(std::slice::from_ref(segment), width / 2.0);
+                }
+            }
+            Graphic::Line {
+                from, to, width, ..
+            } => add(
+                &[Segment::Line {
+                    from: *from,
+                    to: *to,
+                }],
+                width / 2.0,
+            ),
+            Graphic::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                width,
+                ..
+            } => add(
+                &[Segment::Arc {
+                    center: *center,
+                    radius: *radius,
+                    start_deg: *start_deg,
+                    end_deg: *end_deg,
+                    clockwise: false,
+                }],
+                width / 2.0,
+            ),
+        }
+    }
+    reaches
 }
 
 /// Takes back "tented" for each side of a via whose center lies in the box of a drawing on that

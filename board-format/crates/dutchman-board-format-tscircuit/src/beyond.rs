@@ -1,14 +1,14 @@
 //! Boards with more inner copper layers than the vendored `layer_ref.ts` names, which is `inner1`
-//! to `inner8`. One note says which layers are left out, and what was on them is counted, so the
-//! report does not grow with the number of objects.
+//! to `inner8`. One note says which layers are left out, and one for each kind of thing that was on
+//! them lists those.
 use super::areas::{Copper, INNER};
-use super::envelope::{listed, step};
-use dutchman_board_core::{Note, Stage};
+use super::envelope::listed;
+use dutchman_board_core::{Listed, Note, Stage};
 use dutchman_board_model::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most paths one of these notes lists, and the most nets it names.
-const MOST: usize = 10;
+/// The most nets that the note on them names in its message.
+const MOST_NAMED: usize = 10;
 
 /// Says which copper layers of the stack the file cannot name, when there are any.
 pub(super) fn layers(copper: &Copper, path: &str, notes: &mut Vec<Note>) {
@@ -39,7 +39,7 @@ pub(super) fn layers(copper: &Copper, path: &str, notes: &mut Vec<Note>) {
     );
     let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
     note.field_paths
-        .extend(lost.iter().map(|id| format!("{path}/layers/{id}")));
+        .extend(lost.iter().map(|id| object_path(path, "layers", id)));
     note.count = lost.len() as u64;
     notes.push(note);
 }
@@ -82,13 +82,13 @@ impl Lost {
     }
 }
 
-/// The count of each kind of loss with its first paths, and the nets that lose copper.
+/// The objects of each kind of loss, and the nets that lose copper.
 #[derive(Default)]
 pub(super) struct Tally<'a> {
-    lost: BTreeMap<Lost, (u64, Vec<String>)>,
+    lost: BTreeMap<Lost, Listed>,
     nets: BTreeSet<&'a str>,
-    /// The paths of the pads that are left out whole.
-    pub(super) gone: BTreeSet<String>,
+    /// The part and the ID of each pad that is left out whole.
+    pub(super) gone: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Tally<'a> {
@@ -97,16 +97,12 @@ impl<'a> Tally<'a> {
         if let Some(NetRef::Net { id }) = net {
             self.nets.insert(id);
         }
-        let (count, paths) = self.lost.entry(what).or_default();
-        *count = count.saturating_add(1);
-        if paths.len() < MOST {
-            paths.push(path);
-        }
+        self.lost.entry(what).or_default().add(path);
     }
 
     /// Counts a surface pad that has copper on no layer of the file.
-    pub(super) fn pad(&mut self, path: String, net: Option<&'a NetRef>) {
-        self.gone.insert(path.clone());
+    pub(super) fn pad(&mut self, pad: (&'a str, &'a str), path: String, net: Option<&'a NetRef>) {
+        self.gone.insert(pad);
         self.add(Lost::Pad, path, net);
     }
 
@@ -122,13 +118,11 @@ impl<'a> Tally<'a> {
     }
 
     /// One note for each kind of loss, and one that names the nets.
-    pub(super) fn notes(&self, board: &Board, bid: &str, notes: &mut Vec<Note>) {
-        for (what, (count, paths)) in &self.lost {
-            let mut note = Note::new("target.feature_dropped", Stage::Encode, what.says(*count));
-            note.field_paths.clone_from(paths);
-            note.count = *count;
-            note.omitted_examples = count.saturating_sub(paths.len() as u64);
-            notes.push(note);
+    pub(super) fn notes(&mut self, board: &Board, bp: &str, notes: &mut Vec<Note>) {
+        for (what, objects) in std::mem::take(&mut self.lost) {
+            let message = what.says(objects.count());
+            let note = Note::new("target.feature_dropped", Stage::Encode, message);
+            notes.push(objects.note(note));
         }
         if self.nets.is_empty() {
             return;
@@ -136,7 +130,7 @@ impl<'a> Tally<'a> {
         let mut names: Vec<String> = self
             .nets
             .iter()
-            .take(MOST)
+            .take(MOST_NAMED)
             .map(|id| {
                 let net = board.nets.get(*id);
                 format!("{:?}", net.map_or(*id, |n| n.net_name.as_str()))
@@ -150,12 +144,10 @@ impl<'a> Tally<'a> {
             "Copper of these nets is left out, so it may not join all their pads in the file: {}",
             listed(&names)
         );
-        let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
-        let paths = self.nets.iter().take(MOST);
-        note.field_paths
-            .extend(paths.map(|id| format!("/boards/{}/nets/{}", step(bid), step(id))));
-        note.count = self.nets.len() as u64;
-        note.omitted_examples = more as u64;
-        notes.push(note);
+        let note = Note::new("target.feature_dropped", Stage::Encode, message);
+        let nets: Listed = (self.nets.iter())
+            .map(|id| object_path(bp, "nets", id))
+            .collect();
+        notes.push(nets.note(note));
     }
 }

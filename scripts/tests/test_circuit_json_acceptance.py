@@ -1595,13 +1595,13 @@ class PasteTests(unittest.TestCase):
     def test_missing_paste_needs_its_own_note(self):
         board, elements, first = self.fixture()
         path = f'/boards/board/components/loose-pad-{first + 1}/pads/pad-{first + 1}'
-        for field, expected in (('/paste', 'noted'), ('', 'noted'), ('/net', 'wrong'),
+        for field, expected in (('/padstack', 'noted'), ('', 'noted'), ('/net', 'wrong'),
                                 ('/padstack/layers/layer-1', 'noted'),
                                 ('/padstack/layers/layer-2', 'wrong')):
             found = self.paste(board, elements[:-1], path + field)
             self.assertEqual(found['result'], expected, field)
         # Nothing explains a note about paste that is there.
-        self.assertEqual(self.paste(board, elements, path + '/paste')['result'], 'wrong')
+        self.assertEqual(self.paste(board, elements, path + '/padstack')['result'], 'wrong')
 
     def test_paste_the_source_does_not_know_is_not_compared(self):
         board, elements, _ = self.fixture()
@@ -1777,7 +1777,7 @@ class SharperTests(unittest.TestCase):
         pastes = check.source_paste({'0': {'Scaled': {'margin': 0, 'ratio': -0.1}}}, {}, lands)
         silent = check.compare_paste(pastes, [], check.Notes([], False))
         self.assertIn('paste by ratio is not written', ' '.join(silent.wrong))
-        said = check.Notes([('target.feature_dropped', '/copper/0/paste')], False)
+        said = check.Notes([('target.feature_dropped', '/copper/0/padstack')], False)
         self.assertEqual(check.compare_paste(pastes, [], said).result()['result'], 'noted')
         for path in ('/copper/0', '/copper/0/padstack/layers/f'):
             lands['/copper/0']['ids'] = {'top': 'f'}
@@ -1901,6 +1901,33 @@ def circuit():
 
 def noted(*paths):
     return check.Notes([('target.feature_dropped', path) for path in paths], False)
+
+
+class NotePathTests(unittest.TestCase):
+    def test_a_pad_is_the_same_copper_in_its_footprint_and_at_its_part(self):
+        for path, own in (
+                ('/boards/board/footprints/footprint-0/pads/pad-7', '/copper/7'),
+                ('/boards/board/footprints/loose-footprint-7/pads/pad-7/padstack',
+                 '/copper/7/padstack'),
+                ('/boards/board/components/component-0/pad_nets/pad-7', '/copper/7/net'),
+                ('/boards/board/components/component-0/pads/pad-7/number', '/copper/7/number'),
+                ('/boards/board/footprints/footprint-3/name',
+                 '/boards/board/components/component-3/footprint/name')):
+            self.assertEqual(check.Notes.source_path(path, True), own)
+
+    def test_a_note_in_the_footprint_explains_the_pad_at_the_part(self):
+        document = neutral_board()
+        report = [{'field_paths': [f'{BOARD}/footprints/fp/pads/smt/padstack/margins/mask_top',
+                                   f'{BOARD}/components/c/pad_nets/through']}]
+        [placed] = check.at_parts(report, document['boards']['b'])
+        self.assertEqual(placed['field_paths'], [f'{SMT}/padstack/margins/mask_top',
+                                                 f'{THROUGH}/net'])
+        changed = circuit()
+        changed[0]['soldermask_margin'] = 0.2
+        said = noted(*placed['field_paths'])
+        self.assertEqual(check.compare_mask(document, changed, said).result()['result'], 'noted')
+        self.assertEqual(check.compare_mask(document, changed, noted()).result()['result'],
+                         'wrong')
 
 
 class RenamedSourceTests(unittest.TestCase):

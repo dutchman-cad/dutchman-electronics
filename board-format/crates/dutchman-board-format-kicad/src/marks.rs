@@ -2,7 +2,7 @@
 //! saved. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
-use dutchman_board_model::{Board, Group, Id, ObjectKind, ObjectRef};
+use dutchman_board_model::{object_path, Board, Group, Id, ObjectKind, ObjectRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The `net_tie_pad_groups` line of a footprint.
@@ -272,7 +272,7 @@ impl Marks {
         let mut seen = BTreeSet::<&ObjectRef>::new();
         for (id, group) in ordinary(board) {
             growth.report(notes)?;
-            let field = format!("{path}/groups/{id}");
+            let field = object_path(path, "groups", id);
             let Some(own) = self.groups.get(id).filter(|_| written.contains(id)) else {
                 super::dropped(notes, &field);
                 continue;

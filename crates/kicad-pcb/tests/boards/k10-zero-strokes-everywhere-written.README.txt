@@ -1,0 +1,3 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-zero-strokes-everywhere-written: the board k10-zero-strokes-everywhere as fixtures/kicad/build_k10_zero_strokes_everywhere.py wrote it, before KiCad 10.0.9 loaded and saved it. Its drawings, its text boxes, and its tables have a width of 0 or say no width. Board: 112 x 108. Every number, and what KiCad makes of each case, is in k10-zero-strokes-everywhere.README.txt.

@@ -336,7 +336,7 @@ fn component_and_pad_notes_name_the_object() {
     });
     for path in [
         "/boards/b/components/c/properties/bin",
-        "/boards/b/components/c/pads/plated",
+        "/boards/b/footprints/fp/pads/plated",
     ] {
         assert!(
             notes

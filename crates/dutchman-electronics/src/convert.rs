@@ -95,8 +95,8 @@ options:
   --layer NAME=ROLE
                    read a layer as another one, such as F.Fab=silkscreen-top, or leave it out,
                    such as User.1=none; repeat it for more layers. The `layers` command lists
-                   the names. Only layers with a role are converted then, but an IPC-2581
-                   board keeps its other drawings
+                   the names. The whole board is converted, and only what is on the named
+                   layers moves
   --layer-map FILE a file with one NAME = ROLE on each line
   --help           print this help
 
@@ -490,9 +490,13 @@ fn convert(
     if request.target == Target::Kicad {
         // Notes of the document that are not true of a KiCad board: a board rule that it holds as
         // its own setting, and the purpose of a layer that it keeps.
-        // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none.
+        // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none: an
+        // Info note names those pads.
         let kept = dutchman_board_format_kicad::SharedSettings::new(&document);
-        notes.retain(|n| !kept.keeps(n) && !(own_rules && is_pad_net(n)));
+        notes.retain(|n| !kept.keeps(n));
+        if own_rules {
+            pads_as_the_source_has_them(&mut notes);
+        }
         board_neutral::leave_out_kept_purposes(&outcome.board, &mut notes);
     }
     *losses = summary(&document, &notes, request);
@@ -689,15 +693,42 @@ fn board_data_path(out: &Path) -> PathBuf {
     out.with_file_name(format!("{stem}.{}", crate::board_data::FILE))
 }
 
-/// Whether a note of the KiCad writer is only that pads get no net. A KiCad board gives a pad a
-/// net or none, and the reader notes a net that it cannot find.
-fn is_pad_net(note: &Note) -> bool {
-    note.code == "target.feature_dropped"
-        && !note.field_paths.is_empty()
-        && note
-            .field_paths
-            .iter()
-            .all(|path| path.contains("/pads/") && path.ends_with("/net"))
+/// What the KiCad writer's note on nets that the source does not state starts with.
+const NET_NOT_STATED: &str = "The original does not say which net this copper is on";
+
+/// Takes the pads out of the KiCad writer's note on nets that the source does not state, and names
+/// them in an Info note. A KiCad board gives a pad a net or none, and the reader notes a net that
+/// it cannot find, so the new board says of these pads what the source says.
+/// `scripts/kicad_acceptance.py` reads the start of the message.
+fn pads_as_the_source_has_them(notes: &mut Vec<Note>) {
+    let mut pads = Vec::new();
+    notes.retain_mut(|note| {
+        if !note.message.starts_with(NET_NOT_STATED) {
+            return true;
+        }
+        let known = pads.len();
+        note.field_paths.retain(|path| {
+            let pad = path.contains("/pad_nets/");
+            if pad {
+                pads.push(path.clone());
+            }
+            !pad
+        });
+        let taken = pads.len().saturating_sub(known);
+        note.count = note.count.saturating_sub(taken as u64);
+        taken == 0 || !note.field_paths.is_empty()
+    });
+    if pads.is_empty() {
+        return;
+    }
+    let mut note = Note::new(
+        "target.setting_derived",
+        Stage::Encode,
+        "The original does not say which net this pad is on, and the new file says the same",
+    );
+    note.count = pads.len() as u64;
+    note.field_paths = pads;
+    notes.push(note);
 }
 
 /// The shorts of the source's own copper, as notes of the report, with the paths of the copper in
@@ -1590,13 +1621,15 @@ impl<'a> Finder<'a> {
         }
         let (id, field) = self.split(family, tail);
         let field = field.strip_prefix("constraint/").unwrap_or(field);
-        match field.strip_prefix("pads/") {
-            Some(pad) => {
-                let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
-                self.pad(pad, field)
-            }
-            None => self.thing(family, &id, field),
+        if let Some(pad) = field.strip_prefix("pads/") {
+            let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
+            return self.pad(pad, field);
         }
+        // The part says which net each of its pads is on.
+        if let Some(pad) = field.strip_prefix("pad_nets/") {
+            return self.pad(pad, "net");
+        }
+        self.thing(family, &id, field)
     }
 
     fn thing(&self, family: &str, id: &str, field: &str) -> Found {
@@ -1698,20 +1731,7 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
         } else {
             note.omitted_examples.max(beyond)
         };
-        // A layer the target's stack lacks is named once, for all the copper on it.
-        let on_layer = match note.field_paths.as_slice() {
-            [path] if lost && note.count > 1 && !path.contains("/padstack/") => {
-                let mut parts = path.rsplit('/');
-                parts.next().is_some() && parts.next() == Some("layers")
-            }
-            _ => false,
-        };
-        for (path, mut found) in places {
-            if on_layer {
-                found.kind = "objects on layers the target lacks".into();
-                found.whole = false;
-                unlisted = note.count.saturating_sub(1);
-            }
+        for (path, found) in places {
             // A writer's new name for a net or a net class, not a simpler one.
             let renamed = (path.contains("/nets/") && path.ends_with("/net_name"))
                 || (path.contains("/netclasses/") && path.ends_with("/name"));
@@ -2044,9 +2064,6 @@ mod tests {
             .collect();
         drawings.count = 500;
         drawings.omitted_examples = 490;
-        let mut inner = Note::new("target.feature_dropped", Stage::Encode, "x")
-            .with_path("/boards/board/layers/In9");
-        inner.count = 300;
         // Nor does such a note have to say how many it does not list.
         let mut pads = Note::new("target.feature_dropped", Stage::Encode, "x");
         pads.field_paths = vec![
@@ -2056,16 +2073,12 @@ mod tests {
         pads.count = 7;
         let said = summary(
             &document,
-            &[drawings, inner, pads],
+            &[drawings, pads],
             &request(&["a", "--to", "tscircuit", "--out", "b"]),
         );
-        assert!(said.starts_with("807 things"), "{said}");
+        assert!(said.starts_with("507 things"), "{said}");
         assert!(said.contains("     7  zones"), "{said}");
         assert!(said.contains("   500  drawings"), "{said}");
-        assert!(
-            said.contains("   300  objects on layers the target lacks"),
-            "{said}"
-        );
     }
 
     /// One path to a list stands for all that is in it, and nothing is counted twice.

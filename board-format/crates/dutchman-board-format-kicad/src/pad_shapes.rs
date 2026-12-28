@@ -10,9 +10,9 @@ use super::{dropped, point, quoted, Growth};
 use crate::numbers::HALF_TURN;
 use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Document, Drill,
-    DrillProfile, DrillSpan, Inheritance, LayerKind, LayerShape, Margin, NetRef, Pad, Path,
-    Plating, Point, Shape, ShapeOp, Side, ThermalMode,
+    object_path, pad_net_path, pad_path, point_in_polygon, sample_path, Board, Component, Corner,
+    Curve, CurveUse, Document, Drill, DrillProfile, DrillSpan, Inheritance, LayerKind, LayerShape,
+    Margin, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp, Side, ThermalMode,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -423,7 +423,8 @@ pub(super) fn write_pads(
     (growth, meter): (&mut Growth, &mut WorkMeter),
     output: &mut String,
     notes: &mut Vec<Note>,
-    path: &str,
+    // The path of the board, and the ID of the part.
+    (board_path, part): (&str, &str),
 ) -> Result<(), Refusal> {
     let board = layers.board;
     let placement = &component.placement;
@@ -451,7 +452,7 @@ pub(super) fn write_pads(
     let mut locked = Vec::new();
     let grown = abutting::growth(board, component, pads, meter)?;
     for (id, pad) in super::in_order(pads) {
-        let path = format!("{path}/pads/{id}");
+        let path = pad_path(board_path, &component.footprint, id);
         // One footprint may be placed many times, so its shapes are paid for each time.
         meter.spend(work(pad).saturating_add(layers.looked_at))?;
         growth.budget.check(
@@ -475,7 +476,7 @@ pub(super) fn write_pads(
                 .map(|net| format!(" (net {})", quoted(&net.net_name))),
             Some(NetRef::Unconnected) => None,
             _ => {
-                dropped(notes, &format!("{path}/net"));
+                super::unknown_net(notes, pad_net_path(board_path, part, id));
                 None
             }
         }
@@ -579,7 +580,7 @@ pub(super) fn write_pads(
             note(
                 notes,
                 "geometry.approximated",
-                &format!("{path}/padstack/layers/{layer}"),
+                &object_path(&path, "padstack/layers", layer),
                 &format!(
                     "KiCad cannot take this copper shape, so the pad gets a smaller round \
                      piece, {} mm across, inside the old shape. Check the pad there",
@@ -609,7 +610,7 @@ pub(super) fn write_pads(
             note(
                 notes,
                 "target.feature_dropped",
-                &format!("{path}/copper"),
+                &format!("{path}/padstack/layers"),
                 "We do not know the copper around this hole on some layers, so those layers \
                  have none. Check the pad there",
             );
@@ -644,7 +645,7 @@ fn surface_notes(layers: &Layers, pad: &Pad, parts: &[Built], notes: &mut Vec<No
             note(
                 notes,
                 "target.feature_dropped",
-                &format!("{path}/padstack/layers/{id}"),
+                &object_path(path, "padstack/layers", id),
                 "A pad without a hole can sit only on an outer layer in KiCad, so its copper on \
                  this inner layer is missing",
             );
@@ -2165,7 +2166,7 @@ fn openings(
                     note(
                         notes,
                         "target.feature_dropped",
-                        &format!("{path}/padstack/layers/{id}"),
+                        &object_path(path, "padstack/layers", id),
                         "The pad has no copper on this side, so its paste there is not written",
                     );
                 }
@@ -2216,18 +2217,20 @@ fn mask_side(
         note(
             notes,
             "target.feature_dropped",
-            &format!(
-                "{path}/mask/{}",
-                if side == Side::Top { "top" } else { "bottom" }
-            ),
-            "We do not know whether the solder mask opens over this pad, so it stays covered on \
-             that side. Check it before you make the board",
+            &format!("{path}/padstack/margins"),
+            if side == Side::Top {
+                "We do not know whether the solder mask opens over the front of this pad, so it \
+                 stays covered there. Check it before you make the board"
+            } else {
+                "We do not know whether the solder mask opens over the back of this pad, so it \
+                 stays covered there. Check it before you make the board"
+            },
         );
         return Mask::Closed;
     };
     let shape = stack.layers.get(id);
     let margin = stack.margins.get(id);
-    let shape_path = format!("{path}/padstack/layers/{id}");
+    let shape_path = object_path(path, "padstack/layers", id);
     let margin_path = format!("{path}/padstack/margins/{id}");
     let tented = stack.tenting.get(id).copied();
     if tented == Some(true) || shape.is_some() {
@@ -2367,7 +2370,7 @@ fn holed_paste(
             continue;
         };
         let margin = stack.margins.get(id);
-        let layer_path = format!("{path}/padstack/layers/{id}");
+        let layer_path = object_path(path, "padstack/layers", id);
         let margin_path = format!("{path}/padstack/margins/{id}");
         let drawn = stack.layers.get(id);
         if drawn.is_some() && margin.is_some() {
@@ -2540,7 +2543,7 @@ fn paste(
         note(
             notes,
             "target.feature_dropped",
-            &format!("{path}/paste"),
+            &format!("{path}/padstack/margins"),
             "We do not know whether this pad gets solder paste, so it gets none. Check it \
              before you order a stencil",
         );
@@ -2564,7 +2567,7 @@ fn paste(
             note(
                 notes,
                 "target.feature_dropped",
-                &format!("{path}/padstack/layers/{id}"),
+                &object_path(path, "padstack/layers", id),
                 "This pad's solder paste has its own shape, which we cannot write, so it gets \
                  no paste. Add it there",
             );

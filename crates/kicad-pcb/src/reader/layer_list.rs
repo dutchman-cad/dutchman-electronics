@@ -146,7 +146,7 @@ pub(crate) fn complete(layers: &mut [Layer], root: &Node) {
 
 /// The table's layers a `layer` or `layers` entry names: itself, or every layer a wildcard
 /// (`*.Cu`, `F&B.Cu`) stands for.
-fn expand<'a>(name: &str, names: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn expand<'a>(name: &str, names: &[&'a str]) -> Vec<&'a str> {
     if let Some(suffix) = name.strip_prefix('*') {
         return names
             .iter()

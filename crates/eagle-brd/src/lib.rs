@@ -44,7 +44,7 @@ impl Eagle {
         mapping: &LayerMap,
         options: &ReadOptions,
     ) -> Result<ReadOutcome, ReadError> {
-        Ok(read_with_options(bytes, mapping, options)?.0)
+        Ok(read_with_options(bytes, mapping, false, options)?.0)
     }
 
     /// Also returns omitted artwork for body bounds. Printing choices must not change
@@ -56,7 +56,8 @@ impl Eagle {
         mapping: &LayerMap,
         options: &ReadOptions,
     ) -> Result<(ReadOutcome, Vec<Graphic>, Vec<Layer>), ReadError> {
-        let (outcome, _, body_graphics, body_layers) = read_with_options(bytes, mapping, options)?;
+        let (outcome, _, body_graphics, body_layers) =
+            read_with_options(bytes, mapping, false, options)?;
         Ok((outcome, body_graphics, body_layers))
     }
 }
@@ -120,10 +121,10 @@ impl InputFormat for Eagle {
         true
     }
     fn layers(&self, bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
-        Ok(read_with_map(bytes, &LayerMap::default())?.1)
+        Ok(read_with_map(bytes, &LayerMap::default(), false)?.1)
     }
     fn read_mapped(&self, bytes: &[u8], mapping: &LayerMap) -> Result<ReadOutcome, ReadError> {
-        Ok(read_with_map(bytes, mapping)?.0)
+        Ok(read_with_map(bytes, mapping, false)?.0)
     }
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         read(bytes)
@@ -493,19 +494,28 @@ fn complete_edge(
 }
 
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
-    Ok(read_with_map(bytes, &LayerMap::default())?.0)
+    Ok(read_with_map(bytes, &LayerMap::default(), false)?.0)
 }
+/// Reads a board for a design file, with explicit roles for some of its layers. All that is not on
+/// one of them is as without the mapping ([`board_model::map_design`]): the stack, the polygon
+/// pours, and the dimensions stay.
+pub fn read_for_design(bytes: &[u8], mapping: &LayerMap) -> Result<ReadOutcome, ReadError> {
+    Ok(read_with_map(bytes, mapping, true)?.0)
+}
+/// `design` applies the mapping to the finished board and keeps what [`read_for_design`] says.
 fn read_with_map(
     bytes: &[u8],
-    mapping: &LayerMap,
+    named: &LayerMap,
+    design: bool,
 ) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
-    let (outcome, layers, _, _) = read_with_options(bytes, mapping, &ReadOptions::default())?;
+    let (outcome, layers, _, _) = read_with_options(bytes, named, design, &ReadOptions::default())?;
     Ok((outcome, layers))
 }
 type ReadData = (ReadOutcome, Vec<LayerListing>, Vec<Graphic>, Vec<Layer>);
 fn read_with_options(
     bytes: &[u8],
-    mapping: &LayerMap,
+    named: &LayerMap,
+    design: bool,
     options: &ReadOptions,
 ) -> Result<ReadData, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
@@ -523,6 +533,9 @@ fn read_with_options(
     if text.contains("<!ENTITY") {
         return Err(invalid("entity declarations and DTD subsets are forbidden"));
     }
+    // The mapping that counts while we read: none for a design.
+    let none = LayerMap::default();
+    let mapping = if design { &none } else { named };
     let mut r = Reader::from_reader(bytes);
     let mut path: Vec<String> = Vec::new();
     let mut count = 0usize;
@@ -1050,7 +1063,7 @@ fn read_with_options(
         listed,
         drawings,
         mapped,
-    } = inventory.prepare(&ids, mapping, &mut out)?;
+    } = inventory.prepare(&ids, mapping, design.then_some(named), &mut out)?;
     let mut body_layers = out.board.layers.clone();
     let mut body_graphics = Vec::new();
     saved_copper.draw(
@@ -1062,6 +1075,9 @@ fn read_with_options(
         &mut out,
     )?;
     saved_dimensions.draw(&legend_ids, &drawings, &mut out);
+    if design {
+        board_model::map_design(&mut out, &listed, named, DesignMapping::default())?;
+    }
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
         let before = out.board.copper.clone();

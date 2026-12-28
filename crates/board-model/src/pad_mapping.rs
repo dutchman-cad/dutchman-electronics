@@ -92,6 +92,10 @@ pub struct MappedItems {
     /// The pads without a hole that the mapping changed and that are still one pad, on their own
     /// index in the layer table: that layer now says which face the pad is on, if any.
     pub moved: Vec<(usize, usize)>,
+    /// The parts of the pads on all copper, or with a hole, that the mapping split: the index the
+    /// pad had, the index the part has, and the layer the part was on, whose artwork it is. A hole
+    /// that is left on its own is not among them.
+    pub pieces: Vec<(usize, usize, usize)>,
 }
 
 /// [`map_pad_roles`] that also says which items it left as they were: the index each had, and the
@@ -139,6 +143,7 @@ fn mapped(
     let mut result = Vec::new();
     let mut kept = Vec::new();
     let mut moved = Vec::new();
+    let mut pieces = Vec::new();
     let mut changed = 0usize;
     for (from, item) in std::mem::take(items).into_iter().enumerate() {
         let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net, number) =
@@ -251,6 +256,8 @@ fn mapped(
             if copper(source) && copper(target) {
                 if follows {
                     moved.push((from, result.len()));
+                } else {
+                    pieces.push((from, result.len(), index));
                 }
                 let source_side = if source.side == Some(Side::Bottom) {
                     1
@@ -344,7 +351,11 @@ fn mapped(
         notes.push(Note { severity: Severity::Info, message: format!("{changed} pad(s) follow layer roles; physical drills and their plating retained independently (mapping)") });
     }
     *items = result;
-    Ok(MappedItems { kept, moved })
+    Ok(MappedItems {
+        kept,
+        moved,
+        pieces,
+    })
 }
 
 #[cfg(test)]
