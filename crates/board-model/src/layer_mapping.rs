@@ -115,8 +115,10 @@ impl LayerMap {
 
     /// Whether the mapping draws this layer: it gives it a role, and not one that leaves it out.
     pub fn draws(&self, layer: &Layer) -> bool {
-        self.role_of(layer)
-            .is_some_and(|role| !matches!(role_kind(role), Some((LayerKind::Other, _))))
+        self.role_of(layer).is_some_and(|role| {
+            Self::courtyard_side(role).is_some()
+                || !matches!(role_kind(role), Some((LayerKind::Other, _)))
+        })
     }
 
     /// The entries with the file's own name where the user's name for a layer was given, and only
@@ -271,6 +273,10 @@ fn map_one(
         let (kind, side) = role_kind(role)
             .ok_or_else(|| ReadError::Invalid(format!("unknown layer role {role}")))?;
         target.kind = kind;
+        if LayerMap::courtyard_side(role).is_some() {
+            target.purpose = Some(LayerPurpose::Courtyard);
+            target.pair = None;
+        }
         target.side = side;
         target.position = None;
     }
@@ -290,6 +296,9 @@ fn map_one(
 
 fn role_kind(role: &str) -> Option<(LayerKind, Option<Side>)> {
     Some(match role {
+        "courtyard" => (LayerKind::Other, None),
+        "courtyard-top" => (LayerKind::Other, Some(Side::Top)),
+        "courtyard-bottom" => (LayerKind::Other, Some(Side::Bottom)),
         "silkscreen-top" => (LayerKind::Silkscreen, Some(Side::Top)),
         "silkscreen-bottom" => (LayerKind::Silkscreen, Some(Side::Bottom)),
         "mask-top" => (LayerKind::SolderMask, Some(Side::Top)),
