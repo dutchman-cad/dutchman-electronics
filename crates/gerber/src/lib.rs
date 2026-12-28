@@ -264,7 +264,7 @@ pub fn set_layers_mapped(
                     {
                         Some("plated-holes") => DrawnAs::PlatedHoles,
                         Some("unplated-holes") => DrawnAs::UnplatedHoles,
-                        Some("none" | "mechanical") => DrawnAs::LeftOut,
+                        Some("none" | "mechanical" | "left-out") => DrawnAs::LeftOut,
                         _ if by_name == Some(true) => DrawnAs::PlatedHoles,
                         _ => DrawnAs::UnplatedHoles,
                     },
@@ -368,6 +368,28 @@ pub fn set_layers_mapped(
         }
     }
     Ok(result)
+}
+
+/// The `.FileFunction` of an artwork file that a mapping gives this role.
+fn function_of(role: &str) -> Result<String, ReadError> {
+    Ok(match role {
+        "outline" => "Profile".to_string(),
+        "mask-top" => "Soldermask,Top".into(),
+        "mask-bottom" => "Soldermask,Bot".into(),
+        "silkscreen-top" => "Legend,Top".into(),
+        "silkscreen-bottom" => "Legend,Bot".into(),
+        "none" | "mechanical" | "left-out" => "Other".into(),
+        "paste-top" => "Paste,Top".into(),
+        "paste-bottom" => "Paste,Bot".into(),
+        _ => {
+            let n = role
+                .strip_prefix("copper-")
+                .and_then(|n| n.parse::<u32>().ok())
+                .filter(|n| *n > 0)
+                .ok_or_else(|| ReadError::Invalid(format!("unsupported Gerber role {role}")))?;
+            format!("Copper,L{n},Inr")
+        }
+    })
 }
 
 /// Reads with explicit file roles. Later entries win, as in other formats.
@@ -482,7 +504,7 @@ fn read_set_by_roles(
         let looks = assemble::looks(&f.bytes);
         let hole_role = matches!(role.as_str(), "plated-holes" | "unplated-holes");
         if looks == assemble::Looks::Drill {
-            if matches!(role.as_str(), "none" | "mechanical") {
+            if matches!(role.as_str(), "none" | "mechanical" | "left-out") {
                 // Keep a recognizable empty drill, so the set remains detectable.
                 f.bytes = b"M48\n; #@! TF.FileFunction,NonPlated\nMETRIC,TZ\n%\nM30\n".to_vec();
                 continue;
@@ -526,24 +548,7 @@ fn read_set_by_roles(
                 "{name} is not an artwork layer"
             )));
         }
-        let function = match role.as_str() {
-            "outline" => "Profile".to_string(),
-            "mask-top" => "Soldermask,Top".into(),
-            "mask-bottom" => "Soldermask,Bot".into(),
-            "silkscreen-top" => "Legend,Top".into(),
-            "silkscreen-bottom" => "Legend,Bot".into(),
-            "none" | "mechanical" => "Other".into(),
-            "paste-top" => "Paste,Top".into(),
-            "paste-bottom" => "Paste,Bot".into(),
-            _ => {
-                let n = role
-                    .strip_prefix("copper-")
-                    .and_then(|n| n.parse::<u32>().ok())
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| ReadError::Invalid(format!("unsupported Gerber role {role}")))?;
-                format!("Copper,L{n},Inr")
-            }
-        };
+        let function = function_of(role)?;
         // Mask artwork draws the openings, unless it says otherwise: the same default as for a
         // mask known by its file name (docs/gerber-sources.md).
         let mut polarity = "";
