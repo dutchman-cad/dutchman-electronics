@@ -77,6 +77,23 @@ describe tenting separately; we do not infer barrel filling from them.
 
 We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
 
+## Files sharing a role
+
+We list every artwork file even when two files claim the same copper, mask,
+silkscreen, or outline role. `layers` accepts the folder itself or a job or
+artwork file in it; listing needs no assembled board. Text marks each affected
+row, such as `shares top copper`. JSON adds `shared_role` to those rows and a
+`hint` sentence to the reply. We keep the role sources and counts, and choose
+no file automatically. Files without a conflict retain the usual output.
+
+Choose which file keeps each shared role with `--layer FILE=ROLE` or
+`--layer-map FILE`, and give the other file a different role or `none`.
+`read` and `convert` still refuse an unresolved shared role. The error names
+both files and points to `layers`. A resolving mapping works with all three commands;
+see [the mapping example](../layer-mapping.md#gerber-files-sharing-a-role).
+The [shared-role tests](../../crates/dutchman-electronics/tests/layers_gerber_conflicts.rs)
+cover text, JSON, refusals, and both mapping options with hand-written CC0 texts.
+
 ## File functions
 
 Every value that a layer file's `.FileFunction` can have (Layer Format 5.6.3), and what becomes of
