@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<eagle version="9.6.2">
+<drawing>
+<layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/><layer number="20" name="Dimension" active="yes"/><layer number="29" name="tStop" active="yes"/></layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="10" y2="0" width="0" layer="20"/><wire x1="10" y1="0" x2="10" y2="10" width="0" layer="20"/><wire x1="10" y1="10" x2="0" y2="10" width="0" layer="20"/><wire x1="0" y1="10" x2="0" y2="0" width="0" layer="20"/>
+<polygon width="0.2" layer="29"><vertex x="3" y="7"/><vertex x="3.999" y="7"/><vertex x="4.001" y="5.42"/><vertex x="4" y="5.4" curve="-180"/><vertex x="4" y="4.6" curve="-180"/><vertex x="4" y="5.4"/><vertex x="3.999" y="5.42"/><vertex x="4.001" y="7"/><vertex x="6" y="7"/><vertex x="6" y="5.4" curve="180"/><vertex x="6" y="4.6" curve="180"/><vertex x="6" y="5.4"/><vertex x="6" y="7"/><vertex x="7" y="7"/><vertex x="7" y="3"/><vertex x="3" y="3"/></polygon>
+</plain>
+</board>
+</drawing>
+</eagle>

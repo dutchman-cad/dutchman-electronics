@@ -239,6 +239,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/eagle-brd/src/silk.rs` | {twice} solder mask opening(s) whose outline goes around some area twice: we open that area too, with straight edges in place of arcs. No test board shows what Eagle does there: check the mask |
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
 | `crates/dutchman-electronics/src/package/block_height.rs` | the height of the file's own body of this part was not used ({why}); the body keeps the standard {height} mm |
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
