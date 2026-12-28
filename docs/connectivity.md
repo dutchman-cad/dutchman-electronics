@@ -27,7 +27,8 @@ editor's design rule check.
 
 On each copper layer, overlapping or touching areas form an island. Tracks have
 round ends and their stated width. A track or arc of zero width is no copper: it is left out of
-the check, and an Info note counts such tracks.
+the check, and an Info note counts such tracks. So is a filled area whose outline encloses
+nothing, its sides all straight and on one line, and an Info note counts such areas.
 
 A drill removes every bit of copper inside it. So a track or track arc that lies wholly in a
 hole, clear of its edge, is no island of its net, and no short, when nothing outside the drill

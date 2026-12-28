@@ -67,13 +67,51 @@ fn first_names(names: &[&str]) -> String {
     english_list(&list, Conjunction::And)
 }
 
-/// Whether an item is a track or a track arc of width 0, which is no copper: it joins nothing and
-/// is left out of the check, so that one odd track does not keep its net from being checked.
-fn without_width(item: &CopperItem) -> bool {
-    matches!(
-        item,
-        CopperItem::Track { width, .. } | CopperItem::TrackArc { width, .. } if *width == 0.0
-    )
+/// Whether an item is a track or a track arc of width 0, or a filled area whose outline encloses
+/// nothing. Neither is copper: it joins nothing and is left out of the check, so that one odd item
+/// does not keep its net from being checked.
+fn no_copper(item: &CopperItem) -> bool {
+    match item {
+        CopperItem::Track { width, .. } | CopperItem::TrackArc { width, .. } => *width == 0.0,
+        CopperItem::Region { contour, .. } => on_one_line(contour),
+        _ => false,
+    }
+}
+
+/// Whether a contour has sides, all straight and all on one line. Its signed area would not do:
+/// a figure eight has none and still covers copper.
+fn on_one_line(contour: &Contour) -> bool {
+    let mut points = Vec::new();
+    for segment in &contour.segments {
+        let Segment::Line { from, to } = segment else {
+            return false;
+        };
+        points.extend([*from, *to]);
+    }
+    let Some(&first) = points.first() else {
+        return false;
+    };
+    let usable = |v: f64| v.is_finite() && v.abs() <= MAX_COORDINATE;
+    if !points.iter().all(|p| usable(p.x) && usable(p.y)) {
+        return false;
+    }
+    let from_first = |p: Point| (p.x - first.x, p.y - first.y);
+    let (x, y) = points
+        .iter()
+        .map(|p| from_first(*p))
+        .fold((0.0, 0.0), |a, b| {
+            if b.0.hypot(b.1) > f64::hypot(a.0, a.1) {
+                b
+            } else {
+                a
+            }
+        });
+    let length = f64::hypot(x, y);
+    length <= TOUCH
+        || points.iter().all(|p| {
+            let (dx, dy) = from_first(*p);
+            (x * dy - y * dx).abs() / length <= TOUCH
+        })
 }
 
 /// Checks all copper, independent of the rendering policy. Findings are advisory.
@@ -82,13 +120,28 @@ fn without_width(item: &CopperItem) -> bool {
 pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
     match layered::analyze(board, MAX_VERTICES, MAX_WORK) {
         Ok((result, mut notes)) => {
-            let flat = board.copper.iter().filter(|c| without_width(c)).count();
-            if flat > 0 {
+            let (empty, flat): (Vec<_>, Vec<_>) = board
+                .copper
+                .iter()
+                .filter(|c| no_copper(c))
+                .partition(|c| matches!(c, CopperItem::Region { .. }));
+            if !empty.is_empty() {
                 notes.push(Note {
                     severity: Severity::Info,
                     message: format!(
-                        "{flat} track(s) and track arc(s) of zero width are no copper; the \
-                         connectivity check omitted them"
+                        "{} filled area(s) that enclose nothing are no copper; the connectivity \
+                         check omitted them",
+                        empty.len()
+                    ),
+                });
+            }
+            if !flat.is_empty() {
+                notes.push(Note {
+                    severity: Severity::Info,
+                    message: format!(
+                        "{} track(s) and track arc(s) of zero width are no copper; the \
+                         connectivity check omitted them",
+                        flat.len()
                     ),
                 });
             }
@@ -617,7 +670,7 @@ fn contacts(
     let mut labels = Vec::new();
     let mut barrels = BTreeMap::new();
     for (item_id, item) in board.copper.iter().enumerate() {
-        if without_width(item) {
+        if no_copper(item) {
             continue;
         }
         let shapes = geometry(board, item, &layers, &mut budget)?;
@@ -1038,6 +1091,57 @@ mod tests {
             ["net A has 2 copper area(s) joined to no pad, via, or track"]
         );
         assert!(notes.iter().all(|n| n.severity == Severity::Info));
+    }
+
+    /// An area whose corners are all on one line covers nothing: it joins no nets and splits
+    /// none. However thin, an area that covers something still counts.
+    #[test]
+    fn an_area_that_encloses_nothing_is_no_copper() {
+        let area = |corners: &[(f64, f64)]| {
+            let points: Vec<Point> = corners.iter().map(|&(x, y)| Point { x, y }).collect();
+            CopperItem::Region {
+                layer: 0,
+                contour: Contour {
+                    segments: points
+                        .iter()
+                        .zip(points.iter().cycle().skip(1))
+                        .map(|(from, to)| Segment::Line {
+                            from: *from,
+                            to: *to,
+                        })
+                        .collect(),
+                },
+                holes: vec![],
+                net: Some("A".into()),
+            }
+        };
+        let tracks = vec![track(Some("A"), 0.0, 0.0), track(Some("B"), 3.0, 0.0)];
+        let mut board = board();
+        for flat in [
+            area(&[(0.0, 0.0), (4.0, 0.0), (2.0, 0.0)]),
+            area(&[(0.0, 0.0), (4.0, 0.0)]),
+            area(&[(1.0, 0.0), (1.0, 0.0), (1.0, 0.0)]),
+        ] {
+            board.copper = tracks.clone();
+            board.copper.push(flat);
+            let (result, notes) = check(&board);
+            assert!(result.complete, "{notes:?}");
+            assert!(result.shorts.is_empty(), "{notes:?}");
+            assert_eq!(result.nets.get("A"), Some(&1));
+            assert!(result.isolated.is_empty(), "{notes:?}");
+            assert!(notes.iter().any(|n| n.message.contains("enclose nothing")));
+        }
+        for covering in [
+            area(&[(0.0, 0.0), (4.0, 0.0), (4.0, 0.001)]),
+            // A figure eight: its two halves have opposite signs.
+            area(&[(0.0, -0.1), (4.0, 0.1), (4.0, -0.1), (0.0, 0.1)]),
+        ] {
+            board.copper = tracks.clone();
+            board.copper.push(covering);
+            let (result, notes) = check(&board);
+            assert!(result.complete, "{notes:?}");
+            assert_eq!(result.shorts, vec![vec!["A", "B"]], "{notes:?}");
+        }
     }
 
     #[test]
