@@ -799,6 +799,14 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color is {color} |
 | `crates/dutchman-electronics/src/model_map_color.rs` | {part}: standard {package} body with a color from the model map; standard sizing and retained-body placement notes stay with the board |
 
+## Model files beside a Circuit JSON file
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/download.rs` | {count} model file(s) linked by a relative path were loaded from the board file's folder |
+| `crates/dutchman-electronics/src/download.rs` | the 3D model file {link} was not loaded ({why}); {count} model(s) are without it |
+| `crates/dutchman-electronics/src/download.rs` | and {count} more linked 3D model file(s) were not loaded |
+
 ## Typical component bodies
 
 We report assumptions and omitted details on the generated part.

@@ -390,9 +390,20 @@ fn convert(
         let notes = crate::linked::embed_beside(&mut outcome, &input.path);
         outcome.notes.extend(notes);
     }
+    // A Circuit JSON file's model files that lie beside it go with the new board, and a
+    // color-only row looks at them. Nothing else that the file points to is read.
+    #[cfg(feature = "tscircuit")]
+    let circuit_json = format == board_model::InputFormat::name(&tscircuit_json::CircuitJson);
+    #[cfg(not(feature = "tscircuit"))]
+    let circuit_json = false;
+    if circuit_json && (takes_files || !colors.0.is_empty()) && !crate::is_archive(&input.bytes) {
+        let notes = crate::download::resolve_beside(&mut outcome, &input.path);
+        outcome.notes.extend(notes);
+    }
     // A color-only row must inspect the actual linked STEP before deciding it is safe.
     if !colors.0.is_empty() {
-        if let Some(reader) = crate::formats().into_iter().find(|r| r.name() == format) {
+        let searched = crate::formats().into_iter().find(|r| r.name() == format);
+        if let Some(reader) = searched.filter(|_| !circuit_json) {
             let search = crate::linked::Search::new(&input.path, &[], None, None);
             // The other parts keep their links as they are.
             let others = colors.set_aside_others(&mut outcome);

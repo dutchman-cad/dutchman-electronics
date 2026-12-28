@@ -109,7 +109,8 @@ opacity on its instance, as `(opacity 0.5)`: KiCad gets it, and Circuit JSON has
 A neutral file gets no such files: the body has a note at its part.
 
 These are not carried: a linked model file the board does not hold, the part's height, and the
-opacity of a model file the board holds. A KiCad board's [links](#links-of-a-kicad-board) are the exception.
+opacity of a model file the board holds. A KiCad board's [links](#links-of-a-kicad-board) are the exception,
+and so are the [files beside a Circuit JSON file](../tscircuit.md#models-that-lie-beside-the-file).
 
 ### Links of a KiCad board
 
