@@ -212,6 +212,7 @@ board_tests! {
     mechanical_layers => "mechanical-layers.PcbDoc",
     mechanical_pair_bottom_resistor => "mechanical-pair-bottom-resistor.PcbDoc",
     mechanical_pair_resistor => "mechanical-pair-resistor.PcbDoc",
+    offset_pads => "offset-pads.PcbDoc",
     one_arc => "one-arc.PcbDoc",
     one_blue_mask_resistor => "one-blue-mask-resistor.PcbDoc",
     one_bottom_extruded_resistor => "one-bottom-extruded-resistor.PcbDoc",

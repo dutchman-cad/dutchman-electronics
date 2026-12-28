@@ -8,8 +8,8 @@
 # thickness to 0.001 mm, with no feature error. The CC0 boards of both formats share a 50 x 30 mm
 # outline (see their README.txt) of 1.6 mm thickness (Altium four-layer, four-layer-planes,
 # plane-polygon-connect, all-features and vias-blind-buried: 1.8122 mm; Altium flex: 0.19 mm, the
-# flex stack; KiCad four-layer: 1.2 mm); the open-hardware boards have the sizes KiCad gives, in
-# their README.txt.
+# flex stack; KiCad four-layer: 1.2 mm), except Altium offset-pads, 100 x 60 mm; the
+# open-hardware boards have the sizes KiCad gives, in their README.txt.
 # Each component model the package writes (model-*.step) must pass cadmpeg `check` and, on import
 # and on reopening its saved design, be as many closed bodies with a volume as the file has solids
 # (one for an extruded body; a STEP model the board embeds may hold several).
@@ -108,6 +108,7 @@ for board in "${boards[@]}"; do
   case "$name" in
     altium-four-layer|altium-four-layer-planes|altium-plane-polygon-connect|altium-all-features|altium-vias-blind-buried) width=50; height=30; thickness=1.8122 ;;
     altium-flex) width=50; height=30; thickness=0.19 ;;
+    altium-offset-pads) width=100; height=60; thickness=1.6 ;;
     kicad-four-layer|kicad-k10-four-layer) width=50; height=30; thickness=1.11 ;;
     kicad-k10-two-boards) width=40; height=30; more=("20 15"); thickness=1.51 ;;
     kicad-text-justify) width=96; height=432; thickness=1.51 ;;
