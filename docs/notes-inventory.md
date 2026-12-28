@@ -361,6 +361,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/altium-pcbdoc/src/components.rs` | {libraries} component(s) name the library their footprint came from: omitted, since we have no test board that shows what the field holds |
 | `crates/altium-pcbdoc/src/appearance.rs:280` | {unreadable} solder mask or silkscreen color(s) in 3DCONFIGURATION could not be  read; left out |
 | `crates/altium-pcbdoc/src/components.rs:118` | {label} was not read: {why} |
 | `crates/altium-pcbdoc/src/copper.rs:730` | {count} {what} on plane layer {layer} not read yet |
