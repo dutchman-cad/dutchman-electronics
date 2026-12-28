@@ -478,6 +478,11 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
     let mut feature_kind = String::new();
     // The open LayerFeature is artwork that only this read wants.
     let mut artwork = false;
+    // The layers whose pads `copper` reads as via protection, whether the layer that is being read
+    // is one of them, and whether the pads of its set are read.
+    let mut protection_layers = BTreeSet::<String>::new();
+    let mut protects = false;
+    let mut protects_set = false;
     let mut edges = Vec::<(Point, Point, Segment)>::new();
     let mut circle_defs = BTreeMap::<String, f64>::new();
     let mut definition = String::new();
@@ -564,6 +569,14 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                         {
                             return Err(bad("duplicate layer"));
                         }
+                        if matches!(
+                            a.get("layerFunction").map(String::as_str),
+                            Some("HOLEFILL" | "COATINGCOND")
+                        ) && a.get("polarity").is_some_and(|p| p == "POSITIVE")
+                            && a.contains_key("side")
+                        {
+                            protection_layers.insert(get(&a, "name")?.into());
+                        }
                         layer_order.push(get(&a, "name")?.to_string());
                         used = true;
                     }
@@ -597,7 +610,14 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                             want.artwork(&layer_of(id.into(), function, *side), function)
                         });
                         edge_layer = a.get("layerRef").is_some_and(|s| s == "Edge.Cuts");
+                        protects = protection_layers.contains(get(&a, "layerRef")?);
+                        protects_set = protects;
                     }
+                    "Set" if protects => {
+                        protects_set = a.get("polarity").is_none_or(|p| p == "POSITIVE");
+                    }
+                    // `copper` reads it, or counts it as a record that cannot be read.
+                    "Pad" if protects_set => used = true,
                     "EntryUser" => {
                         definition = get(&a, "id")?.into();
                     }
@@ -859,7 +879,13 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                     } else if path.iter().any(|p| p == "LayerFeature") || name == "LayerFeature" {
                         match feature_kind.as_str() {
                             "CONDUCTOR" => "copper features",
+                            // Our exports of k10-via-protection write a covered via and a tented
+                            // one as the same pad on a layer of the same function and side.
+                            "COATINGNONCOND" if name == "Pad" => {
+                                "pads that cover or tent a via (the file does not say which)"
+                            }
                             "SOLDERMASK" | "COATINGNONCOND" => "mask and coating features",
+                            "HOLEFILL" | "COATINGCOND" => "via protection features",
                             "SOLDERPASTE" => "paste features",
                             _ => "silkscreen and documentation features",
                         }
@@ -902,6 +928,8 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                 units.close();
                 if path.pop().as_deref() == Some("LayerFeature") {
                     edge_layer = false;
+                    protects = false;
+                    protects_set = false;
                 }
             }
             Event::DocType(_) => return Err(bad("DTD and entity declarations forbidden")),

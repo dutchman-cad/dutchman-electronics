@@ -53,9 +53,12 @@ fn the_audit_names_exactly_the_elements_on_our_boards() {
         }
     }
     assert!(!documented.is_empty());
-    let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut observed = BTreeSet::new();
-    assert!(elements_in_boards(&boards, &mut observed) > 0);
+    for boards in ["boards", "cases"] {
+        let files = elements_in_boards(&tests.join(boards), &mut observed);
+        assert!(files > 0, "no file in tests/{boards}");
+    }
     let missing: Vec<_> = observed.difference(&documented).collect();
     let stale: Vec<_> = documented.difference(&observed).collect();
     assert!(

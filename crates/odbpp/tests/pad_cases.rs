@@ -288,16 +288,32 @@ fn drawn_pads_have_their_corners_their_names_and_their_holes() {
     }
     // Each hole is in its pad, so no pad of a bare hole is added.
     assert_eq!(out.board.copper.len(), 37 + 41);
+    // The first pad of the part on the back is a plain rounded rectangle.
+    let first = Point {
+        x: 124.603074,
+        y: -145.420201,
+    };
+    assert!(out.board.copper.iter().any(|c| matches!(c,
+        CopperItem::Pad { at, shape: PadShape::RoundedRectangle { .. }, rotation_deg, owner, .. }
+        if same(*at, first) && near(*rotation_deg, 20.0) && owner.as_deref() == Some("U3"))));
 }
 
+/// No copper record is left out. A note counts the pads with cut corners whose other corners we
+/// draw sharp: 5 in front and 6 behind on `k10-pad-kinds`, and five on each of the four parts of
+/// `k10-cut-corners`.
 #[test]
-fn no_copper_record_is_left_out() {
-    for name in ["k10-pad-kinds", "k10-cut-corners"] {
+fn no_copper_record_is_left_out_and_sharp_corners_are_counted() {
+    for (name, pads) in [("k10-pad-kinds", 5 + 6), ("k10-cut-corners", 4 * 5)] {
         let out = read(name);
         assert!(!out
             .notes
             .iter()
             .any(|n| n.message.contains("copper record(s) are omitted")));
+        let sharp = format!(
+            "ODB++: {pads} pad(s) with cut corners have their other corners drawn sharp; the file \
+             does not say whether those are rounded"
+        );
+        assert!(out.notes.iter().any(|n| n.message == sharp), "{name}");
     }
 }
 
@@ -377,6 +393,7 @@ fn mask_and_paste_openings_have_the_sizes_the_pads_ask_for() {
 fn cut_corners_and_turns_are_read_on_both_sides() {
     let out = read("k10-cut-corners");
     assert_eq!(out.board.copper.len(), 4 * 7);
+    assert_eq!(out.board.mask_openings.len(), 4 * 7);
     for (part, y, turn, side) in [
         ("U1", -105.0, 0.0, Side::Top),
         ("U2", -112.0, 30.0, Side::Top),

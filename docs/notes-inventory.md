@@ -20,6 +20,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
 | `crates/dutchman-electronics/src/package.rs` | With --layer, drawings on layers that have no role in `read` and none in the  mapping are omitted from the new file. |
 | `crates/dutchman-electronics/src/package.rs` | via covers are not modeled |
+| `crates/ipc2581/src/copper.rs` | {count} dictionary shapes with cut corners that cannot be used omitted |
+| `crates/ipc2581/src/lib.rs` | {count} pads that cover or tent a via (the file does not say which) omitted |
+| `crates/ipc2581/src/lib.rs` | {count} via protection features omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavity Xform settings other than rotation omitted |
 | `crates/ipc2581/src/copper.rs` | {count} repeated slot cavities (the first is kept) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavities at the center of another one (the first is kept; a slot is  missing, which can open a net) omitted |
@@ -489,6 +492,8 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
 | `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
 | `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
+| `crates/ipc2581/src/copper.rs` | {sharp_corners} pad(s) with cut corners have their other corners drawn sharp; the file does not say whether those are rounded |
+| `crates/odbpp/src/copper.rs` | ODB++: {part_cut} pad(s) with cut corners have their other corners drawn sharp; the file does not say whether those are rounded |
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
 | `crates/eagle-brd/src/pour.rs` | Polygon fill pen behavior is unmeasured for saved Eagle version {version}; we assume a round pen of the polygon's own width, as in measured versions |
 | `crates/eagle-brd/src/pour.rs` | Polygon net {net} on layer {id}: {area} mm2 omitted where the {width} mm fill pen does not fit |

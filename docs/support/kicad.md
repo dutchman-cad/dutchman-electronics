@@ -42,6 +42,7 @@ We read the header versions `4`, `20160815`, `20170123`, `20170920`, `20171114`,
 | `module`, layer names without quotes, renamed copper layers | Read. A renamed copper layer gets its standard name and keeps the old one as its user name. |
 | `gr_arc` and `fp_arc` by center, first point, and angle | Read, for angles above 0 and below 360 degrees either way; others are dropped with a note. |
 | `gr_poly` and `fp_poly`, and circles of width 0, without `fill` | Read as filled. |
+| `gr_line` and `gr_arc`, and `gr_circle` and `gr_rect` with `(fill no)`, whose `stroke` has a width of 0 | Read as 0.1 mm wide on `F.Cu`, `F.SilkS`, `F.Mask`, `F.Paste`, `Cmts.User`, and `Edge.Cuts`, as KiCad 10.0.9 loads them (`k10-zero-strokes`). Other layers and kinds, and drawings inside a footprint, keep the 0. |
 | `filled_polygon` of a zone without `filled_areas_thickness` | Widened by half the zone's minimum width with round corners, into holes too. A piece we cannot widen is kept as saved, with a warning. |
 | Zone `arc_segments` and `(mode segment)` with `fill_segments` | Dropped, as KiCad 10 drops them. The zone stays a zone. |
 | Rule areas without `pads` and `footprints` | Both are allowed. |
