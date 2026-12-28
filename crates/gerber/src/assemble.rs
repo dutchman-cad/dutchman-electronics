@@ -1,6 +1,7 @@
 //! A set of fab files (one board's Gerber layers, drill files and job file) made into one
 //! [`Board`].
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{
@@ -444,6 +445,12 @@ pub(crate) fn read_set(
                     {
                         return Ok(Some(own));
                     }
+                    let profile = function
+                        .as_deref()
+                        .is_some_and(|f| matches!(role(f), Some(Role::Profile)));
+                    if profile {
+                        return layer::read_profile_in_set(&f.bytes, &mut set_budget).map(Some);
+                    }
                     layer::read_in_set(&f.bytes, &mut set_budget).map(Some)
                 })
                 .map(|l| l.map(|l| Kind::Layer(Box::new(l)))),
@@ -513,17 +520,17 @@ pub(crate) fn read_set(
         .saturating_add(1);
     let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // A drawing without a role that turns out to be the outline.
-    let found: Option<(String, LayerFile, usize)>;
+    let mut found: Option<(String, LayerFile, usize)>;
     // Whether it is, so that only its edge is read.
     let mut edge_alone = false;
-    let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
+    let mut by_role: BTreeMap<String, (Role, &str, &mut LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
     let mut netlists: Vec<(&str, &Netlist)> = Vec::new();
     let mut placements: Vec<(&str, &PlacementFile)> = Vec::new();
     let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
     let mut extras: Vec<design::Extra<'_>> = Vec::new();
-    for r in &read {
-        match &r.kind {
+    for r in &mut read {
+        match &mut r.kind {
             Kind::Layer(l) => {
                 if another_board(entry_project.as_ref(), l.project.as_ref()) {
                     other_boards.push(r.name.clone());
@@ -552,7 +559,7 @@ pub(crate) fn read_set(
                     continue;
                 };
                 if let Role::Drill { plated } = role {
-                    x2_drills.push((r.name.as_str(), plated, l.as_ref()));
+                    x2_drills.push((r.name.as_str(), plated, &**l));
                     continue;
                 }
                 let kept = function.as_deref().filter(|_| design);
@@ -575,7 +582,7 @@ pub(crate) fn read_set(
                     extras.push(design::Extra {
                         meaning,
                         name: r.name.as_str(),
-                        file: l.as_ref(),
+                        file: l.as_mut(),
                         negative,
                     });
                     continue;
@@ -597,7 +604,7 @@ pub(crate) fn read_set(
                         )
                     )));
                 }
-                by_role.insert(key, (role, r.name.as_str(), l.as_ref()));
+                by_role.insert(key, (role, r.name.as_str(), l.as_mut()));
             }
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
             Kind::Netlist(n) => netlists.push((r.name.as_str(), n)),
@@ -701,7 +708,7 @@ pub(crate) fn read_set(
             (Some(one), None) => Some(one),
             _ => None,
         };
-        if let Some((name, file, inside)) = &found {
+        if let Some((name, file, inside)) = &mut found {
             // Part outlines and letters of a drawing are no holes in the board.
             let not_read = match inside {
                 0 => String::new(),
@@ -974,7 +981,8 @@ pub(crate) fn read_set(
     board.appearance = appearance(job.map(|(_, j)| j), &mut notes);
 
     // The profile first: negative layers need it.
-    if let Some((_, name, file)) = by_role.get("profile") {
+    if let Some((_, name, file)) = by_role.get_mut("profile") {
+        let name: &str = name;
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
         }
@@ -988,6 +996,8 @@ pub(crate) fn read_set(
             );
         }
         let outline = profile(file, name, &mut notes);
+        // Nothing else comes from the objects of the profile.
+        file.objects = Vec::new();
         if let Some(mut o) = outline {
             if edge_alone {
                 o.cutouts.clear();
@@ -1017,8 +1027,9 @@ pub(crate) fn read_set(
     // The parts of the component layers, before the copper: their pads are taken from it.
     let mut tally = component::Tally::default();
     let mut owners: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
-    let mut component_files: Vec<(&str, Side, &LayerFile)> = Vec::new();
-    for (role, name, file) in by_role.values() {
+    // By their keys: the layers give up their objects before the parts are drawn.
+    let mut component_keys: Vec<(String, Side)> = Vec::new();
+    for (key, (role, name, file)) in &by_role {
         let Role::Component { layer, side } = role else {
             continue;
         };
@@ -1050,7 +1061,7 @@ pub(crate) fn read_set(
                 component::MAX_COPIED_VALUES
             )));
         }
-        component_files.push((*name, *side, *file));
+        component_keys.push((key.clone(), *side));
         owners
             .entry(*layer)
             .or_default()
@@ -1187,12 +1198,16 @@ pub(crate) fn read_set(
         tolerance,
     }
     .join(&mut drilled_items);
+    drop(layer_lands);
     let none_taken = BTreeSet::new();
     let mut region_checks_left = MAX_REGION_NET_CHECKS;
     let mut unnamed_areas = 0usize;
     let mut legends = design::Legends::default();
 
-    for (key, (role, name, file)) in &by_role {
+    // Each layer lets go of its objects as soon as they are on the board: together they take more
+    // memory than the board itself.
+    for (key, (role, name, file)) in &mut by_role {
+        let (role, name): (&Role, &str) = (role, name);
         let negative = is_negative(role, name, file);
         // What the layer has where the image is dark: copper, legend ink, or (for the mask)
         // openings, which are where a negative mask image is dark.
@@ -1281,25 +1296,19 @@ pub(crate) fn read_set(
                 }
             }
         }
-        let rest: Vec<Object>;
-        let objects = if pads.is_empty() && through.is_empty() {
-            file.objects.as_slice()
-        } else {
-            rest = file
-                .objects
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !pads.contains_key(i) && !through.contains(i))
-                .map(|(_, o)| o.clone())
-                .collect();
-            rest.as_slice()
-        };
+        let objects: Vec<&Object> = file
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !pads.contains_key(i) && !through.contains(i))
+            .map(|(_, o)| o)
+            .collect();
         // A design file has the lines of a silkscreen, which are drawn once the parts are known.
         let areas = if design && want_image && matches!(role, Role::Legend(_)) {
-            let read = legends.read(board.layers.len(), objects);
+            let read = legends.read(board.layers.len(), &objects);
             read.map(|()| Some(Vec::new()))
         } else {
-            areas_of(objects, want_image, board_area.as_ref())
+            areas_of(&objects, want_image, board_area.as_ref())
         };
         let areas = match areas {
             Ok(Some(a)) => a,
@@ -1329,7 +1338,7 @@ pub(crate) fn read_set(
                 let Some(&layer) = copper_index.get(number) else {
                     continue;
                 };
-                let corners = Corners::new(objects);
+                let corners = Corners::new(&objects);
                 for a in areas {
                     let net = corners
                         .as_ref()
@@ -1345,6 +1354,9 @@ pub(crate) fn read_set(
                     });
                 }
                 board.copper.extend(pads.into_values());
+                // The flashes stay: a hole takes its net from the one it lies in.
+                file.objects.retain(names_holes);
+                file.objects.shrink_to_fit();
             }
             Role::Legend(side) => {
                 let layer = board.layers.len();
@@ -1365,6 +1377,7 @@ pub(crate) fn read_set(
                         owner: None,
                     });
                 }
+                file.objects = Vec::new();
             }
             Role::Mask(side) => {
                 board.layers.push(Layer {
@@ -1383,6 +1396,7 @@ pub(crate) fn read_set(
                         holes: a.holes,
                     });
                 }
+                file.objects = Vec::new();
             }
             Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {}
         }
@@ -1497,7 +1511,7 @@ pub(crate) fn read_set(
             .flat_map(|(_, _, file)| {
                 file.objects
                     .iter()
-                    .filter(|o| o.dark && o.path.is_none())
+                    .filter(|o| names_holes(o))
                     .flat_map(|o| o.areas.iter().map(move |a| (a, o.net.as_ref())))
             }),
     );
@@ -1612,16 +1626,27 @@ pub(crate) fn read_set(
         .chain(placements.iter().map(|(n, _)| n.to_string()))
         .chain(extras.iter().map(|e| e.name.to_string()))
         .collect();
+    let component_files: Vec<(&str, Side, &LayerFile)> = component_keys
+        .iter()
+        .filter_map(|(key, side)| {
+            let (_, name, file) = by_role.get(key)?;
+            Some((*name, *side, &**file))
+        })
+        .collect();
     design::add(
         &mut board,
         legends,
-        &extras,
+        &mut extras,
         board_area.as_ref(),
         &mut notes,
     );
     if design {
         design::add_components(&mut board, &component_files, &mut notes);
     }
+    // These lists grew item by item, which leaves room for up to as many items again.
+    board.copper.shrink_to_fit();
+    board.graphics.shrink_to_fit();
+    board.mask_openings.shrink_to_fit();
     notes.add(
         Severity::Info,
         format!("read the Gerber set: {}", names(&read_names)),
@@ -1852,6 +1877,11 @@ fn too_many_names() -> ReadError {
     ))
 }
 
+/// Whether a hole in this object may take its net: a dark flash.
+fn names_holes(object: &Object) -> bool {
+    object.dark && object.path.is_none()
+}
+
 fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
 }
@@ -1859,8 +1889,8 @@ fn stem(name: &str) -> String {
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
 /// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
 /// area and there is none.
-pub(crate) fn areas_of(
-    objects: &[Object],
+pub(crate) fn areas_of<O: Borrow<Object>>(
+    objects: &[O],
     want_image: bool,
     board_area: Option<&Area>,
 ) -> Result<Option<Vec<Area>>, shape::BooleanFailed> {
@@ -1882,7 +1912,8 @@ fn bounds_of(object: &Object) -> Option<Bounds> {
 
 /// Whether each object is a dark one that no later clear object can touch, so that what it draws
 /// is there whole. Past the limit on checks, no object of a layer with clear ones is.
-pub(crate) fn uncut(objects: &[Object]) -> Vec<bool> {
+pub(crate) fn uncut<O: Borrow<Object>>(objects: &[O]) -> Vec<bool> {
+    let objects: Vec<&Object> = objects.iter().map(Borrow::<Object>::borrow).collect();
     let clear: Vec<(usize, Bounds)> = objects
         .iter()
         .enumerate()
@@ -1906,7 +1937,8 @@ pub(crate) fn uncut(objects: &[Object]) -> Vec<bool> {
 
 /// The image of a layer's objects. A dark object that no later clear object can touch is kept
 /// with its exact arcs; the others, and the clear ones, go through the boolean operations.
-pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
+pub(crate) fn image<O: Borrow<Object>>(objects: &[O]) -> Result<Vec<Area>, shape::BooleanFailed> {
+    let objects: Vec<&Object> = objects.iter().map(Borrow::<Object>::borrow).collect();
     let no_clear = !objects.iter().any(|o| !o.dark && bounds_of(o).is_some());
     // Bound preprocessing separately from the writer's drawing budget. If union
     // would require too much tessellation, retain exact areas for the writer to
@@ -2098,10 +2130,12 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     for o in &file.objects {
         match &o.path {
             // Its lobes run both ways and add up to no area, so it is the edge of nothing.
-            Some(Path::Region(c)) if shape::contour_area(c).abs() <= 1e-12 => {
+            Some(Path::Region(Some(c))) if shape::contour_area(c).abs() <= 1e-12 => {
                 cancelled = cancelled.saturating_add(1);
             }
-            Some(Path::Region(c)) => closed.push(c.clone()),
+            Some(Path::Region(Some(c))) => closed.push(c.clone()),
+            // A file that was not read as a profile has only what its regions fill.
+            Some(Path::Region(None)) => closed.extend(o.areas.iter().map(|a| a.outer.clone())),
             Some(Path::Stroke(s)) => {
                 let (a, b) = shape::ends(s);
                 if matches!(s, Segment::Arc { .. }) && shape::dist(a, b) <= shape::SAME {
@@ -2853,7 +2887,7 @@ mod crosscheck_tests {
             Object {
                 dark: true,
                 areas: vec![Area::solid(contour.clone())],
-                path: Some(Path::Region(contour)),
+                path: Some(Path::Region(Some(contour))),
                 net: Some(net.into()),
                 pen: None,
                 part: None,
