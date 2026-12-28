@@ -110,15 +110,17 @@
 //!   read as no paste, not as an expansion; B has its own 0.100. A pad by the rule repeats the
 //!   rule's value there (-0.050 on A and on R1's pads). A note counts the pads with a setting of
 //!   their own, and `Board::pad_paste` has the paste of the pads without a hole (`mask.rs`).
-//! - Copper that is not centered on its hole. Right after the hole's turn, bytes 275..403 and
-//!   403..531 of block 5 are 32 `i32` each. On an openly licensed board (docs/provenance-log.md
-//!   names it) five through-hole pads have 0.750 in all 32 of the second table and 0 in the
-//!   first. The maker's Gerber files have the copper of each of them, on both sides, 0.750 from
-//!   the hole, along the pad's own y axis turned by the pad's rotation (270 there). The other
-//!   pads have 0 in both tables or no tables, and their copper lies on the pad's place. So one
-//!   value in all of the second table is read as that shift for pads with a hole. Pads without a
-//!   hole, a first table that is not 0, and tables whose entries differ appear on no board that
-//!   shows what they mean: those pads stay centered, and a note names them.
+//! - Copper that is not centered on its hole (Altium's "Copper Offset (X/Y)"). Right after the
+//!   hole's turn, bytes 275..403 and 403..531 of block 5 are 32 `i32` each: the X and the Y
+//!   offset per layer. `offset-pads` has seven pads with offsets along x, y, or both, turned by
+//!   0, 20, 30, and 90 degrees, five with a hole and one on each outer layer without; all 32
+//!   entries of a table are the same. In Altium's own Gerber X2 of both copper layers
+//!   (`tests/gerber/offset-pads_Copper_Signal_*.gbr`) the copper lies at the offset turned by the
+//!   pad's rotation, counterclockwise from the top and not mirrored on the bottom, and the holes
+//!   stay at the pad's place. An openly licensed board (docs/provenance-log.md names it) shows the
+//!   same for five through-hole pads with 0.750 along y, turned by 270. A pad without a hole is
+//!   read at the place of its copper. Altium 26.12.2 has one offset per pad, and no board shows
+//!   what entries that differ mean: those pads stay centered, and a note names them.
 //! - Pad holes that are not round (`pad-hole-shapes`): the hole size at byte 45 of block 4 is a
 //!   slot's width (0.800) or a square's side (1.000), and block 5 has its 651 bytes, with the
 //!   hole type at byte 262 (1 square, 2 slot; a round hole has an empty block 5), the slot's
@@ -264,8 +266,8 @@ const LAYER_TABLE_HOLE_TYPE: usize = 262;
 const LAYER_TABLE_SLOT_LENGTH: usize = 263;
 const LAYER_TABLE_HOLE_ROTATION: usize = 267;
 /// Two tables of 32 `i32` in that block: how far a pad's copper lies from its hole.
-const LAYER_TABLE_SHIFTS_FIRST: std::ops::Range<usize> = 275..403;
-const LAYER_TABLE_SHIFTS_SECOND: std::ops::Range<usize> = 403..531;
+const LAYER_TABLE_SHIFTS_X: std::ops::Range<usize> = 275..403;
+const LAYER_TABLE_SHIFTS_Y: std::ops::Range<usize> = 403..531;
 const SQUARE_HOLE: u8 = 1;
 const SLOT_HOLE: u8 = 2;
 /// The most pads with a hole that is not round named one by one in the notes.
@@ -1517,7 +1519,7 @@ pub(crate) fn pads(
                     opening_expansions +=
                         usize::from(expansion.is_some_and(|e| e.iter().any(|&v| v != 0.0)));
                     let mut shift = Shifts::default();
-                    shift.read(layer_table, false, point(g, 13)?);
+                    shift.read(layer_table, false, false, point(g, 13)?);
                     opening_shifts += shift.left.len();
                     skipped.with_net += usize::from(net.is_some());
                     openings.extend(areas.into_iter().map(|(contour, holes)| {
@@ -1620,11 +1622,13 @@ pub(crate) fn pads(
         let shift = if drawn_by_regions {
             None
         } else {
-            let through = layer_number == MULTI_LAYER && hole > 0.0 && size_x > 0.0 && size_y > 0.0;
-            shifts.read(layer_table, through, at_point)
+            let has_copper = size_x > 0.0 && size_y > 0.0;
+            shifts.read(layer_table, has_copper, hole > 0.0, at_point)
         };
-        let at_copper = shift.map_or(at_point, |y| along_pad(at_point, y, rotation));
-        shifts.around_hole += usize::from(shift.is_some() && own.from_hole_edge);
+        let at_copper = shift.map_or(at_point, |by| beside(at_point, by, rotation));
+        // Without a hole to keep, the pad is where its copper is.
+        let at_item = if hole > 0.0 { at_point } else { at_copper };
+        shifts.around_hole += usize::from(shift.is_some() && hole > 0.0 && own.from_hole_edge);
         let mut inner = Vec::new();
         let stack = g.get(PAD_STACK_MODE_AT);
         // A full stack's mid layers have their sizes in block 5, whatever block 4 says.
@@ -1729,7 +1733,7 @@ pub(crate) fn pads(
                         }
                     },
                     layer,
-                    at: at_point,
+                    at: at_item,
                     shapes: vec![octagon(at_copper, size_x, size_y, rotation)],
                     hole: polygon_hole,
                     plated,
@@ -1754,7 +1758,7 @@ pub(crate) fn pads(
                 PadShape::Rectangle
             }
         };
-        if shift.is_some() {
+        if shift.is_some() && hole > 0.0 {
             let outline = |shape, x: f64, y: f64| {
                 if x > 0.0 && y > 0.0 {
                     vec![board_model::pad_outline(shape, x, y, at_copper, rotation)]
@@ -1784,7 +1788,7 @@ pub(crate) fn pads(
             inner,
             bottom: bottom_shape.map(|s| (s, bottom_x, bottom_y)),
             layer,
-            at: at_point,
+            at: at_item,
             shape,
             size_x,
             size_y,
@@ -1990,30 +1994,41 @@ pub(crate) fn draw_pads(
 #[derive(Default)]
 struct Shifts {
     moved: usize,
+    moved_without_hole: usize,
     /// Moved pads whose mask opening is measured from the hole's edge.
     around_hole: usize,
     /// The places of the pads that stay centered, though their file states a shift.
     left: Vec<String>,
 }
 impl Shifts {
-    /// How far a pad's copper lies from its hole along the pad's own y axis (see the module
-    /// notes). `through` is a pad with a hole and with copper on every layer.
-    fn read(&mut self, layer_table: &[u8], through: bool, at: Point) -> Option<f64> {
+    /// How far a pad's copper lies from the pad's place along the pad's own x and y axes (see the
+    /// module notes). `known` is a pad for which a board shows what the shift means.
+    fn read(
+        &mut self,
+        layer_table: &[u8],
+        known: bool,
+        has_hole: bool,
+        at: Point,
+    ) -> Option<(f64, f64)> {
+        // The one value that all entries of a table have.
         let stated = |table| {
             let bytes: &[u8] = layer_table.get(table).unwrap_or_default();
-            (0..bytes.len() / 4).map(|i| length(bytes, i * 4).unwrap_or(0.0))
+            let mut entries = (0..bytes.len() / 4).map(|i| length(bytes, i * 4).unwrap_or(0.0));
+            let first = entries.next().unwrap_or(0.0);
+            entries.all(|v| v == first).then_some(first)
         };
-        let mut first = stated(LAYER_TABLE_SHIFTS_FIRST);
-        let second: Vec<f64> = stated(LAYER_TABLE_SHIFTS_SECOND).collect();
-        let centered = first.all(|x| x == 0.0);
-        let y = second.first().copied().unwrap_or(0.0);
-        let same = second.iter().all(|&v| v == y);
-        if centered && same && y == 0.0 {
+        let shift = stated(LAYER_TABLE_SHIFTS_X).zip(stated(LAYER_TABLE_SHIFTS_Y));
+        if shift == Some((0.0, 0.0)) {
             return None;
         }
-        if centered && same && through {
-            self.moved += 1;
-            return Some(y);
+        if let (Some(by), true) = (shift, known) {
+            let moved = if has_hole {
+                &mut self.moved
+            } else {
+                &mut self.moved_without_hole
+            };
+            *moved += 1;
+            return Some(by);
         }
         self.left.push(format!("({:.3}, {:.3})", at.x, at.y));
         None
@@ -2026,6 +2041,16 @@ impl Shifts {
                     "{} pad(s) have copper that is not centered on their hole; it is read at its \
                      own place",
                     self.moved
+                ),
+            });
+        }
+        if self.moved_without_hole > 0 {
+            notes.push(Note {
+                severity: Severity::Info,
+                message: format!(
+                    "{} pad(s) without a hole have copper that is not centered on their position; \
+                     they are read at the place of their copper",
+                    self.moved_without_hole
                 ),
             });
         }
@@ -2053,12 +2078,12 @@ impl Shifts {
     }
 }
 
-/// The point `y` along the own y axis of a pad turned by `rotation_deg`.
-fn along_pad(at: Point, y: f64, rotation_deg: f64) -> Point {
+/// The point `x` and `y` along the own axes of a pad turned by `rotation_deg`.
+fn beside(at: Point, (x, y): (f64, f64), rotation_deg: f64) -> Point {
     let (sin, cos) = rotation_deg.to_radians().sin_cos();
     Point {
-        x: at.x - y * sin,
-        y: at.y + y * cos,
+        x: at.x + x * cos - y * sin,
+        y: at.y + x * sin + y * cos,
     }
 }
 
@@ -2981,7 +3006,7 @@ fn point(data: &[u8], at: usize) -> Result<Point, String> {
 mod tests {
     use super::*;
 
-    /// Copper beside its hole: only one shift for all layers of a pad with a hole is read.
+    /// Copper beside its hole: one shift for all layers is read, along x and y.
     #[test]
     fn a_pad_whose_copper_lies_beside_its_hole() {
         let l = CopperLayers::new(&board(
@@ -2991,7 +3016,7 @@ mod tests {
              |LAYER1NAME=Top Layer|LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
         ));
         let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
-        // `shape` codes of the top and the bottom, and the first and second table of shifts.
+        // `shape` codes of the top and the bottom, and the tables of x and y shifts.
         let pad = |layer: u8, turn: f64, shape: [u8; 2], first: [f64; 32], second: [f64; 32]| {
             let mut g = vec![0u8; 130];
             g[0] = layer;
@@ -3040,7 +3065,7 @@ mod tests {
             let said = |text: &str| notes.iter().any(|n| n.message.contains(text));
             (
                 items.remove(0),
-                said("own place"),
+                said("own place") || said("place of their copper"),
                 said("cannot read for certain"),
             )
         };
@@ -3105,13 +3130,30 @@ mod tests {
         // No shift: a plain pad, and nothing to say.
         let (item, moved, left) = pad(MULTI_LAYER, 0.0, [1; 2], [0.0; 32], [0.0; 32]);
         assert!(matches!(item, CopperItem::Pad { .. }) && !moved && !left);
-        // What no board shows for certain: the first table, layers that differ, and no hole.
+        // Both axes, turned with the pad.
+        let (item, moved, left) = pad(MULTI_LAYER, 90.0, [2; 2], [0.3; 32], same);
+        let CopperItem::PolygonPad { shapes, .. } = item else {
+            panic!("{item:?}");
+        };
+        let [mx, my] = middle(&shapes[0]);
+        assert!((mx - 19.4).abs() < 0.001 && (my - 15.3).abs() < 0.001);
+        assert!(moved && !left);
+        // Without a hole: a plain pad at the place of its copper, the same on both sides.
+        for layer in [1, 32] {
+            let (item, moved, left) = pad(layer, 90.0, [2; 2], [0.3; 32], same);
+            let CopperItem::Pad { at, .. } = item else {
+                panic!("{item:?}");
+            };
+            assert!((at.x - 19.4).abs() < 0.001 && (at.y - 15.3).abs() < 0.001);
+            assert!(moved && !left);
+        }
+        // What no board shows for certain: layers that differ.
         let mut one = same;
         one[31] = 0.0;
         for (layer, first, second) in [
-            (MULTI_LAYER, same, same),
+            (MULTI_LAYER, one, same),
             (MULTI_LAYER, [0.0; 32], one),
-            (1, [0.0; 32], same),
+            (1, [0.0; 32], one),
         ] {
             let (item, moved, left) = pad(layer, 90.0, [1; 2], first, second);
             let CopperItem::Pad { at, .. } = item else {

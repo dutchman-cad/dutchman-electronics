@@ -111,8 +111,7 @@ arc, so for pours this rests on openly licensed boards: each arc ends at its two
 them or at a fixed distance from them. With the arcs as straight edges, or run the other way round,
 saved copper of those boards lies outside its outline.
 
-The arcs stay arcs in the board and in the neutral document. A KiCad file gets the saved copper of
-an Altium pour as shapes, as for a pour with straight edges: the minimum width is not read.
+The arcs stay arcs in the board and in the neutral document.
 
 The outline is left out, with the note on curved-edged pours, when an arc does not end at its
 corners, when both its corners are one point (a whole circle, which no board shows), or when a
@@ -137,16 +136,26 @@ every object. `CONNECTSTYLE` is
 | Relief gap and spoke width | `AIRGAPWIDTH` and `RELIEFCONDUCTORWIDTH` of that rule | Yes | `thermal.gap`, `thermal.spoke_width` | `thermal_gap`, `thermal_bridge_width` |
 | Spoke count | The same rule, `RELIEFENTRIES` | Yes | `thermal.spoke_count` | No token; a note says it is left out |
 | Spoke angle | The same rule, `POLYGONRELIEFANGLE` | No: our boards all have `90 Angle` | None | None |
-| Minimum width | Not proven | No | `min_width` | `min_thickness` |
-| Island removal and the smallest island | Not proven | No | `island_removal` | `island_removal_mode`, `island_area_min` |
+| Minimum width | The polygon record, `NECKWIDTHTHRESHOLD` with `REMOVENECKS=TRUE` | Yes; with `FALSE` there is none | `min_width` | `min_thickness` |
+| Island removal and the smallest island | The polygon record, `REMOVEDEAD`, `REMOVEISLANDSBYAREA`, and `AREATHRESHOLD` | Yes | `island_removal` | `island_removal_mode`, `island_area_min` |
 
 The KiCad writer writes a pour with saved copper as a zone only when it has the clearance, the
 minimum width, and the pad connection ([why](neutral-format/kicad-writer.md#saved-fills-and-a-refill)).
-We read no minimum width, so every Altium pour is still written as its saved copper.
+A pour that lacks one of them is written as its saved copper.
 
-A polygon record of our boards also has fields named `REMOVEDEAD`, `REMOVEISLANDSBYAREA`,
-`AREATHRESHOLD`, `REMOVENECKS`, and `NECKWIDTHTHRESHOLD`. All pours of our boards have the same
-value in each of them, so no board tells what any of them does, and we read none. A connect rule may also give surface pads, through-hole pads, and vias their own
+`pour-settings` shows the five fields. Six of its pours have one shape and differ in one setting each,
+with necks and islands on both sides of the limits:
+
+| Setting in Altium | Field | What Altium does |
+|---|---|---|
+| Remove Necks Less Than | `REMOVENECKS`, and the width in `NECKWIDTHTHRESHOLD` (`5mil`) | Copper narrower than the width goes. What it joined stays as a piece of its own. With `FALSE`, all stays |
+| Remove Islands Less Than | `REMOVEISLANDSBYAREA`, and the area in `AREATHRESHOLD`, in squares of 1/10000 mil (`250000000000.000000` is 2500 square mil) | A piece without a pad goes when it is smaller. With `FALSE`, all stay |
+| Remove Dead Copper | `REMOVEDEAD` | With `TRUE`, every piece without a pad of the net goes, whatever its area |
+
+With the panel's Obey Rules box on, `NECKWIDTHTHRESHOLD` holds the minimum of the Width rule and
+`NECKWIDTHFROMRULE=TRUE` stands beside it. No board of ours shows which Width rule Altium takes where
+there are several, or whether the length follows when the rule changes and the pour does not. Nor
+does one show what the island limit does with a small piece that has a pad of the net. A connect rule may also give surface pads, through-hole pads, and vias their own
 settings, with `SMDPAD.`, `THPAD.`, and `VIA.` before each key. Openly licensed boards have
 `PolygonConnect` rules with that form; no board of ours does, and we do not read it.
 
@@ -162,8 +171,8 @@ These fields stay unread, and each needs a test board:
 | Arcs in a pour of our own | One pour with a rounded corner of a stated radius, a concave corner, and a half-circle edge |
 | A pour that is a whole circle | One round pour of a stated center and radius |
 | The order of overlapping pours (`POURINDEX`) | Two overlapping pours on two nets, filled in a stated order, then in the other |
-| Minimum width | Two copies of one pour that differ only in the neck width |
-| Island removal and the smallest island | Two files that differ only in "remove dead copper", and two that differ only in the area limit |
+| Which Width rule a neck width takes | One pour with Obey Rules on, on a board with several Width rules |
+| A small piece with a pad of the net | One pour with a pad in a piece smaller than the area limit |
 | Spoke angle | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
 | Spoke count | Two copies of one pour that differ only in the number of spokes |
 | The order of two clearance rules | Two clearance rules with stated gaps, and the same board with their priorities swapped |
@@ -173,3 +182,25 @@ These fields stay unread, and each needs a test board:
 | A shelved pour | `one-pour` with the pour shelved |
 | A cutout inside a pour | `one-pour` with a polygon cutout of stated corners |
 
+### What a refill in KiCad changes
+
+Where a pour's Pour Over setting is Same Net Polygons Only (`POUROVERSTYLE=2`, as on all our boards
+before `pour-settings`), Altium keeps the clearance around tracks of the pour's own net. With All
+Same Net Objects (`POUROVERSTYLE=1`) it covers them. Both join vias by thermal reliefs. KiCad has no
+such settings: it covers tracks and vias of the zone's net. So each pour that we write as a zone has
+a note, and a refill in KiCad 10.0.8 gives more copper, in mm2:
+
+| Board | Side | Saved by Altium | After a refill |
+|---|---|---|---|
+| `pour-settings`, pour 8 (`2`) | Top | 50.415 | 54.723 |
+| `pour-settings`, pour 9 (`1`) | Top | 54.423 | 54.723 |
+| `small-board` | Top | 1172.409 | 1175.888 |
+| `dense-board` | Top | 994.184 | 1021.044 |
+| `dense-board` | Bottom | 1189.963 | 1213.552 |
+
+To see that this is the cause, we filled copies of `dense-board` again with an area without fill
+around each GND track, as wide as the clearance, with each GND via as a pad, and with the spokes of
+all pads turned as Altium draws them. That gave 996.793 on the top and 1189.800 on the bottom.
+
+No net of these boards loses a connection by a refill. A loose track in a pour, as in pour 8, is joined
+by it.
