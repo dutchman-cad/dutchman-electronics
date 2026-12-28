@@ -88,9 +88,10 @@ The matrix gives no side field: a layer's side is only in its name here, and we 
 
 ## Units
 
-We exported 24 of our boards twice with KiCad 10.0.9 (`--units mm` once, `--units in` once), and compared the two
-jobs number by number: the files, lines, and words are the same, and every number that differs is a
-scaled one. Nine pairs are fixtures (`crates/odbpp/tests/inches/README.txt`).
+We exported our CC0 boards twice with KiCad 10.0.9, once in millimeters (`--units mm`) and once
+in inches (`--units in`), and compared the jobs number by number. Lengths scale with the unit;
+angles and other values stay the same. The paired fixtures are documented in
+`crates/odbpp/tests/inches/README.txt`.
 
 | Number | In a job in inches |
 |---|---|
@@ -177,7 +178,13 @@ scaled one. Nine pairs are fixtures (`crates/odbpp/tests/inches/README.txt`).
 - Other attributes: `.dielectric_constant`, `.loss_tangent` and `.material` on dielectrics and
   mask, `.copper_weight` on copper (35.0 for 0.0350, 17.50 for 0.01750). Silkscreen layers
   have `.material=not_specified` only; paste, component, and outline layers have empty
-  attrlists. We do not use any of these and count them in a note.
+  attrlists.
+- These give the board's sheets, top to bottom: name, thickness, kind (`DIELECTRIC_TYPE` of the
+  matrix row: core or prepreg), material, dielectric constant, and loss tangent. All agree with the source of
+  `k10-four-layer-stackup` (4.5, 0.02, prepreg, core, prepreg); its `FR4` is written `fr4`, and `not_specified` is no
+  material. The copper weight is the thickness once more: micrometers in a job in millimeters, and 1.0 for 0.035 mm in a job
+  in inches. One that is more than 0.005 mm off, any other attribute, and the attributes of a stack that has a gap are
+  counted in a note.
 - Board thickness is the sum of the stack layers. There is no other thickness field in the
   exports (`stephdr` has none).
 - The model's stack follows the IPC-2581 reader: the body is what lies between the two outer
@@ -224,6 +231,12 @@ in a job in inches):
   `rect1000.0x1000.0` and `rect1500.0x800.0` are 1 x 1 and 1.5 x 0.8 (`k10-model-placements/`).
 - `oval<w>x<h>`: an oval, w along its own x. `oval2000.0x1400.0` is the 2.0 x 1.4 through pad
   (`k10-one-thru-hole-pads/`), the IPC-2581 reader's size_x and size_y.
+- `rect<w>x<h>xc<cut>x<corners>`: a rectangle with corners cut at 45 degrees, each cut taking `cut`
+  of both sides. Each digit of the last part names a corner, in the shape's own frame before any turn:
+  1 top right, 2 top left, 3 bottom left, 4 bottom right (`tests/cases/k10-pad-corners`, where one pad
+  each has one corner cut, against KiCad's own Gerber files; `x123` is three corners). `rect3000.0x2000.0xc500.0x24`
+  with `8 330.0` in `tests/cases/k10-pad-shapes-turned` agrees. The pads there also have their other corners rounded
+  in the source, which the symbol does not say, so nothing in the job tells of it.
 - `donut_r<outer>x<inner>` appears on copper in no export (only in `EDGE.CUTS`, above). Any other
   symbol is left out and counted, with its name in the note.
 
@@ -250,9 +263,10 @@ in a job in inches):
     where IPC-2581 has 90; U3 and the top resistor have `0.0`.
   A rectangle or oval turned by 90 or 270 is the same shape in either direction;
   `tests/cases/k10-fab-cases` settles the direction, as pads turned 30 degrees counter-clockwise are
-  written `8 330.0`, so with `8` any angle is read. With `9` only multiples of 90 are read. A round
-  pad has no turn. A mirror (`9`) of a rectangle, oval, or circle is the same shape, so it changes
-  nothing else here. A rounded rectangle is `rect<w>x<h>xr<radius>`, all in micrometers (same
+  written `8 330.0`. Bottom pads turned 30 degrees counter-clockwise, as seen from the top, are written
+  `9 30.0` (`tests/cases/k10-pad-corners`), so any angle is read with both words. A round
+  pad has no turn. The `9` does not mirror the shape: on both sides of that board, a pad with its top
+  left corner cut, as seen from the top, has the same symbol. A rounded rectangle is `rect<w>x<h>xr<radius>`, all in micrometers (same
   board: ratio 0.25 of 1.6 x 1.0 is `xr250.0`).
 - `S P 0`, then contours, then `SE`: a surface (a filled area). A contour is `OB <x> <y> I` (island) or
   `H` (hole), a repeat of its first point as the first `OS`, one `OS <x> <y>` per vertex, the last
@@ -261,6 +275,14 @@ in a job in inches):
   read as in the profile: it belongs to the island that holds its first vertex (geometry, not a
   convention). An arc record (`OC`) inside a surface is in no export: the surface is left out and
   counted.
+- A pad that is none of these shapes (custom, trapezoid) is a surface with `.pad_usage` 0, where a
+  pour has no attribute. It is linked to its pin in `eda/data` like any pad, so a surface with a link becomes a pad
+  of the part, with its number; all twelve pads of `tests/cases/k10-pad-shapes-turned` have the corners of KiCad's
+  Gerber files. Several islands are one pad. A pad with a hole in its copper stays an area, with a note: no
+  export of ours has one.
+- The `TOP` record of a pin gives the pad's own place, and the pad's record the middle of its copper.
+  The two differ for the pads with a drill offset in `tests/cases/k10-oval-drills` (pin (134,-110), copper
+  (134.4,-110)), whose drill hit is at the pin. Such a pad becomes an outline around its hole.
 - Via pads: a pad whose attribute `.pad_usage` is 1 is a via's copper (`@0 .pad_usage`, `;0=1,1=0`
   with `&0 VIA_ROUNDD800000` as `.geometry`; the via of `k10-one-track-arc-via/`, `k10-one-zone/`
   and the seven of `k10-via-tenting-spans/`, one pad on every layer of the via's span); the pads
@@ -298,6 +320,18 @@ model's region has no net, so none is kept.
 - Tracks and arcs take the net of the `FID C` that names them; the pads, regions, and vias of the model have no net field
   (for pads the part and pin of `SNT TOP` come with step 5).
 
+### The separate netlist (`steps/pcb/netlists/cadnet/netlist`)
+
+- `H optimize n staggered n`, then a `$<n> <name>` line for each net (`$0 $NONE$`), then a line for each pad and
+  via: `1 0.40 140.0 -120.0 B e c staggered 0 0 0 v` (`k10-one-track-arc-via`) is net 1, the drill, the place, and the
+  side; `0 0 114.20 -158.0 T 0.90 0.950 e s` a pad without a hole, 0 for the drill, and its size. The side is `T` for a pad
+  on the front, `D` on the back, and `B` for a hole. The place is the pin's, as in the `TOP` record. The file states no unit and follows the job.
+- In all our exports each point's net is the net `eda/data` gives the pad or via there
+  (`crates/odbpp/tests/net_names.rs`), so the list adds nothing. The reader compares them. A point that names another net,
+  one at no pad or via, and a line it cannot read are counted in notes. Where `eda/data` says nothing of the net of a pad or
+  a via, the net comes from here, with a note.
+- The words after the side and the size are not read: they are not needed for the net.
+
 ## What steps 1 to 4 read and leave out
 
 We read the units and version, the program names, the step name, every layer's row, context,
@@ -308,9 +342,8 @@ layers (numbered from the top, outer ones given their side, with the counts of t
 `EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
 feature records per kind of other layer (documentation; solder paste is read, see the last
 section; silkscreen is read from step 6 on, below; the solder
-mask is read from step 7 on, see the last section), the cadnet netlist records, the unused stack attributes, and the
-unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, mirrored pad turns that are not a
-multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
+mask is read from step 7 on, see the last section), stack attributes that are not understood, and the
+unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
 
 ## Drills (step 4)
 
@@ -340,7 +373,9 @@ multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a la
   a via both drilled 0.6).
 - A slot is a pad record on the drill layer with a symbol `oval<w>x<h>` and no tool
   (`tests/cases/k10-fab-cases`): width and height in micrometers, the angle clockwise (30 degrees
-  counter-clockwise in KiCad is `330.0`, 90 is `270.0`, 45 is `315.0`). Round hits in turned pads
+  counter-clockwise in KiCad is `330.0`, 90 is `270.0`, 45 is `315.0`). A flipped part's slot has the
+  orientation `9` and its angle counter-clockwise, as its pad has (`tests/cases/k10-oval-drills`: `9 150.0`, where
+  KiCad's own slot ends agree). Round hits in turned pads
   carry angles too.
 - In the neutral model a hit becomes a hole in the copper pads at its position (within 0.001 mm,
   on every copper layer that has such a pad), as our IPC-2581 reader gives it: in
@@ -351,7 +386,7 @@ multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a la
   round `.pad_usage` 1 pad at the same position (`r800.0` in `k10-one-track-arc-via`, at
   (140,-120), on `f.cu` and `b.cu`), from the topmost layer the drill reaches that has one. A
   layer with a pad of another size keeps that size, the widest where it has several. A layer
-  without a pad is not listed, so it has the via's size. Tenting remains unknown. Unsupported drill feature records,
+  without a pad is not listed, so it has the via's size. Unsupported drill feature records,
   via pads with no hit and hits with no pad receive counted notes.
 
 ## Parts (step 5)
@@ -364,7 +399,11 @@ multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a la
 - `PRP Value '10k'` supplies the value; empty quoted values occur in
   `k10-model-placements/steps/pcb/layers/comp_+_top/components`. Every other property is
   a data field of the part ([part fields](#part-fields)). A side without
-  parts has no `components` file. No population or height field has been established.
+  parts has no `components` file. No height field has been established.
+- The attribute `.no_pop` on a `CMP` record marks a part that is not to be placed: it is on the five parts of
+  `tests/cases/k10-part-marks` that KiCad marks `dnp`, on both sides, and on no other. `.comp_mount_type` is 1 for
+  `smd`, 2 for `through_hole`, and 0 for a footprint without either; our model has no place for it, so a note counts it. KiCad's
+  marks "exclude from bill of materials", "exclude from position files", and "not in schematic" are not in the job.
 - `k10-one-bottom-resistor/steps/pcb/layers/comp_+_bot/components` writes R1 at
   (125,-115), angle 270, marker M. Top uses N. Negating the angle and normalizing
   to [-180,180) gives the IPC-2581 placements. In `k10-model-placements`, bottom
@@ -402,7 +441,7 @@ multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a la
   `f.mask`: `r2000.0`, `r1800.0`, `oval2000.0x1400.0`). A pad there is an opening of the mask: it
   is the place where the mask is absent. A line, arc, ring, or surface on a mask layer is drawn
   as an opening with the records copper uses. The records copper does not read (negative polarity,
-  unknown symbols, mirrored turns that are not a multiple of 90) are counted. A via whose center
+  unknown symbols) are counted. A via whose center
   lies in the box of a drawn opening may be open there, so that side is not said to be tented.
 - A via's pad on the mask (`@0 .pad_usage`, `;0=1`, `&0 VIA_ROUNDD800000`) is an opening
   like any other pad (`k10-via-tenting-spans/steps/pcb/layers/f.mask/features`: `r800.0` at
@@ -413,8 +452,12 @@ multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a la
   (bottom). The seven vias (x = 105 to 135 in this frame) are therefore tented on [both, both,
   neither, top, bottom, both, both], the README's list and the IPC-2581 reader's. A via with no
   opening on a side whose mask layer exists is tented there, including the blind (x = 130) and
-  buried (x = 135) vias, whose README says the board default (both) applies. A side with no mask
-  layer leaves the tenting unknown (`None`).
+  buried (x = 135) vias, whose README says the board default (both) applies.
+- `TENTING_FRONT` and `TENTING_BACK` are `DOCUMENT` layers with a round pad at each via that has a setting of
+  its own to be covered on that side: in that export x = 110 and 120 on the front, 110 and 125 on the back, as in the README; not
+  the vias that take the board's default. The mask says the same and more, so it decides: a mark where the mask is
+  open is counted in a note. For a side with no mask layer the marks are all there is, and any other via's tenting
+  there is unknown (`None`).
 - Opening against copper (the expansion): in `k10-one-resistor/` the two mask rectangles
   are 0.9 x 0.95 like the copper pads (and like the paste records, which are the same two pads);
   in `k10-one-thru-hole-pads/` the six openings are 1.8, 2.0 x 1.4 and 2.0 like the pads and the
@@ -499,7 +542,8 @@ matrix or the other layers. Every statement names the export it was read in.
   (plated unless every tool of its `tools` file is `NON_PLATED`: `k10-one-thru-hole-pads/` has
   `DRILL_PLATED_F.CU-B.CU` and `DRILL_NON-PLATED_F.CU-B.CU`), and the `DOCUMENT` layer
   `EDGE.CUTS` is the outline. `SOLDER_PASTE`, the other `DOCUMENT` layers (`F.FAB`, `USER.1`
-  and the like), `COMPONENT` (read as parts) and `DIELECTRIC` (read into the stack) are not drawn.
+  and the like), `COMPONENT` (read as parts) and `DIELECTRIC` (read into the stack) are not drawn
+  unless a layer mapping names a paste or document layer.
 - Counts are by the record letter of each `features` file (`L` lines, `A` arcs, `S` surfaces, `P`
   pads) and, for a drill layer, its `P` hits, shown as pads. `k10-one-resistor/`: `F.CU` 2 pads,
   `F.MASK` 2, `F.PASTE` 2, `F.SILKSCREEN` 16 lines, `F.FAB` 28 lines, `EDGE.CUTS` 4 lines; each of
@@ -535,7 +579,7 @@ The command supplies bodies for it as for other formats without them.
 
 ## Via protection in our original export
 
-We observed `FILLING_F.CU-B.CU`, `FILLING_F.CU-IN1.CU`,
+The two tenting layers are described with the solder mask, above. We observed `FILLING_F.CU-B.CU`, `FILLING_F.CU-IN1.CU`,
 `CAPPING_F.CU-B.CU`, `PLUGGING_FRONT`, and `PLUGGING_BACK` in
 `crates/odbpp/tests/boards/k10-via-fill.tgz`, exported from our original CC0
 KiCad 10.0.8 board. These positive DOCUMENT layers carry round `P` features
@@ -563,8 +607,9 @@ corresponding property; absence leaves it unknown. Covering remains unknown.
   them. A package leaves them out, since it draws paste only when a layer mapping asks for it, and
   a note counts them.
 
-The notes "feature(s) on ... layer(s) are not read yet" and "copper record(s) are not read" in
-each of our eleven exports. "Lines" and "pads" are record letters `L` and `P`.
+The notes "feature(s) on ... layer(s) are omitted" and "copper record(s) are omitted" that a package
+gets from the exports listed below. "Lines" and "pads" are record letters `L` and `P`. A conversion
+reads the documentation layers (next section).
 
 | Export | Documentation layers not read | Copper records not read |
 |---|---|---|
@@ -578,16 +623,56 @@ each of our eleven exports. "Lines" and "pads" are record letters `L` and `P`.
 | `k10-one-zone` | none | none |
 | `k10-outline-shapes` | none | none |
 | `k10-silkscreen` | none | none |
-| `k10-via-tenting-spans` | `TENTING_FRONT`: 2 pads, `TENTING_BACK`: 2 pads | none |
+| `k10-via-tenting-spans` | none | none |
 
 Paste was the other unread kind: `F.PASTE` 2 pads in `k10-one-resistor`, `B.PASTE` 2 pads in
 `k10-one-bottom-resistor`, and 4 pads on each side in `k10-model-placements`.
 
-The fab layers' lines are the most numerous kind left. In these exports each one is a stroke of
-the part value's text (attribute `.string`, `10K`). The source `.kicad_pcb` holds that text's
-string, height, and position, but no strokes, and we have no Gerber export of these boards, so we
-cannot check the strokes within 0.001 mm, and they stay noted.
+In these exports each line of a fab layer is a stroke of the part value's text (attribute `.string`, `10K`).
 
+## Documentation layers
+
+`tests/cases/fab-layers` is an export of our own board `fab-layers.kicad_pcb`, which holds a 0.12 mm line
+in a row of its own, a text, and shapes on each such layer. Every coordinate and width below agrees with that board's
+README within 0.001 mm.
+
+- Each is a matrix row with `TYPE=DOCUMENT` and `CONTEXT=MISC`, named after what KiCad shows for the layer:
+  `USER.DRAWINGS`, `USER.COMMENTS`, `USER.ECO1`, `USER.ECO2`, `MARGIN`, `F.COURTYARD`, `B.COURTYARD`, `F.FAB`, `B.FAB`,
+  `F.ADHESIVE`, `B.ADHESIVE`, `USER.1`. A layer that the designer named takes that name: the board's `F.Fab` is called
+  "Top assembly" there and `TOP_ASSEMBLY` here, and `User.3` is `BUILD_NOTES`. Nothing else in the row says
+  what the layer is for, so only the names of the courtyard, fabrication, and adhesive layers give a purpose and a side.
+- The records are those of the silkscreen: `L`, `A`, `P`, `S`. A filled rectangle is a `rect` pad with its line around it
+  (`rect4000.0x2000.0` and four `r100.0` lines), a filled circle a round pad as wide as the circle with its line (`r900.0`), an
+  open circle a `donut_r3100.0x2900.0` pad, and a filled polygon a surface and its lines.
+- A text is `L` records with the attribute `.string`, whose value is the text in capitals with `_` for a space.
+- A part's drawings lie on the same layers, turned and placed, with nothing that says whose they are.
+
+## Package outlines
+
+`eda/data` numbers its `PKG` records from 0 in file order, and `CMP <n>` names one. The `CT` ... `CE` between a
+`PKG` and its first `PIN` is a closed line of `OB` and `OS` points.
+
+- **Placement.** `k10-model-placements` has the same footprint four times. `PIN 1` of package 0 is at (-2, -0.5), and
+  `CMP 0 138.0 -125.0 270.0 N U4` has its `TOP 0` at (138.5, -127): the package point turned by minus the record's angle and
+  added to the part's place. Package 1 is the same footprint for the bottom, with Y negated (`PIN 1` at (-2, 0.5));
+  `CMP 1 125.0 -115.0 90.0 M U2` has its `TOP 0` at (125.5, -113), by the same rule and without another mirror.
+- **What it is.** The contour goes around everything in the footprint: the pads alone in `k10-one-resistor` (2.5 by 0.95), and
+  also the fabrication, courtyard, and text drawings in `fab-layers`. So it is no courtyard.
+- No record gives the line a width.
+- The contour after each `PIN` is the copper outline of its pad: in `tests/cases/k10-pad-corners`, `PIN 6` has the five
+  corners of the turned pad with one cut corner. The copper layers hold the same, so we do not read it.
+
+## Unsourced
+
+None of our boards shows what these mean, so they are not read. Each gets a note where it occurs.
+
+- Tool settings other than those in our exports: a `TYPE2` that is not `STANDARD`, tolerances that are not 0, a `BIT`,
+  a `THICKNESS`, and `USER_PARAMS`.
+- Features of negative polarity, and matrix rows that are not positive.
+- Records with the letters `T`, `B`, and `OC`.
+- Symbols other than the ones in this page, pad orientation words other than `8` and `9`, and arcs whose last word is not `Y`.
+- A package contour given by another record than `OB` and `OS`.
+- Part heights and bodies, and jobs with more than one step.
 
 ## Export kind audit
 
@@ -613,29 +698,29 @@ directions, so a new kind or a stale row requires review.
 | `matrix` | `SOLDER_PASTE` | read | `paste::read` |
 | `matrix` | `SILK_SCREEN` | read | `silk::read` (BOARD context) |
 | `matrix` | `DRILL` | read | `drills::read` |
-| `matrix` | `DIELECTRIC` | read in part | `stack::read`; electrical properties are counted |
+| `matrix` | `DIELECTRIC` | read | `stack::read` |
 | `matrix` | `COMPONENT` | read in part | `parts::read`; no body data is available |
-| `matrix` | `DOCUMENT` | read in part | `outline::parse_edges`, `protection::read`; `Job::not_read` counts other documentation |
-| `record` | `L` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads, lines, and arcs; `Job::not_read` counts documentation |
-| `record` | `A` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads, lines, and arcs; `Job::not_read` counts documentation |
-| `record` | `P` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads, lines, and arcs; `Job::not_read` counts documentation |
+| `matrix` | `DOCUMENT` | read in part | `outline::parse_edges`, `protection::read`, `documents::read` (a conversion, or a layer that a mapping names); `Job::not_read` counts other documentation |
+| `record` | `L` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads, lines, and arcs; `documents::read` or `Job::not_read` for documentation |
+| `record` | `A` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads, lines, and arcs; `documents::read` or `Job::not_read` for documentation |
+| `record` | `P` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads, lines, and arcs; `documents::read` or `Job::not_read` for documentation |
 | `record` | `S` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
 | `record` | `OB` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
 | `record` | `OS` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
 | `record` | `OE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
 | `record` | `SE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
-| `symbol` | `r` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
-| `symbol` | `rect` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
-| `symbol` | `oval` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
+| `symbol` | `r` | read in part | `copper::symbol`; `drills::read` accepts round symbols; `documents::read` or `Job::not_read` for documentation |
+| `symbol` | `rect` | read in part | `copper::symbol`; `drills::read` accepts round symbols; `documents::read` or `Job::not_read` for documentation |
+| `symbol` | `oval` | read in part | `copper::symbol`; `drills::read` accepts round symbols; `documents::read` or `Job::not_read` for documentation |
 | `symbol` | `donut_r` | read in part | `outline::donut_radius`, `copper::ring_symbol` through `silk::read`, `mask::read`, and `paste::read` |
-| `attrlist` | `.layer_dielectric` | read | `stack::read_thickness` on stack rows |
-| `attrlist` | `.copper_weight` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
-| `attrlist` | `.dielectric_constant` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
-| `attrlist` | `.loss_tangent` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
-| `attrlist` | `.material` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
+| `attrlist` | `.layer_dielectric` | read | `stack::read_sheet` on stack rows |
+| `attrlist` | `.copper_weight` | read in part | `stack::read_sheet` compares it with the thickness; non-stack attrlists are skipped |
+| `attrlist` | `.dielectric_constant` | read | `stack::read_sheet` on stack rows |
+| `attrlist` | `.loss_tangent` | read | `stack::read_sheet` on stack rows |
+| `attrlist` | `.material` | read in part | `stack::read_sheet` on stack rows; silkscreen attrlists are skipped |
 | `attribute` | `.pad_usage` | read in part | `copper::parse_as` identifies vias and surface-mount pads; other layer uses are skipped |
 | `attribute` | `.smd` | read in part | `copper::parse_as` identifies vias and surface-mount pads; other layer uses are skipped |
-| `attribute` | `.string` | read in part | `copper::parse_as`, `silk::read` retain strokes and match references; `Job::not_read` counts fab features |
+| `attribute` | `.string` | read in part | `copper::parse_as`, `silk::read` retain strokes and match references; `documents::read` does so in a conversion, else `Job::not_read` counts fab features |
 | `attribute` | `.drill` | read in part | `drills::read` takes each hit's kind from it; `copper::parse_as` ignores the name |
 | `attribute` | `.geometry` | skipped | `copper::parse_as` ignores these names; `drills::read` uses tools and hits instead |
 

@@ -1,7 +1,7 @@
 # Board data
 
 We write a second file beside the design when we find LEDs, connectors, test points, buttons,
-jumpers, encoders, switches, relays, or buzzers. It tells a viewer or simulation where an LED
+jumpers, encoders, switches, relays, buzzers, displays, motors, or haptics. It tells a viewer or simulation where an LED
 shines and which net switches it, where a connector sits and which net each pin reaches, where to
 probe the board, which pins a button connects, and which jumper positions the drawing shows. It
 also says what a knob or a switch connects, which pins a relay joins, and which net sounds a
@@ -81,7 +81,8 @@ Conversion always checks for LEDs.
 
 ## One rule
 
-Nothing is guessed. What the files do not prove is `null` or `"unknown"`. A reference such as D7
+Nothing is guessed. What the files do not prove and the parts table does not state is
+`null` or `"unknown"`. A reference such as D7
 says nothing about a color, and neither does the usual color of anything.
 
 A version that adds a field keeps `/1`, so a reader ignores names it does not know. A field that
@@ -109,6 +110,9 @@ did not look for it; an empty list means that it looked and found none.
 | `switches` | Slide, toggle, DIP, and rotary switches, and what each position joins |
 | `relays` | Relays, with their coil and contacts |
 | `buzzers` | Buzzers and speakers, and the net that sounds them |
+| `displays` | Screens with stated dimensions, technology, controllers, bus nets, backlight, and touch |
+| `motors` | Stepper, DC, and servo motors, with named pin roles |
+| `haptics` | Vibration parts, with named pin roles and the net that switches them |
 | `thickness` | The bare board's thickness in mm, or `null` when the file does not state it. Only with a module map, like the next two. See [the table](#what-we-look-for-in-each-format) for each format |
 | `sockets` | One entry for each socket that takes a module |
 | `plugs` | One entry for each plug that goes into a socket |
@@ -214,6 +218,83 @@ and `Closed` or `Bridged` gives `closed`. We look for these markings alone or in
 jumper name. A label such as `OPEN_DRAIN` gives no evidence. Missing or conflicting markings give
 `unknown`. Neither equal nets nor different nets tell us whether a shunt is fitted.
 We record `from.kind`, `from.positions`, and `from.state`.
+
+### Displays, motors, and haptics
+
+We look for these parts in KiCad, Eagle, and Fusion Electronics boards only. When we find
+one, we write `displays`, `motors`, and `haptics` together in board order. We omit all three
+on other boards, preserving their existing board-data output. Every entry has the same
+`ref`, `body`, `at`, `side`, `rotation_deg`, `pins`, and `from` fields as an encoder.
+`from` gives each answer's source; `nets` gives sources by role, and `bus` and `touch` give
+sources by their nested field names. Unknown answers have a null source.
+
+We require whole words in the footprint or device name, value, fields, or matching schematic
+symbol. Library names prove nothing, and neither does a reference alone: a part named `LCD` or
+`X-STEPPER` is mostly the plug for one. `display`, `screen`, `LCD`, `OLED`, `TFT`,
+and `epaper` identify screens. `motor`, `stepper`, and `servo` identify motors. `haptic`,
+`haptics`, `vibration`, `vibrator`, `ERM`, and `LRA` identify haptics; a vibration motor is a
+haptic only. `motorized` and `undisplayed`
+are near misses. A display connector or motor connector remains a connector.
+A footprint named only by rows and pins, such as `1X22`, is a pin header, whatever its value says. A display
+controller or motor driver chip remains a chip. We exclude connector and chip references,
+and parts whose own text says connector, header, socket, plug, driver, controller, chip,
+IC, interface, or adapter. An explicitly named `Controller` field describes the module's
+controller and does not make the module a chip.
+
+#### `displays[]`
+
+| Field | Meaning |
+|---|---|
+| `kind` | `graphic`, `character`, `segment`, or `unknown` |
+| `tech` | `lcd`, `oled`, `tft`, `epaper`, or `unknown` |
+| `pixels` | Stated `[width, height]` in pixels, or `null` |
+| `character` | Stated `{cols, rows}`, or `null` |
+| `digits` | A stated positive count beside `digit` or `digits`, or in a `Digits` field; otherwise `null` |
+| `controller` | A stated controller name, preserving spelling, or `null` |
+| `bus` | `{type, nets}` with `type` of `spi`, `i2c`, `parallel`, or `unknown` and nets by `clock`, `data`, `select`, `reset`, and `dc` |
+| `backlight` | An array in the same form as LED `channels`, using the same pin and circuit code, or `null` |
+| `touch` | `null`, or `{kind, controller, nets}`; kind is `capacitive`, `resistive`, or `unknown`, with nets by `clock`, `data`, `select`, `reset`, and `interrupt` |
+| `window`, `active` | Always `null`: no board file states the display window or active area |
+
+A size such as `128x64` or `20x4` counts only in text that also names a display. With the
+word `character` it gives columns and rows; with OLED, TFT, epaper, graphic, or pixels text,
+it gives pixels. A plain LCD size has no proven unit and remains null.
+OLED, TFT, epaper, or graphic text proves a graphic display. A plain LCD
+without dimensions or a kind word has unknown kind. TFT refines LCD when both occur in the
+same text. Counts and dimensions range from 1 to 100,000. We never derive dimensions from a
+controller identifier. We keep `SSD1306` when the part states it, and any nonempty name in
+an explicit `Controller` field. A `Touch controller` field similarly keeps the touch controller.
+
+Only whole pin names or functions prove roles: `SCL`, `SCK`, `CLK`, or `CLOCK` for clock;
+`SDA`, `MOSI`, `DATA`, or `DIN` for data; `CS` or `SELECT`; `RST` or `RESET`; and `DC` or
+`D/C`. Both SCL and SDA prove I2C; both SCK and MOSI prove SPI. Text may explicitly name
+parallel. We retain every pin in `pins` even when its role is unknown. Backlight pins are
+`LED+`/`LED-`, `BL+`/`BL-`, `LEDA`/`LEDK`, `BLA`/`BLK`, or `A+`/`K-`; `LED_R+`,
+`LED_G+`, and `LED_B+` (also with `BL_`) name color channels. Touch pin names use `T_`. `T_SCL` or `T_CLK` gives clock; `T_SDA` or `T_MOSI` gives data;
+`T_CS` gives select; `T_RST` gives reset; and `T_IRQ` or `T_INT` gives interrupt. Net names alone prove no pin role.
+
+For example, `OLED 128x64 SSD1306 I2C` with GND, VCC, SCL, and SDA pins gives graphic kind,
+OLED technology, `[128, 64]` pixels, the stated controller, and the named clock and data nets.
+Its backlight is null.
+
+#### `motors[]` and `haptics[]`
+
+A motor's `kind` is `stepper`, `dc`, `servo`, or `unknown`. Its `nets` has `plus`, `minus`,
+`a_plus`, `a_minus`, `b_plus`, `b_minus`, `signal`, `power`, and `ground` roles, each nullable.
+Names `+`, `PLUS`, `M+`, or `MOTOR+` prove plus, with matching minus names. `A+`, `A-`, `B+`,
+and `B-` prove winding roles. `PWM` or `SIGNAL` proves signal, `VCC`, `VDD`, or `POWER`
+proves power, and `GND` or `GROUND` proves ground.
+
+A haptic's `kind` is `erm`, `lra`, or `unknown`, with `plus` and `minus` net roles. `on_when`
+and `net` use the buzzer circuit code: `low`, `high`, `always`, or `unknown`, and the driving
+net or `null`. We do not infer a winding, driver timing, motion, or vibration strength.
+
+Contradictory kind or bus words give `unknown`; contradictory dimensions or controller names
+give `null`. Grouped notes report conflicts. A pin with contradictory role names invalidates
+role answers; multiple pads claiming one role must agree on the net. We keep up to 10,000
+entries across the three lists, 512 pins per part, 16 fields per source, and 256 bytes per
+reference, field, pin name, or net name. Grouped notes report omissions and unknown roles.
+Repeated references have no assigned pins or center. Format-reader limits still apply.
 
 ### Encoders, switches, relays, and buzzers
 
@@ -594,7 +675,18 @@ that we only assume, so `at` is then `null`, and a note says so.
 | `lit_when` | `low`: lit while `net` is low. `high`: lit while `net` is high. `always`: lit while the supply has power. `unknown` |
 | `series_ohm` | The sum of the resistors in series with the LED, in ohms; `null` when there is none or a value cannot be read |
 | `through` | The references of the parts between the LED and the net or supply, such as `["R3", "Q2"]` |
-| `from` | For `color`, `circuit` (`lit_when`, `net`, and `rail`), and `series_ohm`: `schematic`, `parts list`, `layout`, or `null` when the answer is unknown. We use `parts list` for IPC-2581 values and fields |
+| `from` | For `color`, `circuit` (`lit_when`, `net`, and `rail`), and `series_ohm`: `schematic`, `parts list`, `layout`, or `null` when the answer is unknown. For `color`, `parts table` is also allowed. We use `parts list` for IPC-2581 values and fields |
+
+The optional `light` column of `--model-map` states a single-channel LED's emitted color.
+It accepts the color words in `channels[].color`, in any case, and takes precedence over
+file evidence. We set `from.color` to `"parts table"` and build the type key and `on` look
+from that color, just as for a color named in the files. A differing file color receives an
+Info note naming the part and both colors. The independent `color` column only colors the
+unlit body. An empty model with `light` keeps the body; `none` still removes it.
+Non-LED parts, LEDs with several channels, and addressable LEDs receive a Warning with
+the part and the table line, and keep their channel data. Tables without `light` keep
+exactly the previous board data bytes. Both `read` and `convert` use these rules for
+every format that writes board data, including the table's `board` selector.
 
 An addressable LED has the channels red, green, and blue (and white for an RGBW part), with
 `net` `null` and `lit_when` `unknown`: data drives them, not a level.

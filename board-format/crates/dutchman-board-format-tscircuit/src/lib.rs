@@ -1143,7 +1143,13 @@ fn write(
         "project",
         "extensions",
     ];
-    if models.is_some() {
+    let pictures = envelope::picture_files(doc);
+    if models.is_some()
+        || doc
+            .resources
+            .keys()
+            .all(|id| pictures.contains(id.as_str()))
+    {
         // Noted once we know which files go with the array.
         kept.push("resources");
     }

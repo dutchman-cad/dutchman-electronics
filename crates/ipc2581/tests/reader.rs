@@ -1733,7 +1733,7 @@ fn a_polyline_without_a_width_is_counted() {
 }
 
 #[test]
-fn a_polyline_keeps_its_curved_steps_and_its_own_width() {
+fn a_polyline_reads_its_curved_steps_and_its_own_width() {
     use board_model::Graphic;
     let steps = "<PolyBegin x=\"110\" y=\"-110\"/><PolyStepSegment x=\"112\" y=\"-110\"/>\
         <PolyStepCurve x=\"114\" y=\"-112\" centerX=\"112\" centerY=\"-112\" clockwise=\"true\"/>\
@@ -1754,6 +1754,33 @@ fn a_polyline_keeps_its_curved_steps_and_its_own_width() {
     {
         close(found, wanted);
     }
+    // The curved step is the quarter circle that its center gives.
+    let board_model::Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        end_deg,
+        clockwise,
+    } = contour.segments[1]
+    else {
+        panic!("an arc: {contour:?}");
+    };
+    for (found, wanted) in [
+        (center.x, 112.0),
+        (center.y, -112.0),
+        (radius, 2.0),
+        (start_deg, 90.0),
+        (end_deg, 0.0),
+    ] {
+        close(found, wanted);
+    }
+    assert!(clockwise);
+    // One whose ends are on no circle about its center is a straight line, and that is said.
+    let bent = steps.replace("centerX=\"112\"", "centerX=\"111\"");
+    let out = with_shapes(
+        "F.Silkscreen",
+        &format!("<Polyline>{bent}{width}</Polyline>"),
+    );
     assert!(says(
         &out,
         "1 curve bulges on drawn lines (each kept as a straight line) omitted"

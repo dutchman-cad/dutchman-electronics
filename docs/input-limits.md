@@ -64,6 +64,8 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | ODB++ root-search path iterator | `MAX_TREE_ENTRIES` and `MAX_LINE_BYTES` before inserting each entry, including duplicate entries; error returned to the caller | Three duplicate paths under a two-entry budget, an oversized path, and an infinite duplicate iterator |
 | ODB++ files read again for layers whose names differ only in case | One folder for each layer name in `matrix::parse`; `ReadError` | Two layers named `F.CU` and `f.cu` |
 | ODB++ pads, vias, hits, and protection records at one position | `MAX_PAD_TESTS` and `MAX_VIA_TESTS`, spent for each pad or via looked at; `ReadError` | 4,500 pads and 4,500 hits at one point, and 4,500 vias and 4,500 plugging records at one point |
+| ODB++ points of the separate netlist and the pads at each one | `MAX_POINTS` lines, `MAX_TESTS` pieces of copper looked at, and `MAX_NET_NAME_BYTES` of net names (`odbpp/src/netlist.rs`); `ReadError` | Not tested at the limit |
+| ODB++ documentation drawings, package outlines, and part names on them | One budget for all documentation layers, `MAX_PACKAGES`, `MAX_POINTS`, and `MAX_DRAWN` (`odbpp/src/documents.rs`, `odbpp/src/packages.rs`); a layer or a part beyond the budget is omitted with a note | A documentation layer with 250,001 drawings, and one with 40,000 cut-corner pads whose points exceed the shared budget |
 | ODB++ surface holes tested against every island | A box for each island, then `MAX_HOLE_TESTS` over all surfaces of a layer; `ReadError` | Two islands and four holes with a budget for three holes |
 | ODB++ and IPC-2581 exact outline chains and circles matched to profile contours | One index of the profile vertices by position, then `MAX_MATCH_TESTS` (ODB++) and `MAX_OUTLINE_WORK` (IPC-2581); `ReadError` | Fifty cutouts with a budget smaller than one walk over them, and many contours at one point |
 | ODB++ silkscreen strokes, copper features, and pad owners looked up by name | One index of the parts, one layer lookup for each layer, and owners kept by layer; no new limit | A text that names a part on its own side and on the other side |
@@ -508,8 +510,8 @@ excluded pending first-pass fix is explicitly marked unbounded in its own row.
 | `silk.rs:outline` (odbpp/src/silk.rs:47) | Feature shapes, text samples, and diagnostic sets | Bounded: [L58](#L58) |
 | `silk.rs:read` (odbpp/src/silk.rs:110) | Feature shapes, text samples, and diagnostic sets | Bounded: [L58](#L58) |
 | `stack.rs:measured_stack` (odbpp/src/stack.rs:134) | Layer attribute files, rows, and thickness vectors | Bounded: [L59](#L59) |
-| `stack.rs:read_thickness` (odbpp/src/stack.rs:29) | Layer attribute files, rows, and thickness vectors | Bounded: [L59](#L59) |
-| `stack.rs:thicknesses` (odbpp/src/stack.rs:70) | Layer attribute files, rows, and thickness vectors | Bounded: [L59](#L59) |
+| `stack.rs:read_sheet` (odbpp/src/stack.rs:62) | Layer attribute files, rows, and thickness vectors | Bounded: [L59](#L59) |
+| `stack.rs:sheets` (odbpp/src/stack.rs:140) | Layer attribute files, rows, and thickness vectors | Bounded: [L59](#L59) |
 
 ### ipc2581
 

@@ -26,3 +26,17 @@ SHA-256 and size in bytes:
 
 Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only, without a network.
 Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-drawings.C.mm.xml k10-drawings.kicad_pcb
+
+Package-outline numbers (millimeters, local X right and Y up):
+  The outline used at R2 (odd_2, Package/Outline) and R4 (odd_3,
+  OtherSideView/Outline) is the closed polygon
+  (3.995,2.995), (3.995,-1.997928), (2.997928,-2.995),
+  (-3.995,-2.995), (-3.995,2.995), (3.995,2.995), line width 0.05.
+  R2: rotate 30 degrees counterclockwise, then translate to (128,-110).
+  R4: mirror local Y, rotate 30 degrees counterclockwise, then translate to (128,-124).
+  R2 corners, rounded to 0.0001 mm:
+  (129.9623,-105.4088), (132.4587,-109.7328), (132.0938,-111.0948),
+  (126.0377,-114.5912), (123.0427,-109.4038).
+  R4 corners, rounded to 0.0001 mm:
+  (132.9573,-124.5962), (130.4608,-120.2722), (129.0988,-119.9073),
+  (123.0427,-123.4038), (126.0377,-128.5912).

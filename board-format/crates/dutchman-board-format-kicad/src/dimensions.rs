@@ -33,28 +33,34 @@ impl Dimension {
     }
 }
 
-fn number(v: &Value, key: &str) -> Option<f64> {
+pub(super) fn number(v: &Value, key: &str) -> Option<f64> {
     v.get(key)?.as_f64().filter(|n| n.is_finite())
 }
 
-fn flag(v: &Value, key: &str) -> Option<bool> {
+pub(super) fn flag(v: &Value, key: &str) -> Option<bool> {
     v.get(key)?.as_bool()
 }
 
-fn pair(v: &Value) -> Option<Point> {
+pub(super) fn pair(v: &Value) -> Option<Point> {
     let a = v.as_array()?;
     Some(Point::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?))
 }
 
-fn near(a: Point, b: Point) -> bool {
+pub(super) fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6
 }
 
-/// Whether the graphic still is the one line the record saw: at its place, solid, unlocked, and
-/// as wide as the dimension, whose own width KiCad draws it with.
-fn unchanged(board: &Board, id: &str, layer: &str, line: &Value, width: f64) -> Option<()> {
+/// Whether the graphic is locked, when it still is the one line the record saw: at its place,
+/// solid, and as wide as the dimension, whose own width KiCad draws it with.
+pub(super) fn unchanged(
+    board: &Board,
+    id: &str,
+    layer: &str,
+    line: &Value,
+    width: f64,
+) -> Option<bool> {
     let graphic = board.graphics.get(id)?;
-    if graphic.layer != layer || graphic.owner.is_some() || graphic.locked == Some(true) {
+    if graphic.layer != layer || graphic.owner.is_some() {
         return None;
     }
     let stroke = graphic.stroke.as_ref()?;
@@ -75,7 +81,7 @@ fn unchanged(board: &Board, id: &str, layer: &str, line: &Value, width: f64) -> 
     let line = line.as_array()?;
     let at = |i: usize| line.get(i)?.as_f64();
     (near(*start, Point::new(at(0)?, at(1)?)) && near(*end, Point::new(at(2)?, at(3)?)))
-        .then_some(())
+        .then_some(graphic.locked == Some(true))
 }
 
 fn format_words(f: &Value) -> Option<String> {
@@ -120,11 +126,17 @@ fn read(board: &Board, record: &Value) -> Option<Dimension> {
     }
     let width = number(record, "line_width")?;
     let mut graphics = Vec::new();
+    let mut locked = 0usize;
     for (id, line) in ids.iter().zip(lines) {
         let id = id.as_str()?;
-        unchanged(board, id, layer, line, width)?;
+        locked = locked.saturating_add(usize::from(unchanged(board, id, layer, line, width)?));
         graphics.push(id.to_string());
     }
+    // KiCad locks a dimension whole.
+    if locked != 0 && locked != graphics.len() {
+        return None;
+    }
+    let lock = if locked == 0 { "" } else { " (locked yes)" };
     let text = match record.get("text")? {
         Value::Null => None,
         id => {
@@ -143,7 +155,7 @@ fn read(board: &Board, record: &Value) -> Option<Dimension> {
     let from = pair(record.get("from")?)?;
     let to = pair(record.get("to")?)?;
     let mut head = format!(
-        "(dimension (type {kind}) (pts (xy {}) (xy {}))",
+        "(dimension (type {kind}){lock} (pts (xy {}) (xy {}))",
         point(from),
         point(to)
     );

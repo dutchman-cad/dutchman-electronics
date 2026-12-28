@@ -61,6 +61,7 @@ fn the_report_has_every_note_of_the_document_and_of_the_writer() {
             board: None,
             project: None,
             entry: None,
+            layer_map: Default::default(),
             look: Default::default(),
             model_map: None,
             module_map: None,
@@ -102,5 +103,44 @@ fn the_report_has_every_note_of_the_document_and_of_the_writer() {
             }
         }
         assert!(!outcome.losses.contains("more kinds"), "{}", outcome.losses);
+    }
+}
+
+#[test]
+#[cfg(feature = "eagle")]
+fn display_and_motion_board_data_notes_reach_the_conversion_report() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/displays");
+    for name in ["displays.kicad_pcb", "displays-eagle.brd"] {
+        let folder =
+            std::env::temp_dir().join(format!("de-display-report-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let request = Request {
+            input: root.join(name),
+            target: Target::Kicad,
+            out: folder.join("board.kicad_pcb"),
+            notes: true,
+            strict: false,
+            force: true,
+            board: None,
+            project: None,
+            entry: None,
+            layer_map: Default::default(),
+            look: Default::default(),
+            model_map: None,
+            module_map: None,
+            heatsink_map: None,
+        };
+        let outcome = convert::run_seen(&request, &mut |_| {});
+        outcome.written.unwrap();
+        let bytes = std::fs::read(folder.join("board.kicad_pcb.notes.json")).unwrap();
+        let report: CommandReport = serde_json::from_slice(&bytes).unwrap();
+        assert!(report.notes.iter().any(|n| n
+            .message
+            .contains("display window and active area are not stated")));
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| n.message.contains("what switches the haptic on is unknown")));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

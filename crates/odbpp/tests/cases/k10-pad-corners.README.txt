@@ -1,0 +1,33 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board k10-pad-corners.kicad_pcb, which is next to this file.
+
+The source is a 50 x 40 mm two-layer board written by hand, with one part on each side and no nets.
+Each part has the same ten pads of 3 x 2 mm. Positions are KiCad's (the export writes Y negated).
+U1 is on the front at (125,110), U2 on the back at (125,128):
+
+  pad   from the part   turned   shape
+  1     (-16,0)         0        corner cut: top left
+  2     (-8,0)          0        corner cut: top right
+  3     (0,0)           0        corner cut: bottom right
+  4     (8,0)           0        corner cut: bottom left
+  5     (16,0)          0        corners cut: top left, top right, bottom left
+  6     (-16,6)         30       corner cut: top left
+  7     (-8,6)          30       corner cut: top right
+  8     (0,6)           30       rectangle
+  9     (8,6)           30       oval
+  10    (16,6)          30       rectangle with corners rounded by 0.4
+
+A cut takes 0.5 mm of each side. The corners are named as KiCad's file names them, and both sides
+are described as seen from the front. KiCad's own Gerber files of the board (F.Cu and B.Cu) have the
+same corners cut and the same turns, counter-clockwise as seen from the front, on both sides.
+
+Source:   k10-pad-corners.kicad_pcb
+Source SHA-256: 76fe21c9f7dc79ce9e3d39a8082bce9e8e2f4ddc2f468f0e845d38d39a74858e
+Output:   k10-pad-corners/ (38 files, 15912 bytes, not counting fonts/standard)
+Output tree SHA-256: ae0a819956254bd93c2acebb74332bfa7399da5be947ab4f93cd4b2d99099a9e
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-pad-corners k10-pad-corners.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.

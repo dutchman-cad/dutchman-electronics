@@ -137,12 +137,17 @@ impl Models {
         notes: &mut Vec<Note>,
         growth: &mut Growth,
     ) -> Result<Vec<ModelFile>, Refusal> {
+        let pictures = crate::envelope::picture_files(document);
+        let resources = document.resources.iter();
+        let mut resources = resources
+            .filter(|(id, _)| !pictures.contains(id.as_str()))
+            .peekable();
         if self.used.is_empty() {
-            if !document.resources.is_empty() {
+            if resources.peek().is_some() {
                 loss(notes, "/resources");
             }
         } else {
-            for (id, resource) in &document.resources {
+            for (id, resource) in resources {
                 if !self.used.contains(id) {
                     loss(notes, &format!("/resources/{id}"));
                 } else if resource.license.is_some() {

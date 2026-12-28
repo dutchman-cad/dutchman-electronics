@@ -242,6 +242,7 @@ fn convert_writes_the_same_section() {
         board: None,
         project: None,
         entry: None,
+        layer_map: Default::default(),
         look: Default::default(),
         model_map: None,
         module_map: None,

@@ -31,6 +31,7 @@ pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Bare, Recognizer, Standard};
 
+mod block_height;
 mod motion;
 mod over_block;
 
@@ -276,13 +277,26 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     Ok(input)
 }
 
-/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
-/// one as `read --board` does): the format's id and every layer the file defines. A format that
-/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built.
+/// Lists the file's layers with their original roles.
 pub fn list_layers(
     path: &Path,
     board: Option<&str>,
 ) -> Result<(&'static str, Vec<board_model::LayerListing>), String> {
+    list_layers_mapped(path, board, &board_model::LayerMap::default())
+}
+
+/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
+/// one as `read --board` does): the format's id and every layer the file defines. A format that
+/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built. With a
+/// `mapping`, each layer it names shows its new role.
+pub fn list_layers_mapped(
+    path: &Path,
+    board: Option<&str>,
+    mapping: &board_model::LayerMap,
+) -> Result<(&'static str, Vec<board_model::LayerListing>), String> {
+    let mapped = |(format, listed): (&'static str, Vec<board_model::LayerListing>)| {
+        crate::layer_roles::mapped(listed, mapping).map(|listed| (format, listed))
+    };
     let format_of = |path: &Path, head: &[u8]| {
         let extension =
             crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
@@ -290,11 +304,14 @@ pub fn list_layers(
             .ok_or_else(|| "not a board file this module reads".to_string())
     };
     #[cfg(feature = "odbpp")]
-    if let Some(listed) = crate::odb_job::layers_of(path)? {
+    if let Some(listed) = crate::odb_job::layers_of(path, mapping)? {
         return Ok(("odbpp", listed));
     }
     #[cfg(feature = "librepcb")]
     if let Some(listed) = crate::librepcb_project::layers_of(path, board)? {
+        if !mapping.0.is_empty() {
+            return Err("--layer does not apply to a LibrePCB project yet".into());
+        }
         return Ok(("librepcb", listed));
     }
     let input = open(
@@ -311,17 +328,24 @@ pub fn list_layers(
     let format = format_of(&input.path, head)?;
     #[cfg(feature = "gerber")]
     if format.id() == "gerber_x2" {
-        return crate::gerber_set::layers(&input.path, &input.bytes).map(|l| (format.id(), l));
+        return crate::gerber_set::layers(&input.path, &input.bytes)
+            .and_then(|l| mapped((format.id(), l)));
     }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
             .layers_of_board(&input.bytes, board)
-            .map(|l| (format.id(), l))
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string())
+            .and_then(|l| mapped((format.id(), l)));
     }
     let listed = format.layers(&input.bytes).map_err(|e| e.to_string())?;
-    Ok((format.id(), listed))
+    // A role that `read` refuses for a layer is refused here in the same words.
+    if matches!(format.id(), "ipc2581" | "gencad") && !mapping.0.is_empty() {
+        format
+            .read_mapped(&input.bytes, mapping)
+            .map_err(|e| e.to_string())?;
+    }
+    mapped((format.id(), listed))
 }
 
 /// Project data passed to the package, without learning format details here.
@@ -885,16 +909,25 @@ pub struct Selection<'a> {
 }
 
 /// The board of the ODB++ job `path` holds, when it holds one and this build reads them.
-/// Its files are read from the folder or ZIP itself, so no layer mapping or ZIP entry applies.
+/// Its files are read from the folder or ZIP itself, so no ZIP entry applies. `design` is true for
+/// a conversion, which keeps drawings that a package does not show.
 fn odb_board(
     path: &Path,
     selection: &Selection<'_>,
+    design: bool,
 ) -> Result<Option<board_model::ReadOutcome>, String> {
     #[cfg(feature = "odbpp")]
-    if let Some(outcome) = crate::odb_job::read(path)? {
-        if selection.layer_map.is_some() {
-            return Err("--layer does not apply to an ODB++ job yet".into());
-        }
+    let none = board_model::LayerMap::default();
+    #[cfg(feature = "odbpp")]
+    let map = selection.layer_map.unwrap_or(&none);
+    #[cfg(feature = "odbpp")]
+    let what_for = if design {
+        crate::odb_job::For::Design
+    } else {
+        crate::odb_job::For::Package
+    };
+    #[cfg(feature = "odbpp")]
+    if let Some(outcome) = crate::odb_job::read(path, map, what_for)? {
         if let Some(name) = selection.entry {
             return Err(format!(
                 "--entry {name} picks a file inside a ZIP of Gerber files, not of an ODB++ job"
@@ -902,7 +935,7 @@ fn odb_board(
         }
         return Ok(Some(outcome));
     }
-    let _ = (path, selection);
+    let _ = (path, selection, design);
     Ok(None)
 }
 
@@ -912,6 +945,7 @@ fn odb_board(
 fn tree_board(
     path: &Path,
     selection: &Selection<'_>,
+    design: bool,
 ) -> Result<Option<(Box<dyn board_model::InputFormat>, board_model::ReadOutcome)>, String> {
     #[cfg(feature = "librepcb")]
     if let Some(outcome) = crate::librepcb_project::read(path, selection.board)? {
@@ -925,27 +959,39 @@ fn tree_board(
         }
         return Ok(crate::librepcb().map(|format| (format, outcome)));
     }
-    Ok(crate::odbpp().zip(odb_board(path, selection)?))
+    Ok(crate::odbpp().zip(odb_board(path, selection, design)?))
 }
 
-/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
-/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
-/// and the board, with the notes on how it was opened.
+/// Reads the original design without a layer mapping.
 pub fn read_design(
     input: &Input,
     board: Option<&str>,
     entry: Option<&str>,
 ) -> Result<(String, board_model::ReadOutcome), String> {
+    read_design_mapped(input, board, entry, &board_model::LayerMap::default())
+}
+
+/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
+/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
+/// and the board, with the notes on how it was opened. The layers a `mapping` names have the roles it
+/// gives them.
+pub fn read_design_mapped(
+    input: &Input,
+    board: Option<&str>,
+    entry: Option<&str>,
+    mapping: &board_model::LayerMap,
+) -> Result<(String, board_model::ReadOutcome), String> {
     let selection = Selection {
         board,
         entry,
+        layer_map: (!mapping.0.is_empty()).then_some(mapping),
         ..Selection::default()
     };
     let head = input
         .bytes
         .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let (tree_format, tree) = tree_board(&input.path, &selection)?.unzip();
+    let (tree_format, tree) = tree_board(&input.path, &selection, true)?.unzip();
     let format = match tree_format {
         Some(format) => format,
         None => {
@@ -1022,6 +1068,33 @@ fn read_design_board(
     input: &Input,
     selection: &Selection<'_>,
 ) -> Result<board_model::ReadOutcome, String> {
+    // A design file also keeps the courtyards, drawings, and package outlines of an IPC-2581 board,
+    // with a mapping too.
+    #[cfg(feature = "ipc2581")]
+    if format.id() == board_model::InputFormat::id(&ipc2581::Ipc2581) {
+        let none = board_model::LayerMap::default();
+        return ipc2581::Ipc2581
+            .read_for_design(&input.bytes, selection.layer_map.unwrap_or(&none))
+            .map_err(|e| e.to_string());
+    }
+    if let Some(mapping) = selection.layer_map {
+        #[cfg(feature = "tscircuit")]
+        if format.id() == "tscircuit_circuit_json" {
+            return tscircuit_json::CircuitJson
+                .read_board_mapped(&input.bytes, selection.board, mapping)
+                .map_err(|e| e.to_string());
+        }
+        let mut outcome =
+            read_mapped_board(format, &input.path, &input.bytes, selection.entry, mapping)?;
+        outcome.notes.push(Note {
+            severity: Severity::Dropped,
+            message:
+                "With --layer, drawings on layers that have no role in `read` and none in the \
+                      mapping are omitted from the new file."
+                    .into(),
+        });
+        return Ok(outcome);
+    }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
@@ -1081,7 +1154,7 @@ pub fn build_selected(
     let head = bytes
         .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let (tree_format, tree) = tree_board(path, selection)?.unzip();
+    let (tree_format, tree) = tree_board(path, selection, false)?.unzip();
     let format = match tree_format {
         Some(format) => format,
         None => crate::detect(head, extension.as_deref())
@@ -1119,7 +1192,7 @@ pub fn build_selected(
     };
     let mut body_artwork = (Vec::new(), Vec::new());
     let mut outcome = if let Some(outcome) = tree {
-        without_paste(outcome, format.as_ref())
+        without_paste(outcome, format.as_ref(), selection.layer_map)
     } else if let Some(outcome) = selected_tscircuit {
         outcome
     } else if let Some(outcome) = crate::part_text::read(format.as_ref(), bytes, selection) {
@@ -1157,7 +1230,7 @@ pub fn build_selected(
         look.apply(&mut outcome);
     }
     crate::part_text::note_ignored(format.as_ref(), selection.look, &mut outcome);
-    let colors = selection
+    let mut colors = selection
         .model_map
         .map(|map| map.apply_path(path, selection.board, &mut outcome))
         .transpose()?
@@ -1216,6 +1289,7 @@ pub fn build_selected(
         );
         outcome.notes.extend(linked_notes);
     }
+    let lights = std::mem::take(&mut colors.1);
     let colored_styles = colors.apply_for(&mut outcome, selection.bodies, format.id());
     let name = if outcome.board.name.trim().is_empty() {
         {
@@ -1241,6 +1315,7 @@ pub fn build_selected(
         selection,
         body_artwork,
         Some((path, bytes)),
+        &lights,
     )?;
     colored_styles.apply(&mut package);
     #[cfg(feature = "tscircuit")]
@@ -1284,10 +1359,14 @@ pub fn build_selected(
 fn without_paste(
     outcome: board_model::ReadOutcome,
     format: &dyn board_model::InputFormat,
+    map: Option<&board_model::LayerMap>,
 ) -> board_model::ReadOutcome {
+    let _ = map;
     match format.id() {
         #[cfg(feature = "odbpp")]
-        "odbpp" => crate::odb_job::without_paste(outcome),
+        "odbpp" => {
+            crate::odb_job::without_paste(outcome, map.unwrap_or(&board_model::LayerMap::default()))
+        }
         #[cfg(feature = "librepcb")]
         "librepcb" => crate::librepcb_project::without_paste(outcome),
         _ => outcome,
@@ -1304,7 +1383,7 @@ pub fn build_outcome(
     bodies: Bodies,
     accept: Accept,
 ) -> Result<Package, String> {
-    let outcome = without_paste(outcome, format);
+    let outcome = without_paste(outcome, format, None);
     build_outcome_selected(
         outcome,
         format,
@@ -1316,6 +1395,7 @@ pub fn build_outcome(
             ..Selection::default()
         },
         None,
+        &[],
     )
 }
 
@@ -1327,9 +1407,10 @@ fn build_outcome_selected(
     name: &str,
     selection: &Selection<'_>,
     source: Option<(&Path, &[u8])>,
+    lights: &[crate::model_map_light::Request],
 ) -> Result<Package, String> {
     let none = (Vec::new(), Vec::new());
-    build_outcome_with_artwork(outcome, format, name, selection, none, source)
+    build_outcome_with_artwork(outcome, format, name, selection, none, source, lights)
 }
 
 fn build_outcome_with_artwork(
@@ -1339,6 +1420,7 @@ fn build_outcome_with_artwork(
     selection: &Selection<'_>,
     body_artwork: (Vec<board_model::Graphic>, Vec<board_model::Layer>),
     source: Option<(&Path, &[u8])>,
+    lights: &[crate::model_map_light::Request],
 ) -> Result<Package, String> {
     let Selection {
         copper,
@@ -1505,6 +1587,7 @@ fn build_outcome_with_artwork(
         if placed.missing_more > 0 {
             notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
         }
+        let mut table_notes = Vec::new();
         let board_data = source.and_then(|(path, bytes)| {
             if format.id() == "altium_pcbdoc" && !selection.altium_board_data {
                 return None;
@@ -1537,10 +1620,16 @@ fn build_outcome_with_artwork(
                     planes,
                     modules: selection.module_map,
                     heatsinks: selection.heatsink_map,
+                    lights,
                 },
                 &|index| bodies_by_index.get(&index).map(|n| (*n).to_string()),
+                &mut table_notes,
             )
         });
+        if source.is_none() || (format.id() == "altium_pcbdoc" && !selection.altium_board_data) {
+            table_notes.extend(crate::model_map_light::unavailable(lights, &board));
+        }
+        notes.extend(table_notes.iter().map(note));
         let missing_models = placed.missing_models;
         let kicad_version = placed.kicad_version;
         parts.extend(placed.parts);
@@ -2924,11 +3013,11 @@ pub(crate) fn standard_body(
     })
 }
 
-/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
-/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+/// A recognized package sized to the part's stated height (`.CHgt` in a Gerber set), or to
+/// its own plain block's top, with a note saying so or why the standard height stays.
 fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     let Some(height) = p.height else {
-        return (found, None);
+        return block_height::sized(p, found);
     };
     match found.with_height(height) {
         Ok(resized) => {
@@ -3148,6 +3237,7 @@ mod tests {
             "test",
             &selection,
             None,
+            &[],
         )?;
         // Synthetic signatures test only the package contract, not new Altium layouts.
         let mut iges = vec![b' '; 80];
@@ -3188,6 +3278,7 @@ mod tests {
                 "test",
                 &negotiated,
                 None,
+                &[],
             )?;
             assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
             let entry = pkg.manifest["models"]

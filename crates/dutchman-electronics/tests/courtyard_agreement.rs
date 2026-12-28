@@ -8,8 +8,8 @@
 //!   k10-one-bottom-resistor, k10-model-placements) carry no courtyard geometry in any format:
 //!   their KiCad files draw none, and the exports hold the courtyard layers empty (Gerber files
 //!   with no objects, ODB++ `F 0`, IPC-2581 layers with no features).
-//! - The ODB++ and IPC-2581 readers take no layer mapping yet. They refuse one instead of ignoring
-//!   it, which this test pins so a silent change shows.
+//! - The ODB++ and IPC-2581 readers take a layer mapping too, and draw nothing for these boards. The
+//!   IPC-2581 reader's courtyards are compared with the KiCad ones in its own `tests/mapping.rs`.
 #![cfg(all(
     feature = "kicad",
     feature = "gerber",
@@ -21,6 +21,7 @@ use board_model::{Board, Graphic, InputFormat, LayerKind, LayerMap, Segment, Sid
 use dutchman_electronics::gerber::{read_set_mapped, SetFile};
 use dutchman_electronics::kicad_pcb::KiCad;
 use dutchman_electronics::package::{build_selected, Selection};
+use ipc2581::Ipc2581;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -179,23 +180,21 @@ fn exports_of_boards_with_no_courtyard_geometry_agree_with_kicad_on_none() -> Re
             courtyards(&kicad(name)?.board).is_empty(),
             "{name}: KiCad reads a courtyard"
         );
-        // The ODB++ and IPC-2581 readers take no mapping yet: expected difference, they refuse.
-        let odb = build_selected(
-            &crates().join(format!("odbpp/tests/boards/{name}")),
-            &[],
-            &[],
-            &[],
-            &Selection {
-                layer_map: Some(&LayerMap::parse(MAPPING)?),
+        let mapping = LayerMap::parse(MAPPING)?;
+        let job = crates().join(format!("odbpp/tests/boards/{name}"));
+        let overlays = |layer_map| -> Result<_> {
+            let selection = Selection {
+                layer_map,
                 ..Selection::default()
-            },
-        );
-        assert!(
-            odb.as_ref()
-                .err()
-                .is_some_and(|e| e.contains("--layer does not apply to an ODB++ job")),
-            "{name}: {:?}",
-            odb.map(|_| ())
+            };
+            let package = build_selected(&job, &[], &[], &[], &selection)
+                .map_err(|e| format!("{name}: {e}"))?;
+            Ok(package.manifest["overlays"].clone())
+        };
+        assert_eq!(
+            overlays(Some(&mapping))?,
+            overlays(None)?,
+            "{name}: ODB++ reads a courtyard"
         );
         let path = crates().join(format!("ipc2581/tests/boards/{name}.xml"));
         let ipc = build_selected(
@@ -208,7 +207,12 @@ fn exports_of_boards_with_no_courtyard_geometry_agree_with_kicad_on_none() -> Re
                 ..Selection::default()
             },
         );
-        assert!(ipc.is_err(), "{name}: IPC-2581 took a layer mapping");
+        assert!(ipc.is_ok(), "{name}: {:?}", ipc.map(|_| ()));
+        let out = Ipc2581.read_mapped(&std::fs::read(&path)?, &LayerMap::parse(MAPPING)?)?;
+        assert!(
+            courtyards(&out.board).is_empty(),
+            "{name}: IPC-2581 reads a courtyard"
+        );
     }
     Ok(())
 }

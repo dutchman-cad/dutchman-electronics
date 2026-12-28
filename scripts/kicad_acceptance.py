@@ -32,7 +32,7 @@ import threading
 
 COLUMNS = ('loads', 'nets', 'stackup', 'outline', 'drills', 'tracks', 'vias', 'pads', 'mask',
            'paste', 'zones', 'refill', 'texts', 'drawings', 'parts', 'connections', 'shorts',
-           'notes')
+           'settings', 'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
 # Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
@@ -531,6 +531,8 @@ def filled_copper(board):
             stroke = children(shape, 'stroke')
             found.append({'layer': layer, 'net': net[0][-1] if net else '', 'part': reference,
                           'width': float(value(stroke[0], 'width', 0)) if stroke else 0.0,
+                          'locked': is_yes(shape, 'locked'),
+                          'style': value(stroke[0], 'type', 'default') if stroke else 'default',
                           'outline': file_outline(shape, place)})
     return found
 
@@ -615,7 +617,8 @@ def file_tracks(board):
                  else value(track, 'width'))
         found.append({'type': 'arc' if arc else 'track', 'part': reference,
                       'layer': value(track, 'layer'), 'net': value(track, 'net', ''),
-                      'width': float(width), 'ends': (start, end), 'middle': half})
+                      'width': float(width), 'ends': (start, end), 'middle': half,
+                      'locked': is_yes(track, 'locked')})
     return found
 
 
@@ -816,7 +819,7 @@ def file_vias(board):
         covered = {layer for layer, width in drawn.items()
                    if under_plane(copper.get((layer, net), []), hole / 2, [discs[width]])}
         found.append({'at': at, 'type': words[0] if words else 'through', 'layers': (first, last),
-                      'net': net,
+                      'net': net, 'locked': is_yes(via, 'locked'),
                       'copper': {layer: [discs[width]] for layer, width in drawn.items()},
                       'covered': covered, 'unjoined': unjoined})
     return found
@@ -872,6 +875,7 @@ def file_texts(board, own=False):
             turn += 180
         found.append({'text': content, 'layer': value(text, 'layer'), 'at': place(*xy(spot)),
                       'turn': turn, 'part': part, 'uncompared': bool(part and own),
+                      'locked': is_yes(text, 'locked'),
                       'height': float(value(children(effects, 'font')[0], 'size')),
                       **file_font(children(effects, 'font')[0]),
                       'justify': {word for j in children(effects, 'justify') for word in j[1:]},
@@ -937,6 +941,8 @@ def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask'), said=()):
         width = float(value(children(shape, 'stroke')[0], 'width'))
         # A shape of a part on the solder mask can be the opening of a pad: see `file_pads`.
         item = {'layer': layer, 'width': width, 'part': part,
+                'locked': is_yes(shape, 'locked'),
+                'style': value(children(shape, 'stroke')[0], 'type', 'default'),
                 'uncompared': bool(part and (own or layer.endswith(('.Mask', '.Paste'))))}
         if shape[0] in ('gr_poly', 'gr_circle') and value(shape, 'fill') in ('yes', 'solid'):
             fills.append({**item, 'outline': file_outline(shape, place)})
@@ -1127,7 +1133,8 @@ def file_pad(pad, stack, on_board, joining=None):
         if name == '*.Cu':
             layers.update(stack)
         elif name == 'F&B.Cu':
-            layers.update(('F.Cu', 'B.Cu'))
+            # A plated pad has copper on every layer, whichever it names (`k10-pad-layers`).
+            layers.update(stack if kind == 'thru_hole' else ('F.Cu', 'B.Cu'))
         elif name in ('*.Mask', '*.Paste'):
             layers.update(side + name[1:] for side in 'FB')
         elif name in stack or name in ('F.Mask', 'B.Mask', 'F.Paste', 'B.Paste'):
@@ -1170,7 +1177,7 @@ def file_pad(pad, stack, on_board, joining=None):
                                   min(hole) / 2, outlines)}
     return {'number': number, 'at': at, 'copper': copper, 'open': layers - set(stack),
             'kind': kind, 'drilled': bool(hole),
-            'net': value(pad, 'net', ''),
+            'net': value(pad, 'net', ''), 'locked': is_yes(pad, 'locked'), 'node': pad,
             'covered': covered, 'unjoined': unjoined,
             # An unplated pad as large as its hole is how KiCad says a hole without copper.
             'hole_alone': kind == 'np_thru_hole' and size == hole and not (dx or dy),
@@ -1412,7 +1419,7 @@ def neutral_tracks(board_id, board):
                  'part': owner_of(board, route),
                  'layer': copper_name(board, route['layer']), 'state': state,
                  'net': board['nets'][route['net']['id']]['net_name'] if state == 'net' else '',
-                 'width': route['width'].get('width')}
+                 'width': route['width'].get('width'), 'locked': route.get('locked')}
         pieces = [curve_pieces(used) for used in route['path']]
         if None in pieces or track['width'] is None:
             found.append({**track, 'ends': None})
@@ -1461,7 +1468,8 @@ def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask'), user=None):
         geometry, width = graphic['geometry'], (graphic.get('stroke') or {}).get('width')
         item = {'path': f'/boards/{board_id}/graphics/{graphic_id}', 'layer': layer, 'net': '',
                 'label': f'drawing {graphic_id}', 'state': 'unconnected', 'width': width,
-                'part': owner_of(board, graphic)}
+                'part': owner_of(board, graphic), 'locked': graphic.get('locked'),
+                'style': (graphic.get('stroke') or {}).get('style') or 'solid'}
         region = geometry.get('region')
         contours = [region['outer'], *region.get('holes', [])] if region else [geometry['path']]
         filled = bool(region and graphic.get('filled'))
@@ -1509,7 +1517,7 @@ def neutral_texts(board_id, board, user=None):
                       'expression': bool(text.get('expression')), 'part': owner_of(board, text),
                       'turn': text.get('rotation', 0.0), 'knockout': bool(text.get('knockout')),
                       'bold': bool(text.get('bold')), 'italic': bool(text.get('italic')),
-                      'thickness': text.get('pen_width'),
+                      'thickness': text.get('pen_width'), 'locked': text.get('locked'),
                       'face': (font.get('name') if (font := text.get('font') or {}).get('type')
                                == 'true_type' else None),
                       'justify': words | ({'mirror'} if text.get('mirror') else set())})
@@ -1537,6 +1545,9 @@ def compare_dimensions(document, board, board_file, user):
         cell.compared += 1
         lines.update(record['graphics'])
         label = f'dimension at {where(*ends[0])}'
+        drawn = [board['graphics'][i].get('locked') for i in record['graphics']]
+        if (bool(drawn) and all(drawn)) != is_yes(found, 'locked'):
+            cell.wrong.append(f'{label}: {"" if is_yes(found, "locked") else "not "}locked')
         if record['kind'] in ('aligned', 'orthogonal') and not near(
                 float(value(found, 'height')), record['height']):
             cell.wrong.append(f'{label}: height {value(found, "height")}, expected '
@@ -1553,6 +1564,164 @@ def compare_dimensions(document, board, board_file, user):
     rest = {**board, **{kind: {i: item for i, item in board.get(kind, {}).items() if i not in out}
                         for kind, out in (('graphics', lines), ('texts', texts))}}
     return rest, cell
+
+
+def kept_record(document, name):
+    """What the document's extension of this name keeps for a KiCad board."""
+    extension = (document.get('extensions') or {}).get(f'board_neutral.{name}') or {}
+    return extension.get('value') or {}
+
+
+def compare_tables(document, board, board_file, user):
+    """As `compare_dimensions`, for tables."""
+    cell, left = Cell(), children(board_file, 'table')
+    lines, texts = set(), set()
+
+    def cells_of(table):
+        return children(children(table, 'cells')[0], 'table_cell')
+    for record in kept_record(document, 'tables').get('tables', []):
+        corner = record['cells'][0]['from']
+        layer = drawing_layer(board, record['layer'], user)
+        found = next((t for t in left if value(t, 'layer') == layer and math.dist(
+            corner, xy(children(cells_of(t)[0], 'start')[0])) <= TOLERANCE), None)
+        if found is None:
+            continue
+        left = [t for t in left if t is not found]
+        cell.compared += 1
+        lines.update(line['graphic'] for line in record['lines'])
+        texts.update(text['id'] for text in record['texts'])
+        label = f'table at {where(*corner)}'
+        if record['locked'] != is_yes(found, 'locked'):
+            cell.wrong.append(f'{label}: {"" if is_yes(found, "locked") else "not "}locked')
+        for token, wanted in (('column_widths', record['column_widths']),
+                              ('row_heights', record['row_heights'])):
+            read = [float(v) for v in children(found, token)[0][1:]]
+            if len(read) != len(wanted) or not all(map(near, read, wanted)):
+                cell.wrong.append(f'{label}: {token} {read}, expected {wanted}')
+        for token, wanted in (
+                ('border', (('external', 'outer_border'), ('header', 'header_line'))),
+                ('separators', (('rows', 'row_lines'), ('cols', 'column_lines')))):
+            style = children(found, token)[0]
+            stroke = children(style, 'stroke')[0]
+            same = (all(is_yes(style, word) == record[key] for word, key in wanted)
+                    and near(float(value(stroke, 'width')), record[token]['width'])
+                    and value(stroke, 'type') == record[token]['style'])
+            if not same:
+                cell.wrong.append(f'{label}: its {token} differ')
+        read = [(c[1], [int(v) for v in children(c, 'span')[0][1:]]) for c in cells_of(found)]
+        wanted = [(c['text'], c['span']) for c in record['cells']]
+        if read != wanted:
+            cell.wrong.append(f'{label}: cells {read}, expected {wanted}')
+    for extra in left:
+        at = xy(children(cells_of(extra)[0], 'start')[0])
+        cell.wrong.append(f'table at {where(*at)} is extra')
+    rest = {**board, **{kind: {i: item for i, item in board.get(kind, {}).items() if i not in out}
+                        for kind, out in (('graphics', lines), ('texts', texts))}}
+    return rest, cell
+
+
+def compare_placed_things(cell, document, board, board_file, user, losses):
+    """The pictures and the barcodes that the document keeps, on the board and in its parts, in
+    their order."""
+    holders = {None: board_file}
+    named = {value_of_field(part, 'Reference'): part for part in children(board_file, 'footprint')}
+    for part_id, part in board.get('components', {}).items():
+        holders[part_id] = named.get(part.get('designator'))
+    resources = document.get('resources', {})
+    for name, token in (('pictures', 'image'), ('barcodes', 'barcode')):
+        left = {}
+        for place, record in enumerate(kept_record(document, name).get(name, [])):
+            holder = record['part']
+            if holder not in left:
+                node = holders.get(holder)
+                left[holder] = children(node, token) if node else []
+            cell.compared += 1
+            path = f'/extensions/board_neutral.{name}/value/{name}/{place}'
+            label = f'{token} at {where(*record["position"])}'
+            if not left[holder]:
+                cell.differ(losses, path, f'{label} is missing')
+                continue
+            read = left[holder].pop(0)
+            layer = drawing_layer(board, record['layer'], user)
+            if board['layers'][record['layer']]['kind'] == 'outline':
+                layer = 'Edge.Cuts'
+            wrong = [what for what, same in (
+                ('place', math.dist(record['position'], xy(children(read, 'at')[0])) <= TOLERANCE),
+                ('layer', value(read, 'layer') == layer),
+                ('lock', is_yes(read, 'locked') == record['locked'])) if not same]
+            if token == 'image':
+                data = ''.join(children(read, 'data')[0][1:])
+                if data != resources[record['resource']]['data']['base64']:
+                    wrong.append('data')
+                if not near(float(value(read, 'scale', 1)), record['scale']):
+                    wrong.append('scale')
+            else:
+                margins = children(read, 'margins')
+                margins = [float(v) for v in margins[0][1:]] if margins else None
+                said = (value(read, 'text'), value(read, 'type'), value(read, 'ecc_level'),
+                        not is_yes(read, 'hide'), is_yes(read, 'knockout'), margins,
+                        [float(v) for v in children(read, 'size')[0][1:]])
+                if said != tuple(record[key] for key in (
+                        'text', 'symbology', 'error_correction', 'show_text', 'knockout',
+                        'margins', 'size')):
+                    wrong.append('settings')
+            if wrong:
+                cell.differ(losses, path, f'{label}: another {", ".join(wrong)}')
+        extra = sum(map(len, left.values()))
+        if extra:
+            cell.wrong.append(f'{extra} {token}(s) are extra')
+
+
+def value_of_field(part, name):
+    return next((field[2] for field in children(part, 'property') if field[1] == name), None)
+
+
+def compare_title_block(cell, document, board_file, losses):
+    """The words of the title block beside the title."""
+    record = kept_record(document, 'title_block')
+    if not record:
+        return
+    block = next(iter(children(board_file, 'title_block')), [])
+    read = {token: value(block, token, '') for token in ('date', 'rev', 'company')}
+    read.update((c[1], c[2]) for c in children(block, 'comment') if c[2])
+    wanted = {'date': record['date'], 'rev': record['revision'], 'company': record['company'],
+              **record['comments']}
+    cell.compared += sum(1 for word in wanted.values() if word)
+    for key in sorted(set(read) | set(wanted)):
+        if read.get(key, '') != wanted.get(key, ''):
+            cell.differ(losses, '/extensions/board_neutral.title_block',
+                        f'title block {key}: {read.get(key, "")!r}, expected '
+                        f'{wanted.get(key, "")!r}')
+
+
+def compare_variants(cell, document, board, board_file, losses):
+    """The description of each variant, and the marks and fields that it sets for a part."""
+    listed = {value(v, 'name'): v for all_of in children(board_file, 'variants')
+              for v in children(all_of, 'variant')}
+    parts = {value_of_field(part, 'Reference'): part for part in children(board_file, 'footprint')}
+    for place, record in enumerate(kept_record(document, 'variants').get('variants', [])):
+        path = f'/extensions/board_neutral.variants/value/variants/{place}'
+        name = board['variants'][record['variant']].get('name') or record['variant']
+        cell.compared += 1
+        read = value(listed.get(name, []), 'description', '')
+        if read != record['description']:
+            cell.differ(losses, path, f'variant {name}: description {read!r}, expected '
+                                      f'{record["description"]!r}')
+        for part in record['parts']:
+            designator = board['components'][part['part']].get('designator')
+            entry = next((v for v in children(parts.get(designator, []), 'variant')
+                          if value(v, 'name') == name), [])
+            cell.compared += 1
+            fields = {value(f, 'name'): value(f, 'value') for f in children(entry, 'field')}
+            wrong = [key for key, wanted in part['fields'].items() if fields.get(key) != wanted]
+            wrong += [token for token, key in (
+                ('exclude_from_bom', 'exclude_from_bom'),
+                ('exclude_from_pos_files', 'exclude_from_position_files'))
+                      if part[key] is not None
+                      and value(entry, token) != ('yes' if part[key] else 'no')]
+            if wrong:
+                cell.differ(losses, path, f'variant {name} of {designator}: '
+                                          f'{", ".join(wrong)} differ')
 
 
 def user_layers(board_file, board):
@@ -1698,6 +1867,7 @@ def neutral_vias(board_id, board):
             'path': f'/boards/{board_id}/vias/{via_id}', 'at': (x, y), 'type': via['via_type'],
             'label': f'via {via_id} at {where(x, y)}', 'net': net_name(board, via.get('net')),
             'layers': span and tuple(copper_name(board, span[end]) for end in ('start', 'end')),
+            'locked': via.get('locked'),
             'copper': stack_copper(board, via['padstack'],
                                    lambda dx, dy, x=x, y=y: (x + dx, y + dy))})
     return found
@@ -1784,6 +1954,7 @@ def neutral_pads(board_id, board):
                           'net': net_name(board, component.get('pad_nets', {}).get(pad_id)),
                           'split': split and face == faces[0], 'shapes': shapes, 'place': place,
                           'bare': bool(drills) and drills[0].get('plating') == 'unplated',
+                          'pad': pad, 'locked': pad.get('locked'),
                           'bore': bore_shape(drills[0]) if drills else None})
     for i, drill in enumerate(board.get('drills', [])):
         at = drill['offset']['x'], drill['offset']['y']
@@ -1816,8 +1987,8 @@ class Losses:
     whole object explains that it is missing, and never another value of one of `OWN_FIELDS`.
     """
     OWN_FIELDS = frozenset(('anchor', 'ends', 'fitted', 'knockout', 'layer', 'net', 'number',
-                            'owner', 'position', 'rotation', 'side', 'size', 'text', 'thickness',
-                            'value', 'via_type', 'width'))
+                            'locked', 'owner', 'position', 'rotation', 'side', 'size', 'text',
+                            'thickness', 'value', 'via_type', 'width'))
     LEFT_OUT = frozenset(('source.unsupported_dropped', 'target.feature_dropped'))
     EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 
@@ -2079,11 +2250,38 @@ def compare_part(cell, item, read, label, losses):
                                                      f'expected {item["part"] or "no part"}')
 
 
-def compare_tracks(expected, actual, losses, once=False):
+def compare_lock(cell, item, read, label, losses):
+    """Whether both are locked, or neither is. A lock that is not stated is none."""
+    wanted, got = bool(item.get('locked')), bool(read.get('locked'))
+    cell.compared += int(wanted or got)
+    if wanted != got:
+        cell.differ(losses, f'{item["path"]}/locked',
+                    f'{label}: {"locked" if got else "not locked"}')
+
+
+# The document's word for each line style of KiCad. KiCad draws a `default` line of a board solid.
+LINE_STYLES = {'default': 'solid', 'solid': 'solid', 'dash': 'dashed', 'dot': 'dotted',
+               'dash_dot': 'dash_dot', 'dash_dot_dot': 'dash_dot_dot'}
+
+
+def compare_style(cell, item, read, label, losses):
+    """The style of the line of a drawing. A track has none."""
+    if 'style' not in item or 'style' not in read:
+        return
+    wanted, got = item['style'], LINE_STYLES.get(read['style'], read['style'])
+    cell.compared += int(wanted != 'solid' or got != 'solid')
+    if wanted != got:
+        cell.differ(losses, f'{item["path"]}/stroke/style',
+                    f'{label}: a {got} line, expected a {wanted} one')
+
+
+def compare_tracks(expected, actual, losses, once=False, settings=None):
     """Lines and arcs one by one. The middle tells an arc from a line: KiCad saves an arc that
     leaves its chord by less than a step of its grid as a line. `once` says that KiCad saves two
-    equal lines as one."""
+    equal lines as one. `settings` is the cell that gets the locks and line styles; without one
+    they count here."""
     cell = Cell(len(expected))
+    settings = settings or cell
     for track in [t for t in expected if t['ends'] is None]:
         cell.differ(losses, track['path'], f'{track["label"]}: a curve or width we cannot compare')
 
@@ -2101,6 +2299,8 @@ def compare_tracks(expected, actual, losses, once=False):
         layer, ends, width, net = same(track, read)
         label, path = f'{track["label"]} at {where(*track["middle"])}', track['path']
         compare_part(cell, track, read, label, losses)
+        compare_lock(settings, track, read, label, losses)
+        compare_style(settings, track, read, label, losses)
         if not layer:
             cell.differ(losses, f'{path}/layer', f'{label}: on {read["layer"]}, expected '
                         f'{track["layer"] or "a layer outside the stack"}')
@@ -2202,10 +2402,11 @@ def pieces_of(area, shapes):
     return pieces
 
 
-def compare_drawings(expected, actual, losses):
+def compare_drawings(expected, actual, losses, settings=None):
     (strokes, fills), (drawn, filled) = expected, actual
     # KiCad saves two equal drawings as one. It keeps both of two equal tracks.
-    cell = compare_tracks(strokes, drawn, losses, once=True)
+    cell = compare_tracks(strokes, drawn, losses, once=True, settings=settings)
+    settings = settings or cell
     cell.compared += len(fills)
     remaining, matched = list(filled), []
     apart = []
@@ -2223,6 +2424,10 @@ def compare_drawings(expected, actual, losses):
         remaining = [shape for shape in remaining if shape is not found]
         matched.append(found)
         compare_part(cell, area, found, label, losses)
+        compare_lock(settings, area, found, label, losses)
+        # Without a pen the style shows nowhere.
+        if area['width']:
+            compare_style(settings, area, found, label, losses)
         if not near(area['width'], found['width']):
             cell.differ(losses, f'{area["path"]}/stroke', f'{label}: stroke {found["width"]:g} mm, '
                                                           f'expected {area["width"]:g} mm')
@@ -2346,7 +2551,7 @@ def compare_source_text(cell, text, read, source, ink, losses, lacking=frozenset
 
 
 def compare_texts(expected, actual, losses, source=None, ink=None, source_losses=None,
-                  lacking=frozenset()):
+                  lacking=frozenset(), settings=None):
     """`source` is the source board's file, `ink` what KiCad draws, and `source_losses` the notes
     of the document and the writer; without them we compare with the document alone. `lacking`
     holds the fonts that KiCad draws another font in place of."""
@@ -2361,6 +2566,7 @@ def compare_texts(expected, actual, losses, source=None, ink=None, source_losses
             compare_source_text(cell, text, read, original, ink, source_losses or losses,
                                 lacking)
         compare_part(cell, text, read, label, losses)
+        compare_lock(settings or cell, text, read, label, losses)
         if text['text'] != read['text']:
             cell.differ(losses, f'{path}/{"expression" if text["expression"] else "text"}',
                         f'{label}: {read["text"]!r}, expected {text["text"]!r}')
@@ -2416,7 +2622,7 @@ def without_plane_rings(wanted, read):
                     and wanted.get(layer, {}).get('state') == 'none')}
 
 
-def compare_vias(expected, actual, losses):
+def compare_vias(expected, actual, losses, settings=None):
     cell = Cell(len(expected))
     pairs, missing, extra = pair(expected, actual, lambda v: v['at'], TOLERANCE,
                                  lambda v, r: (v['layers'] == r['layers']) * 2
@@ -2430,6 +2636,7 @@ def compare_vias(expected, actual, losses):
                         f'{via["label"]}: from {to(read["layers"])}, expected '
                         + (to(via['layers']) if via['layers'] else 'an unknown span'))
         compare_net_name(cell, via, read, via['label'], losses)
+        compare_lock(settings or cell, via, read, via['label'], losses)
         drawn = without_plane_rings(via['copper'], read)
         for field, text in copper_differences(via['copper'], drawn):
             cell.differ(losses, f'{via["path"]}/padstack/{field}', f'{via["label"]}: {text}')
@@ -2509,7 +2716,48 @@ def split_pads(expected, actual):
     return found
 
 
-def compare_pads(expected, actual, losses):
+# What the document calls each way of KiCad's `zone_connect` to join a pad to a zone.
+PAD_JOINS = {'none': '0', 'relief': '1', 'solid': '2'}
+
+
+def compare_pad_settings(cell, pad, read, label, losses):
+    """How zones join one pad, its clearance, and its lock. KiCad has one way for each pad, on
+    all of its layers, so where the document has several the writer notes the loss. KiCad's saved
+    copy leaves out a spoke angle that is the usual one for the pad: 45 degrees for a round one
+    and 90 degrees for the others (a board of our own, saved by KiCad 10.0.9)."""
+    compare_lock(cell, pad, read, label, losses)
+    said, node = pad.get('pad') or {}, read.get('node')
+    if node is None:
+        return
+    path, stack = f'{pad["path"]}/padstack', said.get('padstack') or {}
+    ways = list((stack.get('thermal') or {}).values())
+    way = ways[0] if ways and all(other == ways[0] for other in ways) else {}
+    join = PAD_JOINS.get(way.get('mode'))
+    if way.get('mode') == 'inherit':
+        join = '3' if said.get('attributes', {}).get('kicad.zone_connect') == '3' else None
+    angle = value(node, 'thermal_bridge_angle')
+    if angle is None and node[3] != 'custom':
+        angle = 45 if node[3] == 'circle' else 90
+    for field, wanted, got in (
+            ('thermal/mode', join, value(node, 'zone_connect')),
+            ('thermal/spoke_width', way.get('spoke_width'), value(node, 'thermal_bridge_width')),
+            ('thermal/spoke_angle', way.get('spoke_angle'), angle),
+            ('thermal/gap', way.get('gap'), value(node, 'thermal_gap')),
+            ('clearance', stack.get('clearance'), value(node, 'clearance'))):
+        if wanted is None:
+            continue
+        cell.compared += 1
+        if got is None and field == 'thermal/spoke_angle':
+            continue
+        if got is None or not near(float(wanted), float(got)):
+            # The writer notes the way as a whole.
+            cell.differ(losses, f'{path}/{field}', f'{label}: {field} {got}, expected {wanted}')
+    if ways and not way:
+        cell.compared += 1
+        cell.differ(losses, f'{path}/thermal', f'{label}: joined in one way on all its layers')
+
+
+def compare_pads(expected, actual, losses, settings=None):
     cell = Cell(len(expected))
     for _, hole, back in split_pads(expected, actual):
         hole.update(copper={**hole['copper'], **back['copper']}, open=hole['open'] | back['open'],
@@ -2544,6 +2792,7 @@ def compare_pads(expected, actual, losses):
             read['copper'] = {}
         label, path = f'{pad["label"]} at {where(*pad["at"])}', pad['path']
         compare_net_name(cell, pad, read, label, losses)
+        compare_pad_settings(settings or cell, pad, read, label, losses)
         if pad['ref'] != read['ref']:
             cell.differ(losses, f'{path}/owner', f'{label}: part {read["ref"] or "without a name"}')
         if pad['number'] != read['number']:
@@ -3189,7 +3438,7 @@ def saved_copper(board_id, board):
                    f'{path}/fill/regions/{layer_id}', f'{path}/net', pieces)
 
 
-def compare_copper(cell, board_id, board, shapes, losses):
+def compare_copper(cell, board_id, board, shapes, losses, settings=None):
     """Every piece of copper of every area against the filled shapes of the file."""
     remaining, matched, cut_up = list(shapes), [], []
     for name, layer_id, net_of_area, path, net_path, pieces in saved_copper(board_id, board):
@@ -3230,6 +3479,8 @@ def compare_copper(cell, board_id, board, shapes, losses):
             remaining = [other for other in remaining if other is not shape]
             matched.append(shape)
             area = board.get('copper_regions', {}).get(path.rsplit('/', 1)[-1], {})
+            if area:
+                compare_lock(settings or cell, {**area, 'path': path}, shape, label, losses)
             if of_part(area):
                 compare_part(cell, {'part': owner_of(board, area), 'path': path}, shape, label,
                              losses)
@@ -3286,7 +3537,7 @@ def take_pieces(cell, label, layer, net, path, wanted, bound, shapes, losses):
     return others
 
 
-def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
+def compare_copper_drawings(cell, board_id, board, saved, shapes, losses, settings=None):
     """The drawings of the document on copper against the lines of the file and the filled
     shapes that no copper area accounts for. Every other such shape is extra."""
     strokes, fills = neutral_drawings(board_id, board, ('.Cu',))
@@ -3302,7 +3553,7 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
         if same is not None:
             drawn = [s for s in drawn if s is not same]
     loose = [s for s in shapes if not s['net'] and not s.get('part')]
-    found = compare_drawings((strokes, fills), (drawn, loose + parts), losses)
+    found = compare_drawings((strokes, fills), (drawn, loose + parts), losses, settings)
     cell.compared += found.compared
     cell.wrong += [text.replace('filled shape on', 'copper on') for text in found.wrong]
     cell.noted += found.noted
@@ -3324,7 +3575,7 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
                    f'{where(*shape["outline"].bounds()[:2])} is extra' for shape in spare]
 
 
-def compare_zones(board_id, board, written, shapes, losses, saved=None):
+def compare_zones(board_id, board, written, shapes, losses, saved=None, settings=None):
     """`written` is the net name and layer of each zone layer of the file, as `zone_layers` gives
     them."""
     zones = board.get('zones', {})
@@ -3360,11 +3611,11 @@ def compare_zones(board_id, board, written, shapes, losses, saved=None):
         items = cell.noted if split[name, layer] > 0 else cell.wrong
         split[name, layer] -= 1
         items.append(f'a zone on {name or "no net"} is extra' + (f' on {layer}' if layer else ''))
-    left = compare_copper(cell, board_id, board, shapes, losses)
-    compare_copper_drawings(cell, board_id, board, saved, left, losses)
+    left = compare_copper(cell, board_id, board, shapes, losses, settings)
+    compare_copper_drawings(cell, board_id, board, saved, left, losses, settings)
     if saved:
-        compare_boundaries(cell, board_id, board, saved, losses)
-        compare_keepouts(cell, board_id, board, saved, losses)
+        compare_boundaries(cell, board_id, board, saved, losses, settings)
+        compare_keepouts(cell, board_id, board, saved, losses, settings)
     return cell
 
 
@@ -3398,7 +3649,7 @@ def off_edges(chords, others, tolerance):
     return None
 
 
-def compare_boundaries(cell, board_id, board, saved, losses):
+def compare_boundaries(cell, board_id, board, saved, losses, settings=None):
     """The layers, edge, and settings of each zone that the file holds as a zone."""
     written = [zone for zone in children(saved, 'zone') if not children(zone, 'keepout')]
     bounds = losses.bounds
@@ -3444,6 +3695,7 @@ def compare_boundaries(cell, board_id, board, saved, losses):
                 (cell.noted if said else cell.wrong).append(f'{label}: another edge')
                 continue
             compare_zone_settings(cell, path, label, zone, here[fits[0]], losses)
+            compare_zone_fill(settings or cell, path, label, zone, here[fits[0]], losses)
 
 
 def compare_zone_settings(cell, path, label, zone, written, losses):
@@ -3474,11 +3726,59 @@ def compare_zone_settings(cell, path, label, zone, written, losses):
             cell.differ(losses, f'{path}/{field}', f'{label}: {field} {got}, expected {wanted}')
 
 
+def compare_zone_fill(cell, path, label, zone, written, losses):
+    """The lock of a zone, its hatch, what a refill does with islands, and its corners. With no
+    `mode` a zone is solid, and with no `island_removal_mode` a refill removes every island."""
+    compare_lock(cell, {**zone, 'path': path}, {'locked': is_yes(written, 'locked')}, label,
+                 losses)
+    fill = next(iter(children(written, 'fill')), [])
+    hatched = value(fill, 'mode') == 'hatch'
+    wanted = {'hatched': True, 'solid': False}.get(zone.get('fill_style'))
+    if wanted is not None:
+        cell.compared += 1
+        if wanted != hatched:
+            cell.differ(losses, f'{path}/fill_style',
+                        f'{label}: {"hatched" if hatched else "solid"}')
+    fields = []
+    hatch = zone.get('hatch')
+    if hatch and wanted and hatched:
+        fields += [('hatch/width', hatch['width'], value(fill, 'hatch_thickness')),
+                   ('hatch/pitch', hatch['pitch'] - hatch['width'], value(fill, 'hatch_gap')),
+                   # The grid is the same after a quarter turn.
+                   ('hatch/angle', hatch['angle'] % 90, value(fill, 'hatch_orientation', 0))]
+    islands = zone.get('island_removal')
+    if islands:
+        area = islands.get('min_area')
+        mode = 1 if not islands['enabled'] else 0 if area is None else 2
+        fields.append(('island_removal', mode, value(fill, 'island_removal_mode', 0)))
+        if mode == 2:
+            fields.append(('island_removal/min_area', area, value(fill, 'island_area_min')))
+    own = zone.get('attributes') or {}
+    # KiCad's own words, which the document keeps for a zone of a KiCad board.
+    for key, got in (('smoothing', value(fill, 'smoothing')), ('radius', value(fill, 'radius')),
+                     ('hatch_border_algorithm', value(fill, 'hatch_border_algorithm')),
+                     ('hatch_min_hole_area', value(fill, 'hatch_min_hole_area'))):
+        if f'kicad.{key}' in own and (hatched or not key.startswith('hatch_')):
+            fields.append((f'attributes/kicad.{key}', own[f'kicad.{key}'], got))
+    for field, want, got in fields:
+        cell.compared += 1
+        if not same_value(want, got):
+            cell.differ(losses, f'{path}/{field}', f'{label}: {field} {got}, expected {want}')
+
+
+def same_value(wanted, got):
+    """Whether two settings are the same number, or the same word."""
+    try:
+        return near(float(wanted), float(got))
+    except (TypeError, ValueError):
+        return wanted == got
+
+
 KEEPOUT_WORDS = (('tracks', 'track'), ('vias', 'via'), ('pads', 'pad'), ('copperpour', 'pour'),
                  ('footprints', 'component'))
 
 
-def compare_keepouts(cell, board_id, board, saved, losses):
+def compare_keepouts(cell, board_id, board, saved, losses, settings=None):
     """Each prohibiting keepout against the rule areas of the file, layer by layer."""
     areas = []
     for zone in children(saved, 'zone'):
@@ -3488,7 +3788,8 @@ def compare_keepouts(cell, board_id, board, saved, losses):
             chords = [chord for node in children(zone, 'polygon')
                       for chord in file_outline(node).chords]
             for node in children(zone, 'layer') + children(zone, 'layers'):
-                areas += [{'layer': layer, 'affects': kept, 'chords': chords, 'used': False}
+                areas += [{'layer': layer, 'affects': kept, 'chords': chords, 'used': False,
+                           'locked': is_yes(zone, 'locked')}
                           for layer in node[1:]]
     bounds = losses.bounds
     for keepout_id, keepout in board.get('keepouts', {}).items():
@@ -3519,6 +3820,7 @@ def compare_keepouts(cell, board_id, board, saved, losses):
                 wanted = frozenset(keepout.get('affects', [])) & {n for _, n in KEEPOUT_WORDS}
                 area = next((a for a in here if a['affects'] == wanted), here[0])
                 area['used'] = True
+                compare_lock(settings or cell, {**keepout, 'path': path}, area, label, losses)
                 if area['affects'] != wanted:
                     cell.differ(losses, f'{path}/affects',
                                 f'{label}: keeps out {", ".join(sorted(area["affects"]))}, '
@@ -3770,7 +4072,7 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes, p
 
 
 def compare_parts(board_id, board, saved, losses, source=None, folder=None, notes=None,
-                  resources=None):
+                  resources=None, settings=None):
     """Each part by its designator: place, side, turn, value, footprint name, and whether it is
     fitted. Given the source board, the folder of the written board, and the notes, also its 3D
     models."""
@@ -3782,6 +4084,7 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
             'ref': reference, 'turn': turn, 'at': on_board(0.0, 0.0), 'name': part[1],
             'side': value(part, 'layer'), 'fitted': 'dnp' not in attributes,
             'no part': {'exclude_from_bom', 'exclude_from_pos_files'} <= set(attributes),
+            'locked': is_yes(part, 'locked'),
             'models': [model[1] for model in children(part, 'model')],
             'model lines': children(part, 'model'),
             'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), ''),
@@ -3800,6 +4103,7 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
             continue
         read = here[0]
         footprints.remove(read)
+        compare_lock(settings or cell, {**component, 'path': path}, read, label, losses)
         number = re.fullmatch(r'component-([0-9]+)', component_id)
         parts = source['board'].get('components', []) if source else []
         if number and int(number[1]) < len(parts):
@@ -5338,6 +5642,8 @@ def check_board(kicad, name, source, work):
 
     refilled_originals = []
     counted = {}
+    # Locks, line styles, and how zones join pads, which the columns of the objects find.
+    settings = Cell()
 
     def count(path):
         """KiCad's count of the open connections of a board, asked once for each."""
@@ -5402,13 +5708,14 @@ def check_board(kicad, name, source, work):
     def tracks():
         strokes = neutral_drawings(board_id, board, ('.Cu',))[0]
         return compare_tracks(neutral_tracks(board_id, board),
-                              tracks_alone(file_tracks(kept), strokes), losses)
+                              tracks_alone(file_tracks(kept), strokes), losses,
+                              settings=settings)
 
     def vias():
-        return compare_vias(neutral_vias(board_id, board), file_vias(kept), losses)
+        return compare_vias(neutral_vias(board_id, board), file_vias(kept), losses, settings)
 
     def pads_of_parts():
-        return compare_pads(neutral_pads(board_id, board), file_pads(kept), losses)
+        return compare_pads(neutral_pads(board_id, board), file_pads(kept), losses, settings)
 
     plots = {}
 
@@ -5429,7 +5736,9 @@ def check_board(kicad, name, source, work):
         items = [item for item in items if item['layer'] in layers]
         wanted = neutral_drawings(board_id, board, (suffix,))
         filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,), wanted[1])
-        drawings = compare_drawings(wanted, filed, losses)
+        # The drawings column compares the mask; the paste is drawn only here.
+        drawings = compare_drawings(wanted, filed, losses,
+                                    settings if suffix == '.Paste' else Cell())
         excused = drawn_openings(wanted[1], filed[1])
         excused += [(stroke['layer'], stroke['disc']) for stroke in filed[0] if 'disc' in stroke
                     and (not stroke['part'] or any(
@@ -5456,14 +5765,14 @@ def check_board(kicad, name, source, work):
     def zones():
         # KiCad filled the zones again in its copy, so the saved fills are those we wrote.
         shapes = filled_copper(kept) + zone_fills(written)
-        return compare_zones(board_id, board, zone_layers(kept), shapes, losses, kept)
+        return compare_zones(board_id, board, zone_layers(kept), shapes, losses, kept, settings)
 
     def outline():
         return compare_outline(board_id, board, kept, losses)
 
     def parts():
         return compare_parts(board_id, board, kept, losses, original, source, notes,
-                             document.get('resources', {}))
+                             document.get('resources', {}), settings)
 
     def refill_finer():
         folder = work / 'probe'
@@ -5500,21 +5809,25 @@ def check_board(kicad, name, source, work):
     def texts():
         user = user_layers(kept, board)
         rest, _ = compare_dimensions(document, board, kept, user)
+        rest, _ = compare_tables(document, rest, kept, user)
         wanted = neutral_texts(board_id, rest, user)
         ink = kicad.ink(pcb) if original and wanted else None
         filed = file_texts(kept, own_items(board, 'texts'))
         faces = {item['face'] for item in filed if item['face']} if ink is not None else ()
         lacking = {face for face in faces if not kicad.has_font(face)}
-        return compare_texts(wanted, filed, losses, original, ink, source_losses, lacking)
+        return compare_texts(wanted, filed, losses, original, ink, source_losses, lacking,
+                             settings)
 
     def drawings():
         user = user_layers(kept, board)
         rest, dimensions = compare_dimensions(document, board, kept, user)
+        rest, tables = compare_tables(document, rest, kept, user)
         wanted = neutral_drawings(board_id, rest, DRAWING_LAYERS, user)
         filed = file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS, wanted[1])
-        cell = compare_drawings(wanted, filed, losses)
-        cell.compared += dimensions.compared
-        cell.wrong += dimensions.wrong
+        cell = compare_drawings(wanted, filed, losses, settings)
+        for found in (dimensions, tables):
+            cell.compared += found.compared
+            cell.wrong += found.wrong
         return cell
 
     def connections():
@@ -5538,12 +5851,27 @@ def check_board(kicad, name, source, work):
         renamed = {new: old for old, new in changes}
         return compare_shorts(parse_board(named), kept, reports, original, document, renamed)
 
+    def all_settings():
+        # KiCad does not write these two files back, so we read the ones beside our board.
+        beside, rules = source / f'{name}.kicad_pro', source / f'{name}.kicad_dru'
+        project = json.loads(beside.read_text(encoding='utf-8')) if beside.exists() else {}
+        custom = custom_rules(rules.read_text(encoding='utf-8')) if rules.exists() else []
+        compare_classes(settings, board_id, board, project, losses)
+        compare_rules(settings, board_id, board, project, custom, losses)
+        compare_project_rules(settings, document, project, losses)
+        compare_title_block(settings, document, kept, losses)
+        compare_variants(settings, document, board, kept, losses)
+        compare_placed_things(settings, document, board, kept, user_layers(kept, board), losses)
+        return settings
+
     for column, compare in (('nets', nets), ('stackup', stackup), ('outline', outline),
                             ('parts', parts), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),
                             ('mask', mask), ('paste', paste), ('zones', zones),
                             ('refill', refill), ('texts', texts), ('drawings', drawings),
-                            ('connections', connections), ('shorts', shorts)):
+                            ('connections', connections), ('shorts', shorts),
+                            # Last, for the other columns add to it.
+                            ('settings', all_settings)):
         try:
             cell = compare()
         except KiCadError as error:
@@ -5567,6 +5895,156 @@ def open_board(kicad, pcb, work):
     except KiCadError as error:
         return str(error).replace(f'{work}/', '')
     return None
+
+
+# --- Net classes and design rules ----------------------------------------------------------
+
+# Each value of a net class of the document has KiCad's own name.
+CLASS_VALUES = ('clearance', 'track_width', 'via_diameter', 'via_drill', 'diff_pair_width',
+                'diff_pair_gap')
+# Of a rule for the whole board: KiCad's minimum, by the kind of the rule and by the name of a
+# smallest size that the document has no kind for.
+MINIMUMS = {'clearance': 'min_clearance', 'edge_clearance': 'min_copper_edge_clearance',
+            'track_width': 'min_track_width', 'hole_size': 'min_through_hole_diameter',
+            'hole_to_hole': 'min_hole_to_hole', 'annular_ring': 'min_via_annular_width'}
+
+
+def step(key):
+    """One step of a path in a note."""
+    return str(key).replace('~', '~0').replace('/', '~1')
+
+
+def custom_rules(text):
+    """The rules of a custom rules file (`.kicad_dru`): the condition, and each constraint as its
+    kind and its values in millimeters by `min`, `opt`, and `max`."""
+    found = []
+    for rule in children(parse_board(f'(kicad_pcb {text})'), 'rule'):
+        limits = {}
+        for constraint in children(rule, 'constraint'):
+            limits[constraint[1]] = {
+                entry[0]: float(entry[1].removesuffix('mm'))
+                for entry in constraint[2:] if isinstance(entry, list) and len(entry) == 2
+                and re.fullmatch(r'-?[0-9.]+mm', str(entry[1]))}
+        found.append((value(rule, 'condition', ''), limits))
+    return found
+
+
+def compare_classes(cell, board_id, board, project, losses):
+    """Each net class with its values, and the classes of each net."""
+    settings = project.get('net_settings') or {}
+    written = {entry.get('name'): entry for entry in settings.get('classes') or []}
+    names, wanted, changed = {}, set(), False
+    for class_id, item in (board.get('netclasses') or {}).items():
+        path = f'/boards/{board_id}/netclasses/{step(class_id)}'
+        name = item.get('name') or class_id
+        cell.compared += 1
+        if name not in written:
+            renamed = f'{path}/name' in losses.paths
+            if renamed:
+                changed = True
+                cell.noted.append(f'net class {name} has another name')
+            else:
+                cell.differ(losses, path, f'net class {name} is missing')
+            continue
+        names[class_id] = name
+        wanted.add(name)
+        values = [(key, item.get(key)) for key in CLASS_VALUES]
+        values.append(('priority', (item.get('attributes') or {}).get('kicad_priority')))
+        for key, want in values:
+            got = written[name].get(key)
+            if want is not None and not same_value(want, got):
+                cell.differ(losses, f'{path}/{key}', f'net class {name}: {key} {got}, '
+                                                     f'expected {want}')
+    # KiCad always has the class Default.
+    if not changed:
+        cell.wrong += [f'net class {name} is extra' for name in written
+                       if name not in wanted and name != 'Default']
+    given = settings.get('netclass_assignments') or {}
+    for net_id, net in board['nets'].items():
+        classes = {names[i] for i in net.get('classes') or [] if i in names}
+        got = set(given.get(net['net_name']) or [])
+        if not (classes or got):
+            continue
+        cell.compared += 1
+        # Every net is in Default, whether the file says so or not.
+        if classes - {'Default'} != got - {'Default'}:
+            cell.differ(losses, f'/boards/{board_id}/nets/{step(net_id)}/classes',
+                        f'net {net["net_name"]}: in {", ".join(sorted(got)) or "no class"}, '
+                        f'expected {", ".join(sorted(classes)) or "none"}')
+
+
+def rule_condition(board, scope):
+    """The condition of a custom rule for one net or one net class, or None for another scope."""
+    if len(scope) != 1:
+        return None
+    if scope[0]['type'] == 'net':
+        net = board['nets'].get(scope[0]['id'])
+        return net and f"A.NetName == '{net['net_name']}'"
+    if scope[0]['type'] == 'net_class':
+        item = (board.get('netclasses') or {}).get(scope[0]['id'])
+        return item and f"A.hasNetclass('{item.get('name') or scope[0]['id']}')"
+    return None
+
+
+def compare_rules(cell, board_id, board, project, custom, losses):
+    """Each design rule: one for the whole board against KiCad's minimum, and one for a net or a
+    net class against the custom rules."""
+    minimums = ((project.get('board') or {}).get('design_settings') or {}).get('rules') or {}
+    for rule_id, rule in (board.get('rules') or {}).items():
+        path = f'/boards/{board_id}/rules/{step(rule_id)}'
+        label = f'rule {rule.get("name") or rule_id}'
+        limit, scope = rule['constraint'], rule.get('scope') or []
+        kind = limit['type']
+        cell.compared += 1
+        stated = {key: limit[word] for word, key in (('min', 'min'), ('preferred', 'opt'),
+                                                     ('max', 'max'))
+                  if limit.get(word) is not None}
+        if any(part['type'] != 'all' for part in scope):
+            condition = rule_condition(board, scope)
+            found = next((limits[kind] for where_, limits in custom
+                          if condition and where_ == condition and kind in limits), None)
+            if found is None:
+                # A note that the rule goes into that file does not explain that it is not there.
+                cell.gone(losses, path, f'{label} is missing')
+            elif set(found) != set(stated) or not all(
+                    near(found[key], stated[key]) for key in stated):
+                cell.wrong.append(f'{label}: {found}, expected {stated}')
+            continue
+        field = 'min'
+        if kind == 'opaque':
+            field = 'expression'
+            kind, _, size = (limit['expression'].partition(' ')
+                             if limit['language'] == 'board-minimum' else ('', '', ''))
+            stated = {'min': size}
+        key = MINIMUMS.get(kind)
+        if key is None:
+            cell.differ(losses, path, f'{label} is missing')
+        elif 'min' in stated and not same_value(stated['min'], minimums.get(key)):
+            cell.differ(losses, f'{path}/constraint/{field}',
+                        f'{label}: {key} {minimums.get(key)}, expected {stated["min"]}')
+        for word, key in (('preferred', 'opt'), ('max', 'max')):
+            if key in stated:
+                cell.differ(losses, f'{path}/constraint/{word}', f'{label}: no {word} value')
+
+
+def compare_project_rules(cell, document, project, losses):
+    """What the document keeps of a KiCad project's own design settings."""
+    key = 'kicad.design_rules'
+    own = ((document.get('extensions') or {}).get(key) or {}).get('value') or {}
+    settings = (project.get('board') or {}).get('design_settings') or {}
+    fillets = 'zones_allow_external_fillets'
+    wanted = [(f'minimums/{step(name)}', want, (settings.get('rules') or {}).get(name))
+              for name, want in (own.get('minimums') or {}).items()]
+    wanted += [(f'severities/{step(name)}', want, (settings.get('rule_severities') or {}).get(name))
+               for name, want in (own.get('severities') or {}).items()]
+    if fillets in own:
+        wanted.append((fillets, own[fillets], settings.get(fillets)))
+    for field, want, got in wanted:
+        cell.compared += 1
+        if not same_value(want, got):
+            path = f'/extensions/{key}/{field}'
+            (cell.noted if path in losses.paths else cell.wrong).append(
+                f'{field} {got}, expected {want}')
 
 
 # --- Reporting ------------------------------------------------------------------------------

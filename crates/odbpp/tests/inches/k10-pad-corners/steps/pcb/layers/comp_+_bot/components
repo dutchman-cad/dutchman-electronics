@@ -1,0 +1,26 @@
+UNITS=INCH
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 0 4.921260 -5.039370 0 M U2 test_Corners ;0=1
+PRP Datasheet ''
+PRP Description ''
+PRP Value 'Corners'
+TOP 0 4.291339 -5.039370 0.0 M 0 10 1
+TOP 1 4.606299 -5.039370 0.0 M 0 11 2
+TOP 2 4.921260 -5.039370 0.0 M 0 12 3
+TOP 3 5.236220 -5.039370 0.0 M 0 13 4
+TOP 4 5.551181 -5.039370 0.0 M 0 14 5
+TOP 5 4.291339 -5.275591 330.0 M 0 15 6
+TOP 6 4.606299 -5.275591 330.0 M 0 16 7
+TOP 7 4.921260 -5.275591 330.0 M 0 17 8
+TOP 8 5.236220 -5.275591 330.0 M 0 18 9
+TOP 9 5.551181 -5.275591 330.0 M 0 19 10
+#

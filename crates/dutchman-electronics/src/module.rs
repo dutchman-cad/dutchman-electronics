@@ -68,7 +68,7 @@ pub fn info() -> Value {
         // them: `layers` lists a board's layers for a `--layer` mapping.
         "commands": {
             "layers": {
-                "usage": "layers <file> [--board NAME] --json",
+                "usage": "layers <file> [--board NAME] [--layer NAME=ROLE]... [--layer-map FILE] --json",
                 "schema": LAYERS_SCHEMA,
                 "formats": layer_formats(),
             },

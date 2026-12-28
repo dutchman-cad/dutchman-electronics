@@ -59,8 +59,37 @@ pub(crate) fn write(board: &b::Board, doc: &mut n::Document) {
             }
         }
     }
+    // The footprint that holds each pad: a pad is no object of the board itself.
+    let holds: BTreeMap<n::Id, n::Id> = if marks.locked.is_empty() {
+        BTreeMap::new()
+    } else {
+        (out.footprints.iter())
+            .flat_map(|(id, held)| held.pads.keys().map(move |pad| (pad.clone(), id.clone())))
+            .collect()
+    };
+    let mut unlocked = 0u64;
     for item in &marks.locked {
-        for object in objects(out, *item) {
+        let found = objects(out, *item);
+        let mut pad = None;
+        if let b::MarkedItem::Copper(index) = item {
+            let id = format!("pad-{index}");
+            let held = holds.get(&id).and_then(|part| out.footprints.get_mut(part));
+            pad = held.and_then(|part| part.pads.get_mut(&id));
+        }
+        let gone = match item {
+            // One more layer of a pad that an item before it stands for.
+            b::MarkedItem::Copper(index) => !board.further_layers.contains(index),
+            // A group is locked where it is made, below.
+            b::MarkedItem::Group(_) => false,
+            _ => true,
+        };
+        if gone && found.is_empty() && pad.is_none() {
+            unlocked = unlocked.saturating_add(1);
+        }
+        if let Some(pad) = pad {
+            pad.locked = Some(true);
+        }
+        for object in found {
             let id = &object.id;
             let lock = match object.kind {
                 n::ObjectKind::Component => out.components.get_mut(id).map(|o| &mut o.locked),
@@ -80,6 +109,14 @@ pub(crate) fn write(board: &b::Board, doc: &mut n::Document) {
                 *lock = Some(true);
             }
         }
+    }
+    if unlocked > 0 {
+        let message = "Locked objects of the original board are not in the new file as objects of \
+                       their own, so their locks are gone";
+        let mut note =
+            Note::new("target.feature_dropped", Stage::Encode, message).with_path("/boards/board");
+        note.count = unlocked;
+        doc.notes.push(note);
     }
     let mut lost = Vec::new();
     for (index, group) in marks.groups.iter().enumerate() {

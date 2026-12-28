@@ -53,7 +53,7 @@ pub(crate) struct Tally {
     part_fields: PartFields,
 }
 
-fn listed(list: &[String]) -> String {
+pub(crate) fn listed(list: &[String]) -> String {
     let mut shown: Vec<String> = list.iter().take(MAX_LISTED).cloned().collect();
     let more = list.len().saturating_sub(MAX_LISTED);
     if more > 0 {
@@ -64,7 +64,7 @@ fn listed(list: &[String]) -> String {
 
 /// A decimal as the Layer Format writes one (3.4.1): an optional sign, digits and at most one
 /// decimal point.
-fn decimal(text: &str) -> Option<f64> {
+pub(crate) fn decimal(text: &str) -> Option<f64> {
     let t = text.trim();
     let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
     let ok = !digits.is_empty()
@@ -78,7 +78,7 @@ fn decimal(text: &str) -> Option<f64> {
 }
 
 /// An angle in degrees in (-180, 180].
-fn normalized(deg: f64) -> f64 {
+pub(crate) fn normalized(deg: f64) -> f64 {
     let r = deg.rem_euclid(360.0);
     if r > 180.0 {
         r - 360.0
@@ -201,7 +201,8 @@ pub(crate) fn read(
 }
 
 /// The notes for everything the component layers gave, after all of them were read into `parts`.
-pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
+/// With `design`, [`crate::design::add_components`] tells what became of the other objects.
+pub(crate) fn notes(tally: &Tally, parts: &[Placement], design: bool, notes: &mut Notes) {
     if tally.files.is_empty() {
         return;
     }
@@ -209,11 +210,16 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
         Severity::Info,
         format!(
             "placed {} part(s) from the component layers {}, with no 3D models (a part whose \
-             pads make a package the package writer knows gets its standard body); the layers' \
-             outlines, pins, and other objects are not part of the board model and were omitted; \
+             pads make a package the package writer knows gets its standard body); {}; \
              a component layer has no do-not-populate flag, so every part is read as fitted",
             parts.len(),
-            listed(&tally.files)
+            listed(&tally.files),
+            if design {
+                "the layers' objects other than parts, outlines, and pins were omitted"
+            } else {
+                "the layers' outlines, pins, and other objects are not part of the board model \
+                 and were omitted"
+            }
         ),
     );
     if !tally.without_designator.is_empty() {
@@ -521,15 +527,19 @@ impl Exposure {
 
 /// The flashes without a `.P` that become pads of no part: a mask opening lies over the flash,
 /// no hole is drilled in it, it has no hole of its own shape, and no later clear object can
-/// touch it. `None` when finding them takes more than [`MAX_PAD_CHECKS`] comparisons.
+/// touch it. A flash that `listed` knows from elsewhere (a test netlist) needs no opening; the
+/// number of those without one comes with the pads. `None` when finding them takes more than
+/// [`MAX_PAD_CHECKS`] comparisons.
 pub(crate) fn exposed(
     file: &LayerFile,
     layer: usize,
     exposure: &Exposure,
-) -> Option<BTreeMap<usize, CopperItem>> {
+    listed: Option<&dyn Fn(Point) -> bool>,
+) -> Option<(BTreeMap<usize, CopperItem>, usize)> {
     let mut pads = BTreeMap::new();
-    if exposure.openings.is_empty() || file.flashes.is_empty() {
-        return Some(pads);
+    let mut covered = 0usize;
+    if (exposure.openings.is_empty() && listed.is_none()) || file.flashes.is_empty() {
+        return Some((pads, covered));
     }
     let clear: Vec<(usize, Bounds)> = file
         .objects
@@ -552,12 +562,17 @@ pub(crate) fn exposed(
         let touched = clear
             .iter()
             .any(|(j, cb)| *j > flash.object && cb.overlaps(&b));
-        if touched
-            || object.areas.iter().any(|a| !a.holes.is_empty())
-            || !exposure.open(flash.at, &mut checks)?
+        if touched || object.areas.iter().any(|a| !a.holes.is_empty()) {
+            continue;
+        }
+        let open = exposure.open(flash.at, &mut checks)?;
+        if !(open || listed.is_some_and(|listed| listed(flash.at)))
             || exposure.drilled(b, &mut checks)?
         {
             continue;
+        }
+        if !open {
+            covered = covered.saturating_add(1);
         }
         pads.insert(
             flash.object,
@@ -578,7 +593,7 @@ pub(crate) fn exposed(
             },
         );
     }
-    Some(pads)
+    Some((pads, covered))
 }
 
 /// The parts of a set without component layers: each designator the taken pads name, at the
@@ -711,7 +726,7 @@ mod tests {
             (MAX_UNREAD_NAMES, 36)
         );
         let mut list = Notes::default();
-        notes(&tally, &parts, &mut list);
+        notes(&tally, &parts, false, &mut list);
         let unread = list
             .list()
             .iter()

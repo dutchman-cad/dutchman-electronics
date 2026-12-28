@@ -29,9 +29,11 @@ pub const USAGE: &str =
     "usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
                                 [--model-map FILE.csv] [--module-map FILE.csv]
                                 [--heatsink-map FILE.csv]
+                                [--layer NAME=ROLE]... [--layer-map FILE]
        dutchman-electronics convert --help";
 
 /// What `convert --help` prints.
@@ -76,6 +78,10 @@ options:
                    a .kicad_pro to take the net classes and minimums from as well.
                    A file named here that cannot be read stops the command
   --entry NAME     which file of a ZIP of Gerber files to start from
+  --layer NAME=ROLE
+                   for an ODB++ job: move a layer, such as F.FAB=silkscreen-top, or leave it
+                   out, such as USER.1=none. Repeat for more layers; `layers` lists the names
+  --layer-map FILE a text file with one NAME = ROLE on each line
   --mask-color COLOR
                    the solder mask's color, whatever the board file says: green, black,
                    matte-black, blue, red, purple, white, yellow, or numbers such as #101010
@@ -90,6 +96,11 @@ options:
   --heatsink-map FILE.csv
                    a table of your own that names the chips that take a heat sink; the
                    board data then says where each one sits
+  --layer NAME=ROLE
+                   read a layer as another one, such as F.Fab=silkscreen-top; repeat it for
+                   more layers. The `layers` command lists the names. Only layers with a role
+                   are converted then, but an IPC-2581 board keeps its other drawings
+  --layer-map FILE a file with one NAME = ROLE on each line
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
@@ -169,6 +180,8 @@ pub struct Request {
     pub module_map: Option<PathBuf>,
     /// The person's own table of the chips that take a heat sink.
     pub heatsink_map: Option<PathBuf>,
+    /// The layers to read in another role; empty for the file's own.
+    pub layer_map: board_model::LayerMap,
 }
 
 /// Parses the words after `convert`, or says what is wrong.
@@ -178,6 +191,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
     let (mut input, mut target, mut out) = (None, None, None);
     let (mut notes, mut strict, mut force) = (false, false, false);
     let (mut board, mut project, mut entry) = (None, None, None);
+    let mut layer_map = board_model::LayerMap::default();
     let mut look = crate::look::Look::default();
     let (mut model_map, mut module_map, mut heatsink_map) = (None, None, None);
     let mut rest = words.iter();
@@ -221,6 +235,9 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
             }
             flag if !matches!(flag, "--part-text" | "--silk-from")
                 && look.option(flag, || rest.next().copied())? => {}
+            "--layer" | "--layer-map" => {
+                crate::layer_roles::take_option(word, &mut rest, &mut layer_map)?;
+            }
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if input.is_none() => input = Some(PathBuf::from(file)),
             extra => return Err(format!("unexpected {extra}")),
@@ -249,6 +266,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
         model_map,
         module_map,
         heatsink_map,
+        layer_map,
     })
 }
 
@@ -313,10 +331,14 @@ fn convert(
     if request.notes {
         check_source(&beside, opened())?;
     }
-    let (format, mut outcome) =
-        package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
+    let (format, mut outcome) = package::read_design_mapped(
+        &input,
+        request.board.as_deref(),
+        request.entry.as_deref(),
+        &request.layer_map,
+    )?;
     request.look.apply(&mut outcome);
-    let colors = request
+    let mut colors = request
         .model_map
         .as_ref()
         .map(|table| {
@@ -328,6 +350,7 @@ fn convert(
         })
         .transpose()?
         .unwrap_or_default();
+    let lights = std::mem::take(&mut colors.1);
     let modules = request
         .module_map
         .as_deref()
@@ -389,6 +412,11 @@ fn convert(
             .unwrap_or_default();
         let _ = colors.apply_for(&mut outcome, package::Bodies::Standard, &format_id);
     }
+    let mut table_notes = Vec::new();
+    let maps = (modules.as_ref(), heatsinks.as_ref());
+    let stated = (lights.as_slice(), &mut table_notes);
+    let board_data = board_data(&format, &outcome, &input, maps, stated);
+    outcome.notes.extend(table_notes);
     let budget = limits(request.target);
     // Only a target that takes model files gets the ones we make for bodies.
     let read = if keep_links {
@@ -471,8 +499,6 @@ fn convert(
         );
     }
 
-    let maps = (modules.as_ref(), heatsinks.as_ref());
-    let board_data = board_data(&format, &outcome, &input, maps);
     if let Some(built) = &board_data {
         if !built.notes.is_empty() {
             losses.push_str("\nIn the board data:");
@@ -590,6 +616,10 @@ fn board_data(
         Option<&crate::module_map::ModuleMap>,
         Option<&crate::heatsink_map::HeatsinkMap>,
     ),
+    (lights, table_notes): (
+        &[crate::model_map_light::Request],
+        &mut Vec<board_model::Note>,
+    ),
 ) -> Option<crate::board_data::Built> {
     let id = format_id(format)?;
     let board = &outcome.board;
@@ -610,6 +640,7 @@ fn board_data(
             planes,
             modules,
             heatsinks,
+            lights,
         },
         &|index| {
             let part = board.components.get(index)?;
@@ -618,6 +649,7 @@ fn board_data(
                 designator => designator.to_string(),
             })
         },
+        table_notes,
     )
 }
 
@@ -1761,6 +1793,8 @@ mod tests {
                 "q.PrjPcb",
                 "--entry",
                 "a.gbr",
+                "--layer",
+                "F.Fab=silkscreen-top",
                 "--force",
                 "--to",
                 "kicad",
@@ -1780,6 +1814,7 @@ mod tests {
                 model_map: None,
                 module_map: None,
                 heatsink_map: None,
+                layer_map: board_model::LayerMap(vec![("F.Fab".into(), "silkscreen-top".into())]),
             }
         );
     }

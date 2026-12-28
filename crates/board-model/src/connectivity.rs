@@ -1,4 +1,5 @@
 //! Bounded, format-neutral copper contact checks. See docs/connectivity.md.
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -6,8 +7,7 @@ use geo::{Coord, Intersects, Line, LineString, Polygon};
 use rstar::{RTree, RTreeObject, AABB};
 
 use crate::{
-    english_list, Board, Conjunction, Contour, CopperItem, LayerKind, Note, Point, Segment,
-    Severity,
+    english_list, Board, Conjunction, Contour, CopperItem, Note, Point, Segment, Severity,
 };
 
 #[cfg(test)]
@@ -16,11 +16,19 @@ pub(crate) mod holes;
 #[cfg(test)]
 mod holes_tests;
 mod lands;
+mod layered;
+#[cfg(test)]
+mod layered_tests;
 mod round;
 #[cfg(test)]
 mod sampled;
 
-use lands::{geometry, Made, Placed};
+#[cfg(any(test, feature = "connectivity-reference"))]
+use crate::LayerKind;
+
+use lands::Made;
+#[cfg(any(test, feature = "connectivity-reference"))]
+use lands::{geometry, Placed};
 use round::{Body, TOUCH};
 
 const MAX_ITEMS: usize = 200_000;
@@ -39,7 +47,8 @@ pub struct Connectivity {
     pub isolated: BTreeMap<String, usize>,
     /// One sorted list of net names per shorted island.
     pub shorts: Vec<Vec<String>>,
-    /// False means no findings were emitted because the check could not finish.
+    /// False means some copper was not checked. Notes name the omitted nets or layers;
+    /// findings for unaffected nets are still returned.
     pub complete: bool,
 }
 
@@ -56,11 +65,11 @@ fn first_names(names: &[&str]) -> String {
 }
 
 /// Checks all copper, independent of the rendering policy. Findings are advisory.
-/// A failed check adds a note and returns no partial counts or findings.
+/// Resource limits leave out affected nets with a note, keeping findings for other nets.
+/// Unusable geometry or an excessive source item or layer count withholds the check.
 pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
-    match analyze(board) {
-        Ok(result) => {
-            let mut notes = Vec::new();
+    match layered::analyze(board, MAX_VERTICES, MAX_WORK) {
+        Ok((result, mut notes)) => {
             // Many nets can be open for one reason: their zones have no fill in the file.
             let unfilled = &board.zone_settings.unfilled_nets;
             let waiting: Vec<&str> = result
@@ -127,6 +136,7 @@ fn near(a: Coord<f64>, b: Coord<f64>) -> bool {
 }
 
 struct Budget {
+    point_work: bool,
     vertices: usize,
     work: usize,
     max_vertices: usize,
@@ -220,6 +230,9 @@ impl Budget {
         Ok(LineString::new(points))
     }
     fn point(&mut self, points: &mut Vec<Coord<f64>>, p: Point) -> Result<(), &'static str> {
+        if self.point_work {
+            self.work(1)?;
+        }
         self.vertices = self
             .vertices
             .checked_add(1)
@@ -272,16 +285,11 @@ impl RTreeObject for Edge {
 /// A polygon with its edges indexed, so that contact tests compare only nearby edges.
 struct Shape {
     polygon: Polygon<f64>,
-    edges: RTree<Edge>,
+    edges: OnceCell<RTree<Edge>>,
     bounds: AABB<[f64; 2]>,
 }
 impl Shape {
     fn new(polygon: Polygon<f64>) -> Self {
-        let edges = std::iter::once(polygon.exterior())
-            .chain(polygon.interiors())
-            .flat_map(|ring| ring.lines())
-            .map(Edge)
-            .collect();
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         for c in &polygon.exterior().0 {
@@ -290,20 +298,35 @@ impl Shape {
         }
         Self {
             polygon,
-            edges: RTree::bulk_load(edges),
+            edges: OnceCell::new(),
             bounds: AABB::from_corners(lo, hi),
         }
     }
+    /// Index only an outline that a contact test actually reaches.
+    fn edges(&self) -> &RTree<Edge> {
+        self.edges.get_or_init(|| {
+            RTree::bulk_load(
+                std::iter::once(self.polygon.exterior())
+                    .chain(self.polygon.interiors())
+                    .flat_map(|ring| ring.lines())
+                    .map(Edge)
+                    .collect(),
+            )
+        })
+    }
     /// Whether the two boundaries touch or cross.
     fn edges_meet(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
-        let (few, many) = if self.edges.size() <= other.edges.size() {
+        let (few, many) = if self.edges().size() <= other.edges().size() {
             (self, other)
         } else {
             (other, self)
         };
-        for edge in few.edges.iter() {
+        for edge in few.edges().iter() {
             budget.work(1)?;
-            for near in many.edges.locate_in_envelope_intersecting(&edge.envelope()) {
+            for near in many
+                .edges()
+                .locate_in_envelope_intersecting(&edge.envelope())
+            {
                 budget.work(1)?;
                 if edge.0.intersects(&near.0) {
                     return Ok(true);
@@ -333,7 +356,7 @@ impl Shape {
         let right = hi_x - c.x <= c.x - lo_x;
         let ray = AABB::from_corners([c.x, c.y], [if right { hi_x } else { lo_x }, c.y]);
         let mut inside = false;
-        for edge in self.edges.locate_in_envelope_intersecting(&ray) {
+        for edge in self.edges().locate_in_envelope_intersecting(&ray) {
             budget.work(1)?;
             let Line { start: a, end: b } = edge.0;
             if (a.y > c.y) != (b.y > c.y) {
@@ -431,7 +454,7 @@ pub(crate) fn join(parents: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
 /// one island. A reader uses this for a source that names no nets, so the limits on vertices and
 /// work are higher than the check's: it reads a whole copper image.
 pub fn islands(board: &Board) -> Result<Vec<Vec<usize>>, &'static str> {
-    let mut found = contacts(
+    let mut found = layered::contacts(
         board,
         MAX_VERTICES.saturating_mul(8),
         MAX_WORK.saturating_mul(10),
@@ -452,10 +475,12 @@ pub fn islands(board: &Board) -> Result<Vec<Vec<usize>>, &'static str> {
             .or_default()
             .insert(item);
     }
-    Ok(islands
+    let mut islands: Vec<Vec<usize>> = islands
         .into_values()
         .map(|items| items.into_iter().collect())
-        .collect())
+        .collect();
+    islands.sort_by_key(|items| items.first().copied());
+    Ok(islands)
 }
 
 /// Which pieces of copper touch: a union of piece numbers, with each piece's net, whether it is
@@ -466,6 +491,7 @@ struct Contacts<'a> {
     items: Vec<usize>,
 }
 
+#[cfg(any(test, feature = "connectivity-reference"))]
 fn contacts(
     board: &Board,
     max_vertices: usize,
@@ -555,6 +581,7 @@ fn contacts(
         .map(|(i, _)| i)
         .collect();
     let mut budget = Budget {
+        point_work: false,
         vertices: 0,
         work: 0,
         max_vertices,
@@ -640,8 +667,16 @@ fn contacts(
     })
 }
 
+/// The previous whole-board scan, available only for differential fixture tests.
+#[cfg(feature = "connectivity-reference")]
+#[doc(hidden)]
+pub fn reference_check(board: &Board) -> Result<Connectivity, &'static str> {
+    contacts(board, MAX_VERTICES, MAX_WORK).map(findings)
+}
+
+#[cfg(test)]
 fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
-    Ok(findings(contacts(board, MAX_VERTICES, MAX_WORK)?))
+    layered::analyze(board, MAX_VERTICES, MAX_WORK).map(|(result, _)| result)
 }
 
 /// The islands that are one part of an area cut up by its holes and touch nothing: a fill has many
@@ -1319,6 +1354,7 @@ mod contact_tests {
             );
         }
         let mut budget = Budget {
+            point_work: false,
             vertices: MAX_VERTICES,
             work: MAX_WORK,
             max_vertices: MAX_VERTICES,

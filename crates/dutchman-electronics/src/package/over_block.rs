@@ -7,8 +7,8 @@
 //! stands on the board. A body that cannot be built says nothing, so the family's stands in.
 //!
 //! The older standard bodies, for chips, gull-wing packages, and the like, replace any extruded
-//! body of a part that they recognize, at their own height, and do not come here. A chip LED is the
-//! exception for the height: its typical one only fills a gap, so the file's is taken over.
+//! body of a part that they recognize and do not come here for that choice. Their heights are
+//! selected in `block_height`. A chip LED keeps the separate rule here, including a lens on a base.
 use board_model::{ModelRef, ModelSource, Placement};
 use geo::{Area, BoundingRect};
 use serde_json::{json, Value};

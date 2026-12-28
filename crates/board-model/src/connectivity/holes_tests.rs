@@ -352,7 +352,7 @@ fn many_overlapping_holes_stop_at_the_budget() {
     assert_eq!(result, Connectivity::default());
     assert_eq!(
         notes[0].message,
-        format!("Copper connectivity was not checked: {reason}")
+        format!("Copper connectivity was not checked completely on layer one (index 0): {reason}")
     );
 }
 
@@ -365,6 +365,7 @@ fn separate_holes_cost_nothing_and_stay_as_they_are() {
     holes.push(circle(3.8, 0.8, 0.5));
     let contour = bar(0.0, 0.0, [20.0, 20.0]);
     let mut budget = Budget {
+        point_work: false,
         vertices: 0,
         work: 0,
         max_vertices: MAX_VERTICES,
@@ -434,6 +435,7 @@ fn odd_rings_give_the_stated_copper() {
         };
         let area = Polygon::new(outline, holes);
         let mut budget = Budget {
+            point_work: false,
             vertices: 0,
             work: 0,
             max_vertices: MAX_VERTICES,
@@ -511,6 +513,7 @@ fn copper_between_a_hole_that_touches_itself_and_another_stays() {
         ],
     );
     let mut budget = Budget {
+        point_work: false,
         vertices: 0,
         work: 0,
         max_vertices: MAX_VERTICES,
@@ -698,6 +701,7 @@ fn random_areas_agree_with_sample_points() {
 #[test]
 fn parts_do_not_lie_in_each_other() {
     let mut budget = Budget {
+        point_work: false,
         vertices: 0,
         work: 0,
         max_vertices: MAX_VERTICES,

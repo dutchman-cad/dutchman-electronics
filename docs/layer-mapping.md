@@ -1,7 +1,8 @@
 # Layer mapping
 
 We use `read --layer SOURCE=ROLE` to draw source artwork in a different package
-layer for SolidCraft. We first run `dutchman-electronics layers FILE --json`:
+layer for SolidCraft. `convert` takes the same options for the new design file, and
+`layers` takes them to show the roles a mapping gives. We first run `dutchman-electronics layers FILE --json`:
 `name` is the source spelling, and `drawn_as` describes the default drawing.
 Names depend on the board; the tables below group names rather than promise a
 fixed list for every file. Counts describe source objects, not output solids.
@@ -32,10 +33,11 @@ A `left-out` listing alone does not mean all information on that layer is lost.
 | tscircuit | `top`, `bottom`, inner copper names in the selected board's stack; `outline`; `silkscreen-top`, `silkscreen-bottom`; `mask-top`, `mask-bottom` | Read used copper, outline, silkscreen, and mask openings. Only used layers are listed; unsupported element types receive notes. |
 | Eagle XML | Names from the XML layer table: conventionally `Top`, `Bottom`, inner copper names, `Dimension`, `tPlace`, `bPlace`, `tNames`, `bNames`, `tValues`, `bValues`, `tStop`, `bStop` | Read stacked copper, outline (20), silkscreen (21, 22, 25–28), and mask (29, 30). Role follows layer number rather than spelling. |
 | Eagle XML | Other declared names, including `tCream`, `bCream`, `tDocu`, `bDocu` | Listing says `left-out`; paste openings are read separately, while unsupported drawing receives notes. |
-| IPC-2581 | XML layer names, including `F.Cu`, `In1.Cu`, `In2.Cu`, `B.Cu`, silk, mask, and drill layers | Read by declared function and side: copper, silk, mask, outline, and drills. Other functions list as `left-out`; unsupported features are noted. Paste openings and stack information are read separately. |
+| IPC-2581 | XML layer names, including `F.Cu`, `In1.Cu`, `In2.Cu`, `B.Cu`, silk, mask, and drill layers | Read by declared function and side: copper, silk, mask, outline, and drills. Other functions list as `left-out`; their drawings are noted and skipped unless mapped; [`convert`](../README.md#convert-a-board-to-another-programs-file) reads them as drawings of the design. Paste openings and stack information are read separately. The outline and the layers of drills, sheets, and via marks cannot be mapped. |
 | GenCAD | `TOP`, `BOTTOM`, and the inner names that pads and tracks use (`INNER1` or `INNER-1`, for example, from KiCad); `BOARD` for the outline | Read copper and outline. The file has no other layers, and a layer mapping (`--layer`) does not apply to it. |
 | ODB++ | Matrix layer names, including signal, drill, solder mask, silkscreen, and `EDGE.CUTS` document layers | Read by matrix type and side; `EDGE.CUTS` supplies outline. Unknown mask side is noted and skipped. |
-| ODB++ | Paste, component, dielectric, and other matrix names | Listing says `left-out`. Read paste openings, parts, and dielectric thickness separately; other features are counted and noted rather than drawn. |
+| ODB++ | Paste and document matrix names, such as `F.PASTE`, `F.FAB`, `F.COURTYARD`, and `USER.1` | Listing says `left-out`. Noted and skipped unless mapped; [`convert`](../README.md#convert-a-board-to-another-programs-file) keeps paste openings and drawings. |
+| ODB++ | Component, dielectric, and drill matrix names, and `EDGE.CUTS` | Read as parts, stack, holes, and outline. They keep their roles: a mapping of one is an error. |
 
 We derive these groups from the readers' layer-listing code and the existing
 CC0 fixtures: Altium's shared boards README, KiCad's `k10-feature-sweep`,
@@ -50,6 +52,10 @@ We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
 at 1 at the top. `none`, `left-out`, and `mechanical` omit artwork; Gerber drills
 also accept `plated-holes` and `unplated-holes`. Mask artwork becomes openings.
 Mapping artwork to copper adds no net, plating, or automatic mask opening.
+In an IPC-2581 board, areas on a layer mapped to a mask are openings, and
+a mask mapped to another role takes its openings along as filled areas. With
+`convert`, drawings on layers that have no role and get none are omitted, with a note; an IPC-2581 board
+keeps them, each on its own layer.
 In Altium and KiCad boards, a pad that the mapping leaves as it was keeps its
 solder paste setting. A pad that it changes loses the setting, with a note.
 
@@ -58,6 +64,7 @@ We can instead pass `--layer-map FILE`, a UTF-8 file containing one
 For example, a file containing `Mechanical 1 = silkscreen-top` replaces the
 inline option in the second example. Limits are 64 KiB and 1024 entries.
 Options and file entries apply in order; the last entry for a source wins.
+`layers` and `convert` take both options too, for the formats that `read` takes them for.
 Exact names are case-sensitive; KiCad also accepts unique custom layer names.
 `purpose:CourtyardTop` selects layers by purpose and side; purpose matching is
 case-insensitive. Exact-name mappings override purpose mappings. Unknown names

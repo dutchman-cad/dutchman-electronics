@@ -1,6 +1,7 @@
 //! Fills [`BoardData`] from a board that was read.
 
 mod controls;
+mod devices;
 mod knobs;
 mod surfaces;
 
@@ -48,6 +49,8 @@ pub(crate) struct Request<'a> {
     /// The z of the faces that top and bottom parts stand on; `None` when the board's thickness
     /// is not known.
     pub planes: Option<[f64; 2]>,
+    /// The LED light colors that the parts table states.
+    pub lights: &'a [crate::model_map_light::Request],
     /// The user's table of sockets and plugs.
     pub modules: Option<&'a crate::module_map::ModuleMap>,
     /// The person's own table of the chips that take a heat sink.
@@ -405,6 +408,7 @@ fn lights(
     from: Source,
     reference: &str,
     notes: &mut Notes,
+    stated: bool,
 ) -> Vec<Light> {
     let text = match detect::colors(words) {
         Colors::Named(colors) => Some(colors),
@@ -456,7 +460,7 @@ fn lights(
         light.color = Some(color);
         light.color_from = Some(from);
     }
-    if light.color.is_none() {
+    if light.color.is_none() && !stated {
         notes.add("its color is not stated", reference);
     }
     vec![light]
@@ -714,15 +718,18 @@ fn supplies(facts: &Facts) -> BTreeMap<String, Source> {
 pub(crate) fn build(
     request: &Request<'_>,
     body: &dyn Fn(usize) -> Option<String>,
+    table_notes: &mut Vec<board_model::Note>,
 ) -> Option<Built> {
     let board = request.board;
     let kicad = request.format == "kicad_pcb";
     let heatsinks = request
         .heatsinks
         .filter(|_| heatsink_map::applies_to(request.format));
-    if (board.components.is_empty() && request.modules.is_none() && heatsinks.is_none())
-        || request.format == "gerber_x2"
-    {
+    if request.format == "gerber_x2" {
+        table_notes.extend(crate::model_map_light::unavailable(request.lights, board));
+        return None;
+    }
+    if board.components.is_empty() && request.modules.is_none() && heatsinks.is_none() {
         return None;
     }
     let pads = pads_by_part(board.copper.iter());
@@ -763,6 +770,7 @@ pub(crate) fn build(
     let mut found: Vec<usize> = (0..board.components.len())
         .filter(|&i| board.components.get(i).is_some_and(|p| is_led(p, &facts)))
         .collect();
+    crate::model_map_light::warn_non_leds(request.lights, board, &found, table_notes);
     let mut notes = Notes::default();
     let looks = looks_beyond_leds(request.format);
     let own = if looks {
@@ -789,6 +797,11 @@ pub(crate) fn build(
     } else {
         Default::default()
     };
+    let devices = if formats::is_first(request.format) {
+        devices::read(request, body, &facts, &pads, &shared, &found, &mut notes)
+    } else {
+        Default::default()
+    };
     let modules = request.modules.filter(|_| looks).map(|map| {
         let said = (&mut lines, &mut notes);
         super::modules::collect(request, &own, map, &facts, &shared, said)
@@ -806,6 +819,7 @@ pub(crate) fn build(
         && connectors.as_ref().is_none_or(Vec::is_empty)
         && controls.is_empty()
         && knobs.is_empty()
+        && devices.is_empty()
         && modules.is_none()
         && surfaces.is_none()
     {
@@ -818,6 +832,7 @@ pub(crate) fn build(
         connectors,
         controls,
         knobs,
+        devices,
         modules,
         surfaces,
         ..BoardData::default()
@@ -838,6 +853,10 @@ pub(crate) fn build(
     let supplies = supplies(&facts);
     let graph = Graph::new(&nodes, &supplies);
     let texts = own_texts(request, &leds_at, &mut lines);
+    let mut stated: BTreeMap<usize, Vec<crate::model_map_light::Request>> = BTreeMap::new();
+    for r in request.lights {
+        stated.entry(r.part).or_default().push(*r);
+    }
     let mut types = BTreeMap::new();
     let mut leds = Vec::new();
     for index in found {
@@ -856,7 +875,9 @@ pub(crate) fn build(
         } else {
             pads_of(part)
         };
-        let (channels, chain) = if protocol.is_some() {
+        let statements: &[crate::model_map_light::Request] =
+            stated.get(&index).map_or(&[], Vec::as_slice);
+        let (mut channels, chain) = if protocol.is_some() {
             addressable(part, own, &facts, &words)
         } else {
             let pads = pins::read(&pad_names(part, own, &facts)).unwrap_or_else(|| {
@@ -869,13 +890,21 @@ pub(crate) fn build(
                     .collect()
             });
             let from = color_source(part, &facts, |w| detect::colors(w) != Colors::None);
-            let lights = lights(&pads, &words, from, reference, &mut notes);
+            let lights = lights(
+                &pads,
+                &words,
+                from,
+                reference,
+                &mut notes,
+                !statements.is_empty(),
+            );
             let channels: Vec<Channel> = lights.iter().map(|l| channel(l, own, &graph)).collect();
             if channels.iter().any(|c| c.lit_when == LitWhen::Unknown) {
                 notes.add("what lights it is not proven", reference);
             }
             (channels, None)
         };
+        crate::model_map_light::apply(statements, reference, protocol, &mut channels, table_notes);
         let shape = lens::body(part, request.embedded, &recognizer, request.bodies);
         let top = shape.top.and_then(|top| {
             let planes = request.planes.ok_or("the board's thickness is not known")?;

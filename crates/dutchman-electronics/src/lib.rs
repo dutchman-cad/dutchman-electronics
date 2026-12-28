@@ -16,6 +16,7 @@ mod gerber_set;
 pub mod heatsink_map;
 #[cfg(feature = "kicad")]
 mod kicad_project;
+pub mod layer_roles;
 #[cfg(feature = "librepcb")]
 mod librepcb_project;
 pub mod linked;
@@ -23,6 +24,7 @@ pub mod look;
 mod model_format;
 pub mod model_map;
 mod model_map_color;
+mod model_map_light;
 mod model_names;
 pub mod module;
 pub mod module_map;
@@ -31,6 +33,7 @@ mod odb_job;
 pub mod overlay;
 pub mod package;
 mod part_text;
+mod percent;
 #[cfg(feature = "kicad")]
 pub mod schematic;
 #[cfg(feature = "tscircuit")]

@@ -1,4 +1,5 @@
-//! Via protection observed in our k10-via-fill export, matched by center and copper span.
+//! Via protection observed in our k10-via-fill and k10-via-tenting-spans exports, matched by center
+//! and copper span.
 use super::*;
 use board_model::{CopperItem, Point};
 
@@ -17,7 +18,10 @@ pub(super) fn recognized(layer: &MatrixLayer) -> bool {
     layer.kind == "DOCUMENT"
         && (layer.name.starts_with("FILLING_")
             || layer.name.starts_with("CAPPING_")
-            || matches!(layer.name.as_str(), "PLUGGING_FRONT" | "PLUGGING_BACK"))
+            || matches!(
+                layer.name.as_str(),
+                "PLUGGING_FRONT" | "PLUGGING_BACK" | "TENTING_FRONT" | "TENTING_BACK"
+            ))
 }
 
 fn cell(p: Point) -> (i64, i64) {
@@ -82,6 +86,7 @@ pub(super) fn read(
                             at: center,
                             layers,
                             protection,
+                            tented,
                             ..
                         }) = board.copper.get_mut(*id)
                         else {
@@ -104,8 +109,13 @@ pub(super) fn read(
                             }
                         } else if layer.name == "PLUGGING_FRONT" {
                             protection.plugged[0] = Some(true);
-                        } else {
+                        } else if layer.name == "PLUGGING_BACK" {
                             protection.plugged[1] = Some(true);
+                        } else if layer.name == "TENTING_FRONT" {
+                            // The solder mask, read later, has the last word where there is one.
+                            tented[0] = Some(true);
+                        } else {
+                            tented[1] = Some(true);
                         }
                         matched = true;
                     }

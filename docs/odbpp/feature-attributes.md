@@ -31,3 +31,6 @@ We report unused attribute occurrences per layer and file, even when a
 separate note already counts unread geometry. Unknown attribute names or
 indices also receive counts. Unused table declarations alone are dictionaries,
 not discarded feature values.
+
+Since that audit, `.drill` on a drill layer tells the kind of a hit, and `.no_pop` on a part says
+that it is not placed ([format notes](format-notes.md)). Neither is counted there any more.

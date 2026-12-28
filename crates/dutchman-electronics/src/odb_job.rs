@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use board_model::MAX_INPUT_BYTES;
+use board_model::{LayerMap, MAX_INPUT_BYTES};
 
 /// The most entries of a folder looked at when searching for a job one level down.
 const MAX_CHILDREN: usize = 1024;
@@ -177,18 +177,24 @@ pub(crate) fn from_path(path: &Path) -> Result<Option<Files>, String> {
 
 /// The layer matrix of the job a path holds, as `layers` lists it, with the counts of each copper
 /// layer's features; `Ok(None)` when the path holds no job (a plain folder is then refused like
-/// any other file that is not a board).
-pub(crate) fn layers_of(path: &Path) -> Result<Option<Vec<board_model::LayerListing>>, String> {
+/// any other file that is not a board). With a mapping, each layer is listed with the role it gets.
+pub(crate) fn layers_of(
+    path: &Path,
+    map: &LayerMap,
+) -> Result<Option<Vec<board_model::LayerListing>>, String> {
     let Some(files) = from_path(path)? else {
         return Ok(None);
     };
     let job = odbpp::read_job(&files.info, &files.matrix)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     // The counts need the layers' files; without them the listing has none.
-    Ok(Some(
-        with_tree(path, |tree| Ok(job.layer_listing_counted(tree)))?
-            .unwrap_or_else(|| job.layer_listing()),
-    ))
+    let mut listed = with_tree(path, |tree| Ok(job.layer_listing_counted(tree)))?
+        .unwrap_or_else(|| job.layer_listing());
+    if !map.0.is_empty() {
+        job.map_listing(&mut listed, map)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(Some(listed))
 }
 
 /// True when `path` is an ODB++ job: a folder, a ZIP or a tar that holds one.
@@ -370,37 +376,56 @@ pub(crate) fn read_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutco
         .map_err(|e| e.to_string())
 }
 
-/// The board of the ODB++ job a path holds (a folder, a ZIP or a tar); `Ok(None)` when it holds none.
-pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, String> {
+/// What a read of a job is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum For {
+    /// A package or a picture: the finished board.
+    Package,
+    /// A conversion, which also keeps the documentation and the package outlines.
+    Design,
+}
+
+/// The board of the ODB++ job a path holds (a folder, a ZIP or a tar), with the roles that `map`
+/// gives its layers; `Ok(None)` when it holds none.
+pub(crate) fn read(
+    path: &Path,
+    map: &LayerMap,
+    what_for: For,
+) -> Result<Option<board_model::ReadOutcome>, String> {
     with_tree(path, |tree| {
-        read_job(tree, path)?
-            .read(tree)
-            .map_err(|e| format!("{}: {e}", path.display()))
+        let job = read_job(tree, path)?;
+        match what_for {
+            For::Package => job.read_mapped(tree, map),
+            For::Design => job.read_for_design(tree, map),
+        }
+        .map_err(|e| format!("{}: {e}", path.display()))
     })
 }
 
-/// Takes the solder paste out of a job's board, for a package: it draws paste only when a layer
-/// mapping asks for it, and a mapping does not apply to a job. A conversion keeps the paste. The reader adds its paste layers last, so
-/// no other layer index changes. A note counts the openings left out.
-pub(crate) fn without_paste(mut outcome: board_model::ReadOutcome) -> board_model::ReadOutcome {
-    use board_model::{Graphic, LayerKind};
+/// Takes the solder paste out of a job's board, for a package: it draws paste only on a layer that
+/// `map` names. A conversion keeps the paste. The reader adds its paste layers last, so no other
+/// layer index changes. A note counts the openings left out.
+pub(crate) fn without_paste(
+    mut outcome: board_model::ReadOutcome,
+    map: &LayerMap,
+) -> board_model::ReadOutcome {
+    use board_model::{Graphic, Layer, LayerKind};
     let board = &mut outcome.board;
+    let unasked = |l: &Layer| l.kind == LayerKind::Paste && !map.names(l);
     let mut first = board.layers.len();
-    while board
-        .layers
-        .get(first.wrapping_sub(1))
-        .is_some_and(|l| l.kind == LayerKind::Paste)
-    {
+    while board.layers.get(first.wrapping_sub(1)).is_some_and(unasked) {
         first = first.saturating_sub(1);
     }
     board.layers.truncate(first);
+    // One before a layer that the mapping names keeps its place, with nothing on it.
+    let empty: Vec<bool> = board.layers.iter().map(unasked).collect();
     let before = board.graphics.len();
     board.graphics.retain(|g| {
         let (Graphic::Path { layer, .. }
         | Graphic::Area { layer, .. }
         | Graphic::Line { layer, .. }
         | Graphic::Arc { layer, .. }) = g;
-        *layer < first
+        empty.get(*layer).is_some_and(|empty| !empty)
     });
     let dropped = before.saturating_sub(board.graphics.len());
     if dropped > 0 {
