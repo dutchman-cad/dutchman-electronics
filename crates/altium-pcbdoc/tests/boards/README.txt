@@ -1886,6 +1886,44 @@ What the files hold:
 
 Both boards went through the same privacy steps as the others (no font was embedded).
 
+Pads whose copper is not centered on their hole
+-----------------------------------------------
+offset-pads.PcbDoc  (from empty-outline)
+    Made on 2026-12-28 in Altium Designer 26.12.2 for issue #574, by my own script except where
+    noted. Board shape: rectangle 100.000 x 60.000, corners (0, 0) and (100, 60), set by hand with
+    Design > Board Shape > Define Board Shape from Selected Objects from four lines on Mechanical 1
+    that were deleted afterwards. Two copper layers, 1.600 thick, as empty-outline.
+    Seven free rectangular pads, no net, simple pad stack, holes round and plated. The offset is
+    "Copper Offset (X/Y)" in the pad's Properties panel (Pad Stack > Pad Hole):
+        pad  at        layer         size           hole   offset X, Y    rotation
+        A    (20, 20)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0       0
+        B    (40, 20)  Multi-Layer   1.500 x 2.600  0.900  0, 0.550       0
+        C    (60, 20)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0.550   0
+        D    (20, 40)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0.550   90
+        E    (40, 40)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0.550   30
+        F    (60, 40)  Top Layer     1.650 x 4.000  none   0, 1.200       20
+        G    (80, 40)  Bottom Layer  1.650 x 4.000  none   0, 1.200       20
+    All values were read back from Altium after placing and match. An eighth pad with a different
+    offset on each layer is not possible in this version: the panel has one Copper Offset for the
+    whole pad in all three modes (Simple, Top-Middle-Bottom, Full Stack), and a script that sets
+    the offset per layer ends with the last value on every layer.
+    Where Altium puts the copper, from its own Gerber X2 of both copper layers
+    (tests/gerber/offset-pads_Copper_Signal_Top.gbr and _Bot.gbr), center of each flash:
+        A  (20.3, 20)              top and bottom
+        B  (40, 20.55)             top and bottom
+        C  (60.3, 20.55)           top and bottom
+        D  (19.45, 40.3)           top and bottom
+        E  (39.98481, 40.62631)    top and bottom
+        F  (59.58958, 41.12763)    top
+        G  (79.58958, 41.12763)    bottom
+    So the offset turns with the pad, counterclockwise seen from the top, and is not mirrored for
+    a pad on the bottom. The holes stay at the pad's position (offset-pads_PTH_Drill.gbr and
+    offset-pads.TXT).
+    What the file stores, block 5 (651 bytes on all seven pads): bytes 275..403 are 32 i32 with
+    the X offset and bytes 403..531 are 32 i32 with the Y offset, before the pad's rotation. All
+    32 entries of a table are equal, also on F and G, which have copper on one layer only.
+    It went through the same privacy steps as the others (no font was embedded).
+
 Paths inside the files
 ----------------------
 Altium writes a few paths from the PC that saved a board into the file. After the last save, I
