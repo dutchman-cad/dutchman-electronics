@@ -885,3 +885,146 @@ fn copper_on_layers_the_board_does_not_have_is_left_out() {
         &["not copper layers of the board"],
     );
 }
+
+/// A rounded rectangle from (`x0`, `y0`), 60 by 40 mm with corners of 1.7 mm, in which the lower
+/// edge meets the lower left corner with a step of 0.0008 mm to the wrong side: the corner arc's
+/// end, a line that goes on, a piece of the arc that goes back, and a second step back on a small
+/// arc. The centers and ends are a few millionths of a millimeter apart, as rounded numbers are.
+/// A sliver of those steps is left when the contour is only cut where it meets itself.
+fn slipped(x0: f64, y0: f64) -> Contour {
+    let (x1, y1, r) = (x0 + 60.0, y0 + 40.0, 1.7);
+    let (step, small, off, low) = (0.0008, 0.127, 0.000_005, 0.000_002_5);
+    let (from, to) = (x0 + r, x0 + r + step);
+    let center = to + off;
+    let before = 270.0 - f64::asin((step + off) / r).to_degrees();
+    let past = 270.0 - f64::asin(off / r).to_degrees();
+    let arc = |x: f64, y: f64, radius: f64, start_deg: f64, end_deg: f64| Segment::Arc {
+        center: p(x, y),
+        radius,
+        start_deg,
+        end_deg,
+        clockwise: end_deg < start_deg,
+    };
+    Contour {
+        segments: vec![
+            arc(center, y0 + r, r, 180.0, before),
+            line(p(from, y0), p(to, y0)),
+            arc(center, y0 + r, r, past, before),
+            arc(
+                to,
+                y0 + small - low,
+                small,
+                270.0,
+                270.0 - (step / small).to_degrees(),
+            ),
+            line(p(to, y0 - low), p(x1 - r, y0)),
+            arc(x1 - r, y0 + r, r, 270.0, 360.0),
+            line(p(x1, y0 + r), p(x1, y1 - r)),
+            arc(x1 - r, y1 - r, r, 0.0, 90.0),
+            line(p(x1 - r, y1), p(center, y1)),
+            arc(center, y1 - r, r, 90.0, 180.0),
+            line(p(center - r, y1 - r), p(center - r, y0 + r)),
+        ],
+    }
+}
+
+/// The contour mirrored left to right about `x = middle`, run the other way round, so that it
+/// still turns as it did.
+fn mirrored(contour: &Contour, middle: f64) -> Contour {
+    let turned = |q: Point| p(2.0 * middle - q.x, q.y);
+    let segments = contour.segments.iter().rev().map(|s| match *s {
+        Segment::Line { from, to } => line(turned(to), turned(from)),
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            clockwise,
+        } => Segment::Arc {
+            center: turned(center),
+            radius,
+            start_deg: 180.0 - end_deg,
+            end_deg: 180.0 - start_deg,
+            clockwise,
+        },
+    });
+    Contour {
+        segments: segments.collect(),
+    }
+}
+
+/// What [`slipped`] encloses, and its bounds as they come out: the rectangle less its corners.
+const SLIPPED_AREA: f64 = 60.0 * 40.0 - (4.0 - std::f64::consts::PI) * 1.7 * 1.7;
+
+/// The area is right and the box of the contour has these sides.
+fn keeps_its_shape(contour: &[dutchman_board_model::CurveUse], sides: [f64; 4]) {
+    let points = sample_path(contour, 256);
+    let area = signed_area(&points).abs();
+    // The step moves one straight side by 0.0008 mm, which is 0.032 square millimeters.
+    assert!((area - SLIPPED_AREA).abs() < 0.05, "{area}");
+    let least = |v: &dyn Fn(usize) -> f64| (0..points.len()).map(v).fold(f64::MAX, f64::min);
+    near(least(&|i| points[i].x), sides[0]);
+    near(least(&|i| points[i].y), sides[1]);
+    near(-least(&|i| -points[i].x), sides[2]);
+    near(-least(&|i| -points[i].y), sides[3]);
+}
+
+#[test]
+fn a_step_to_the_wrong_side_beside_a_corner_arc_is_taken_out_of_the_outline() {
+    let slip = slipped(10.0, 20.0);
+    for (outline, check_note) in [(slip.clone(), true), (mirrored(&slip, 40.0), false)] {
+        let mut source = board(Vec::new());
+        source.outline.outer = outline;
+        let doc = converted(&source);
+        keeps_its_shape(
+            &doc.boards["board"].boundary[0].outer,
+            [10.0, 20.0, 70.0, 60.0],
+        );
+        let path = "/boards/board/boundary/0";
+        if check_note {
+            let words = ["The board outline crossed itself", "moved by more than"];
+            says(&doc, path, "target.setting_derived", &words);
+        }
+    }
+}
+
+#[test]
+fn a_step_to_the_wrong_side_beside_a_corner_arc_is_taken_out_of_a_cutout() {
+    let slip = slipped(10.0, 20.0);
+    for (cutout, check_note) in [(mirrored(&slip, 40.0), true), (slip, false)] {
+        let mut source = board(Vec::new());
+        source.outline.outer = rectangle(0.0, 0.0, 100.0, 80.0);
+        source.outline.cutouts = vec![cutout];
+        let doc = converted(&source);
+        let holes = &doc.boards["board"].boundary[0].holes;
+        assert_eq!(holes.len(), 1);
+        keeps_its_shape(&holes[0], [10.0, 20.0, 70.0, 60.0]);
+        if check_note {
+            let words = ["A cutout of the board outline", "moved by more than"];
+            let path = "/boards/board/boundary/0/holes/0";
+            says(&doc, path, "target.setting_derived", &words);
+        }
+    }
+}
+
+#[test]
+fn a_real_crossing_of_a_twentieth_of_a_millimeter_beside_an_arc_is_refused() {
+    let mut contour = slipped(10.0, 20.0);
+    // A bow of 0.05 mm in place of the steps, which crosses itself and the edge after it.
+    let corners = [
+        p(11.7, 20.0),
+        p(11.75, 20.05),
+        p(11.75, 20.0),
+        p(11.7, 20.05),
+        p(68.3, 20.0),
+    ];
+    let bow = corners.windows(2).map(|w| line(w[0], w[1]));
+    contour.segments.splice(1..5, bow);
+    let mut source = board(Vec::new());
+    source.outline.outer = contour;
+    let refusal = convert_within(&source, &[], &Budget::default()).unwrap_err();
+    assert_eq!(refusal.code, "convert.invalid");
+    for word in ["The board outline crosses itself near", CROSSES] {
+        assert!(refusal.message.contains(word), "{word}: {refusal}");
+    }
+}

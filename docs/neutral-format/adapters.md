@@ -492,6 +492,12 @@ and the note says that copper was added there.
 The board outline must stay one contour. When it does not, or when a cutout is not certain, we
 refuse the board, and the message says where the crossing is, in millimeters.
 
+Before we refuse for the outline or a cutout, we try to take out its steps shorter than 0.01 mm:
+a line or an arc that goes out and back, or runs a little way along the next one. We also do this
+when cutting the contour leaves a sliver that still crosses. No part of the contour moves by more
+than 0.01 mm, and a `target.setting_derived` note says where it crossed and how many steps we took
+out. A crossing that is left after that refuses the board as before.
+
 A cutout that lies wholly outside the outline cuts nothing. We leave it out, with a note. A part
 that waits beside the board can bring such a cutout with it.
 
