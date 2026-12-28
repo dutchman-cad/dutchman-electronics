@@ -1974,7 +1974,7 @@ pub(crate) fn image<O: Borrow<Object>>(objects: &[O]) -> Result<Vec<Area>, shape
     }
     let mut exact: Vec<Area> = Vec::new();
     let mut involved: Vec<(bool, &Area)> = Vec::new();
-    for (o, whole) in objects.iter().zip(uncut(objects)) {
+    for (o, whole) in objects.iter().zip(uncut(&objects)) {
         if whole {
             exact.extend(o.areas.iter().cloned());
         } else {

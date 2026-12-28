@@ -98,7 +98,7 @@ fn via_drills(root: &mut Node) {
             continue;
         };
         if let Node::List(fields) = via {
-            fields.push(list("drill", vec![Node::Atom(drill.to_string())]));
+            fields.push(list("drill", vec![Node::Atom(drill.to_string().into())]));
         }
     }
 }
@@ -264,7 +264,7 @@ fn hidden_texts(items: &mut [Node]) {
             }
             // A field's text is a string, also when it is written like a word of the format.
             if let Some(Node::Atom(content)) = text.get(2) {
-                let content = Node::Str(content.clone());
+                let content = Node::Str(content.to_string());
                 if let Some(slot) = text.get_mut(2) {
                     *slot = content;
                 }
