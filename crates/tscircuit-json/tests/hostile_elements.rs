@@ -209,3 +209,56 @@ fn comparing_surface_pads_with_holes_ends() {
         out.notes
     );
 }
+
+/// A shape with a side or a diameter of zero or less is no shape: it is counted, and nothing of
+/// it is drawn or drilled.
+#[test]
+fn shapes_without_a_size_are_counted() {
+    let shapes = [
+        json!({"type":"pcb_hole","hole_shape":"circle","x":1,"y":1,"hole_diameter":1}),
+        json!({"type":"pcb_hole","hole_shape":"square","x":1,"y":1,"hole_diameter":1}),
+        json!({"type":"pcb_hole","hole_shape":"rect","x":1,"y":1,"hole_width":2,"hole_height":1}),
+        json!({"type":"pcb_hole","hole_shape":"pill","x":1,"y":1,"hole_width":2,"hole_height":1}),
+        json!({"type":"pcb_cutout","shape":"rect","center":{"x":1,"y":1},"width":2,"height":1}),
+        json!({"type":"pcb_cutout","shape":"circle","center":{"x":1,"y":1},"radius":1}),
+        json!({"type":"pcb_copper_pour","shape":"rect","layer":"top","center":{"x":1,"y":1},"width":2,"height":1}),
+        json!({"type":"pcb_plated_hole","shape":"circular_hole_with_rect_pad","x":1,"y":1,"rect_pad_width":2,"rect_pad_height":2,"hole_diameter":1,"layers":["top","bottom"]}),
+        json!({"type":"pcb_plated_hole","shape":"pill","x":1,"y":1,"outer_width":3,"outer_height":2,"hole_width":2,"hole_height":1,"layers":["top","bottom"]}),
+    ];
+    let board = json!({"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":20,"height":20,"thickness":1.6,"num_layers":2});
+    let sizes = [
+        "width",
+        "height",
+        "radius",
+        "hole_width",
+        "hole_height",
+        "rect_pad_width",
+        "rect_pad_height",
+        "outer_width",
+        "outer_height",
+    ];
+    let drawn = |shape: &Value| {
+        let out = read(&[board.clone(), shape.clone()]).unwrap();
+        let count = out.board.outline.cutouts.len() + out.board.copper.len();
+        let kind = shape["type"].as_str().unwrap();
+        (count, out.notes.iter().any(|n| n.message.contains(kind)))
+    };
+    let mut tried = 0;
+    for shape in &shapes {
+        assert_eq!(drawn(shape).0, 1, "{shape}");
+        let plated = shape["type"] == "pcb_plated_hole";
+        for key in sizes.iter().copied().chain(["hole_diameter"]) {
+            // Only the pad of a plated hole is checked here, not its drill.
+            if shape.get(key).is_none() || (plated && key.starts_with("hole_")) {
+                continue;
+            }
+            for wrong in [0, -1] {
+                let mut changed = shape.clone();
+                changed[key] = json!(wrong);
+                assert_eq!(drawn(&changed), (0, true), "{changed}");
+                tried += 1;
+            }
+        }
+    }
+    assert_eq!(tried, 30);
+}
