@@ -139,6 +139,66 @@ fn board_graphics_use_the_forms_of_our_boards() {
     assert!(!any_note(&encoded, "graphics"));
 }
 
+/// KiCad 10.0.9 takes a width below half a nanometer for 0, and draws such a line 0.1 mm wide. A
+/// nanometer it keeps. A filled shape without a line keeps the width 0.
+#[test]
+fn a_line_too_thin_for_kicad_stays_thin() {
+    let mut value = board();
+    value["boards"]["b1"]["graphics"] = json!({
+        "thin": path("silk", 0.0000001, json!([line([5.0, 5.0], [15.0, 5.0])])),
+        "open": {"layer": "silk", "filled": false, "stroke": {"width": 0.0000004},
+            "geometry": {"type": "area", "region": {"outer": [
+                {"curve": {"type": "circle", "center": {"x": 40, "y": 20}, "radius": 3}}]}}},
+        "area": {"layer": "mask", "filled": true, "geometry": {"type": "area", "region":
+            {"outer": contour(&[[5.0, 5.0], [15.0, 5.0], [10.0, 12.0]])}}},
+    });
+    let (text, _) = write(&value);
+    for want in [
+        "(gr_line (start 5 -5) (end 15 -5) (stroke (width 0.000001) (type default)) (layer \"F.SilkS\"))",
+        "(gr_circle (center 40 -20) (end 43 -20) (stroke (width 0.000001) (type default)) (fill no) (layer \"F.SilkS\"))",
+    ] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+    // Only a filled shape is written with a width of 0.
+    for line in text.lines().filter(|l| l.contains("(stroke (width 0) ")) {
+        assert!(line.contains("(fill yes)"), "{line}");
+    }
+}
+
+/// An outline that is known to have a line of no width is drawn as KiCad would, and a note says so.
+#[test]
+fn an_outline_without_a_width_is_drawn_with_a_note() {
+    let at = |key: &str| format!("layers/edge/attributes/{key}");
+    for (attributes, width, noted_at) in [
+        (json!({"outline_width": "0"}), "0.1", &["outline_width"][..]),
+        (json!({"outline_width": "0.2"}), "0.2", &[][..]),
+        (json!({}), "0.1", &[][..]),
+        (
+            json!({"outline_width": "0.2", "outline_widths": "0.3,0,0.3,0.3"}),
+            "0.2",
+            &["outline_widths"][..],
+        ),
+    ] {
+        let mut value = board();
+        value["boards"]["b1"]["layers"]["edge"]["attributes"] = attributes.clone();
+        let (text, encoded) = write(&value);
+        let edges = || text.lines().filter(|l| l.contains("(layer \"Edge.Cuts\")"));
+        assert!(edges().count() > 0);
+        assert!(!edges().any(|l| l.contains("(width 0)")), "{attributes}");
+        assert!(
+            edges().any(|l| l.contains(&format!("(stroke (width {width}) "))),
+            "{attributes}\n{text}"
+        );
+        for key in ["outline_width", "outline_widths"] {
+            assert_eq!(
+                noted(&encoded, "geometry.approximated", &at(key)),
+                noted_at.contains(&key),
+                "{attributes} {key}"
+            );
+        }
+    }
+}
+
 #[test]
 fn each_kind_and_side_has_its_layer_and_the_table_lists_it() {
     for (layer, name, entry) in [

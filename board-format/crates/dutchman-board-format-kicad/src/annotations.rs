@@ -5,7 +5,7 @@ use super::dimensions::Dimension;
 use super::kept::Table;
 use super::marks::Marks;
 use super::pad_shapes::{num, one_turn};
-use super::{curve, fit, in_order, point, quoted, WELD};
+use super::{curve, fit, in_order, line_width, point, quoted, WELD};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     object_path, Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic,
@@ -1041,6 +1041,8 @@ impl<'a> Writer<'a> {
         };
         let from = output.len();
         for (shape, width, filled) in shapes {
+            // A filled shape may have no line. KiCad gives any other shape one of 0.1 mm then.
+            let width = if filled { width } else { line_width(width) };
             let shape = if local.is_some() {
                 shape.replacen("(gr_", "(fp_", 1)
             } else {

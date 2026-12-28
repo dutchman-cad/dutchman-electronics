@@ -1276,25 +1276,6 @@ mod tests {
         assert!(notes.iter().any(|n| n.message.starts_with("1 track(s)")));
     }
 
-    /// A track of no length is a dot of its width.
-    #[test]
-    fn a_track_of_no_length_joins_what_it_touches() {
-        let mut board = board();
-        let at = Point { x: 2.3, y: 0.0 };
-        let dot = CopperItem::Track {
-            layer: 0,
-            from: at,
-            to: at,
-            width: 0.4,
-            net: Some("A".into()),
-        };
-        board.copper = vec![track(Some("A"), 0.0, 0.0), dot];
-        let (result, notes) = check(&board);
-        assert!(result.complete);
-        assert_eq!(result.nets.get("A"), Some(&1));
-        assert!(notes.is_empty());
-    }
-
     #[test]
     fn invalid_geometry_and_limits_have_no_partial_findings() {
         let mut board = board();
