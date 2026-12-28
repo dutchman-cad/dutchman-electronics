@@ -8,7 +8,7 @@
     clippy::panic,
     clippy::unreachable
 )]
-use dutchman_board_core::Budget;
+use dutchman_board_core::{Budget, Note};
 use dutchman_board_format_kicad::{encode, Encoded};
 use dutchman_board_model::Document;
 use serde_json::{json, Value};
@@ -402,8 +402,11 @@ fn an_internal_layer_needs_a_written_stack() {
     let (text, encoded) = write(&outside);
     assert!(!text.contains("(zone (net \"GND\")") && !text.contains("(gr_poly"));
     for path in ["zones/plain/layers/0", "copper_regions/ell"] {
-        let reason = reason(&encoded, path);
-        assert!(reason.starts_with("The layer stack does not list this inner copper layer"));
+        // The note on the whole layer lists the region too.
+        let listed = format!("/boards/b1/{path}");
+        let why = "The layer stack does not list this inner copper layer";
+        let found = |n: &Note| n.field_paths.contains(&listed) && n.message.starts_with(why);
+        assert!(encoded.notes.iter().any(found), "{path}");
     }
     value["boards"]["b1"]
         .as_object_mut()
@@ -1558,18 +1561,14 @@ fn with_a_track(pours: Value) -> Value {
     value
 }
 
-/// The number of pieces and the paths of each note about copper that touches no pad, via, or track.
+/// The count and the paths of each note about copper that touches no pad, via, or track.
 fn lone(value: &Value) -> Vec<(u64, Vec<String>)> {
     let (_, encoded) = write(value);
     encoded
         .notes
         .iter()
         .filter(|n| n.message.contains("touch no pad, via, or track"))
-        .map(|n| {
-            assert_eq!(n.count, n.field_paths.len() as u64);
-            let pieces = n.message.split(' ').next().unwrap().parse().unwrap();
-            (pieces, n.field_paths.clone())
-        })
+        .map(|n| (n.count, n.field_paths.clone()))
         .collect()
 }
 
@@ -1646,8 +1645,8 @@ fn each_of_many_nets_is_counted_by_its_own_pours() {
         .collect();
     assert_eq!(found.len(), 300);
     for note in found {
-        assert!(note.message.starts_with("1 piece(s)"), "{}", note.message);
-        assert_eq!((note.count, note.field_paths.len()), (2, 2));
+        assert_eq!(note.count, 1);
+        assert_eq!(note.field_paths.len(), 2);
         let id = note.field_paths[0].rsplit('/').next().unwrap();
         let number: u32 = id[4..7].parse().unwrap();
         let name = format!("on net N \"{number}\" touch");

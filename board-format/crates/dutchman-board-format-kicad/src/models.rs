@@ -67,7 +67,7 @@ impl Models {
             let field = format!("{path}/models/{i}");
             let link = link(document, &model.resource);
             if !self.take && link.is_none() {
-                self.withheld.add(field);
+                self.withheld.add_times(field, 1);
                 self.used.insert(model.resource.clone());
                 continue;
             }

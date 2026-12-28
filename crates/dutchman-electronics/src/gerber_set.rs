@@ -942,10 +942,15 @@ mod tests {
     }
 }
 
-pub(crate) fn layers(path: &Path, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, String> {
+pub(crate) fn layers(
+    path: &Path,
+    bytes: &[u8],
+    mapping: &board_model::LayerMap,
+) -> Result<Vec<board_model::LayerListing>, String> {
     let listed = std::cell::RefCell::new(Vec::new());
     let read = read_with(path, bytes, None, &|entry, files| {
-        *listed.borrow_mut() = gerber::set_layers(files)?;
+        // Also the drill files that the mapping names, which `read` and `convert` take.
+        *listed.borrow_mut() = gerber::set_layers_mapped(files, mapping)?;
         gerber::read_set(entry, files)
     });
     let listed = listed.into_inner();
@@ -980,7 +985,7 @@ mod plain_tests {
             .join("../gerber/tests/boards/kicad-all-features-plain");
         let path = dir.join("k10-all-features-F_Cu.gtl");
         let bytes = std::fs::read(&path).expect("fixture");
-        let listed = layers(&path, &bytes).expect("layers");
+        let listed = layers(&path, &bytes, &Default::default()).expect("layers");
         let top = listed
             .iter()
             .find(|l| l.name.ends_with("F_Cu.gtl"))

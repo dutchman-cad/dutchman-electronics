@@ -58,7 +58,7 @@ impl Counted {
             "object(s)"
         };
         let key = (layer.to_string(), what, why.to_string());
-        self.0.entry(key).or_default().add(path);
+        self.0.entry(key).or_default().add_times(path, 1);
     }
 
     /// Counts each stated field of `value` that is not in `allowed`.

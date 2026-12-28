@@ -236,8 +236,8 @@ pub(crate) fn text_path(index: usize) -> String {
     format!("/boards/board/texts/text-{index}")
 }
 
-/// One note for each detail of a text that the document holds in another way, or not at all. The
-/// text itself is there, so none of these calls it lost.
+/// One note for each detail of a text that the document holds in another way, or not at all, at
+/// that detail. The text itself is there; a detail that changes its look counts as dropped.
 pub(crate) fn text_losses(index: usize, text: &b::Text, copper: bool) -> Vec<Note> {
     let mut lost: Vec<(&str, String)> = Vec::new();
     if text.anchor.vertical == b::VerticalAnchor::Baseline && !keeps_baseline(text) {
@@ -289,7 +289,7 @@ pub(crate) fn text_losses(index: usize, text: &b::Text, copper: bool) -> Vec<Not
     let path = text_path(index);
     lost.into_iter()
         .map(|(field, message)| {
-            Note::new("target.intent_flattened", Stage::Encode, message)
+            Note::new("target.feature_dropped", Stage::Encode, message)
                 .with_path(format!("{path}/{field}"))
         })
         .collect()

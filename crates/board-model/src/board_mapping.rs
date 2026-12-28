@@ -477,7 +477,7 @@ fn copper_to_artwork(board: &mut Board, notes: &mut Vec<Note>) {
     rekey(&mut board.zone_settings.pads, &kept);
     if nets > 0 {
         notes.push(Note {
-            severity: Severity::Info,
+            severity: Severity::Dropped,
             message: format!(
                 "the nets of {nets} track(s) and filled area(s) were omitted: their layer is no \
                  longer copper (mapping)"

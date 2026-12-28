@@ -328,7 +328,7 @@ pub fn list_layers_mapped(
     let format = format_of(&input.path, head)?;
     #[cfg(feature = "gerber")]
     if format.id() == "gerber_x2" {
-        return crate::gerber_set::layers(&input.path, &input.bytes)
+        return crate::gerber_set::layers(&input.path, &input.bytes, mapping)
             .and_then(|l| mapped((format.id(), l)));
     }
     #[cfg(feature = "tscircuit")]

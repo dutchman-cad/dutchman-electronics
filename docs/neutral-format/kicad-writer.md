@@ -132,7 +132,7 @@ so a board with nothing to lose has none. We use `target.feature_dropped`, stage
 what is left out.
 
 A pad, a drawing, or a text of a footprint is in the footprint, so its notes are at
-`/boards/b/footprints/f/pads/p`, once, however many parts use the footprint. The net of a pad is in
+`/boards/b/footprints/f/pads/p`, listed once, however many parts use the footprint. The net of a pad is in
 the part, at `/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0` or `~1` in a path.
 
 A note that counts objects, such as the copper on a layer that the stack does not have, or the 3D
@@ -790,7 +790,7 @@ gets a footprint. Its name `neutral:board_drill` is ours, its reference stays em
 A pour can hold saved copper that no pad, via, or track of its net reaches. Written as a filled
 shape, each such piece is one more open connection, which KiCad's design rule check lists. We keep
 the copper on its net, and add one `target.intent_flattened` note for each net: the number of pieces,
-and the paths of their pours. The note counts the pours that it lists. Pieces that touch each other are one, as KiCad counts them. A net with
+and the paths of their pours. Pieces that touch each other are one, as KiCad counts them. A net with
 nothing but such copper needs one connection less than it has pieces. Saved copper inside a KiCad
 zone needs no connection and gets no note. Where the board has too much copper to compare within the
 work limit, one note says that this is unknown.
