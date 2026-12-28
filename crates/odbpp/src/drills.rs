@@ -76,6 +76,9 @@ struct HoleHit {
     layer: usize,
 }
 
+/// The size of a drill's hole, and the kind of its tool.
+type SizeAndKind<'a> = (f64, &'a str);
+
 /// Sizes this close, in mm, are the same size.
 const SAME_SIZE: f64 = 0.000001;
 
@@ -441,7 +444,7 @@ pub(super) fn read(
         let units = Units::of_file(&all, job.info.units, "a drill layer's features file")?;
         // The size and kind of the tool for each symbol name and stated kind: 100,000 hits have a
         // few of these, and looking through 4,096 tools for each hit would take seconds.
-        let mut chosen: BTreeMap<(&str, Option<&str>), Option<(f64, &str)>> = BTreeMap::new();
+        let mut chosen: BTreeMap<(&str, Option<&str>), Option<SizeAndKind<'_>>> = BTreeMap::new();
         for line in all {
             if line.starts_with("UNITS=") {
                 // Read above.
