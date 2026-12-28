@@ -32,8 +32,11 @@ fn board() -> Value {
     })
 }
 
-/// The layers outside the stack, and each of them that has copper, with the count and the paths.
-fn outside(value: Value) -> (Vec<String>, Vec<(String, u64, Vec<String>)>) {
+/// A layer with copper: its ID, the count, and the paths.
+type OnLayer = (String, u64, Vec<String>);
+
+/// The layers outside the stack, and each of them that has copper.
+fn outside(value: Value) -> (Vec<String>, Vec<OnLayer>) {
     let doc: Document = serde_json::from_value(value).unwrap();
     let board = &doc.boards["b"];
     let layers = layers_outside_stack(board);
