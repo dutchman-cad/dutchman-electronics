@@ -465,6 +465,8 @@ mod tests {
             areas: Vec::new(),
             path: None,
             net: None,
+            pen: None,
+            part: None,
         };
         let land = |x: f64| Land {
             at: Point { x, y: 0.0 },
