@@ -50,6 +50,7 @@ We read the header versions `4`, `20160815`, `20170123`, `20170920`, `20171114`,
 | A hidden `user` text of a footprint | The hidden field `Field4`, `Field5`, and so on, in the file's order. |
 | `unlocked` in a text's `at`; pad `thermal_width`; `attr virtual` | Read as their newer forms. |
 | 3D model `at` | An offset in inches. |
+| A `via` without `drill` | It takes its net class's `via_drill` (a micro via the `uvia_drill`), or `Default`'s for a net in no class. KiCad 11.0.0-rc1 does so on a board of ours. |
 | `dimension` | Drawn from its saved lines and text, with a note: KiCad 6 and newer compute it again. |
 | `net_class` and the minimums in `setup` | Net classes keep their names and nets. A conversion also reads their values and the minimums when no `.kicad_pro` lies beside the board. |
 | `host`, `page` | Skipped. |
