@@ -54,10 +54,11 @@ and leave their four lists out for the other formats. One case is an exception: 
 file, a part whose `ftype` is `simple_switch` is listed in `switches`, and the other three lists stay
 out.
 
-A conversion to Circuit JSON gives each part of `buttons` the `ftype` `simple_push_button`, and each
-part of `switches` `simple_switch`. It then reads the new file back. A note names each control that
-this read does not list, or says less about, such as which pins close. The board data file beside
-the new file is made from the source.
+A conversion to Circuit JSON reads the new file back. A part of `buttons` that this read does not
+list gets the `ftype` `simple_push_button`, and a part of `switches` `simple_switch`; a button that
+the file's names already show stays as it is. A note names each control that the file then still
+does not list, or says less about, such as which pins close. The board data file beside the new file
+is made from the source.
 
 When a board has no connector, the file of a KiCad, Eagle, or Fusion Electronics board has an empty
 `connectors` list, and the file of any other board has none.

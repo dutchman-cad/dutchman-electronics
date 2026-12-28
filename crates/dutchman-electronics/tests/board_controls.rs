@@ -172,8 +172,9 @@ fn a_button_of_the_schematic_stays_one_through_circuit_json() {
     );
     outcome.written.unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
+    // The full path of the new file takes the place of the test boards' folder.
+    let (data, _) = read(out.to_str().unwrap(), &text, Bodies::None);
     std::fs::remove_dir_all(&folder).ok();
-    let (data, _) = read("new.circuit.json", &text, Bodies::None);
     assert_eq!(data["buttons"][0]["ref"], "SW1");
     assert_eq!(data["buttons"].as_array().unwrap().len(), 1);
     // The schematic's pin names are not in the new file, and a note names the part.

@@ -478,35 +478,41 @@ fn convert(
     let own_rules = format == board_model::InputFormat::name(&kicad_pcb::KiCad);
     #[cfg(not(feature = "kicad"))]
     let own_rules = false;
-    #[cfg(feature = "tscircuit")]
-    if let Some(built) = board_data
-        .as_ref()
-        .filter(|_| request.target == Target::Tscircuit)
-    {
-        crate::board_data::carried::mark(&mut document, &built.data);
-    }
-    let encoded =
-        encode(&document, request.target, project.as_deref(), !own_rules).map_err(|e| {
+    let written = |document: &Document| {
+        encode(document, request.target, project.as_deref(), !own_rules).map_err(|e| {
             format!(
                 "cannot convert {} to {}: {}",
                 request.input.display(),
                 request.target.label(),
                 shortened(&e.message, MOST_ERROR)
             )
-        })?;
-    let mut notes = encoded.notes;
+        })
+    };
+    #[cfg_attr(not(feature = "tscircuit"), allow(unused_mut))]
+    let mut encoded = written(&document)?;
+    // What a Circuit JSON file would lose of the source's controls: we read the file back, say the
+    // kind of the parts it no longer lists, and name what is still lost.
     #[cfg(feature = "tscircuit")]
-    if let Some(built) = board_data
+    let lost_controls = match board_data
         .as_ref()
         .filter(|b| request.target == Target::Tscircuit && crate::board_data::carried::any(&b.data))
     {
-        let back = read_back_board_data(&request.out, &encoded.bytes);
-        notes.extend(crate::board_data::carried::lost(
-            &document,
-            &built.data,
-            back.as_ref().map(|b| &b.data),
-        ));
-    }
+        Some(built) => {
+            let mut back = read_back_board_data(&request.out, &encoded.bytes);
+            let data = back.as_ref().map(|b| &b.data);
+            if crate::board_data::carried::mark(&mut document, &built.data, data) {
+                encoded = written(&document)?;
+                back = read_back_board_data(&request.out, &encoded.bytes);
+            }
+            let data = back.as_ref().map(|b| &b.data);
+            crate::board_data::carried::lost(&document, &built.data, data)
+        }
+        None => Vec::new(),
+    };
+    #[cfg_attr(not(feature = "tscircuit"), allow(unused_mut))]
+    let mut notes = encoded.notes;
+    #[cfg(feature = "tscircuit")]
+    notes.extend(lost_controls);
     if request.target == Target::Kicad {
         // Notes of the document that are not true of a KiCad board: a board rule that it holds as
         // its own setting, and the purpose of a layer that it keeps.

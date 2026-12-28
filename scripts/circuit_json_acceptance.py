@@ -982,7 +982,7 @@ def source_parts(board):
              'fitted': c.get('fitted'), 'turn': c.get('rotation_deg'),
              'value': c.get('comment') or None, 'footprint': c.get('footprint') or None,
              'part number': stated_part_number(c.get('properties') or {}),
-             'kind': c.get('source_kind') or None}
+             'library': c.get('footprint_library'), 'kind': c.get('source_kind') or None}
             for i, c in enumerate(board['components'])] + [
         # The 3D bodies of no part are on parts that only hold them, 64 on each.
         {'key': f'/boards/board/components/free-component-{i}', 'ref': f'free-bodies-{i}',
@@ -1319,6 +1319,8 @@ def neutral_source(document):
               'value': c.get('value'),
               'part number': stated_part_number(c.get('properties', {})),
               'footprint': board['footprints'].get(c['footprint'], {}).get('name') or None,
+              'library': board['footprints'].get(c['footprint'], {}).get('attributes',
+                                                                        {}).get('library'),
               'kind': c.get('properties', {}).get('source_kind')}
              for i, c in board.get('components', {}).items() if not holds_no_part(c)]
     drawings, drawing_texts = neutral_drawings(board, root)
@@ -4452,6 +4454,20 @@ QUANTITIES = {
 }
 
 
+# The kinds of control that a file may say of a part whose source states no kind, with the words of
+# which the part's library, footprint, or value must have one.
+CONTROL_WORDS = {
+    'simple_push_button': {'button', 'pushbutton', 'pushswitch', 'tact', 'tactile', 'tactswitch'},
+    'simple_switch': {'switch', 'sw'},
+}
+
+
+def names_control(part, kind):
+    """Whether the source's own words for a part name this kind of control."""
+    text = ' '.join(str(part.get(field) or '') for field in ('library', 'footprint', 'value'))
+    return bool(set(re.findall('[a-z]+', text.lower())) & CONTROL_WORDS.get(kind, set()))
+
+
 def stated(kind, text):
     """The number a whole value text states for this kind of part, or None."""
     if kind not in QUANTITIES or text is None:
@@ -4534,7 +4550,12 @@ def compare_parts(source, written, notes):
         if read['generated'] is not None and read['generated'] != part['footprint']:
             cell.differ(False, f'{label}: generates a body from {read["generated"]!r}, '
                                f'expected {part["footprint"]!r}')
-        if read['kind'] is not None:
+        if read['kind'] in CONTROL_WORDS:
+            # A control has no number and no text of its own beside its value.
+            if read['kind'] != part['kind'] and (part['kind'] is not None
+                                                 or not names_control(part, read['kind'])):
+                cell.differ(False, f'{label}: {read["kind"]}, expected {part["kind"]}')
+        elif read['kind'] is not None:
             number = stated(read['kind'], read['typed'])
             if read['kind'] != part['kind']:
                 cell.differ(False, f'{label}: {read["kind"]}, expected {part["kind"]}')
