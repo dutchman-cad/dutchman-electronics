@@ -987,6 +987,17 @@ manifest and in the conversion report.
 |---|---|
 | `crates/dutchman-electronics/src/standard/families/switches.rs` | We use rounded typical body dimensions and motion. We omit internal mechanisms and exact switch positions. Annular bands suggest the encoder bush thread; its helix and push action are omitted. The DIP ON direction and toggle stops remain unknown. |
 | `crates/dutchman-electronics/src/standard/moving.rs` | We assume the right-angle cap faces away from the bracket pins; its side and travel are not established by the file. Altium keeps the historical actuator omission or key path for byte compatibility. |
+## Partial copper contact checks
+
+| Source | Message or dynamic fragment |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity was not checked completely on layer {name} (index {layer}): {reason} |
+| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity findings withheld for {count} affected net(s): {names, up to ten, and the number of other nets} |
+
+We keep findings for unaffected nets. An omitted group also withholds nearby nets in its
+source-box group and any nets reached through plated holes or shorts. The total work limit
+also withholds groups that have not been checked. Invalid geometry or an excessive source
+item or layer count still gives `Copper connectivity was not checked: {reason}` and no
+findings. These notes describe the contact check, without dropping source copper.
 
 ### Stated LED light colors
 
@@ -1017,18 +1028,6 @@ The new notes are below; each reason names references together, up to the existi
 | `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
-## Partial copper contact checks
-
-| Source | Message or dynamic fragment |
-| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity was not checked completely on layer {name} (index {layer}): {reason} |
-| `crates/board-model/src/connectivity/layered.rs` | Copper connectivity findings withheld for {count} affected net(s): {names, up to ten, and the number of other nets} |
-
-We keep findings for unaffected nets. An omitted group also withholds nearby nets in its
-source-box group and any nets reached through plated holes or shorts. The total work limit
-also withholds groups that have not been checked. Invalid geometry or an excessive source
-item or layer count still gives `Copper connectivity was not checked: {reason}` and no
-findings. These notes describe the contact check, without dropping source copper.
-
 ## Gerber whole sets: retained information
 
 | `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
@@ -1105,3 +1104,16 @@ A netlist or placement file that cannot be parsed uses the existing `{name} was 
 The source's title block, variant, picture, table, and barcode notes remain for outputs without
 these features. The KiCad writer answers a source note only when it preserves everything counted
 by that note. Unknown extension versions retain the existing extension-loss note.
+
+The KiCad writer refuses the operation with `budget.max_work_units`,
+`budget.max_output_bytes`, or `budget.max_depth` before preserved records can
+expand beyond the caller's budget. Picture data counts for every placement;
+table cells, variant fields, group memberships, and final number formatting
+also count as they grow. A budget refusal returns no partial board. The default
+work budget allows a hundred million record values or over six gigabytes of
+text scanning; the depth cap allows 64 nested record containers. These are
+work safeguards, not limits on ordinary board sizes.
+
+| Source | Reported assumption or omission |
+|---|---|
+| `crates/board-neutral/src/repair.rs` | `target.feature_dropped`: a drawing with a non-finite coordinate is omitted on its own, with its path and the validation reason; the remaining board is kept. |

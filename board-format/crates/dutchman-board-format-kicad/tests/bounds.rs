@@ -210,3 +210,382 @@ fn a_shared_pad_costs_the_holes_that_are_compared() {
     let refusal = encode(&doc, &limits(250_000, u64::MAX), false).unwrap_err();
     assert_eq!(refusal.code, "budget.max_work_units");
 }
+
+fn part_at(footprint: &str, x: usize) -> Value {
+    json!({"footprint":footprint,"designator":format!("U{x}"),"body_mode":"unknown",
+        "placement":{"position":{"x":x,"y":0},"side":"top"}})
+}
+
+#[test]
+fn the_copper_of_all_parts_counts_together() {
+    // One short track for each of 60 parts, each with the long name of its net.
+    let mut value = board();
+    value["nets"] = json!({"n":{"net_name":"N".repeat(2000)}});
+    value["footprints"] = json!({"f":{"pads":{}}});
+    for i in 0..60 {
+        let id = format!("c{i:02}");
+        value["components"][&id] = part_at("f", i);
+        value["routes"][format!("r{i:02}")] = json!({"net":{"state":"net","id":"n"},"layer":"top",
+            "width":{"type":"fixed","width":0.2},"owner":{"kind":"component","id":id},
+            "path":[line([1.0, 1.0], [2.0, 2.0])]});
+    }
+    let doc = named("b", value);
+    let text = write(&doc);
+    assert_eq!(text.matches("(fp_line ").count(), 60);
+    let refusal = encode(&doc, &limits(1_000_000, 100_000), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn many_short_segments_of_an_outline_are_joined() {
+    // A rectangle whose lower right corner is 500 steps of 2.5 nm.
+    let mut corners = vec![[0.0, 0.0], [10.0, 0.0]];
+    corners.extend((1..=500).map(|i| [10.0 + f64::from(i) * 2.5e-6, 0.0]));
+    corners.extend([[10.00125, 5.0], [0.0, 5.0]]);
+    let mut value = board();
+    value["boundary"] = json!([{"outer":contour(&corners)}]);
+    let text = write(&named("b", value));
+    let edges: Vec<&str> = (text.lines())
+        .filter(|line| line.contains("(layer \"Edge.Cuts\")"))
+        .collect();
+    assert_eq!(edges.len(), 4, "{edges:?}");
+}
+
+#[test]
+fn many_groups_of_one_track_write_it_once() {
+    let mut value = board();
+    let path: Vec<Value> = (0..50)
+        .map(|i| line([f64::from(i), 1.0], [f64::from(i + 1), 1.0]))
+        .collect();
+    value["routes"] = json!({"r":{"net":{"state":"unconnected"},"layer":"top",
+        "width":{"type":"fixed","width":0.2},"path":path}});
+    for i in 0..50 {
+        value["groups"][format!("g{i:02}")] = json!({"members":[{"kind":"route","id":"r"}]});
+    }
+    let encoded = encode(&named("b", value), &Budget::default(), false).unwrap();
+    let text = String::from_utf8(encoded.bytes).unwrap();
+    let groups: Vec<&str> = (text.lines())
+        .filter(|line| line.starts_with("(group "))
+        .collect();
+    assert_eq!(groups.len(), 50);
+    // The first group has its own ID and those of the 50 pieces, and the others only their own.
+    assert_eq!(groups[0].matches("00000000-0000-4000-8000-").count(), 51);
+    for group in &groups[1..] {
+        assert_eq!(group.matches("00000000-0000-4000-8000-").count(), 1);
+    }
+    let lost = (encoded.notes.iter())
+        .flat_map(|note| &note.field_paths)
+        .filter(|path| path.starts_with("/boards/b/groups/") && path.ends_with("/members"));
+    assert_eq!(lost.count(), 49);
+}
+
+#[test]
+fn a_courtyard_of_very_many_pieces_stays_as_it_is() {
+    let courtyard = |pieces: i32| {
+        let path: Vec<Value> = (0..pieces)
+            .map(|i| line([f64::from(i), 0.0], [f64::from(i + 1), 0.0]))
+            .collect();
+        let mut value = board();
+        value["layers"]["yard"] = json!({"kind":"courtyard","side":"top"});
+        value["footprints"] = json!({"f":{"pads":{},"graphics":{"g":{"layer":"yard",
+            "stroke":{"width":0.05},"geometry":{"type":"path","path":path}}}}});
+        value["components"] = json!({"c":part_at("f", 0)});
+        let text = write(&named("b", value));
+        let on = |layer: &str| {
+            let layer = format!("(layer \"{layer}\")");
+            (text.lines())
+                .filter(|line| line.contains("(fp_line ") && line.contains(&layer))
+                .count()
+        };
+        (on("F.CrtYd"), on("F.Fab"))
+    };
+    // Lines that close nothing move away from the courtyard, unless there are more than we look
+    // through.
+    assert_eq!(courtyard(10), (0, 10));
+    assert_eq!(courtyard(2_100), (2_100, 0));
+}
+
+#[test]
+fn the_name_of_a_net_counts_for_every_rule() {
+    // The project file holds none of these rules. The custom rules file repeats the name in each.
+    let rules = |count: usize| {
+        let mut value = board();
+        value["nets"] = json!({"n":{"net_name":"N".repeat(2000)}});
+        for i in 0..count {
+            value["rules"][format!("r{i:03}")] = json!({"priority":1,
+                "scope":[{"type":"net","id":"n"}],"constraint":{"type":"clearance","min":0.3}});
+        }
+        encode_project(
+            &named("b", value),
+            "a.kicad_pro",
+            &limits(1_000_000, 300_000),
+            false,
+        )
+    };
+    rules(10).unwrap();
+    assert_eq!(rules(200).unwrap_err().code, "budget.max_output_bytes");
+}
+
+#[test]
+fn the_name_of_a_class_counts_for_every_net() {
+    let mut value = board();
+    value["netclasses"] = json!({"c":{"name":"C".repeat(2000)}});
+    for i in 0..100 {
+        value["nets"][format!("n{i:02}")] = json!({"net_name":format!("N{i}"),"classes":["c"]});
+    }
+    let doc = named("b", value);
+    encode_project(&doc, "a.kicad_pro", &Budget::default(), false).unwrap();
+    let budget = limits(1_000_000, 100_000);
+    let refusal = encode_project(&doc, "a.kicad_pro", &budget, false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn many_pairs_of_the_same_long_names_are_work() {
+    let pairs = |count: usize| {
+        let stem = "N".repeat(64_000);
+        let mut value = board();
+        value["nets"] = json!({"p":{"net_name":format!("{stem}_P")},
+            "n":{"net_name":format!("{stem}_N")}});
+        for i in 0..count {
+            value["differential_pairs"][format!("d{i:03}")] =
+                json!({"positive":"p","negative":"n"});
+        }
+        let budget = limits(500_000, 100_000_000);
+        encode_project(&named("b", value), "a.kicad_pro", &budget, false)
+    };
+    pairs(10).unwrap();
+    assert_eq!(pairs(300).unwrap_err().code, "budget.max_work_units");
+}
+
+fn extension(key: &str, value: Value) -> Document {
+    let mut doc = named("b", board());
+    doc.extensions.insert(
+        key.into(),
+        serde_json::from_value(json!({
+            "version":"1", "required":false, "value":value
+        }))
+        .unwrap(),
+    );
+    doc
+}
+
+#[test]
+fn preserved_records_spend_work_before_building_strings() {
+    let doc = extension(
+        "board_neutral.tables",
+        json!({"tables":vec![Value::Null; 1000]}),
+    );
+    encode(&doc, &Budget::default(), false).unwrap();
+    let refusal = encode(&doc, &limits(500, u64::MAX), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_work_units");
+}
+
+#[test]
+fn preserved_words_have_a_combined_output_limit() {
+    let doc = extension(
+        "board_neutral.barcodes",
+        json!({"barcodes":vec!["X".repeat(1000); 100]}),
+    );
+    encode(&doc, &Budget::default(), false).unwrap();
+    let refusal = encode(&doc, &limits(u64::MAX, 50_000), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn preserved_records_bound_nesting_before_descending() {
+    let mut nested = json!(0);
+    for _ in 0..12 {
+        nested = json!([nested]);
+    }
+    let doc = extension("board_neutral.tables", json!({"tables":[nested]}));
+    encode(&doc, &Budget::default(), false).unwrap();
+    let budget = Budget {
+        max_depth: 8,
+        ..Budget::default()
+    };
+    let refusal = encode(&doc, &budget, false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_depth");
+}
+
+/// A shared embedded picture, repeated on the board. These bytes have a PNG signature; the
+/// writer copies them without decoding pixels. No image file is added to the fixtures.
+fn pictures(count: usize) -> Document {
+    let picture = json!({"resource":"r","part":null,"layer":"silk","position":[0,0],
+        "scale":1,"locked":false});
+    let mut doc = extension(
+        "board_neutral.pictures",
+        json!({"pictures":vec![picture; count]}),
+    );
+    let data = format!("iVBORw0KGgoA{}==", "A".repeat(1354));
+    doc.resources.insert(
+        "r".into(),
+        serde_json::from_value(json!({
+            "media_type":"image/png","byte_length":1024,
+            "sha256":"c889ec5faf131e7a2a89786eceb5602754786deae80402ee631988d7765c4849",
+            "data":{"storage":"embedded","base64":data}
+        }))
+        .unwrap(),
+    );
+    doc
+}
+
+#[test]
+fn picture_data_counts_for_every_placement_before_copying() {
+    let doc = pictures(100);
+    let written = write(&doc);
+    assert_eq!(written.matches("(image ").count(), 100);
+    let refusal = encode(&doc, &limits(u64::MAX, 50_000), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn picture_data_spends_work_for_every_placement() {
+    let doc = pictures(100);
+    // More than the record fields need, less than copying all the shared data needs.
+    let refusal = encode(&doc, &limits(4_000, u64::MAX), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_work_units");
+}
+
+#[test]
+fn rounding_the_finished_board_counts_quoted_bytes_as_work() {
+    let mut value = board();
+    value["name"] = json!("T".repeat(64_000));
+    let doc = named("b", value);
+    assert!(write(&doc).contains(&"T".repeat(64_000)));
+    let refusal = encode(&doc, &limits(500, u64::MAX), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_work_units");
+}
+
+#[test]
+fn expanding_group_members_spends_work() {
+    let mut value = board();
+    let path: Vec<Value> = (0..100)
+        .map(|i| line([f64::from(i), 0.0], [f64::from(i + 1), 0.0]))
+        .collect();
+    value["routes"] = json!({"r":{"net":{"state":"unconnected"},"layer":"top",
+        "width":{"type":"fixed","width":0.2},"path":path}});
+    for i in 0..500 {
+        value["groups"][format!("g{i:03}")] = json!({"members":[{"kind":"route","id":"r"}]});
+    }
+    let doc = named("b", value);
+    assert_eq!(write(&doc).matches("(segment ").count(), 100);
+    let refusal = encode(&doc, &limits(1_200, u64::MAX), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_work_units");
+}
+
+fn table_cells(count: usize) -> Document {
+    let cell = json!({"margins":[0,0,0,0],"span":[1,1],"angle":0,"text":"A",
+        "from":[0,0],"to":[1,1],"face":null,"size":[1,1],"line_spacing":null,
+        "pen":null,"bold":false,"italic":false,"across":0,"up":0,"mirrored":false});
+    let stroke = json!({"style":"default","width":0.1,"color":null});
+    extension(
+        "board_neutral.tables",
+        json!({"tables":[{"layer":"silk","locked":false,
+        "lines":[],"texts":[],"column_widths":[2],"row_heights":vec![2;count],
+        "cells":vec![cell;count],"outer_border":true,"header_line":false,
+        "row_lines":true,"column_lines":true,"border":stroke,"separators":stroke}]}),
+    )
+}
+
+#[test]
+fn table_cells_check_output_as_they_are_written() {
+    let doc = table_cells(100);
+    let written = write(&doc);
+    assert_eq!(written.matches("(table_cell ").count(), 100);
+    // The preserved record is smaller than the formatted cells. The refusal comes while
+    // writing the table, rather than after allocating the entire output.
+    let refusal = encode(&doc, &limits(u64::MAX, 10_000), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn variant_names_count_while_the_board_list_is_built() {
+    let mut value = board();
+    for i in 0..100 {
+        value["variants"][format!("v{i:03}")] =
+            json!({"name":format!("{i}{}", "V".repeat(1000)),"overrides":{}});
+    }
+    let doc = named("b", value);
+    assert_eq!(write(&doc).matches("(variant ").count(), 100);
+    let refusal = encode(&doc, &limits(u64::MAX, 50_000), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn variant_fields_count_before_an_entry_is_finished() {
+    let mut doc = part(json!({"pads":{}}), 0.0);
+    doc.boards.get_mut("b").unwrap().variants.insert(
+        "v".into(),
+        serde_json::from_value(json!({"name":"assembly","overrides":{}})).unwrap(),
+    );
+    let fields: serde_json::Map<String, Value> = (0..100)
+        .map(|i| (format!("field{i:03}"), json!("value")))
+        .collect();
+    doc.extensions.insert(
+        "board_neutral.variants".into(),
+        serde_json::from_value(json!({
+            "version":"1","required":false,"value":{"variants":[{"variant":"v","description":"",
+            "parts":[{"part":"c","exclude_from_bom":null,"exclude_from_position_files":null,
+                "fields":fields}]}]}
+        }))
+        .unwrap(),
+    );
+    assert_eq!(write(&doc).matches("(field (name ").count(), 100);
+    let refusal = encode(&doc, &limits(u64::MAX, 3_000), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn table_aliases_share_one_group_member_and_later_groups_note_the_loss() {
+    let mut doc = table_cells(1);
+    let board = doc.boards.get_mut("b").unwrap();
+    for (id, y) in [("a", 0.0), ("b", 1.0)] {
+        board.graphics.insert(
+            id.into(),
+            serde_json::from_value(json!({
+                "layer":"silk","stroke":{"width":0.1},
+                "geometry":{"type":"path","path":[line([0.0,y],[2.0,y])]}
+            }))
+            .unwrap(),
+        );
+    }
+    let members = json!([{"kind":"graphic","id":"a"},{"kind":"graphic","id":"b"}]);
+    for id in ["first", "later"] {
+        board.groups.insert(
+            id.into(),
+            serde_json::from_value(json!({"members":members})).unwrap(),
+        );
+    }
+    doc.extensions
+        .get_mut("board_neutral.tables")
+        .unwrap()
+        .value["tables"][0]["lines"] = json!([
+        {"graphic":"a","width":0.1,"line":[0,0,2,0]},
+        {"graphic":"b","width":0.1,"line":[0,1,2,1]}
+    ]);
+    let encoded = encode(&doc, &Budget::default(), false).unwrap();
+    let text = String::from_utf8(encoded.bytes).unwrap();
+    assert_eq!(text.matches("(table ").count(), 1);
+    let groups: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("(group "))
+        .collect();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].matches("00000000-0000-4000-8000-").count(), 2);
+    assert_eq!(groups[1].matches("00000000-0000-4000-8000-").count(), 1);
+    let lost: Vec<_> = encoded
+        .notes
+        .iter()
+        .flat_map(|note| &note.field_paths)
+        .filter(|path| path.ends_with("/members"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        lost,
+        [
+            "/boards/b/groups/later/members",
+            "/boards/b/groups/later/members"
+        ]
+    );
+}

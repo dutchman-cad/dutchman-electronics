@@ -34,6 +34,8 @@ A caller sets a `Budget`. These rules hold for validation, both writers, and the
 - A loss report is output too. The notes of one operation have the same limit, counted on their
   own, so a small file with an endless report also refuses. A path repeats the ID of its board,
   so objects that are left out are counted as they come too.
+- Before a writer starts, it adds up the paths of all objects. If the paths alone are longer than
+  `max_output_bytes`, it refuses, because its working lists hold such paths too.
 - What many parts share is found once, or paid for each time: a pad of a shared footprint costs
   work for its size and for the layers it looks at, for every part that uses it.
 - A refusal is the whole result: there are no partial bytes and no partial document.
@@ -196,3 +198,11 @@ today's package frame and keeps model deduplication and transforms; it maps new
 notes to the current report vocabulary without losing details in the separate
 report. CAD integration stays outside the neutral model. A source-tool STEP
 comparison tests this projection; it does not prove connectivity, rules, or editability.
+
+The KiCad writer checks preserved title blocks, variants, pictures, tables, and
+barcodes before constructing their working strings. Shared picture bytes count
+for every placement. Table cells and variant fields check the output budget
+while they are written, group processing spends work for memberships and
+expanded forms, and final number formatting counts the bytes it scans. A limit
+returns a structured refusal, with no partially written board. Ordinary board
+output keeps the same order and content.

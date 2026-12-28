@@ -141,13 +141,17 @@ pub(super) fn graphics(
             counted.add(&g.layer, drawings::NOT_DRAWN, &path);
             continue;
         };
+        // The owner repeats on every element, and comes after the element is counted.
+        growth.elements(out)?;
         for element in out.iter_mut().skip(start) {
             if let Some(fields) = element.as_object_mut() {
+                growth.add(owner.unwrap_or(""))?;
                 fields.insert("pcb_component_id".into(), json!(owner.unwrap_or("")));
             }
         }
         for field in lost {
             loss(notes, &format!("{path}/{field}"));
+            growth.report(notes)?;
         }
         extras(
             &serialized(g),
@@ -242,7 +246,7 @@ fn filled_area(
     let why = match found {
         Ok(fill) => {
             *left = left.saturating_sub(fill.boxes.len());
-            fill.write(l, path, out);
+            fill.write(l, path, out, growth)?;
             if let Some(bound) = fill.bound {
                 let mut note = Note::new(
                     "geometry.approximated",
@@ -276,6 +280,7 @@ fn filled_area(
             let field = format!("geometry/region/{field}");
             if let Some((center, radius)) = full_circle(segments) {
                 out.push(json!({"type":"pcb_silkscreen_circle","pcb_silkscreen_circle_id":id,"pcb_component_id":"","layer":l,"center":center,"radius":radius,"stroke_width":stroke.width,"is_filled":false}));
+                growth.elements(out)?;
             } else {
                 lost.extend(strokes(
                     segments,
@@ -313,7 +318,13 @@ struct Fill {
 }
 
 impl Fill {
-    fn write(&self, l: &str, path: &str, out: &mut Vec<serde_json::Value>) {
+    fn write(
+        &self,
+        l: &str,
+        path: &str,
+        out: &mut Vec<serde_json::Value>,
+        growth: &mut Growth,
+    ) -> Result<(), Refusal> {
         let turn = self.turn;
         for (i, &[left, bottom, right, top]) in self.boxes.iter().enumerate() {
             let middle = Point::new((left + right) / 2.0, (bottom + top) / 2.0);
@@ -327,7 +338,9 @@ impl Fill {
                 fields.insert("ccw_rotation".into(), json!(turn));
             }
             out.push(e);
+            growth.elements(out)?;
         }
+        Ok(())
     }
 }
 
