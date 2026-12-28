@@ -589,7 +589,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/kicad-pcb/src/reader.rs:867` | text(s) on layer {layer_name} (only silkscreen and copper texts are read) |
 | `crates/kicad-pcb/src/reader.rs:971` | barcode(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:976` | barcode(s) on an unknown layer |
-| `crates/kicad-pcb/src/reader.rs:1087` | table(s) without a layer |
+| `crates/kicad-pcb/src/reader.rs:1087` | table(s) without a layer of the board (omitted) |
 | `crates/kicad-pcb/src/reader.rs:1091` | table(s) without cells |
 | `crates/kicad-pcb/src/reader.rs:1135` | table stroke(s) with a non-solid style were drawn solid |
 | `crates/kicad-pcb/src/reader.rs` | table(s) with a setting that we do not know, or on a layer without drawings, are now single lines and texts: their columns, rows, and merged cells are omitted |

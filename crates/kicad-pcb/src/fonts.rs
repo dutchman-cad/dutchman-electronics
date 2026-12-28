@@ -23,6 +23,8 @@ const MAX_PACKED: usize = 48 << 20;
 /// The most bytes all fonts together may unpack to. Every file counts against it, one that
 /// fails or is not a font too.
 const MAX_TOTAL: usize = 16 << 20;
+/// The longest name of a font that is read, in bytes of its `name` table.
+const MAX_NAME_BYTES: usize = 1_024;
 /// The largest zstd window a font may ask for.
 const MAX_WINDOW: u64 = 32 << 20;
 
@@ -249,25 +251,28 @@ fn name_of(t: &[u8], id: usize) -> Option<String> {
             continue;
         }
         let (platform, len, off) = (u16_at(t, rec)?, u16_at(t, rec + 8)?, u16_at(t, rec + 10)?);
-        let raw = t.get(strings.checked_add(off)?..strings.checked_add(off)?.checked_add(len)?)?;
-        let (rank, text) = match platform {
-            3 | 0 => (
-                0,
-                String::from_utf16_lossy(
-                    &raw.as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|c| u16::from_be_bytes(*c))
-                        .collect::<Vec<_>>(),
-                ),
-            ),
-            1 => (1, raw.iter().map(|b| char::from(*b)).collect()),
+        // A name of this rank is known already, or the record holds none we keep.
+        let rank = match platform {
+            3 | 0 => 0,
+            1 => 1,
             _ => continue,
         };
-        if text.is_empty() {
+        if len > MAX_NAME_BYTES || best.as_ref().is_some_and(|(r, _)| *r <= rank) {
             continue;
         }
-        if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+        let raw = t.get(strings.checked_add(off)?..strings.checked_add(off)?.checked_add(len)?)?;
+        let text = if rank == 0 {
+            String::from_utf16_lossy(
+                &raw.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes(*c))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            raw.iter().map(|b| char::from(*b)).collect()
+        };
+        if !text.is_empty() {
             best = Some((rank, text));
         }
     }
@@ -319,6 +324,25 @@ fn describe(file_name: &str, bytes: Vec<u8>) -> Result<Embedded, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `name` table of our own with three family names in the Macintosh form: one of 2,000
+    /// letters, which is passed over, and two short ones, of which the first counts.
+    #[test]
+    fn a_very_long_font_name_is_passed_over() {
+        let texts = ["L".repeat(2_000), "Short".to_string(), "Second".to_string()];
+        let mut table = vec![0u8, 0, 0, 3, 0, 6 + 3 * 12];
+        let mut at = 0u16;
+        for text in &texts {
+            let len = u16::try_from(text.len()).unwrap();
+            for value in [1, 0, 0, 1, len, at] {
+                table.extend_from_slice(&value.to_be_bytes());
+            }
+            at += len;
+        }
+        table.extend_from_slice(texts.concat().as_bytes());
+        assert_eq!(name_of(&table, 1).as_deref(), Some("Short"));
+        assert_eq!(name_of(&table, 4), None);
+    }
 
     #[test]
     fn base64_ignores_white_space_and_refuses_strays() {

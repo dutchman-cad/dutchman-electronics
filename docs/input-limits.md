@@ -58,6 +58,15 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Crossings and crowded places when a KiCad 5 zone fill is widened | `MAX_CROSSINGS`, `MAX_CROWD`, and `MAX_PLACES` in `Widening`, spent before the outline is widened; the fill is kept as saved, with a warning | A star of 1,001 points, and 2,000 spokes that meet at one place |
 | Crossings of a letter's outline before it is united | `MAX_UNION_CROSSINGS`; the letter is left out and counted | A star of 301 points |
 | KiCad layer table entries | `MAX_LAYERS`; `ReadError` | 257 layers |
+| KiCad layer names, repeated for each text, zone, and sheet | `MAX_LAYER_NAME_BYTES` for the layer table and the stack-up; `ReadError` | A user name of 1,025 bytes, and a stack-up name of 1,025 bytes |
+| KiCad names shared by many items: nets, part names, pad numbers, shown layer names | `copies.rs:Copies`, `MAX_INPUT_BYTES` for all copies of a board; `ReadError` | Two copies of a name with room for them and none for a third |
+| KiCad pad outlines copied for each inner layer and each layer the pad lies on | `MAX_PAD_PIECES` over the pads of a board; the copy is omitted, with a counted note | One pad of 2,000 corners on 200 layers with a shape of its own on each |
+| KiCad layer lists that repeat a wildcard | Each name once before it is spelled out; no new limit | `*.Cu` 200,000 times in one pad and one keep-out zone |
+| KiCad table layer node copied for each line and cell | Only the name and the knockout mark are kept | A layer entry with 1 MB of other text and 1,000 cells |
+| KiCad notes about zones without copper, each with its net and layers | `MAX_UNFILLED` notes and `MAX_UNFILLED_LAYERS` names in each; the rest share a note | 1,100 zones, each on a net of its own |
+| KiCad stack-up sheets, and details that one note lists | `MAX_SHEETS` (the sheets are omitted, with a note) and `MAX_DETAILS` (counted after that) | 1,100 sublayers, and 1,100 unread fields |
+| Names of fonts embedded in a KiCad board | `MAX_NAME_BYTES` for one name; a longer record is passed over, and a record is decoded only when it could win | A family name of 2,000 letters before a short one |
+| KiCad project file values and the nets that patterns put in classes | `board_model::input_limits::check_json`, and `MAX_MATCHED_NETS`; an error, or a note that nets may be missing | A project of 65 nested lists |
 | KiCad QR codes | `barcode::MAX_WORK` over all barcodes of a board; the barcode is omitted, with a counted note | A text of 4,000 letters with a budget for less |
 | Privacy scan aggregate declared compound-stream bytes | Checked sum before opening any stream; `ReadError::Invalid` on overflow or aggregate excess | Two inline eight-byte streams with a fifteen-byte budget |
 | KiCad token accumulation | `MAX_TOKEN_BYTES`; check UTF-8 bytes before every append, including the first character and escapes; parse error becomes `ReadError` | Atoms, quoted strings, pipe data, and multibyte characters with a three-byte budget |

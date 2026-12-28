@@ -22,6 +22,7 @@ use board_model::{
 
 use board_model::kept::{KeptNotes, VariantPart};
 
+use crate::copies::Copies;
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
 use crate::kept::{Keeper, Kind};
 use crate::marks::{Collector, Lengths};
@@ -48,11 +49,19 @@ const MAX_PART_CLASSES: usize = 10_000;
 const MAX_CLASS_MEMBERS: usize = 200_000;
 const MAX_CLASS_NAME_BYTES: usize = 1_024;
 
+/// The most different details that one note lists.
+const MAX_DETAILS: usize = 1_000;
+/// The most notes about zones without copper, each for one net and its layers, and the most layers
+/// one of them names (KiCad has 32 copper layers).
+const MAX_UNFILLED: usize = 1_000;
+const MAX_UNFILLED_LAYERS: usize = 32;
+
 /// What the reader counted and could not use, turned into notes at the end.
 #[derive(Default)]
 pub(crate) struct Tally {
     counts: BTreeMap<(u8, String), usize>,
-    details: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// The details of a note, and how many came after [`MAX_DETAILS`] of them.
+    details: BTreeMap<String, (BTreeSet<String>, usize)>,
 }
 
 /// The most things one note names one by one.
@@ -69,21 +78,27 @@ fn short(name: &str) -> String {
 
 impl Tally {
     pub(crate) fn add(&mut self, severity: Severity, what: impl Into<String>) {
+        self.add_many(severity, what, 1);
+    }
+
+    fn add_many(&mut self, severity: Severity, what: impl Into<String>, count: usize) {
         let rank = match severity {
             Severity::Dropped => 0,
             Severity::Warning => 1,
             Severity::Info => 2,
         };
         let n = self.counts.entry((rank, what.into())).or_default();
-        *n = n.saturating_add(1);
+        *n = n.saturating_add(count);
     }
 
     pub(crate) fn field(&mut self, category: &str, detail: String) {
         self.add(Severity::Info, category);
-        self.details
-            .entry(category.into())
-            .or_default()
-            .insert(detail);
+        let (listed, more) = self.details.entry(category.into()).or_default();
+        if listed.len() < MAX_DETAILS {
+            listed.insert(detail);
+        } else if !listed.contains(&detail) {
+            *more = more.saturating_add(1);
+        }
     }
 
     /// Counts one of `category` and names it in the note. The note names the first few, and says
@@ -127,10 +142,14 @@ impl Tally {
                         "{n} {what}{}",
                         details
                             .get(&what)
-                            .map(|v| format!(
-                                ": {}",
-                                v.iter().cloned().collect::<Vec<_>>().join("; ")
-                            ))
+                            .map(|(listed, more)| {
+                                let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+                                let more = match more {
+                                    0 => String::new(),
+                                    more => format!("; and {more} more, omitted from this list"),
+                                };
+                                format!(": {}{more}", listed.join("; "))
+                            })
                             .unwrap_or_default()
                     )
                 },
@@ -449,6 +468,24 @@ const PAD_CURVES_FULL: &str =
     "custom pad curve(s) past the 500,000 straight pieces we draw in the pads of one board \
      (omitted)";
 
+/// The most straight and round pieces that the pads' own outlines of one board may have, counted
+/// for every copper layer that gets a copy: a pad may give one outline of thousands of pieces to
+/// each inner layer, and lie on each of them.
+const MAX_PAD_PIECES: usize = 4_000_000;
+const PAD_PIECES_SPENT: &str =
+    "pad(s) past the 4,000,000 outline pieces we keep for the pads of one board (omitted from \
+     that layer)";
+const PAD_STACKS_SPENT: &str =
+    "inner layer shape(s) of pads past the 4,000,000 outline pieces we keep for the pads of one \
+     board (omitted)";
+
+/// How many pieces the contours have together.
+fn piece_count(contours: &[Contour]) -> usize {
+    contours
+        .iter()
+        .fold(0, |sum, c| sum.saturating_add(c.segments.len()))
+}
+
 /// The curve that `draw` makes, its pieces taken from `left`. `None` when they do not fit; after
 /// that nothing more is drawn, so that a file full of curves costs no more work.
 fn with_room(left: &mut usize, draw: impl FnOnce() -> Option<Contour>) -> Option<Option<Contour>> {
@@ -490,6 +527,10 @@ struct Reader {
     curve_budget: usize,
     /// What is left of [`MAX_PAD_CURVE_PIECES`].
     pad_curve_budget: usize,
+    /// What is left of [`MAX_PAD_PIECES`].
+    pad_pieces: usize,
+    /// What the copies of shared names may still take.
+    copies: Copies,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -522,6 +563,7 @@ struct Reader {
     board_models: Vec<crate::embedded_models::File>,
     model_budget: usize,
     models_used: Vec<EmbeddedModel>,
+    model_ids: HashSet<String>,
     /// The models of the stand-ins for 3D bodies that belong to no part.
     free_models: Vec<ModelRef>,
     /// Each footprint's fields as stored, for the text variables.
@@ -818,14 +860,11 @@ impl Reader {
     fn net_name(&self, node: &Node) -> Option<String> {
         let net = node.child("net")?;
         let arg = net.args().first()?;
-        match arg.number() {
-            Some(n) => self
-                .nets
-                .get(&(n as i64))
-                .cloned()
-                .filter(|s| !s.is_empty()),
-            None => arg.text().map(str::to_string).filter(|s| !s.is_empty()),
-        }
+        let name = match arg.number() {
+            Some(n) => self.nets.get(&(n as i64)).map(String::as_str),
+            None => arg.text(),
+        };
+        self.copies.some(name.filter(|s| !s.is_empty()))
     }
 
     /// The net of a piece of copper, noting whether the file states it. `absent_is_none`: for this
@@ -1125,7 +1164,7 @@ impl Reader {
                 if kind_of == Some(LayerKind::Silkscreen)
                     || (kind_of == Some(LayerKind::Paste) && paste)
                     || noted => {
-                let owner = owner.map(str::to_string);
+                let owner = self.copies.some(owner);
                 // A filled circle or polygon (rectangles are polygons) is an area, with its
                 // stroke drawn round its edge when it has one, as on copper; any other shape is
                 // its stroke alone.
@@ -1142,7 +1181,7 @@ impl Reader {
                         layer,
                         contour,
                         holes: Vec::new(),
-                        owner: owner.clone(),
+                        owner: self.copies.some(owner.as_ref()),
                     });
                 }
                 if stroke {
@@ -1402,7 +1441,7 @@ impl Reader {
                             from,
                             to,
                             width,
-                            owner: owner.clone(),
+                            owner: self.copies.some(owner.as_ref()),
                         }),
                         Segment::Arc {
                             center,
@@ -1423,7 +1462,7 @@ impl Reader {
                                 start_deg,
                                 end_deg,
                                 width,
-                                owner: owner.clone(),
+                                owner: self.copies.some(owner.as_ref()),
                             });
                         }
                     }
@@ -1455,7 +1494,7 @@ impl Reader {
                 from,
                 to,
                 width,
-                net: net.clone(),
+                net: self.copies.some(net.as_ref()),
             }),
             Shape::Arc(a) => {
                 let (start_deg, end_deg) = a.ccw_angles();
@@ -1466,7 +1505,7 @@ impl Reader {
                     start_deg,
                     end_deg,
                     width,
-                    net: net.clone(),
+                    net: self.copies.some(net.as_ref()),
                 });
             }
             Shape::Circle(center, radius) => {
@@ -1477,7 +1516,7 @@ impl Reader {
                             segments: vec![circle_segment(center, radius)],
                         },
                         holes: Vec::new(),
-                        net: net.clone(),
+                        net: self.copies.some(net.as_ref()),
                     });
                 }
                 if !filled || width > 0.0 {
@@ -1488,7 +1527,7 @@ impl Reader {
                         start_deg: 0.0,
                         end_deg: 0.0,
                         width,
-                        net: net.clone(),
+                        net: self.copies.some(net.as_ref()),
                     });
                 }
             }
@@ -1501,7 +1540,7 @@ impl Reader {
                         layer,
                         contour: c,
                         holes: Vec::new(),
-                        net: net.clone(),
+                        net: self.copies.some(net.as_ref()),
                     });
                 }
             }
@@ -1610,7 +1649,7 @@ impl Reader {
                     from,
                     to,
                     width,
-                    net: net.clone(),
+                    net: self.copies.some(net.as_ref()),
                 }),
                 Segment::Arc {
                     center,
@@ -1632,7 +1671,7 @@ impl Reader {
                         start_deg,
                         end_deg,
                         width,
-                        net: net.clone(),
+                        net: self.copies.some(net.as_ref()),
                     });
                 }
             }
@@ -1801,11 +1840,8 @@ impl Reader {
             // the silkscreen of such a part.
             component: owner.filter(|_| !self.step),
         });
-        let shown = self
-            .shown_layer_names
-            .get(layer_name)
-            .cloned()
-            .unwrap_or_else(|| layer_name.to_string());
+        let shown = self.shown_layer_names.get(layer_name);
+        let shown = self.copies.of(shown.map_or(layer_name, String::as_str));
         self.sources.push((content.to_string(), owner, shown));
     }
 
@@ -2041,9 +2077,20 @@ impl Reader {
 
     /// Tables saved by our CC0 KiCad 10 probe: cells give their own bounds.
     fn table(&mut self, node: &Node) {
-        let Some(layer) = node.child("layer").cloned() else {
-            self.tally
-                .add(Severity::Dropped, "table(s) without a layer");
+        // Each line and each cell gets a copy, so only what they read is kept.
+        let layer = node.child("layer").and_then(|layer| {
+            let name = layer.str_at(0).filter(|n| self.layer_index(n).is_some())?;
+            let mut items = vec![Node::Atom("layer".into()), Node::Str(name.into())];
+            if layer.has_flag("knockout") {
+                items.push(Node::Atom("knockout".into()));
+            }
+            Some(Node::List(items))
+        });
+        let Some(layer) = layer else {
+            self.tally.add(
+                Severity::Dropped,
+                "table(s) without a layer of the board (omitted)",
+            );
             return;
         };
         let Some(cells) = node.child("cells") else {
@@ -2258,7 +2305,7 @@ impl Reader {
         // The font is named by its own family, not by the spelling the text used, so a font that
         // texts call by several names is handed over once.
         let tf = TextFont::TrueType {
-            name: e.font.family.clone(),
+            name: self.copies.of(&e.font.family),
             bold: e.font.bold,
             italic: e.font.italic || synthetic.is_some() && exact.is_none(),
         };
@@ -2377,7 +2424,7 @@ impl Reader {
                             layer,
                             contour,
                             holes,
-                            owner: name.map(str::to_string),
+                            owner: self.copies.some(name),
                         });
                     }
                 }
@@ -2808,7 +2855,8 @@ impl Reader {
             );
             return;
         };
-        let names: Vec<&str> = ["layer", "layers"]
+        // Each name once: a name can stand for every layer of the board.
+        let names: BTreeSet<&str> = ["layer", "layers"]
             .iter()
             .filter_map(|key| zone.child(key))
             .flat_map(|l| l.args().iter().filter_map(Node::text))
@@ -3018,7 +3066,7 @@ impl Reader {
                             layer,
                             contour,
                             holes,
-                            owner: owner.map(str::to_string),
+                            owner: self.copies.some(owner),
                         });
                         continue;
                     }
@@ -3027,7 +3075,7 @@ impl Reader {
                         layer,
                         contour,
                         holes,
-                        net: net.clone(),
+                        net: self.copies.some(net.as_ref()),
                     });
                 }
             }
@@ -3050,12 +3098,8 @@ impl Reader {
                 );
             }
         }
-        let kept = self.pour(n, net.clone(), first..self.copper.len());
-        let copper: Vec<String> = self
-            .copper_layers_named(&names)
-            .into_iter()
-            .filter_map(|i| self.layers.get(i).map(|l| l.name.clone()))
-            .collect();
+        let kept = self.pour(n, self.copies.some(net.as_ref()), first..self.copper.len());
+        let copper = self.copper_layers_named(&names);
         // A zone on a mask or silkscreen layer has its note above.
         if filled == 0
             && copper.is_empty()
@@ -3084,13 +3128,25 @@ impl Reader {
             } else {
                 ", never filled"
             };
+            let mut named: Vec<&str> = copper
+                .iter()
+                .take(MAX_UNFILLED_LAYERS)
+                .filter_map(|i| self.layers.get(*i).map(|l| l.name.as_str()))
+                .collect();
+            if copper.len() > MAX_UNFILLED_LAYERS {
+                named.push("more");
+            }
             let what = format!(
                 "on {}, layer {}{why}",
                 net.as_ref()
                     .map_or_else(|| "no net".to_string(), |net| format!("net {net}")),
-                copper.join(" and ")
+                named.join(" and ")
             );
-            let count = self.unfilled.entry((what, kept, lost_fill)).or_default();
+            let mut key = (what, kept, lost_fill);
+            if self.unfilled.len() >= MAX_UNFILLED && !self.unfilled.contains_key(&key) {
+                key.0 = format!("on more nets and layers, whose names are omitted here{why}");
+            }
+            let count = self.unfilled.entry(key).or_default();
             *count = count.saturating_add(1);
         }
     }
@@ -3137,7 +3193,9 @@ impl Reader {
     /// The copper layers that a zone's layer names stand for, as indexes into `layers`.
     fn copper_layers_named(&self, names: &[&str]) -> BTreeSet<usize> {
         let mut layers = BTreeSet::new();
-        for &name in names {
+        // Each name once: `*.Cu` stands for every layer of the board.
+        let names: BTreeSet<&str> = names.iter().copied().collect();
+        for name in names {
             let named = |l: &Layer| {
                 l.kind == LayerKind::Copper
                     && l.name != ALL_COPPER
@@ -3466,15 +3524,16 @@ impl Reader {
         let footprint_index = self.components.len();
         let mut models = Vec::new();
         let mut hidden_models = Vec::new();
+        if let Some(file) =
+            first_model_file.filter(|f| !f.starts_with(crate::embedded_models::PREFIX))
+        {
+            self.tally.add_many(
+                Severity::Info,
+                format!("3D model file(s) named by the board, not stored in it: first {file}"),
+                fp.children("model").count(),
+            );
+        }
         for m in fp.children("model") {
-            if let Some(file) =
-                first_model_file.filter(|f| !f.starts_with(crate::embedded_models::PREFIX))
-            {
-                self.tally.add(
-                    Severity::Info,
-                    format!("3D model file(s) named by the board, not stored in it: first {file}"),
-                );
-            }
             if hidden(m) {
                 match self.hidden_model(m, &local_models, footprint_index) {
                     Some(link) if hidden_models.len() < 64 => hidden_models.push(link),
@@ -3701,7 +3760,7 @@ impl Reader {
                 component: self.components.len(),
                 details: VariantPart::default(),
                 variant: variant.to_string(),
-                designator: designator.to_string(),
+                designator: self.copies.of(designator),
                 board_dnp,
                 dnp: None,
                 value: None,
@@ -3865,7 +3924,7 @@ impl Reader {
             }
             None => (format!("fp{footprint_index}:{wanted}"), own?),
         };
-        if !self.models_used.iter().any(|m| m.id == id) {
+        if self.model_ids.insert(id.clone()) {
             let step = file.data.clone();
             self.models_used.push(EmbeddedModel {
                 id: id.clone(),
@@ -4380,9 +4439,11 @@ impl Reader {
             size_y: sy,
             polygon,
         };
+        let stacked = pad.child("padstack").is_some();
         let mut inner_layers: Vec<(usize, String)> = self
             .by_name
             .iter()
+            .filter(|_| stacked)
             .filter(|(name, _)| name.starts_with("In") && name.ends_with(".Cu"))
             .map(|(name, &index)| (index, name.clone()))
             .collect();
@@ -4390,17 +4451,26 @@ impl Reader {
         let inner: Vec<(usize, Vec<Contour>)> = inner_layers
             .into_iter()
             .filter_map(|(layer, name)| {
+                if self.pad_pieces == 0 {
+                    self.tally.add(Severity::Dropped, PAD_STACKS_SPENT);
+                    return None;
+                }
                 let shape = self.pad_stack(pad, shape_name, sx, sy, &name)?;
-                Some((
-                    layer,
-                    shape
-                        .contours()
-                        .iter()
-                        .map(|c| padshape::placed(c, copper_center, rotation_deg))
-                        .collect(),
-                ))
+                let contours: Vec<Contour> = shape
+                    .contours()
+                    .iter()
+                    .map(|c| padshape::placed(c, copper_center, rotation_deg))
+                    .collect();
+                if !self.pad_room(piece_count(&contours)) {
+                    self.tally.add(Severity::Dropped, PAD_STACKS_SPENT);
+                    return None;
+                }
+                Some((layer, contours))
             })
             .collect();
+        let inner_pieces = inner.iter().fold(0_usize, |sum, (_, contours)| {
+            sum.saturating_add(piece_count(contours))
+        });
         let all = self.layer_index(ALL_COPPER);
         let back_copper = self.layer_index("B.Cu");
         let net = self.stated_net(pad, true);
@@ -4427,12 +4497,44 @@ impl Reader {
         // KiCad opens the solder mask over a pad only on the faces whose mask the pad names
         // (`k10-mask-faces`). A drilled pad has both faces, a surface pad the one it lies on.
         let [top_named, bottom_named] = Self::mask_faces(pad);
-        for (nth, &layer) in targets.iter().enumerate() {
-            if nth > 0 {
+        let mut kept = false;
+        for &layer in &targets {
+            // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
+            // B.Cu alone is the back shape.
+            let (main, bottom) = match &stack {
+                Some(back) if Some(layer) == all => (&front, Some(back)),
+                Some(back) if Some(layer) == back_copper => (back, None),
+                _ => (&front, None),
+            };
+            let as_polygons = offset.is_some()
+                || main.polygon.is_some()
+                || bottom.is_some_and(|b| b.polygon.is_some());
+            if as_polygons && self.pad_pieces == 0 {
+                self.tally.add(Severity::Dropped, PAD_PIECES_SPENT);
+                continue;
+            }
+            let place = |p: &PadBack| -> Vec<Contour> {
+                p.contours()
+                    .iter()
+                    .map(|c| padshape::placed(c, copper_center, rotation_deg))
+                    .collect()
+            };
+            let outlines = as_polygons.then(|| (place(main), bottom.map(place)));
+            // The inner shapes are counted once above, and once more for each further copy.
+            let copied = if kept { inner_pieces } else { 0 };
+            let pieces = outlines.as_ref().map_or(0, |(shapes, back)| {
+                piece_count(shapes).saturating_add(back.as_deref().map_or(0, piece_count))
+            });
+            if !self.pad_room(pieces.saturating_add(copied)) {
+                self.tally.add(Severity::Dropped, PAD_PIECES_SPENT);
+                continue;
+            }
+            if kept {
                 self.further_layers.insert(self.copper.len());
             } else if outer {
                 self.outer_pads.insert(self.copper.len());
             }
+            kept = true;
             let side = self.layers.get(layer).and_then(|l| l.side);
             let through = drill.is_some() || Some(layer) == all;
             let covered = |face: Side, named: bool| {
@@ -4450,38 +4552,22 @@ impl Reader {
             if paste_of_footprint {
                 self.footprint_paste.insert(self.copper.len());
             }
-            // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
-            // B.Cu alone is the back shape.
-            let (main, bottom) = match &stack {
-                Some(back) if Some(layer) == all => (&front, Some(back)),
-                Some(back) if Some(layer) == back_copper => (back, None),
-                _ => (&front, None),
-            };
-            let as_polygons = offset.is_some()
-                || main.polygon.is_some()
-                || bottom.is_some_and(|b| b.polygon.is_some());
-            if as_polygons {
-                let place = |p: &PadBack| -> Vec<Contour> {
-                    p.contours()
-                        .iter()
-                        .map(|c| padshape::placed(c, copper_center, rotation_deg))
-                        .collect()
-                };
+            if let Some((shapes, back)) = outlines {
                 // A polygon pad has no turn of its own: its hole's turn is the pad's plus the
                 // hole's own.
                 let hole = hole.map(|h| h.turned(rotation_deg));
                 self.record_zone(pad);
                 self.copper.push(CopperItem::PolygonPad {
-                    number: number.clone(),
-                    net: net.clone(),
+                    number: self.copies.some(number.as_ref()),
+                    net: self.copies.some(net.as_ref()),
                     inner: inner.clone(),
-                    bottom: bottom.map(place),
+                    bottom: back,
                     layer,
                     at: center,
-                    shapes: place(main),
+                    shapes,
                     hole,
                     plated,
-                    owner: owner.map(str::to_string),
+                    owner: self.copies.some(owner),
                     tented,
                     mask_expansion: [margin, margin],
                 });
@@ -4489,8 +4575,8 @@ impl Reader {
             }
             self.record_zone(pad);
             self.copper.push(CopperItem::Pad {
-                number: number.clone(),
-                net: net.clone(),
+                number: self.copies.some(number.as_ref()),
+                net: self.copies.some(net.as_ref()),
                 inner: inner.clone(),
                 bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,
@@ -4501,7 +4587,7 @@ impl Reader {
                 rotation_deg,
                 hole,
                 plated,
-                owner: owner.map(str::to_string),
+                owner: self.copies.some(owner),
                 tented,
                 mask_expansion: [margin, margin],
             });
@@ -4577,7 +4663,7 @@ impl Reader {
                                 layer,
                                 contour: contour.clone(),
                                 holes: Vec::new(),
-                                owner: owner.map(str::to_string),
+                                owner: self.copies.some(owner),
                             });
                         }
                         kept = true;
@@ -4616,6 +4702,14 @@ impl Reader {
             }
         }
         whole
+    }
+
+    /// Takes the pieces of a pad's outlines from what the board has left. False when they do not
+    /// fit; after that no more are kept.
+    fn pad_room(&mut self, pieces: usize) -> bool {
+        let rest = self.pad_pieces.checked_sub(pieces);
+        self.pad_pieces = rest.unwrap_or(0);
+        rest.is_some()
     }
 
     /// Whether a pad names the solder mask of the top and of the bottom.
@@ -4720,7 +4814,7 @@ impl Reader {
                     layer,
                     contour: padshape::placed(&contour, at, rotation_deg),
                     holes: Vec::new(),
-                    owner: owner.map(str::to_string),
+                    owner: self.copies.some(owner),
                 });
             }
         }
@@ -5452,6 +5546,8 @@ pub(crate) fn read(
         barcode_budget: Default::default(),
         curve_budget: MAX_CURVE_PIECES,
         pad_curve_budget: MAX_PAD_CURVE_PIECES,
+        pad_pieces: MAX_PAD_PIECES,
+        copies: Copies::default(),
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
@@ -5483,6 +5579,7 @@ pub(crate) fn read(
         board_models: Vec::new(),
         model_budget: crate::embedded_models::MAX_TOTAL,
         models_used: Vec::new(),
+        model_ids: HashSet::new(),
         free_models: Vec::new(),
         fonts_used: Vec::new(),
         embedded: Vec::new(),
@@ -5578,6 +5675,7 @@ pub(crate) fn read(
                 format!("board item(s) of kind \"{other}\" (omitted)"),
             ),
         }
+        r.copies.check()?;
         if let Some(marks) = marks.as_mut() {
             let after = r.lengths();
             marks.item(item, before, after);
