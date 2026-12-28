@@ -53,6 +53,7 @@ mod aperture;
 mod assemble;
 mod component;
 mod design;
+mod design_mapping;
 mod drill;
 mod job;
 mod lands;
@@ -226,17 +227,7 @@ pub fn set_layers_mapped(
         .map(|f| job::read(&f.bytes))
         .transpose()
         .map_err(ReadError::Invalid)?;
-    let bottom = files
-        .iter()
-        .filter_map(|f| assemble::filename_function(&f.name))
-        .filter_map(|f| {
-            f.get(1)
-                .and_then(|n| n.strip_prefix('L'))
-                .and_then(|n| n.parse::<u32>().ok())
-        })
-        .max()
-        .unwrap_or(1)
-        .saturating_add(1);
+    let bottom = assemble::bottom_by_name(files.iter().map(|f| f.name.as_str()));
     let mut result = Vec::new();
     for f in files {
         let looks = assemble::looks(&f.bytes);
@@ -385,6 +376,53 @@ pub fn read_set_mapped(
     files: &[SetFile],
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
+    read_set_by_roles(entry, files, mapping, false)
+}
+
+/// [`read_set_for_design`] with explicit file roles. All that is not in a mapped file is as without
+/// the mapping ([`board_model::map_design`]), but for a file that had no role: it is read as what
+/// the mapping says it is. Two files may have one role when the mapping gives it to one of them.
+pub fn read_set_for_design_mapped(
+    entry: &str,
+    files: &[SetFile],
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, ReadError> {
+    read_set_by_roles(entry, files, mapping, true)
+}
+
+/// The job file that a read uses, as `assemble::read_set` chooses it: the entry when that is one,
+/// else the only one.
+fn job_of(entry: &str, files: &[SetFile]) -> Option<job::Job> {
+    let mut jobs: Vec<(&str, job::Job)> = files
+        .iter()
+        .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
+        .filter_map(|f| Some((f.name.as_str(), job::read(&f.bytes).ok()?)))
+        .collect();
+    if jobs.iter().any(|(name, _)| *name == entry) {
+        jobs.retain(|(name, _)| *name == entry);
+    } else if jobs.len() > 1 {
+        jobs.clear();
+    }
+    jobs.pop().map(|(_, job)| job)
+}
+
+/// The note for a mapped solder mask that does not say what it draws.
+fn unstated_polarity(name: &str) -> board_model::Note {
+    board_model::Note {
+        severity: board_model::Severity::Info,
+        message: format!(
+            "{name} states no polarity (.FilePolarity): what it draws was read as the openings of \
+             the solder mask"
+        ),
+    }
+}
+
+fn read_set_by_roles(
+    entry: &str,
+    files: &[SetFile],
+    mapping: &board_model::LayerMap,
+    design: bool,
+) -> Result<ReadOutcome, ReadError> {
     check_set(files)?;
     let mut files = files.to_vec();
     // A source naming a purpose matches no Gerber file (a file has no purpose): a note, as in
@@ -418,25 +456,25 @@ pub fn read_set_mapped(
         })
         .map(|(_, (name, role))| (name, role))
         .collect();
-    // Files whose polarity the job file states: a mapping leaves that as it is. As in
-    // `assemble::read_set`, the job file is the entry when that is one, else the only one.
-    let mut jobs: Vec<(&str, job::Job)> = files
-        .iter()
-        .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
-        .filter_map(|f| Some((f.name.as_str(), job::read(&f.bytes).ok()?)))
-        .collect();
-    if jobs.iter().any(|(name, _)| *name == entry) {
-        jobs.retain(|(name, _)| *name == entry);
-    } else if jobs.len() > 1 {
-        jobs.clear();
-    }
-    let job_polarity: std::collections::BTreeSet<String> = jobs
+    let job = job_of(entry, &files);
+    // What applies to the finished board of a design: all this read does with those files is to
+    // draw them.
+    let plan = if design {
+        design_mapping::plan(entry, &files, job.as_ref(), &effective)?
+    } else {
+        design_mapping::Plan::default()
+    };
+    // Files whose polarity the job file states: a mapping leaves that as it is.
+    let job_polarity: std::collections::BTreeSet<String> = job
         .into_iter()
-        .flat_map(|(_, j)| j.files)
+        .flat_map(|j| j.files)
         .filter(|f| f.polarity.is_some())
         .map(|f| f.path.to_ascii_lowercase())
         .collect();
     for (name, role) in effective.iter().copied() {
+        if plan.later.contains(name) {
+            continue;
+        }
         let f = files
             .iter_mut()
             .find(|f| f.name == *name)
@@ -517,28 +555,60 @@ pub fn read_set_mapped(
                 .is_none()
         {
             polarity = "%TF.FilePolarity,Negative*%\n";
-            notes.push(board_model::Note {
-                severity: board_model::Severity::Info,
-                message: format!(
-                    "{name} states no polarity (.FilePolarity): what it draws was read as the \
-                     openings of the solder mask"
-                ),
-            });
+            notes.push(unstated_polarity(name));
         }
         // Place the explicit role last so it replaces an existing file attribute.
         let text = String::from_utf8_lossy(&f.bytes).replace("M02*", "");
         f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\n{polarity}M02*\n").into_bytes();
     }
     // A drill file that is given its holes here is this board's, whatever its name.
-    let drills_given = effective
-        .iter()
-        .filter(|(_, role)| matches!(role.as_str(), "plated-holes" | "unplated-holes"))
-        .map(|(name, _)| name.as_str())
-        .collect();
+    let given = assemble::Given {
+        drills: effective
+            .iter()
+            .filter(|(_, role)| matches!(role.as_str(), "plated-holes" | "unplated-holes"))
+            .map(|(name, _)| name.as_str())
+            .collect(),
+        drawn: plan.drawn.iter().map(|(n, o)| (n.as_str(), *o)).collect(),
+    };
     check_set(&files)?;
-    let mut outcome = assemble::read_set(entry, &files, false, &drills_given)?;
+    let mut outcome = assemble::read_set(entry, &files, design, &given)?;
+    for f in &files {
+        let opens = plan.drawn.get(&f.name) == Some(&true);
+        if opens
+            && !job_polarity.contains(&f.name.to_ascii_lowercase())
+            && layer::attributes(&f.bytes).is_ok_and(|l| l.polarity.is_none())
+        {
+            notes.push(unstated_polarity(&f.name));
+        }
+    }
     outcome.notes.extend(notes);
+    if !plan.later.is_empty() {
+        let entries = effective.iter().filter(|(n, _)| plan.later.contains(*n));
+        let entries = entries.map(|(name, role)| (name.to_string(), role.to_string()));
+        let later = board_model::LayerMap(entries.collect());
+        let listed = set_layers(&files)?;
+        // The board names an inner copper layer by its place, and the listing by its file.
+        let copper = listed.iter().filter(|row| plan.later.contains(&row.name));
+        let listed_names = copper
+            .filter_map(|row| {
+                let board_model::DrawnAs::Copper(Some(number)) = row.drawn_as else {
+                    return None;
+                };
+                let layer = outcome.board.layers.get(number.checked_sub(1)?)?;
+                Some((layer.name.clone(), row.name.clone()))
+            })
+            .collect();
+        let how = board_model::DesignMapping {
+            listed_names,
+            ..Default::default()
+        };
+        board_model::map_design(&mut outcome, &listed, &later, how)?;
+    }
     for (name, role) in effective {
+        // `map_design` has said it for those.
+        if plan.later.contains(name) {
+            continue;
+        }
         outcome.notes.push(board_model::Note {
             severity: board_model::Severity::Info,
             message: format!("{name} drawn as {role} (mapping)"),

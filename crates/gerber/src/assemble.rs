@@ -80,7 +80,7 @@ pub(crate) enum Role {
 }
 
 impl Role {
-    fn key(&self) -> Option<String> {
+    pub(crate) fn key(&self) -> Option<String> {
         match self {
             Role::Copper { number, .. } => Some(format!("copper layer L{number}")),
             Role::Mask(s) => Some(format!("{} solder mask", side_name(*s))),
@@ -184,7 +184,7 @@ pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<Strin
 
 /// Where a layer file's role comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RoleSource {
+pub(crate) enum RoleSource {
     /// The file's own `.FileFunction`, or the job file.
     Stated,
     /// Altium's copper position comment.
@@ -195,7 +195,7 @@ enum RoleSource {
 /// The file function of a layer file, from the first source that has one: the file itself, its
 /// entry in the job file, Altium's own copper position (which beats a file-name guess), its name.
 /// The names of drawings count only for a `design` read, which keeps them.
-fn function_of(
+pub(crate) fn function_of(
     file: &LayerFile,
     name: &str,
     job: Option<&job::JobFile>,
@@ -214,7 +214,7 @@ fn function_of(
 }
 
 /// Whether a file of another board, by the `.ProjectId` both state.
-fn another_board(mine: Option<&String>, theirs: Option<&String>) -> bool {
+pub(crate) fn another_board(mine: Option<&String>, theirs: Option<&String>) -> bool {
     mine.zip(theirs).is_some_and(|(m, t)| m.trim() != t.trim())
 }
 
@@ -349,15 +349,39 @@ fn names(list: &[String]) -> String {
     list.join(", ")
 }
 
+/// The number of the bottom copper layer, by the inner layers that these file names tell.
+pub(crate) fn bottom_by_name<'a>(names: impl Iterator<Item = &'a str>) -> u32 {
+    names
+        .filter_map(filename_function)
+        .filter_map(|f| {
+            f.get(1)
+                .and_then(|n| n.strip_prefix('L'))
+                .and_then(|n| n.parse::<u32>().ok())
+        })
+        .max()
+        .unwrap_or(1)
+        .saturating_add(1)
+}
+
+/// What the user says of the files.
+#[derive(Debug, Default)]
+pub(crate) struct Given<'a> {
+    /// The drill files that are this board's.
+    pub drills: BTreeSet<&'a str>,
+    /// The drawing files that a layer mapping moves to another role after a design read, and
+    /// whether each is drawn as the openings of a solder mask (see [`crate::design_mapping`]). One
+    /// that a design leaves out is drawn all the same.
+    pub drawn: BTreeMap<&'a str, bool>,
+}
+
 /// Reads one board's fab files. `entry` is the file the user gave (a job file or an X2
 /// Gerber), one of `files`.
 /// `design` adds what only a design file keeps (see [`crate::read_set_for_design`]).
-/// `drills_given` names the drill files that the user says are this board's.
 pub(crate) fn read_set(
     entry: &str,
     files: &[SetFile],
     design: bool,
-    drills_given: &BTreeSet<&str>,
+    given: &Given<'_>,
 ) -> Result<ReadOutcome, ReadError> {
     let mut notes = Notes(Vec::new());
     let entry_file = files
@@ -436,7 +460,12 @@ pub(crate) fn read_set(
                     let function =
                         function_of(&own, &f.name, job_function(&f.name), design).map(|(f, _)| f);
                     // A design file keeps some layers that the solid of a board does not use.
-                    if design && function.as_deref().and_then(design::meaning).is_some() {
+                    let kept = function.as_deref().and_then(design::meaning).is_some()
+                        || given.drawn.contains_key(f.name.as_str())
+                            && function
+                                .as_deref()
+                                .is_none_or(|f| matches!(role(f), None | Some(Role::Unused(_))));
+                    if design && kept {
                         return Ok(None);
                     }
                     if function
@@ -507,17 +536,15 @@ pub(crate) fn read_set(
     let mut commented = Vec::new();
     // Files whose role came from their name: they state no polarity either.
     let mut named_files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let bottom = read
-        .iter()
-        .filter_map(|r| filename_function(&r.name))
-        .filter_map(|f| {
-            f.get(1)
-                .and_then(|n| n.strip_prefix('L'))
-                .and_then(|n| n.parse::<u32>().ok())
-        })
-        .max()
-        .unwrap_or(1)
-        .saturating_add(1);
+    let bottom = bottom_by_name(read.iter().map(|r| r.name.as_str()));
+    // Whether a file that a mapping draws on a solder mask shows the openings: mask artwork does,
+    // unless it says otherwise (docs/gerber-sources.md).
+    let shows_openings = |name: &str, file: &LayerFile| {
+        file.polarity
+            .clone()
+            .or_else(|| job_function(name).and_then(|f| f.polarity.clone()))
+            .is_none_or(|p| p.eq_ignore_ascii_case("negative"))
+    };
     let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // A drawing without a role that turns out to be the outline.
     let mut found: Option<(String, LayerFile, usize)>;
@@ -554,7 +581,33 @@ pub(crate) fn read_set(
                         function
                     },
                 );
-                let Some(role) = function.as_deref().and_then(role) else {
+                let own = function.as_deref().and_then(role);
+                let moved = given.drawn.get(r.name.as_str()).copied();
+                let left_out = matches!(own, None | Some(Role::Unused(_)));
+                if moved.is_some() && left_out {
+                    let meaning = function.as_deref().and_then(design::meaning);
+                    let negative = if moved == Some(true) {
+                        !shows_openings(&r.name, l)
+                    } else {
+                        l.polarity
+                            .clone()
+                            .or_else(|| job_function(&r.name).and_then(|f| f.polarity.clone()))
+                            .is_some_and(|p| p.eq_ignore_ascii_case("negative"))
+                    };
+                    extras.push(design::Extra {
+                        meaning: meaning.unwrap_or(design::Meaning {
+                            kind: LayerKind::Other,
+                            side: None,
+                            purpose: None,
+                        }),
+                        name: r.name.as_str(),
+                        file: l.as_mut(),
+                        negative,
+                        moves: true,
+                    });
+                    continue;
+                }
+                let Some(role) = own else {
                     no_role.push(r.name.clone());
                     continue;
                 };
@@ -584,6 +637,7 @@ pub(crate) fn read_set(
                         name: r.name.as_str(),
                         file: l.as_mut(),
                         negative,
+                        moves: false,
                     });
                     continue;
                 }
@@ -623,7 +677,7 @@ pub(crate) fn read_set(
         }
         let stated = entry_project.is_some() && file.project.is_some();
         if stated
-            || drills_given.contains(name)
+            || given.drills.contains(name)
             || job_function(name).is_some()
             || other_boards.is_empty()
         {
@@ -1213,6 +1267,7 @@ pub(crate) fn read_set(
         // openings, which are where a negative mask image is dark.
         let want_image = match role {
             Role::Mask(_) => negative,
+            Role::Legend(_) if given.drawn.get(name) == Some(&true) => shows_openings(name, file),
             Role::Copper { .. } | Role::Legend(_) => !negative,
             Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {
                 continue;

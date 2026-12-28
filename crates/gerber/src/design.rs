@@ -68,6 +68,9 @@ pub(crate) struct Extra<'a> {
     pub name: &'a str,
     pub file: &'a mut LayerFile,
     pub negative: bool,
+    /// A layer mapping gives the file another role after the read, so an opening that is a pad's
+    /// shape is drawn too, and the pad has no paste.
+    pub moves: bool,
 }
 
 /// What a `.FileFunction` means to a design file, when it is one of those kept (Layer Format
@@ -754,7 +757,7 @@ pub(crate) fn add(
                 }
             };
             let owner = tie(part);
-            if paste {
+            if paste && !extra.moves {
                 if let Some(index) = pads.take(top, &group) {
                     board.pad_paste.insert(index, PadPaste::Own(0.0));
                     continue;
