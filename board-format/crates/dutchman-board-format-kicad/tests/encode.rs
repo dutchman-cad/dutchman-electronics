@@ -611,8 +611,8 @@ fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
     assert_eq!(
         about[0].field_paths,
         [
-            "/boards/b/routes/stray",
-            "/boards/b/vias/through/padstack/layers/a-unused"
+            format!("/boards/{id}/routes/stray"),
+            format!("/boards/{id}/vias/through/padstack/layers/a-unused")
         ]
     );
     assert!(has_note(&notes, &format!("/boards/{id}/routes/stray")));
