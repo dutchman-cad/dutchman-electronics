@@ -614,3 +614,28 @@ fn a_pour_that_crosses_itself_keeps_every_lobe_and_says_so() {
     ]);
     assert!(!said(&out, "crosses itself"), "{:?}", out.notes);
 }
+
+/// The limits on crossings are for hostile outlines: none of our own boards comes near them.
+#[test]
+fn no_pour_of_our_own_boards_is_left_out_for_its_crossings() {
+    let boards = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/boards/fusion");
+    let (mut read, mut pours) = (0, 0);
+    for folder in std::fs::read_dir(boards).unwrap() {
+        let folder = folder.unwrap().path();
+        if !folder.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(&folder).unwrap() {
+            let file = file.unwrap().path();
+            if file.extension().is_none_or(|e| e != "brd") {
+                continue;
+            }
+            let bytes = std::fs::read(&file).unwrap();
+            let out = Eagle.read(&bytes).unwrap();
+            assert!(!said(&out, "too many times"), "{}", file.display());
+            read += 1;
+            pours += bytes.windows(8).filter(|w| *w == b"<polygon").count();
+        }
+    }
+    assert!(read > 0 && pours > 0);
+}
