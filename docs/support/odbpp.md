@@ -154,6 +154,16 @@ These fixture checks do not establish a measured worst difference for arbitrary 
 The default 1.6 mm stack and archive size limits above are implementation choices,
 not measured accuracy bounds.
 
+## Pads, unplaced parts, and tented vias
+
+Pads with cut corners, custom outlines, and trapezoid shapes keep their part and number. Turned bottom
+pads and slots are read. Copper beside its hole stays with that hole, and drilled outline pads on several
+copper layers become one pad in a conversion. Stack values that we cannot read get notes.
+
+A part marked not to be populated keeps that mark in a conversion, and packages leave its body out. Where
+a side has no solder mask layer, we use the job's tenting mark for its vias. A mask opening takes
+precedence, with a note when it contradicts the mark.
+
 ## Neutral-model coverage
 
 We use the [coverage labels](coverage.md) for this compact inventory.

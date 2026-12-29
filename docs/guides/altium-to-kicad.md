@@ -137,6 +137,7 @@ These files belong together. When you move the board, move all of them:
 | `board.kicad_pro` | Net classes, the smallest allowed sizes, and the project's parameters |
 | `board.kicad_dru` | Rules for one net or one net class. It's there only when your board has such rules |
 | `3dmodels` | A folder with the 3D models. It's there only when parts have a body |
+| `board.board-data.json` | What the connectors, LEDs, buttons, and other controls do ([board data](../board-data.md)). KiCad doesn't need it. It's there only when your board has something to put in it |
 
 There is no schematic. We convert the board only.
 

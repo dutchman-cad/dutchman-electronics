@@ -49,6 +49,20 @@ pour element exists.
 `convert` reads more than a plain read: courtyards, fabrication notes, notes, solder paste,
 copper text, and round or slotted holes without plating. See the [element and field table](../neutral-format/tscircuit-to-kicad.md).
 
+## Between KiCad and Circuit JSON
+
+- **Keepouts of a part** stay with their part: in KiCad they stand inside its footprint, and in Circuit
+  JSON they name the part. A keepout also keeps its name. If a part is left out, a note says that its
+  keepouts lost their owner. A LibrePCB keepout inside a footprint names its part too.
+- **A pad with a different shape on some layers** is stored in Circuit JSON as a plated hole with
+  surface pads over it. We join them into one pad again only where the copper stays exactly the same;
+  otherwise they stay apart, with a note that names the pad.
+- **A knockout text** stays a text that can be edited. The other program draws it in its own letters and
+  chooses the size of the box, and a note says so.
+- The line spacing of a text with one line is not reported as lost.
+- A hole, cutout, copper pour, or pad in a Circuit JSON file with a size of zero or less is left out and
+  counted in a note.
+
 ## Element types on our test boards
 
 These are all the `type` values in the Circuit JSON boards under

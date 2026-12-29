@@ -23,6 +23,11 @@ No. Your file is only read. The program also refuses to write over the board tha
 | ODB++ | The folder, or a ZIP or TGZ file |
 | tscircuit | `.circuit.json`, or `.tsx` |
 | EasyEDA Standard | `.json`, but only the board's outline and cutouts so far |
+| LibrePCB | The project folder, `.lpp`, `board.lp`, or `.lppz` |
+| GenCAD 1.4 | `.cad` |
+| Fritzing | `.fzz` or `.fz` |
+
+For the last three, read [LibrePCB, GenCAD, and Fritzing](librepcb-gencad-fritzing.md) first.
 
 The program looks at what is in the file, not only at its name.
 
@@ -35,7 +40,8 @@ board in KiCad and export them there.
 ## 5. Does the schematic come along?
 
 No. We convert the board only. Without a schematic, KiCad can't compare the two, but you can still
-change the board and make files for the board maker.
+change the board and make files for the board maker. For a KiCad schematic, the command
+`schematic board.kicad_sch` lists its parts and nets. It converts nothing.
 
 ## 6. Which KiCad version do I need?
 
@@ -53,8 +59,11 @@ These are the usual reasons, and the report names the parts:
 
 - The board only links the model, and we can't find that file.
 - The model isn't a STEP file.
-- The part comes from a format without 3D models: Gerber, IPC-2581, or ODB++. In an Eagle `.brd` file,
-  they aren't included either.
+- The part comes from a format without 3D models: Gerber, IPC-2581, ODB++, or GenCAD. In an Eagle
+  `.brd` file, they aren't included either, and we don't read them from LibrePCB.
+
+You can give parts your own STEP files with [a table](../../README.md#your-own-table-of-3d-models)
+and `--model-map`.
 
 ## 9. Why do the letters look different?
 
@@ -94,7 +103,7 @@ read are missing there, and the report names them.
 
 ## 15. I have a project with several boards. How do I pick one?
 
-Give the project file, and name the board with `--board`:
+For an Altium or LibrePCB project, give the project, and name the board with `--board`:
 
 ```sh
 ./dutchman-electronics convert product.PrjPcb --board main --to kicad --out main.kicad_pcb --notes

@@ -69,6 +69,17 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 We count each via on every copper layer of its resolved span, including through,
 blind, and buried vias. We also count a via on Multi-Layer when stored there.
 
+## Pads and mask openings
+
+- **A pad with a size below zero** keeps its hole and has no copper, and a warning names it.
+- **A pad beside its hole:** copper that is not centered on its hole is read at its own place, shifted along
+  x, y, or both and turned with the pad, on the top and on the bottom. A pad without a hole is read at the
+  place of its copper. Notes count both. When a file states a shift that differs between layers, the pad
+  stays centered and a warning names it.
+- **Pads on Top Solder or Bottom Solder** are openings in that mask. A polygon pad with a negative mask
+  expansion, such as a rounded pad beside its hole, has its opening shrunk, or none when nothing is
+  left, if its outline is convex.
+
 ## Neutral-model coverage
 
 We use the [coverage labels](coverage.md) for this compact inventory.

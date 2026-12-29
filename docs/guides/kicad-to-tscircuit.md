@@ -35,6 +35,7 @@ You get:
 |---|---|
 | `board.circuit.json` | The board |
 | `board.circuit.json.notes.json` | Every note, in full |
+| `board.board-data.json` | What the connectors and controls do ([board data](../board-data.md)), when the board has any |
 | `3dmodels` | The 3D models as STEP files, when the board has any that we can read |
 
 Keep the folder `3dmodels` beside the `.circuit.json` file, which links the models by a path from its
@@ -61,7 +62,9 @@ The report has a line for each kind of thing below that your board uses.
 | Design variants | The board without variants | `assembly variants` in the report |
 | Fields of a part, besides its value, footprint, and manufacturer part number | Nothing | The report counts them |
 | Fonts, pen width, bold, and italic | tscircuit's own font | Letters look different |
-| Filling, capping, and plugging of single vias | Nothing | The report counts them |
+| Filling, capping, plugging, and covering of single vias | At most that every via is plugged | A note names each setting that a via loses |
+| A keepout that doesn't keep out both vias and pours, or that keeps out only parts or only pads | Nothing | `keepouts` in the report |
+| The library in front of a footprint's name | Nothing | `component footprint` in the report |
 | Square plated holes | Nothing: the pad is left out | The pad is in the report. Look at each one |
 | Locks | Nothing | The report counts them |
 

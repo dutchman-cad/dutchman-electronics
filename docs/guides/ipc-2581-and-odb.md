@@ -64,9 +64,10 @@ For ODB++, name the ZIP file, the TGZ file, or the folder of the job instead of 
 | Copper layers, their order, and their thickness | Zones: their copper is there as fixed shapes |
 | Tracks and arcs with their nets | Design rules and net classes |
 | Vias: through, blind, and buried | 3D models |
-| Pads with their numbers, nets, and holes | Materials of the layers between the copper |
+| Pads with their numbers, nets, and holes | For IPC-2581, materials of the layers between the copper |
 | Parts with their names, places, and values | Order data of the parts list |
-| Silkscreen, mask openings, and solder paste | Assembly and other documentation drawings |
+| Silkscreen, mask openings, and solder paste | |
+| Courtyard, assembly, and other documentation drawings, and the outlines of packages | |
 
 The report counts what was in the file and isn't in the new board. When a note says that a missing
 piece can open a net, look at that net first.

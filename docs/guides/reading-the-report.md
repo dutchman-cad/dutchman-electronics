@@ -65,6 +65,8 @@ Two more parts can follow:
 
 - **`Also noted:`** Nothing is lost here. Read it once: it can say that a value wasn't in your file and
   which one was used.
+- **`In the board data:`** These lines are about the file `board.board-data.json`, which says what the
+  connectors, LEDs, and controls do ([board data](../board-data.md)). They don't change the board.
 - **`In the source file itself:`** Copper of two nets already touches in your own file. The line gives
   the nets, the layer, and a place in millimeters. Check it in the program that you designed the board
   in. A net tie that you made on purpose is listed too.
@@ -93,7 +95,7 @@ At the end of the file, `loss_counts` counts all notes by how serious they are:
 These counts can differ from the number in the first line of the report. The report counts a thing
 once, even when several notes are about it.
 
-One of our own test boards, `k10-project-rules.kicad_pcb`, has a file with custom rules beside it.
+One of our own test boards, `k10-custom-rules.kicad_pcb`, has a file with custom rules beside it.
 Its note reads, in part:
 
 ```json
@@ -102,7 +104,7 @@ Its note reads, in part:
   "severity": "Dropped",
   "stage": "decode",
   "count": 1,
-  "message": "The custom design rules in k10-project-rules.kicad_dru are not carried over. To keep them, copy k10-project-rules.kicad_dru next to the new KiCad board and give it that board's name, ending in .kicad_dru"
+  "message": "The custom design rules in k10-custom-rules.kicad_dru are not carried over. To keep them, copy k10-custom-rules.kicad_dru next to the new KiCad board and give it that board's name, ending in .kicad_dru"
 }
 ```
 

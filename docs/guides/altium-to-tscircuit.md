@@ -26,6 +26,9 @@ Mac and Linux:
 If you have the project file (`.PrjPcb`), copy it into the same folder, and keep the board's own file
 name. The texts on the board then get the project's parameters.
 
+You may also get `board.board-data.json`, which says what the connectors and controls do
+([board data](../board-data.md)).
+
 Keep the folder `3dmodels`, when there is one, beside the `.circuit.json` file. A tscircuit tool must
 run in that folder, or be told where it is, to find the models.
 
@@ -50,7 +53,7 @@ The report has a line for each kind of thing below that your board uses.
 | Assembly variants of the project | The board without variants | `assembly variants` in the report |
 | Fonts, pen width, bold, and italic | tscircuit's own font | Letters look different |
 | Square plated holes | Nothing: the pad is left out | The pad is in the report. Look at each one |
-| Filling, capping, and plugging of single vias | Nothing | A note counts the vias |
+| Filling, capping, plugging, and covering of single vias | At most that every via is plugged | A note names each setting that a via loses |
 
 Arcs in tracks and outlines become short straight lines. They are at most 0.0001 mm from the arc,
 and the report calls them `(approximated)`.
