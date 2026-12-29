@@ -113,11 +113,36 @@ warning counts the pads. Two-layer boards are not affected.
 
 Not measured, so an assumption until a test board shows it:
 
-- Square, octagon, and long pads are also round inside, with the same diameter rule.
-  We requested a test board. An offset pad's inner ring, too, lies around the drill, not
-  around the middle of its outer shape.
+- An offset pad's inner ring lies around the drill, not around the middle of its outer
+  shape.
 - A saved diameter below the inner rule also takes the rule, as vias do.
 - Fusion and Eagle 9.7 do the same as 9.2.2. They do for vias.
+
+RAMBo 1.3L (CC BY-SA 3.0, saved by Eagle 6.5.0; see the provenance log) shows that square,
+octagon, and long pads are round inside too, by the same rule. It also shows the outer
+layers. Its outer rules are 0.25, 12mil, and 12mil on both sides, so each ring is the drill
+plus 2 x 0.3048 mm:
+
+| Shape | Drill, mm | Saved, mm | Drawn on GTL and GBL, mm | Ring by the outer rule, mm |
+|---|---|---|---|---|
+| Round | 1.016 | none | 1.626 | 1.626 |
+| Round | 2.2 | none | 2.809 | 2.810 |
+| Round | 0.7 | 1.27 | 1.311 | 1.310 |
+| Octagon | 0.95 | 1.55 | 1.560 | 1.560 |
+| Octagon | 0.95 | 1.6764 | 1.676 | 1.560 |
+| Long | 1.016 | none | 1.626 wide, 3.251 long | 1.626 |
+| Long | 1.397 | none | 2.007 wide, 4.013 long | 2.007 |
+
+So a pad's outer diameter is the larger of the saved one and drill + 2 x clamp(drill x
+`rvPadTop`, `rlMinPadTop`, `rlMaxPadTop`), and a long pad's length follows from that
+diameter. We use this for boards saved before 9.7. From 9.7 on, we keep a saved diameter, as
+we do for vias, and use the rule only where none is saved.
+
+Not measured, so an assumption: a ring between the two limits (the inner rings and the vias
+do follow the ratio), and Eagle 9.7 and Fusion. The model holds one size for both sides, so
+a pad has the top rule's ring; where the bottom rule differs or is missing, a warning counts
+the pads. Without a readable top rule, a pad without a diameter gets 1.5 times its drill,
+with a note.
 
 ## Signal copper and placed pads
 
@@ -155,8 +180,8 @@ Electronics test boards add the long pad, which we read as an oval (see
 
 Tiny AVR Programmer, Qwiic Joystick, and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not
-supply a resolved size. We approximate these as 1.5 times drill and count that
-assumption in an Info note. Each through pad is one pad on a layer that
+supply a resolved size. They get the ring of the outer rule ("Pad rings" above), and an
+Info note counts them. Each through pad is one pad on a layer that
 stands for all copper, as in the other readers, with a round plated drill.
 
 OpenLog, Qwiic Joystick, and LiPo Fuel Gauge signal polygons contain only vertex
