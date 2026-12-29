@@ -15,7 +15,8 @@ from unittest import mock
 SCRIPT = Path(__file__).resolve().parents[1] / 'kicad_acceptance.py'
 SPEC = importlib.util.spec_from_file_location('kicad_acceptance', SCRIPT)
 check = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(check)
+with mock.patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
+    SPEC.loader.exec_module(check)
 
 BOARDS = SCRIPT.parents[1] / 'crates/kicad-pcb/tests/boards'
 UNUSED = (SCRIPT.parents[1] / 'board-format/crates/dutchman-board-format-kicad/tests/data'
@@ -3483,6 +3484,340 @@ class SharperTests(unittest.TestCase):
         for a, b in zip(corners, corners[1:] + corners[:1]):
             outline.line(a, b)
         return outline
+
+
+class RefillAdditionTests(unittest.TestCase):
+    """We accept only the exact addition that an own-net refill note explains."""
+
+    @staticmethod
+    def rectangle(left, bottom, right, top):
+        return [(left, bottom), (right, bottom), (right, top), (left, top)]
+
+    @staticmethod
+    def zone(outlines, boundary=None, net='GND', layer='F.Cu', priority=0):
+        boundary = boundary or RefillAdditionTests.rectangle(0, 0, 12, 10)
+
+        def polygon(kind, points):
+            return f'({kind} (pts {" ".join(f"(xy {x} {-y})" for x, y in points)}))'
+
+        return (f'(zone (net "{net}") (layer "{layer}") (priority {priority}) '
+                f'(min_thickness 0.1) (fill yes) {polygon("polygon", boundary)} '
+                f'{" ".join(polygon("filled_polygon", points) for points in outlines)})')
+
+    @staticmethod
+    def track(net='GND', layer='F.Cu'):
+        return (f'(segment (start 10.12 0) (end 10.12 -10) (width 0.1) '
+                f'(layer "{layer}") (net "{net}"))')
+
+    def setUp(self):
+        self.saved = [self.rectangle(0, 0, 10, 10)]
+        self.grown = [self.rectangle(0, 0, 10.24, 10)]
+        self.data = {**board(), 'zones': {'z': {
+            'net': {'state': 'net', 'id': 'n2'}, 'layers': ['top'],
+            'boundary': [square(0, 0, 12, 10)], 'fill': {}, 'clearance': 0.2, 'min_width': 0.127,
+            'thermal': {'mode': 'relief', 'gap': 0.2}}}}
+        self.note = {'message': check.OWN_NET_REFILL_NOTE, 'severity': 'info',
+                     'paths': ['/boards/b/zones/z']}
+
+    def compare(self, again=None, notes=None, items=None, before=None, extra=()):
+        items = [self.track()] if items is None else items
+        written = kicad(LAYERS, *items, before or self.zone(self.saved), *extra)
+        refilled = kicad(LAYERS, *items, self.zone(self.grown) if again is None else again, *extra)
+        notes = [self.note] if notes is None else notes
+        additions = check.refill_additions('b', self.data, notes, written, refilled)
+
+        def unasked():
+            self.fail('an own-net refill must not ask for a finer fill')
+
+        return check.compare_refill(written, refilled, unasked, additions=additions).result()
+
+    def test_only_adds_beside_its_own_track(self):
+        result = self.compare()
+        self.assertEqual((result['result'], result['wrong']), ('noted', []))
+        self.assertIn('102.400 mm2', result['noted'][0])
+        self.assertIn('a note names z', result['noted'][0])
+        self.assertEqual(check.Losses([self.note]).paths, set())
+
+    def test_an_extra_half_square_millimeter_far_from_own_items_is_wrong(self):
+        far = self.grown + [self.rectangle(11.2, 8, 11.7, 9)]
+        result = self.compare(again=self.zone(far))
+        self.assertEqual(result['result'], 'wrong')
+        self.assertIn('beyond its own-net', result['wrong'][0])
+
+    def test_losses_are_wrong_even_with_a_larger_total_or_a_narrow_copper_note(self):
+        narrower = {'message': check.REFILL_NOTE, 'paths': ['/boards/b/zones/z']}
+        for points in (self.rectangle(0.1, 0, 10, 10),
+                       self.rectangle(0.1, 0, 10.24, 10),
+                       self.rectangle(0.24, 0, 10.24, 10)):
+            with self.subTest(points=points):
+                result = self.compare(again=self.zone([points]), notes=[self.note, narrower])
+                self.assertEqual(result['result'], 'wrong')
+                self.assertIn('loses saved copper', result['wrong'][0])
+
+    def test_the_exact_zone_and_cause_need_the_note(self):
+        for notes in ([], [{**self.note, 'paths': ['/boards/b/zones/other']}],
+                      [{**self.note, 'paths': ['/boards/other/zones/z']}],
+                      [{**self.note, 'paths': ['/boards/b/zones/z/boundary']}],
+                      [{**self.note, 'message': 'a refill changes the copper'}],
+                      [{**self.note, 'message': check.REFILL_NOTE}]):
+            with self.subTest(notes=notes):
+                self.assertEqual(self.compare(notes=notes)['result'], 'wrong')
+        # The note must also match the actual zone's outline and priority.
+        self.data['zones']['z']['boundary'] = [square(20, 0, 32, 10)]
+        self.assertEqual(self.compare()['result'], 'wrong')
+        self.data['zones']['z']['boundary'] = [square(0, 0, 12, 10)]
+        self.data['zones']['z']['priority'] = 1
+        self.assertEqual(self.compare()['result'], 'wrong')
+
+    def test_other_nets_layers_and_pads_authorize_no_addition(self):
+        pad = ('(footprint "f" (at 10.12 -5) (layer "F.Cu") '
+               '(pad "1" smd rect (at 0 0) (size 1 10) (layers "F.Cu") (net "GND")))')
+        for items in ([], [self.track(net='sig')], [self.track(layer='B.Cu')], [pad]):
+            with self.subTest(items=items):
+                self.assertEqual(self.compare(items=items)['result'], 'wrong')
+
+    def test_track_arcs_have_a_conservative_reach(self):
+        arc = ('(arc (start 10.12 0) (mid 10.2 -5) (end 10.12 -10) '
+               '(width 0.1) (layer "F.Cu") (net "GND"))')
+        self.assertEqual(self.compare(items=[arc])['result'], 'noted')
+        far = self.grown + [self.rectangle(10.55, 4, 10.65, 6)]
+        self.assertEqual(self.compare(again=self.zone(far), items=[arc])['result'], 'wrong')
+
+    def test_addition_must_stay_inside_the_outline(self):
+        self.data['zones']['z']['boundary'] = [square(0, 0, 10, 10)]
+        edge = self.rectangle(0, 0, 10, 10)
+        result = self.compare(before=self.zone(self.saved, boundary=edge),
+                              again=self.zone(self.grown, boundary=edge))
+        self.assertEqual(result['result'], 'wrong')
+        self.assertIn('outside the zone outline', result['wrong'][0])
+
+    def test_another_zone_on_the_same_net_cannot_borrow_the_note_or_hide_a_loss(self):
+        other_edge = self.rectangle(0, 20, 12, 30)
+        other = self.zone([self.rectangle(0, 20, 10, 30)], boundary=other_edge)
+        items = [self.track(), self.track().replace(' 0)', ' -20)').replace(' -10)', ' -30)')]
+        written = kicad(LAYERS, *items, self.zone(self.saved), other)
+        for other_fill in (self.rectangle(0, 20, 10.24, 30),
+                           self.rectangle(0, 20, 9.76, 30)):
+            refilled = kicad(LAYERS, *items, self.zone(self.grown),
+                             self.zone([other_fill], boundary=other_edge))
+            additions = check.refill_additions('b', self.data, [self.note], written, refilled)
+            result = check.compare_refill(written, refilled, additions=additions).result()
+            self.assertEqual(result['result'], 'wrong')
+        # A second zone that stays unchanged needs no note.
+        self.assertEqual(self.compare(extra=[other])['result'], 'noted')
+        # Identical boundaries cannot identify which zone the note covers.
+        self.assertEqual(self.compare(extra=[self.zone(self.saved)])['result'], 'wrong')
+        self.data['zones']['other'] = dict(self.data['zones']['z'])
+        self.assertEqual(self.compare()['result'], 'wrong')
+
+    def test_a_hole_in_the_zone_outline_authorizes_no_addition(self):
+        hole = self.rectangle(10.02, 4.8, 10.2, 5.2)
+        self.data['zones']['z']['boundary'][0]['holes'] = [
+            [line(a, b) for a, b in zip(hole, hole[1:] + hole[:1])]]
+        polygon = f'(polygon (pts {" ".join(f"(xy {x} {-y})" for x, y in hole)}))'
+
+        def holed(outlines):
+            return self.zone(outlines)[:-1] + polygon + ')'
+
+        result = self.compare(before=holed(self.saved), again=holed(self.grown))
+        self.assertEqual(result['result'], 'wrong')
+        self.assertIn('outside the zone outline', result['wrong'][0])
+        beside = self.saved + [self.rectangle(10, 0, 10.24, 1)]
+        self.assertEqual(self.compare(before=holed(self.saved), again=holed(beside))['result'],
+                         'noted')
+
+    def test_a_via_uses_its_thermal_gap_size_and_layer_span(self):
+        patch = self.rectangle(10, 4.5, 10.24, 5.5)
+        via = ('(via (at 10.12 -5) (size 0.8) (drill 0.3) '
+               '(layers "F.Cu" "B.Cu") (net "GND"))')
+        again = self.zone(self.saved + [patch])
+        self.assertEqual(self.compare(again=again, items=[via])['result'], 'noted')
+        for item in (via.replace('"GND"', '"sig"'),
+                     via.replace('"F.Cu" "B.Cu"', '"B.Cu" "B.Cu"'),
+                     via[:-1] + ' (padstack (layer "F.Cu" (size 0.2))))'):
+            self.assertEqual(self.compare(again=again, items=[item])['result'], 'wrong')
+        # No thermal gap is known: the via's disc is the strictest available bound.
+        self.data['zones']['z']['thermal'] = {'mode': 'relief'}
+        self.assertEqual(self.compare(again=again, items=[via])['result'], 'wrong')
+
+    def test_unchanged_geometry_keeps_its_result(self):
+        self.assertEqual(self.compare(again=self.zone(self.saved))['result'], 'right')
+        self.assertEqual(self.compare(again=self.zone(self.saved),
+                                      extra=[self.zone(self.saved)])['result'], 'right')
+        split = [self.rectangle(0, 0, 5, 10), self.rectangle(5, 0, 10, 10)]
+        self.assertEqual(self.compare(again=self.zone(split))['result'], 'right')
+        unfilled = self.zone([], boundary=self.rectangle(20, 0, 30, 10)).replace(
+            '(fill yes)', '(fill)')
+        self.assertEqual(self.compare(extra=[unfilled])['result'], 'noted')
+        # Own-net additions are checked even below the older area-share tolerance.
+        tiny = self.zone([self.rectangle(0, 0, 10.004, 10)])
+        self.assertEqual(self.compare(again=tiny)['result'], 'noted')
+
+    def test_geometry_checks_holes_crossings_and_small_unsampled_additions(self):
+        def edges(points):
+            return list(zip(points, points[1:] + points[:1]))
+
+        outer = edges(self.rectangle(0, 0, 10, 10))
+        # A slit joins a clockwise hole to its outer contour.
+        ring = edges([(0, 0), (10, 0), (10, 10), (0, 10), (0, 5),
+                      (4, 5), (4, 6), (6, 6), (6, 4), (4, 4), (4, 5), (0, 5)])
+        problem, _ = check.addition_only([ring], [outer], [ring], [outer])
+        self.assertIn('outside the zone outline', problem)
+        # The uncovered wedge crosses a reach edge halfway between its endpoints.
+        triangle = edges([(0, 0), (10, 0), (5, 10)])
+        shifted = edges([(2, 0), (12, 0), (7, 10)])
+        self.assertIn('beyond its own-net', check.addition_only(
+            [], [triangle], [outer], [shifted])[0])
+        trapezoid = edges([(-5, 0), (15, 0), (5, 10), (-5, 10)])
+        self.assertIn('beyond its own-net', check.addition_only(
+            [], [outer], [outer], [trapezoid])[0])
+        small = edges(self.rectangle(8.001, 8.001, 8.002, 8.002))
+        self.assertIn('beyond its own-net', check.addition_only(
+            [outer], [outer, [(tuple(a + 4 for a in p), tuple(a + 4 for a in q))
+                             for p, q in small]],
+            [edges(self.rectangle(0, 0, 20, 20))], [outer])[0])
+
+    def test_spoke_end_under_a_pad_is_still_copper(self):
+        # We keep a spoke to the pad center before refill, and to its edge afterward.
+        self.saved = [self.rectangle(0, 0, 4, 4), self.rectangle(4, 1.8, 5, 2.2)]
+        again = self.zone([self.rectangle(0, 0, 4, 4)])
+        pad = ('(footprint "f" (at 5 -2 90) (layer "F.Cu") '
+               '(pad "1" thru_hole rect (at 0 0 90) (size 1 2) (drill 0.8) '
+               '(layers "*.Cu") (net "GND")))')
+        self.assertEqual(self.compare(again=again, items=[pad])['result'], 'noted')
+        for items in ([], [pad.replace('"GND"', '"sig"')],
+                      [pad.replace('"*.Cu"', '"B.Cu"')],
+                      [pad.replace('rect', 'unknown')]):
+            with self.subTest(items=items):
+                self.assertEqual(self.compare(again=again, items=items)['result'], 'wrong')
+
+    def test_spoke_end_under_a_via_uses_only_its_own_disc(self):
+        self.saved = [self.rectangle(0, 0, 4, 4), self.rectangle(4, 1.9, 4.5, 2.1)]
+        again = self.zone([self.rectangle(0, 0, 4, 4)])
+        via = ('(via (at 4.5 -2) (size 1.2) (drill 0.8) '
+               '(layers "F.Cu" "B.Cu") (net "GND"))')
+        self.assertEqual(self.compare(again=again, items=[via])['result'], 'noted')
+        for item in (via.replace('"GND"', '"sig"'),
+                     via.replace('"F.Cu" "B.Cu"', '"B.Cu" "B.Cu"'),
+                     via.replace('(size 1.2)', '(size 0.2)')):
+            self.assertEqual(self.compare(again=again, items=[item])['result'], 'wrong')
+
+    def rounded_corner(self, radius):
+        outline = check.Outline()
+        outline.line((0, 0), (10, 0))
+        outline.line((10, 0), (10, 10 - radius))
+        outline.arc((10 - radius, 10 - radius), radius, 0, math.pi / 2)
+        outline.line((10 - radius, 10), (0, 10))
+        outline.line((0, 10), (0, 0))
+        return self.zone([[a for a, _ in outline.chords]])
+
+    def test_a_fill_corner_rounds_by_half_the_minimum_width_only(self):
+        for width in (0.127, 0.254):
+            again = self.rounded_corner(width / 2)
+            for stated, expected in ((width, 'noted'), (width / 2, 'wrong'), (None, 'wrong')):
+                with self.subTest(width=width, stated=stated):
+                    self.data['zones']['z']['min_width'] = stated
+                    result = self.compare(again=again, items=[])
+                    self.assertEqual(result['result'], expected)
+                    if expected == 'wrong':
+                        self.assertIn('loses saved copper', result['wrong'][0])
+
+    def test_each_edge_distance_follows_its_own_setting(self):
+        # Clearance 0.2 allows 0.0636 of added copper; minimum width 0.127 allows 0.0313 of loss.
+        for left, right, expected in ((0, 10.06, 'noted'), (0, 10.068, 'wrong'),
+                                      (0.03, 10, 'noted'), (0.034, 10, 'wrong')):
+            with self.subTest(left=left, right=right):
+                again = self.zone([self.rectangle(left, 0, right, 10)])
+                self.assertEqual(self.compare(again=again, items=[])['result'], expected)
+
+    def test_unknown_settings_allow_only_the_difference_between_chords(self):
+        for name in ('clearance', 'min_width'):
+            for value in (None, math.nan, -1):
+                self.data['zones']['z'][name] = value
+                lost = name == 'min_width'
+                for distance, expected in ((0.004, 'noted'), (0.007, 'wrong')):
+                    with self.subTest(name=name, value=value, distance=distance):
+                        points = (self.rectangle(distance, 0, 10, 10) if lost
+                                  else self.rectangle(0, 0, 10 + distance, 10))
+                        self.assertEqual(self.compare(again=self.zone([points]), items=[])['result'],
+                                         expected)
+
+    def test_a_vanished_thin_neck_stays_wrong(self):
+        self.saved = [self.rectangle(0, 0, 4, 4), self.rectangle(4, 1.98, 6, 2.02),
+                      self.rectangle(6, 0, 10, 4)]
+        again = self.zone([self.saved[0], self.saved[2]])
+        result = self.compare(again=again, items=[])
+        self.assertEqual(result['result'], 'wrong')
+        self.assertIn('loses saved copper', result['wrong'][0])
+
+    def test_turned_thermal_spokes_stay_wrong(self):
+        self.saved = [self.rectangle(0, 0, 4, 10), self.rectangle(6, 0, 10, 10),
+                      self.rectangle(4, 4.9, 6, 5.1)]
+        diagonal = [(4, 3.9), (6, 5.9), (6, 6.1), (4, 4.1)]
+        again = self.zone([self.saved[0], self.saved[1], diagonal])
+        result = self.compare(again=again, items=[])
+        self.assertEqual(result['result'], 'wrong')
+
+    def test_nanometer_rounding_matches_even_across_a_rounding_boundary(self):
+        old_edge = self.rectangle(0.5999988, 0, 12, 10)
+        new_edge = self.rectangle(0.599999, 0, 12, 10)
+        self.data['zones']['z']['boundary'] = [square(0.5999988, 0, 12, 10)]
+        self.saved = [self.rectangle(0.5999988, 0, 10, 10)]
+        self.grown = [self.rectangle(0.599999, 0, 10.24, 10)]
+        self.assertEqual(self.compare(before=self.zone(self.saved, boundary=old_edge),
+                                      again=self.zone(self.grown, boundary=new_edge))['result'],
+                         'noted')
+        # Both corner sequences and their reversed order still match at half a grid step.
+        before = self.zone([self.rectangle(0.59999849, 0, 10, 10)], boundary=old_edge)
+        again = self.zone([list(reversed(self.rectangle(0.59999851, 0, 10, 10)))],
+                          boundary=list(reversed(new_edge)))
+        self.assertEqual(self.compare(before=before, again=again, items=[])['result'], 'right')
+        # Moving any corner beyond the grid allowance changes the identity.
+        moved = self.rectangle(0.60001, 0, 12, 10)
+        self.assertEqual(self.compare(before=self.zone(self.saved, boundary=old_edge),
+                                      again=self.zone(self.grown, boundary=moved))['result'],
+                         'wrong')
+
+    def test_two_nearly_equal_zone_matches_are_refused(self):
+        edge = self.rectangle(0.0000006, 0, 12, 10)
+        duplicate = self.zone(self.saved, boundary=edge)
+        result = self.compare(extra=[duplicate])
+        self.assertEqual(result['result'], 'wrong')
+        self.assertIn('ambiguous', result['wrong'][0])
+
+    def test_even_a_small_addition_outside_the_outline_stays_wrong(self):
+        edge = self.rectangle(0, 0, 10, 10)
+        self.data['zones']['z']['boundary'] = [square(0, 0, 10, 10)]
+        again = self.zone([self.rectangle(0, 0, 10.00001, 10)], boundary=edge)
+        result = self.compare(before=self.zone(self.saved, boundary=edge), again=again)
+        self.assertEqual(result['result'], 'wrong')
+        self.assertIn('outside the zone outline', result['wrong'][0])
+
+    def test_edge_proof_splits_in_both_directions_and_never_samples(self):
+        import kicad_refill as refill
+
+        def chords(points):
+            return list(zip(points, points[1:] + points[:1]))
+
+        # A long strip needs different segments along both its height and width.
+        edge = chords([(0, 0), (1, 0), (1, 1), (0, 1)])
+        near = refill.Near([edge], refill.Work(), 0.05)
+        self.assertTrue(near.covers((0, 0.04, 0, 0.04, 0, 1)))
+        self.assertTrue(near.covers((0, 1, 0, 1, 0, 0.04)))
+        # Corners and center each near some edge cannot prove the whole piece.
+        dots = [[(p, p)] for p in ((0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5))]
+        self.assertFalse(refill.Near(dots, refill.Work(), 0.05).covers((0, 1, 0, 1, 0, 1)))
+        with mock.patch.object(refill, 'MOST_WORK', 1):
+            result = self.compare(again=self.zone([self.rectangle(0.03, 0, 10, 10)]))
+        self.assertEqual(result['result'], 'wrong')
+
+    def test_a_proof_limit_keeps_the_result_wrong(self):
+        import kicad_refill
+        with mock.patch.object(kicad_refill, 'MOST_EDGES', 1):
+            # A proof limit must also reject a change below the older area tolerance.
+            result = self.compare(again=self.zone([self.rectangle(0, 0, 10.00002, 10)]))
+        self.assertEqual(result['result'], 'wrong')
+        self.assertIn('not measured, too many edges', result['wrong'][0])
 
 
 if __name__ == '__main__':

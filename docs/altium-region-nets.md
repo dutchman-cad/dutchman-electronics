@@ -213,3 +213,25 @@ all pads turned as Altium draws them. That gave 996.793 on the top and 1189.800 
 
 No net of these boards loses a connection by a refill. A loose track in a pour, as in pour 8, is joined
 by it.
+
+We check the cause-specific own-net refill note against the exact zone. Added copper must stay
+inside its outline and beside its own-net tracks and vias on that layer. Track reach is half
+its width plus zone clearance; via reach is half its layer diameter plus the thermal gap.
+An unknown gap authorizes only the via disc. Pads authorize no added copper.
+
+For lost saved fill, we count the refill and the written pads and vias of the same net and
+layer as present copper, without subtracting drills. Altium saves spoke ends under a pad to
+its center; KiCad stops them at its edge. We use only pad shapes the acceptance check already
+outlines; unknown shapes authorize nothing.
+
+KiCad rounds the corners of a fill with half the minimum width as the radius, and a gap around a
+square corner of another net with the clearance as the radius. We allow what these two settings
+take away or add at a corner, plus 0.005 mm for different chords. Lost copper must be that close
+to the refill or own-net pad/via edges; copper added beyond reach must be that close to the reach
+or saved-fill edges. Outside the zone outline we allow only KiCad's whole nanometers. We prove each whole strip piece, subdividing to
+0.002 mm when needed; sample points cannot authorize an area. A vanished thin neck away from
+remaining copper and turned thermal spokes stay `wrong`. Missing notes, distant additions,
+and ambiguous zone matches also stay `wrong`.
+
+The proof and its work bounds are in
+[the acceptance check](neutral-format/kicad-acceptance.md#refilling-gaps-beside-own-net-tracks-and-vias).
