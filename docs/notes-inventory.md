@@ -145,7 +145,7 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/eagle-brd/src/copper.rs` | {count} text(s) with a saved line distance: the distance was omitted |
 | `crates/eagle-brd/src/copper.rs` | {} signal(s) omitted, because no copper that we read is on them: {}{more} |
 | `crates/eagle-brd/src/silk.rs` | {n} {tag} on {place} omitted: {reason} |
-| `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
+| `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there.{poured, on layers 41 and 42: A copper pour may cover these areas: compare them with the original board.} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
 | `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
 | `crates/board-model/src/board_mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |

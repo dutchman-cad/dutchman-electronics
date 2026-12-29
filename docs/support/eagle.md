@@ -119,7 +119,8 @@ that side. Circuit JSON has note layers only for the top and the bottom, so a la
 side is not in that file, with a note.
 
 Each keepout and restrict layer (39 to 43) is left out with a note of its own, which names the
-layer and the count: we do not know what it keeps out, so nothing is checked there. Drawings on
+layer and the count: we do not know what it keeps out, so nothing is checked there. For
+tRestrict and bRestrict (41 and 42) the note adds that a copper pour may cover these areas. Drawings on
 Milling (46), and on the Dimension layer (20) other than the outline, get a warning, because
 they may cut the board and we cut nothing there. Everything else that is not drawn is counted by
 kind, layer, and reason: the layer, the fixed font, or a shape that we cannot read (among them
