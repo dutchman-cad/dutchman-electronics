@@ -219,6 +219,19 @@ struct Edge {
     a: Point,
     b: Point,
     curve: f64,
+    /// The width of the wire in mm, `None` when it states one that we do not take. The outline
+    /// is along the middle of the wire; only the pours' edge distance counts the width.
+    width: Option<f64>,
+}
+/// The widest outline line whose width we take, in mm.
+const MAX_OUTLINE_WIDTH: f64 = 10.0;
+/// The saved width of an outline wire or circle: 0 when it states none.
+fn outline_width(saved: Option<&String>) -> Option<f64> {
+    saved.map_or(Some(0.0), |s| {
+        s.parse()
+            .ok()
+            .filter(|w| (0.0..=MAX_OUTLINE_WIDTH).contains(w))
+    })
 }
 fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).hypot(a.y - b.y) <= 0.001
@@ -696,10 +709,12 @@ fn read_with_options(
                             y: num(get("y2")?)?,
                         },
                         curve: a.get("curve").map(|s| num(s)).transpose()?.unwrap_or(0.0),
+                        width: outline_width(a.get("width")),
                     };
                     // Saved boards can repeat a wire exactly (observed in MicroMod ESP32);
                     // a repeat would close a zero-area loop of its own.
-                    if edges.iter().any(|e: &Edge| same_wire(e, &edge)) {
+                    if let Some(first) = edges.iter_mut().find(|e| same_wire(e, &edge)) {
+                        first.width = first.width.into_iter().chain(edge.width).reduce(f64::max);
                         duplicates += 1;
                     } else {
                         edges.push(edge);
@@ -714,8 +729,8 @@ fn read_with_options(
                     // A Dimension circle with a width of zero or more is a cut-out; an
                     // unreadable one stays counted as not read.
                     let read = dimension_circle(&a);
-                    if let Ok(circle) = read {
-                        circles.push(circle);
+                    if let Ok((center, radius)) = read {
+                        circles.push((center, radius, outline_width(a.get("width"))));
                         used = true;
                     }
                 }
@@ -882,24 +897,29 @@ fn read_with_options(
         );
     }
     contours.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    // The lines of the outline that we keep, with their widths, for the pours' edge distance.
+    let mut walls = pour::Walls::default();
     if !contours.is_empty() {
         let outer = contours.remove(0);
         out.board.outline.outer = Contour {
             segments: outer.iter().map(segment).collect::<Result<_, _>>()?,
         };
+        walls.add(&outer, &out.board.outline.outer);
         let (mut panels, mut pieces) = (0usize, 0usize);
         for c in contours {
             if c.iter().all(|e| inside(e.a, &outer)) {
-                out.board.outline.cutouts.push(Contour {
+                let cutout = Contour {
                     segments: c.iter().map(segment).collect::<Result<_, _>>()?,
-                });
+                };
+                walls.add(&c, &cutout);
+                out.board.outline.cutouts.push(cutout);
             } else {
                 panels += 1;
                 pieces = pieces.saturating_add(c.len());
             }
         }
         let mut outside = 0usize;
-        for (c, r) in &circles {
+        for (c, r, width) in &circles {
             let probes = [
                 *c,
                 Point { x: c.x + r, y: c.y },
@@ -908,14 +928,16 @@ fn read_with_options(
                 Point { x: c.x, y: c.y - r },
             ];
             if probes.iter().all(|p| inside(*p, &outer)) {
+                let circle = Segment::Arc {
+                    center: *c,
+                    radius: *r,
+                    start_deg: 0.0,
+                    end_deg: 0.0,
+                    clockwise: false,
+                };
+                walls.push(circle.clone(), *width);
                 out.board.outline.cutouts.push(Contour {
-                    segments: vec![Segment::Arc {
-                        center: *c,
-                        radius: *r,
-                        start_deg: 0.0,
-                        end_deg: 0.0,
-                        clockwise: false,
-                    }],
+                    segments: vec![circle],
                 });
             } else {
                 outside = outside.saturating_add(1);
@@ -936,6 +958,11 @@ fn read_with_options(
             );
         }
     }
+    // A zone filled again measures from the outline, so its rule counts half the line too.
+    if saved_copper.has_pours() {
+        rules::widen_edge_clearance(&mut out.board.design_rules, walls.widest());
+    }
+    saved_copper.pour_settings.walls = walls;
     // The error for a board without an outline quotes the first note, so the notes about the
     // outline go first then.
     if out.board.outline.outer.segments.is_empty() {

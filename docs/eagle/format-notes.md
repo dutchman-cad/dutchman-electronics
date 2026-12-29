@@ -623,7 +623,8 @@ Attribute handling and the limits of this reconstruction:
   `mdPadVia`, `mdViaVia`, and `mdCopperDimension` are present in f06's saved
   designrules (mil-valued lengths). We conservatively use the largest saved
   copper clearance for every obstacle, and inset the board, including its
-  cut-outs, by `mdCopperDimension` when present. This can remove more copper
+  cut-outs, by `mdCopperDimension` when present
+  ([Distance to the board's edge](#distance-to-the-boards-edge)). This can remove more copper
   than a pair-specific rule would. Package copper without a signal association
   is treated as an obstacle.
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
@@ -917,7 +918,7 @@ What we carry from `designrules` and `classes`, and why we take each to mean wha
 | Saved | Carried as | Evidence |
 |---|---|---|
 | `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`, `mdPadVia`, `mdViaVia`, `mdSmdPad`, `mdSmdVia`, `mdSmdSmd` | Copper clearance between the two kinds of object in the name. When all nine are one value, one rule for the whole board | f12's README.txt lists all nine, at 0.2 mm, in a rule set it calls "clearances" |
-| `mdCopperDimension` | Distance from copper to the board's edge | f12's README.txt, 0.5 mm in the same list |
+| `mdCopperDimension` | Distance from copper to the board's edge. When the board has polygons, we add half the width of the widest outline line ([below](#distance-to-the-boards-edge)) | f12's README.txt, 0.5 mm in the same list |
 | `class` with its `name` and `number`, and `class` on a `signal` | A net class and its nets. Class 0, which holds every other net, is left out | The file itself: the signal names the class by its number. Our boards have only class 0, so a small hand-made board tests the others |
 
 When the clearances differ or some are zero, each stays a rule for its two kinds of object, and
@@ -1345,3 +1346,31 @@ A read for a design also gives each free area as a keepout of poured copper only
 program that fills the pours again keeps it free. A `cutout` polygon that belongs to no signal (on
 the board itself or in a package) is not measured: a Dropped note counts them, and the pours may
 cover their areas.
+
+### Distance to the board's edge
+
+Eagle counts `mdCopperDimension` from the edge of the Dimension line, not from its middle. The
+board's outline, in every output, stays on the middle of the line. A pour therefore keeps
+`mdCopperDimension` plus half the line's width from the middle.
+
+We measured this on one openly licensed board with its maker's Gerber files (see the
+[provenance log](../provenance-log.md), 2026-12-29). Its outline is 0.4064 mm wide and its
+`mdCopperDimension` is 0.254 mm. On all four sides and all four copper layers, the pour copper
+is 0.254 + 0.4064 / 2 = 0.457 mm from the middle of the line, within the rounding of the plot.
+
+That board has straight outline lines of one width. These follow the same rule by assumption:
+
+- Each line of the outline counts its own half width, also arcs, cut-outs (with Dimension
+  circles), and lines that a package adds to the edge. A note says when the widths differ.
+- A width of 0 keeps `mdCopperDimension` from the line itself. A width that is below 0, above
+  10 mm, or no number counts as 0, with a note.
+- Without `mdCopperDimension`, or with 0, pours still keep half the width.
+
+A zone that KiCad fills again measures its edge distance from the middle of the edge line. We
+checked this with `kicad-cli` 10.0 on a square board of our own: with 0.4572 mm in
+`min_copper_edge_clearance`, a refill stops 0.458 mm from the middle of the edge line, whether
+that line is 0.05 or 0.4 mm wide. So the edge clearance rule of a board with polygons is
+`mdCopperDimension` plus half the widest line. The rule keeps the saved value in its fields. It
+is one number for the whole board: where the widths differ, a refill can bring copper as near
+to a wide line as the saved fill comes to a narrow one.
+
