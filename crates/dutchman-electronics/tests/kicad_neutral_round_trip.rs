@@ -625,7 +625,7 @@ fn a_joined_pad_with_other_copper_is_caught() {
         CopperItem::Pad {
             bottom: Some((_, width, _)),
             ..
-        } if (*width - 3.0).abs() < TOLERANCE => Some(width),
+        } if (*width - 3.0).abs() < 0.001 => Some(width),
         _ => None,
     });
     *narrowed.expect("the joined pad 1") -= 0.1;
