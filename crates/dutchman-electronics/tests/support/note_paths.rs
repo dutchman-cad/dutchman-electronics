@@ -66,7 +66,7 @@ pub struct Named {
 /// How a note says one pad is written.
 #[derive(Debug, Clone, Copy)]
 pub struct Split {
-    /// How many pads it becomes.
+    /// How many pads it becomes, or how many surface pads go over its plated hole.
     pub pads: usize,
     /// One on each outer face, whatever layer the source item is on.
     pub outer_faces: bool,
@@ -124,10 +124,19 @@ impl Named {
                     .then(|| pads.parse::<usize>().ok())
                     .flatten()
             });
+        let stacked = note
+            .message
+            .split_once("it becomes a plated hole with ")
+            .and_then(|(_, rest)| {
+                let (pads, rest) = rest.split_once(' ')?;
+                rest.starts_with("surface pad")
+                    .then(|| pads.parse::<usize>().ok())
+                    .flatten()
+            });
         let outer = note
             .message
             .contains("lie on both outer copper layers. The new file holds each as two pads");
-        let split = shared.or(outer.then_some(2)).map(|pads| Split {
+        let split = shared.or(stacked).or(outer.then_some(2)).map(|pads| Split {
             pads,
             outer_faces: outer,
         });

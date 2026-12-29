@@ -250,9 +250,11 @@ fn unsupported_zone_settings_are_named() {
     assert!(
         text.contains("(fill yes (thermal_gap 0.7) (island_removal_mode 2) (island_area_min 0.5))")
     );
-    for key in ["spoke_width", "spoke_count", "spoke_angle"] {
+    for key in ["spoke_width", "spoke_count"] {
         assert!(dropped(&encoded, &format!("zones/plain/thermal/{key}")));
     }
+    // KiCad keeps the angle on the pads. No round pad of its net lies in this zone, so none is lost.
+    assert!(!dropped(&encoded, "zones/plain/thermal/spoke_angle"));
 }
 
 #[test]

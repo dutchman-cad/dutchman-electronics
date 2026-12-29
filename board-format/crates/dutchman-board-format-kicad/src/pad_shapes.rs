@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod abutting;
 mod apart;
+mod spokes;
 
 /// Lengths closer than this are equal, millimeters, and angles, degrees.
 const SAME: f64 = 1e-9;
@@ -46,6 +47,7 @@ pub(super) fn names_outer_copper(pad: &Pad) -> bool {
 /// The copper, mask, and paste layers of a board by side, in ID order. We find them once,
 /// because every pad asks for them.
 pub(super) struct Layers<'a> {
+    angles: spokes::Angles,
     board: &'a Board,
     /// The copper layers and their KiCad names, from the top down.
     stack: &'a [(String, String)],
@@ -65,8 +67,13 @@ pub(super) struct Layers<'a> {
 }
 
 impl<'a> Layers<'a> {
-    pub(super) fn new(board: &'a Board, stack: &'a [(String, String)]) -> Layers<'a> {
+    pub(super) fn new(
+        board: &'a Board,
+        stack: &'a [(String, String)],
+        budget: &dutchman_board_core::Budget,
+    ) -> Result<Layers<'a>, Refusal> {
         let mut layers = Layers {
+            angles: spokes::Angles::default(),
             board,
             stack,
             joins: Joins::new(board),
@@ -102,11 +109,16 @@ impl<'a> Layers<'a> {
             }
             layers.looked_at += 1;
         }
-        layers
+        layers.angles = spokes::Angles::new(&layers, &mut WorkMeter::new(budget))?;
+        Ok(layers)
     }
 
     pub(super) fn mask_margin(&self) -> f64 {
         self.mask_margin
+    }
+
+    pub(super) fn kept_angles(&self) -> &BTreeSet<String> {
+        &self.angles.kept
     }
 
     /// The paste margin and ratio of the board's rule, when it has one for every pad that takes it.
@@ -428,10 +440,7 @@ pub(super) fn write_pads(
 ) -> Result<(), Refusal> {
     let board = layers.board;
     let placement = &component.placement;
-    let flip = Flip {
-        mirror: placement.mirror == Some(true),
-        bottom: placement.side == Side::Bottom,
-    };
+    let flip = flip_for(component);
     // The footprint keeps a setting that its pads take from it, so one change there reaches them.
     let shared = Shared::of(
         board,
@@ -508,7 +517,8 @@ pub(super) fn write_pads(
         }
         let joined = if away { " (zone_connect 0)" } else { "" };
         let zones = zone_tokens(layers, pad, away, notes, &path);
-        for built in &parts {
+        let angles = layers.angles.get(part, id);
+        for (i, built) in parts.iter().enumerate() {
             let opening = openings((layers, shared), pad, flip, built, notes, &path);
             let unused = if built.bare && built.kind == "thru_hole" {
                 NO_RINGS.to_string()
@@ -550,6 +560,9 @@ pub(super) fn write_pads(
             output.push_str(&net_name);
             output.push_str(joined);
             output.push_str(&zones);
+            if let Some(Some(angle)) = angles.get(i) {
+                output.push_str(&format!(" (thermal_bridge_angle {angle})"));
+            }
             output.push_str(&built.stack);
             output.push_str(")\n");
         }
@@ -839,6 +852,13 @@ fn turned(p: Point, degrees: f64) -> Point {
 struct Flip {
     mirror: bool,
     bottom: bool,
+}
+
+fn flip_for(component: &Component) -> Flip {
+    Flip {
+        mirror: component.placement.mirror == Some(true),
+        bottom: component.placement.side == Side::Bottom,
+    }
 }
 
 impl Flip {
