@@ -186,6 +186,44 @@ fn pads(board: &Board) -> Vec<Pad> {
     found
 }
 
+/// The pad number and the layer of each inner ring of a component's drilled pads. Every ring
+/// must be one full circle of this radius about its pad.
+fn inner_rings(board: &Board, component: &str, wanted: f64) -> Vec<(String, String)> {
+    let names = layer_names(board);
+    let mut rings = Vec::new();
+    for item in &board.copper {
+        let CopperItem::Pad {
+            at,
+            inner,
+            owner,
+            number,
+            hole: Some(_),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if owner.as_deref() != Some(component) {
+            continue;
+        }
+        for (layer, contours) in inner {
+            assert!(
+                matches!(contours.as_slice(), [Contour { segments }] if matches!(
+                    segments.as_slice(),
+                    [Segment::Arc { center, radius, start_deg, end_deg, .. }]
+                        if close(*center, *at)
+                            && near(*radius, wanted)
+                            && near((end_deg - start_deg).abs(), 360.0)
+                )),
+                "{contours:?}"
+            );
+            rings.push((number.clone().unwrap_or_default(), names[layer].clone()));
+        }
+    }
+    rings.sort();
+    rings
+}
+
 fn round(hole: Option<Hole>) -> Option<f64> {
     match hole {
         Some(Hole::Round { diameter }) => Some(diameter),
@@ -717,15 +755,15 @@ fn a_blind_via_on_four_layers() {
     assert_eq!(nets(&trip.back), names(["B1", "GND", "SIG"]));
     assert_eq!(vias(&trip.back).len(), 2);
     // J1's two pads on the two inner layers. The file saves a 0.022859375 mm drill and 10 to
-    // 20 mil inner rings, so each is 0.022859375 + 2 x 0.254 = 0.530859375 mm across.
-    let rings: Vec<Pad> = pads(&trip.back)
-        .into_iter()
-        .filter(|p| p.layer.starts_with("inner"))
-        .collect();
-    assert_eq!(rings.len(), 4);
-    assert!(rings
+    // 20 mil inner rings, so each is 0.022859375 + 2 x 0.254 = 0.530859375 mm across. They are
+    // part of J1's pads, not pads of their own.
+    assert!(!pads(&trip.back)
         .iter()
-        .all(|p| p.hole.is_none() && near(p.radius, 0.2654296875)));
+        .any(|p| p.layer.starts_with("inner")));
+    assert_eq!(
+        inner_rings(&trip.back, "J1", 0.2654296875),
+        [("1", 1), ("1", 2), ("2", 1), ("2", 2)].map(|(n, l)| (n.to_string(), format!("inner{l}")))
+    );
     assert!(vias(&trip.back).iter().any(|v| close(v.0, at(45.0, 14.0))
         && near(v.1, 0.45)
         && near(v.2, 0.2)
