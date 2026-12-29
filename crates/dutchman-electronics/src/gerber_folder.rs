@@ -51,5 +51,10 @@ pub(crate) fn entry(folder: &Path) -> Result<PathBuf, String> {
     layers.sort();
     jobs.pop()
         .or_else(|| layers.into_iter().next())
-        .ok_or_else(|| format!("{} holds no Gerber job or layer file", folder.display()))
+        .ok_or_else(|| {
+            format!(
+                "cannot read {}: the folder holds no Gerber job or layer file",
+                folder.display()
+            )
+        })
 }
