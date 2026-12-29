@@ -628,8 +628,9 @@ The zone gets a clearance only when the board has exactly one clearance rule, sw
 every object. It gets a thermal relief from a connect rule that is switched on, is for every
 object, and comes before every other connect rule. A rule for some objects may else hold for the
 pour.
-It gets no minimum width or island removal: our test boards do not show which values of a pour
-mean them. A target that fills the zone again uses its own values for all of these.
+Its minimum width is the pour's neck width, unless the pour keeps narrow necks, and its island
+removal is the pour's own ([evidence](../altium-region-nets.md#what-becomes-of-each-pour-setting)).
+A target that fills the zone again uses its own values for what is left out.
 
 ### Pour order
 
@@ -660,9 +661,9 @@ a pour with an arc or another curved edge we could not read, a pour without save
 A zone that validation refuses becomes plain copper regions again, with a note. These notes are
 made only here; the notes of the read, which package manifests hold, do not change.
 
-KiCad gets the saved fill as [filled shapes, not as a zone](kicad-writer.md#saved-fills-and-a-refill),
-as we read no minimum width for these pours. Circuit JSON has no zones, so it gets the fill as pours,
-one for each filled region.
+KiCad gets a zone with its saved fill when the clearance, the minimum width, and the pad connection
+are known, and else the saved fill as [filled shapes](kicad-writer.md#saved-fills-and-a-refill).
+Circuit JSON has no zones, so it gets the fill as pours, one for each filled region.
 
 ## Repeated designators
 
@@ -802,7 +803,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Net names | Kept on tracks, vias, pads, and filled copper. Our KiCad reader does not read the net of a filled shape back | Kept |
 | Components | Designator, place, turn, side, value, footprint name, the library in front of it, and fitted state | Designator, place, turn, side, and fitted state |
 | Assembly variants | Name, fitted parts, and values | A note for each variant |
-| Zones | The saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges. The zone's outline and settings are not kept | The saved fill, with its net and exact holes |
+| Zones | A zone with its outline, settings, and saved fill, when the clearance, the minimum width, and the pad connection are known. Else the saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges | The saved fill, with its net and exact holes |
 | Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net: lines and arcs as traces, filled shapes as pours. A curve is kept as its short lines |
 | Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and filled rectangles at any turn are kept, and arcs as chords. The owner of a drawing gets a note. Other filled shapes are left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |

@@ -9,7 +9,9 @@
 )]
 
 use altium_pcbdoc::Altium;
-use board_model::{CopperItem, InputFormat, Pour, PourThermal, ReadOutcome, Segment, Side};
+use board_model::{
+    CopperItem, InputFormat, Pour, PourIslands, PourThermal, ReadOutcome, Segment, Side,
+};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
 const TOLERANCE: f64 = 0.001;
@@ -116,12 +118,173 @@ fn only_the_solid_pour_of_pour_modes_is_listed() {
         .clearance
         .is_some_and(|c| (c - 0.254).abs() <= TOLERANCE));
     assert!(says(&out, "3 hatched or outline-only pour(s)"));
-    assert!(says(&out, "island removal"));
+    // Altium's defaults, 5 mil and 2500 square mil, are read, so nothing is said about them.
+    assert!(pour.min_width.is_some_and(|w| (w - 0.127).abs() < 1e-9));
+    assert!(!says(&out, "island removal") && !says(&out, "minimum width"));
     // These are kept apart from the notes of the read, which package manifests hold.
-    assert!(!out
-        .notes
-        .iter()
-        .any(|n| n.message.contains("island removal")));
+    assert!(!out.notes.iter().any(|n| n.message.contains("hatched or")));
+}
+
+/// The area of a region, from the corners of its edge and its holes.
+fn area(item: &CopperItem) -> f64 {
+    let CopperItem::Region { contour, holes, .. } = item else {
+        panic!("{item:?}");
+    };
+    let ring = |c: &board_model::Contour| {
+        c.segments
+            .iter()
+            .map(|s| match s {
+                Segment::Line { from, to } => (from.x * to.y - to.x * from.y) / 2.0,
+                Segment::Arc { .. } => panic!("{s:?}"),
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    ring(contour) - holes.iter().map(ring).sum::<f64>()
+}
+
+#[test]
+fn each_pour_setting_is_read_and_shows_in_the_saved_copper() {
+    // README.txt, pour-settings: the lower left corner, the neck width, the islands, and the
+    // pieces of each pour, and how much its body differs from that of pour 1 through its necks.
+    let out = read("pour-settings.PcbDoc");
+    assert_eq!(out.board.pours.len(), 9);
+    let default = PourIslands::RemoveSmaller(1.612_9);
+    let [small, middle, large, head] = [0.972, 2.516, 5.226, 2.25];
+    for (at, width, islands, pieces, necks) in [
+        ((2.0, 3.0), Some(0.127), default, vec![middle, large], 0.0),
+        // Two necks of 0.2 x 3, one of 0.2 x 1, and its head.
+        (
+            (18.0, 3.0),
+            Some(0.25),
+            default,
+            vec![head, middle, large],
+            -3.05,
+        ),
+        // The neck of 0.1 x 3.
+        ((34.0, 3.0), None, default, vec![middle, large], 0.3),
+        (
+            (2.0, 17.0),
+            Some(0.127),
+            PourIslands::RemoveSmaller(4.0),
+            vec![large],
+            0.0,
+        ),
+        (
+            (18.0, 17.0),
+            Some(0.127),
+            PourIslands::Keep,
+            vec![small, middle, large],
+            0.0,
+        ),
+        ((34.0, 17.0), Some(0.127), PourIslands::Remove, vec![], 0.0),
+    ] {
+        let near = |a: f64, b: f64| (a - b).abs() <= TOLERANCE;
+        let pour = out.board.pours.iter().find(|p| {
+            let first = corners(p)[0];
+            near(first.0, at.0) && near(first.1, at.1)
+        });
+        let pour = pour.unwrap();
+        match (pour.min_width, width) {
+            (Some(a), Some(b)) => assert!((a - b).abs() < 1e-5, "{at:?}: {a}"),
+            (a, b) => assert_eq!(a, b, "{at:?}"),
+        }
+        match (pour.islands, islands) {
+            (Some(PourIslands::RemoveSmaller(a)), PourIslands::RemoveSmaller(b)) => {
+                assert!((a - b).abs() < 1e-6, "{at:?}: {a}");
+            }
+            (a, b) => assert_eq!(a, Some(b), "{at:?}"),
+        }
+        assert_fill(&out, pour);
+        assert_relief(pour);
+        let mut areas: Vec<f64> = pour
+            .copper
+            .iter()
+            .map(|&i| area(&out.board.copper[i]))
+            .collect();
+        areas.sort_by(f64::total_cmp);
+        let body = areas.pop().unwrap();
+        assert!((body - 51.018 - necks).abs() < 0.005, "{at:?}: body {body}");
+        assert_eq!(areas.len(), pieces.len(), "{at:?}: {areas:?}");
+        for (a, b) in areas.iter().zip(&pieces) {
+            assert!((a - b).abs() < 0.005, "{at:?}: {areas:?}");
+        }
+    }
+    assert!(says(&out, "1 solid pour(s): the minimum width is omitted"));
+    assert!(!says(&out, "island removal"));
+}
+
+#[test]
+fn a_neck_width_from_the_rules_is_read_and_gaps_on_the_own_net_are_said() {
+    // README.txt, pour-settings, pours 7 to 9: the lower left corner, the neck width, and the
+    // copper. Pour 7 obeys the Width rule. Pour 9 covers the track that pour 8 keeps away from.
+    let out = read("pour-settings.PcbDoc");
+    let near = |a: f64, b: f64| (a - b).abs() <= TOLERANCE;
+    for (at, width, copper) in [
+        ((2.0, 12.25), 0.254, 30.753),
+        ((18.0, 12.25), 0.127, 50.415),
+        ((34.0, 12.25), 0.127, 54.423),
+    ] {
+        let pour = out.board.pours.iter().find(|p| {
+            let first = corners(p)[0];
+            near(first.0, at.0) && near(first.1, at.1)
+        });
+        let pour = pour.unwrap();
+        assert!(near(pour.min_width.unwrap(), width), "{at:?}");
+        assert_fill(&out, pour);
+        let [piece] = pour.copper.as_slice() else {
+            panic!("{at:?}: {:?}", pour.copper);
+        };
+        let found = area(&out.board.copper[*piece]);
+        assert!((found - copper).abs() < 0.005, "{at:?}: {found}");
+    }
+    // Each pour that states all that a refill follows has the note, and the other has none.
+    let notes = &out.board.zone_settings.notes;
+    for (k, pour) in out.board.pours.iter().enumerate() {
+        let said = notes.get(&k).is_some_and(|own| {
+            own.iter()
+                .any(|n| n.message.contains("gaps around tracks and vias"))
+        });
+        assert_eq!(said, pour.min_width.is_some(), "{k}");
+    }
+    assert_eq!(notes.len(), 8);
+}
+
+#[test]
+fn a_pour_setting_that_is_not_readable_stays_unsaid() {
+    let area = "AREATHRESHOLD=250000000000.000000";
+    for (old, new, width, islands) in [
+        ("REMOVENECKS=TRUE", "REMOVENECKS=what", false, true),
+        (
+            "NECKWIDTHTHRESHOLD=5mil",
+            "NECKWIDTHTHRESHOLD=0mil",
+            false,
+            true,
+        ),
+        (
+            "NECKWIDTHTHRESHOLD=5mil",
+            "NECKWIDTHTHRESHOLD=5foo",
+            false,
+            true,
+        ),
+        ("REMOVEDEAD=FALSE", "REMOVEDEAD=WRONG", true, false),
+        (
+            "REMOVEISLANDSBYAREA=TRUE",
+            "REMOVEISLANDSBYAREA=what",
+            true,
+            false,
+        ),
+        (area, "AREATHRESHOLD=-50000000000.000000", true, false),
+    ] {
+        let out = changed(old, new);
+        let [pour] = out.board.pours.as_slice() else {
+            panic!("{new}: {:?}", out.board.pours);
+        };
+        assert_eq!(pour.min_width.is_some(), width, "{new}");
+        assert_eq!(pour.islands.is_some(), islands, "{new}");
+        assert_eq!(says(&out, "the minimum width is omitted"), !width, "{new}");
+        assert_eq!(says(&out, "island removal is omitted"), !islands, "{new}");
+    }
 }
 
 #[test]
