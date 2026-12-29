@@ -614,3 +614,21 @@ fn a_pad_of_a_repeated_designator_has_a_note() {
     assert_eq!(parts["component-0"].designator, "R1");
     assert_eq!(parts["component-1"].designator, "");
 }
+
+/// Pad 1 of k10-padstack is 2.0 mm round on the front and 3.0 by 1.5 mm on the back. The
+/// comparison of a joined pad with its source catches a back that is 0.1 mm narrower.
+#[test]
+fn a_joined_pad_with_other_copper_is_caught() {
+    let mut there = kicad_named("k10-padstack", Target::Circuit);
+    there.check();
+    let narrowed = there.back.copper.iter_mut().find_map(|item| match item {
+        CopperItem::Pad {
+            bottom: Some((_, width, _)),
+            ..
+        } if (*width - 3.0).abs() < TOLERANCE => Some(width),
+        _ => None,
+    });
+    *narrowed.expect("the joined pad 1") -= 0.1;
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| there.check()));
+    assert!(checked.is_err());
+}
