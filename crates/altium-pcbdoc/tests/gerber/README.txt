@@ -71,3 +71,16 @@ text-frames-3_Legend_Top.gbr
     there are no regions, so the file shows how far apart Altium sets the lines with a 0.25 pen.
     TF.SameCoordinates was zeroed and TF.MD5 recomputed, as for text-frames_Legend_Top.gbr; a
     search for paths, user and computer names found nothing.
+
+offset-pads_Copper_Signal_Top.gbr, offset-pads_Copper_Signal_Bot.gbr, offset-pads_PTH_Drill.gbr
+    Both copper layers and the plated holes of tests/boards/offset-pads.PcbDoc (issue #574),
+    exported on 2026-12-28 with File > Fabrication Outputs > Gerber X2 Files and Altium's defaults
+    (millimeters, 0.00001 mm, %FSLAX45Y45*%); the other files were not kept. Each pad is one
+    flash at the center of its copper, and each hole one flash at the pad's position.
+    TF.SameCoordinates was zeroed and TF.MD5 recomputed, as for text-frames_Legend_Top.gbr; a
+    search for paths, user and computer names found nothing.
+
+offset-pads.TXT
+    The same board's holes from File > Fabrication Outputs > NC Drill Files, exported on
+    2026-12-28: millimeters, 4:4, trailing zeros suppressed, relative origin, one file for all
+    holes. Unchanged; the same search found nothing.

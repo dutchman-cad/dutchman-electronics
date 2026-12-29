@@ -1886,6 +1886,104 @@ What the files hold:
 
 Both boards went through the same privacy steps as the others (no font was embedded).
 
+Pads whose copper is not centered on their hole
+-----------------------------------------------
+offset-pads.PcbDoc  (from empty-outline)
+    Made on 2026-12-28 in Altium Designer 26.12.2 for issue #574, by my own script except where
+    noted. Board shape: rectangle 100.000 x 60.000, corners (0, 0) and (100, 60), set by hand with
+    Design > Board Shape > Define Board Shape from Selected Objects from four lines on Mechanical 1
+    that were deleted afterwards. Two copper layers, 1.600 thick, as empty-outline.
+    Seven free rectangular pads, no net, simple pad stack, holes round and plated. The offset is
+    "Copper Offset (X/Y)" in the pad's Properties panel (Pad Stack > Pad Hole):
+        pad  at        layer         size           hole   offset X, Y    rotation
+        A    (20, 20)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0       0
+        B    (40, 20)  Multi-Layer   1.500 x 2.600  0.900  0, 0.550       0
+        C    (60, 20)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0.550   0
+        D    (20, 40)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0.550   90
+        E    (40, 40)  Multi-Layer   1.500 x 2.600  0.900  0.300, 0.550   30
+        F    (60, 40)  Top Layer     1.650 x 4.000  none   0, 1.200       20
+        G    (80, 40)  Bottom Layer  1.650 x 4.000  none   0, 1.200       20
+    All values were read back from Altium after placing and match. An eighth pad with a different
+    offset on each layer is not possible in this version: the panel has one Copper Offset for the
+    whole pad in all three modes (Simple, Top-Middle-Bottom, Full Stack), and a script that sets
+    the offset per layer ends with the last value on every layer.
+    Where Altium puts the copper, from its own Gerber X2 of both copper layers
+    (tests/gerber/offset-pads_Copper_Signal_Top.gbr and _Bot.gbr), center of each flash:
+        A  (20.3, 20)              top and bottom
+        B  (40, 20.55)             top and bottom
+        C  (60.3, 20.55)           top and bottom
+        D  (19.45, 40.3)           top and bottom
+        E  (39.98481, 40.62631)    top and bottom
+        F  (59.58958, 41.12763)    top
+        G  (79.58958, 41.12763)    bottom
+    So the offset turns with the pad, counterclockwise seen from the top, and is not mirrored for
+    a pad on the bottom. The holes stay at the pad's position (offset-pads_PTH_Drill.gbr and
+    offset-pads.TXT).
+    What the file stores, block 5 (651 bytes on all seven pads): bytes 275..403 are 32 i32 with
+    the X offset and bytes 403..531 are 32 i32 with the Y offset, before the pad's rotation. All
+    32 entries of a table are equal, also on F and G, which have copper on one layer only.
+    It went through the same privacy steps as the others (no font was embedded).
+
+Pours that differ in one setting each
+-------------------------------------
+pour-settings.PcbDoc  (from empty-outline)
+    Made on 2026-12-28 in Altium Designer 26.12.2 for issue #525, by my own script except where
+    noted. Two nets, GND and SIG, and the board's own rules (Clearance 10mil, PolygonConnect
+    Relief with an air gap of 10mil, a conductor of 10mil, and 4 entries). Nine solid polygon
+    pours on Top Layer, net GND. Pours 1 to 6 are all of one shape. Relative to the lower left corner of each:
+        body      (0, 0) to (14, 5.5)
+        necks     four strips from y 5.5 to 8.5, centers x 2, 4, 6, 8, widths 0.100, 0.200, 0.300,
+                  0.400; and one 0.200 wide from y 5.5 to 6.5 at x 12, which carries a head from
+                  (11.25, 6.5) to (12.75, 8)
+        pad       GND, Multi-Layer, round 1.600, plated hole 0.800, at (1.5, 2.75), named 1 to 6
+                  as its pour
+        rings     three closed squares of SIG tracks, 0.200 wide, centers (4.3, 2.75), (7.5, 2.75),
+                  (11.3, 2.75), center line sides 1.708, 2.308, 3.008. A clearance of 0.254 leaves
+                  squares of 1.0, 1.6, and 2.3 inside: islands of 1.00, 2.56, and 5.29 mm2
+    Settings in the pour's Properties panel, set by hand on 2 to 5 (the script set Remove Dead
+    Copper), then Tools > Polygon Pours > Repour All:
+        pour  corner    Remove Islands Less Than  Remove Necks Less Than  Remove Dead Copper
+        1     (2, 3)    on, 1.613 sq.mm           on, 0.127mm             off
+        2     (18, 3)   on, 1.613 sq.mm           on, 0.25mm              off
+        3     (34, 3)   on, 1.613 sq.mm           off (0.127mm)           off
+        4     (2, 17)   on, 4 sq.mm               on, 0.127mm             off
+        5     (18, 17)  off (1.613 sq.mm)         on, 0.127mm             off
+        6     (34, 17)  on, 1.613 sq.mm           on, 0.127mm             on
+    What Altium poured (17 regions):
+        pour  necks left                      islands left     regions
+        1     0.200, 0.300, 0.400, the head's 2.56, 5.29       3
+        2     0.300, 0.400                    2.56, 5.29, head 4
+        3     all                             2.56, 5.29       3
+        4     0.200, 0.300, 0.400, the head's 5.29             2
+        5     0.200, 0.300, 0.400, the head's all three        4
+        6     0.200, 0.300, 0.400, the head's none             1
+    A strip that is removed goes whole, up to the body's edge. The head of pour 2 stays as a piece
+    of its own, 1.5 x 1.5, larger than the limit. The islands are 0.986, 1.586, and 2.286 wide, so
+    Altium keeps 0.007 more than the rule's 0.254 there.
+    What /Polygons6/Data holds, against pour 1:
+        2   NECKWIDTHTHRESHOLD=9.8425mil in place of 5mil
+        3   REMOVENECKS=FALSE in place of TRUE
+        4   AREATHRESHOLD=620001240002.480000 in place of 250000000000.000000. 4 mm2 is
+            6200.0124 square mil, so the unit is the square of 1/10000 mil
+        5   REMOVEISLANDSBYAREA=FALSE in place of TRUE
+        6   REMOVEDEAD=TRUE in place of FALSE
+    Pours 7 to 9 lie between the two rows, with the settings of pour 1 except for one each, set by
+    hand. I repoured all nine. Relative to the lower left corner of each:
+        7   corner (2, 12.25). Body (0, 0) to (14, 2.2), and four strips from y 2.2 to 3.7, centers
+            x 2, 4, 6, 8, widths 0.100, 0.200, 0.300, 0.400. GND pad, round 1.000, hole 0.500, at
+            (1.5, 1.1). Obey Rules is on, beside Remove Necks Less Than: the panel then shows
+            0.254mm, the minimum of the Width rule, and only the strips of 0.300 and 0.400 are left.
+            NECKWIDTHTHRESHOLD=10mil, and a field that no other pour has: NECKWIDTHFROMRULE=TRUE
+        8   corner (18, 12.25). Body (0, 0) to (14, 4). GND pad as in 7 at (2, 2), a GND track from
+            (4, 2) to (9, 2), 0.200 wide, that touches nothing else, and a GND via 0.600/0.300 at
+            (11.5, 2). Pour Over Same Net Polygons Only, as pours 1 to 7: POUROVER=FALSE and
+            POUROVERSTYLE=2. The pour keeps 0.254 from the track. Pad and via have reliefs
+        9   corner (34, 12.25). As 8, with Pour Over All Same Net Objects: POUROVER=TRUE and
+            POUROVERSTYLE=1. The pour covers the track. Pad and via still have reliefs
+    Copper of 7, 8, and 9: 30.753, 50.415, and 54.423 mm2, one region each.
+    Other than these and the outline, the records differ only in POURINDEX.
+    It went through the same privacy steps as the others (no font was embedded).
+
 Paths inside the files
 ----------------------
 Altium writes a few paths from the PC that saved a board into the file. After the last save, I
