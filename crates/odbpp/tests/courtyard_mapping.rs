@@ -69,11 +69,18 @@ fn courtyard_destinations_keep_document_geometry_and_listing_sides() {
                 job.read_mapped(&tree, &map)
             }
             .unwrap();
+            // A design keeps its own layers: the artwork moves to its courtyard of that side.
             let layer = out
                 .board
                 .layers
                 .iter()
-                .position(|l| l.name == "F.SILKSCREEN")
+                .position(|l| {
+                    if design {
+                        l.purpose == Some(LayerPurpose::Courtyard) && l.side == side
+                    } else {
+                        l.name == "F.SILKSCREEN"
+                    }
+                })
                 .unwrap();
             assert_eq!(out.board.layers[layer].kind, LayerKind::Other);
             assert_eq!(

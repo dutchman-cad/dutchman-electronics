@@ -30,11 +30,18 @@ fn explicit_courtyards_keep_exported_artwork_in_reads_and_designs() {
             assert_eq!(out.board.copper, expected.board.copper);
             assert_eq!(out.board.outline, expected.board.outline);
             assert_eq!(out.board.thickness, expected.board.thickness);
+            // A design keeps its own layers: the artwork moves to its courtyard of that side.
             let target = out
                 .board
                 .layers
                 .iter()
-                .position(|l| l.name == "User.Artwork")
+                .position(|l| {
+                    if design {
+                        l.purpose == Some(LayerPurpose::Courtyard) && l.side == side
+                    } else {
+                        l.name == "User.Artwork"
+                    }
+                })
                 .unwrap();
             let mut graphics = out.board.graphics.clone();
             let source = expected
