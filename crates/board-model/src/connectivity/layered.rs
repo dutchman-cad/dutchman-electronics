@@ -6,7 +6,7 @@ use rstar::{RTree, RTreeObject, AABB};
 
 use super::lands::geometry_on;
 use super::{
-    drilled, findings, first_names, join, no_copper, root, set_aside_drilled, Budget, Connectivity,
+    drilled, findings, first_names, join, left_out, root, set_aside_drilled, Budget, Connectivity,
     Contacts, Piece, MAX_ITEMS,
 };
 use crate::{Board, CopperItem, LayerKind, Note, Severity};
@@ -219,7 +219,7 @@ fn run(board: &Board, max_vertices: usize, max_work: usize) -> Result<Scan<'_>, 
     let mut planned = Vec::new();
     let mut scan = Scan::new();
     for (item_id, item) in board.copper.iter().enumerate() {
-        if no_copper(item) {
+        if left_out(item) {
             continue;
         }
         let targets = targets(board, item, &layers)?;

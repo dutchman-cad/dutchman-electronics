@@ -371,6 +371,59 @@ fn outline_width(board: &dutchman_board_model::Board) -> f64 {
         .unwrap_or(0.1)
 }
 
+/// KiCad 10.0.9, run on lines we wrote, loads a width below half a nanometer as 0, and draws a
+/// line that is not filled and has a width of 0 as one of 0.1 mm (`k10-zero-strokes-everywhere`).
+/// It keeps a width of a nanometer.
+const THINNEST: f64 = 0.000001;
+
+/// The width that is written for a line, so that KiCad keeps a very thin one thin.
+fn line_width(width: f64) -> f64 {
+    width.max(THINNEST)
+}
+
+/// The note for an outline whose layer says that a line of it has no width. KiCad has no such line,
+/// so it is drawn `drawn` mm wide.
+fn outline_without_width(
+    board: &dutchman_board_model::Board,
+    path: &str,
+    drawn: f64,
+) -> Option<Note> {
+    let none = |width: &str| {
+        width
+            .trim()
+            .parse::<f64>()
+            .is_ok_and(|width| (0.0..THINNEST / 2.0).contains(&width))
+    };
+    let paths: Vec<String> = board
+        .layers
+        .iter()
+        .filter(|(_, layer)| layer.kind == dutchman_board_model::LayerKind::Outline)
+        .flat_map(|(id, layer)| {
+            ["outline_width", "outline_widths"]
+                .into_iter()
+                .filter(move |key| {
+                    let said = layer.attributes.get(*key);
+                    said.is_some_and(|said| said.split([';', ',']).any(none))
+                })
+                .map(move |key| format!("{path}/layers/{}/attributes/{key}", path_step(id)))
+        })
+        .collect();
+    if paths.is_empty() {
+        return None;
+    }
+    let message = format!(
+        "The original draws the board's outline, or a part of it, with a line of no width. KiCad \
+         has no such line, so the new file draws it {drawn} mm wide. The shape of the board is the \
+         same"
+    );
+    let mut note = Note::new("geometry.approximated", Stage::Encode, message);
+    note.count = paths.len() as u64;
+    note.field_paths = paths;
+    note.method = Some("Outline line width".into());
+    note.error_bound = Some(drawn);
+    Some(note)
+}
+
 /// The line widths of the outline's pieces, from the outline layer's `outline_widths` attribute:
 /// one list for each contour of the first region, outer first. A width that is not usable reads as
 /// `fallback`.
@@ -698,6 +751,7 @@ fn routes(
             dropped(notes, &field);
             continue;
         };
+        let width = line_width(*width);
         // A line or arc of a part is a shape of its footprint, not a track.
         let part = annotations::owner(board, route.owner.as_ref());
         let turned = match part.and_then(|id| board.components.get(id)) {
@@ -779,7 +833,7 @@ fn routes(
                 marks::lock(text, from);
             }
         } else {
-            growth.sizes.track(*width);
+            growth.sizes.track(width);
             let from = output.len();
             for piece in geometry {
                 let piece = piece
@@ -1466,6 +1520,10 @@ fn write_board(
     )?;
     let common_width = outline_width(board);
     let own_widths = outline_widths(board, common_width);
+    if !board.boundary.is_empty() {
+        let path = board_path(id);
+        notes.extend(outline_without_width(board, &path, common_width));
+    }
     let mut outline_meter = WorkMeter::new(budget);
     for (i, region) in board.boundary.iter().enumerate() {
         let contours: Vec<_> = std::iter::once(&region.outer)
@@ -1560,6 +1618,7 @@ fn write_board(
                 );
             }
             for (part, width) in geometry {
+                let width = line_width(width);
                 output.push_str(&part);
                 output.push_str(&format!(
                     " (stroke (width {width}) (type default)) (layer \"Edge.Cuts\"))\n"

@@ -405,6 +405,17 @@ impl PadBack {
     }
 }
 
+/// What a drawn item belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DrawnAs {
+    /// A drawing of the board's own.
+    Board,
+    /// A drawing in a footprint.
+    Footprint,
+    /// A line that this reader makes for a table or a dimension. It keeps the width it is given.
+    Made,
+}
+
 /// A piece of text's position in the file's terms.
 struct TextSpot {
     x: f64,
@@ -436,18 +447,15 @@ const STATED_NETS_VERSION: &str = "20260206";
 /// What KiCad 10 draws for a width of 0 on a custom pad primitive that it does not fill: its own
 /// gerber export of `k10-pad-strokes` (see its README.txt).
 const PAD_ZERO_WIDTH: f64 = 0.1;
-/// What KiCad 10.0.9 gives a board's own drawing that states a stroke of width 0 and no fill:
-/// `k10-zero-strokes` was written with 0 and saved by KiCad with 0.1.
+/// What KiCad 10.0.9 gives a drawing that has no width and no fill, on every layer, on the board and
+/// in a footprint: `k10-zero-strokes-everywhere` was written without a width and saved with 0.1.
 const DRAWN_ZERO_WIDTH: f64 = 0.1;
-/// The layers on which `k10-zero-strokes` proves [`DRAWN_ZERO_WIDTH`].
-const DRAWN_ZERO_LAYERS: [&str; 6] = [
-    "F.Cu",
-    "F.SilkS",
-    "F.Mask",
-    "F.Paste",
-    "Cmts.User",
-    "Edge.Cuts",
-];
+/// KiCad 10.0.9 keeps the width 0 of a table's lines and plots them with an aperture of 0, and it
+/// keeps that of a text box's border and plots none (`k10-zero-strokes-everywhere`).
+const TABLE_NO_WIDTH: &str =
+    "table border segment(s) of zero width omitted: KiCad plots nothing you can see for them";
+const TEXT_BOX_NO_WIDTH: &str =
+    "text box border(s) of zero width omitted: KiCad plots nothing for them";
 /// KiCad 10.0.9 keeps the width 0 of a track and plots it with an aperture of 0
 /// (`k10-zero-strokes`): it makes no copper.
 const NO_WIDTH: &str =
@@ -1003,25 +1011,25 @@ impl Reader {
         }
     }
 
-    /// The width of a drawing's line on a layer: what it states, or [`DRAWN_ZERO_WIDTH`] where our
-    /// board proves that KiCad gives it. A circle or a rectangle has to state that it is not
-    /// filled: KiCad fills an older circle that has a width of 0 and says nothing (`k5-text`).
-    fn drawn_width(kind: &str, n: &Node, layer: &str, board_drawing: bool) -> Option<f64> {
-        let width = Self::stroke_width(n)?;
-        let unfilled = match kind {
-            "line" | "arc" => true,
-            "circle" | "rect" => n.child("fill").is_some_and(|x| x.str_at(0) == Some("no")),
-            _ => false,
-        };
-        let stated = n
-            .child("stroke")
-            .is_some_and(|s| s.child("width").is_some());
-        let given = width == 0.0
-            && board_drawing
-            && unfilled
-            && stated
-            && DRAWN_ZERO_LAYERS.contains(&layer);
-        Some(if given { DRAWN_ZERO_WIDTH } else { width })
+    /// The width of a drawing's line, and whether its area is filled, as KiCad 10.0.9 loads the two
+    /// (`k10-zero-strokes-everywhere`). They depend on each other only where the width is 0 or not
+    /// stated: a closed shape that says nothing of a fill is then filled, but for a polygon on
+    /// `Edge.Cuts`, and what is not filled is drawn [`DRAWN_ZERO_WIDTH`] wide.
+    fn line_and_fill(kind: &str, n: &Node, layer: &str, drawn_as: DrawnAs) -> (Option<f64>, bool) {
+        let width = Self::stroke_width(n);
+        let word = n.child("fill").and_then(|x| x.str_at(0));
+        let filled = matches!(word, Some("yes" | "solid")) || n.is_yes("fill");
+        if width != Some(0.0) || filled || drawn_as == DrawnAs::Made {
+            return (width, filled);
+        }
+        let closed = matches!(kind, "circle" | "rect" | "poly");
+        let silent = n.child("fill").is_none();
+        if closed && silent && !(kind == "poly" && layer == "Edge.Cuts") {
+            return (width, true);
+        }
+        // Another word for a fill is in none of our boards, so its width stays as stated.
+        let unfilled = silent || matches!(word, Some("no" | "none"));
+        (unfilled.then_some(DRAWN_ZERO_WIDTH).or(width), false)
     }
 
     /// Whether the item's line width is below zero by no more than a few of KiCad's steps of
@@ -1089,7 +1097,7 @@ impl Reader {
         n: &Node,
         f: &Frame,
         owner: Option<&str>,
-        board_drawing: bool,
+        drawn_as: DrawnAs,
     ) {
         if !matches!(kind, "line" | "arc" | "circle" | "rect" | "poly" | "curve") {
             self.tally.add(
@@ -1113,11 +1121,11 @@ impl Reader {
             .and_then(|s| s.child("type"))
             .and_then(|t| t.str_at(0))
             .filter(|t| !matches!(*t, "default" | "solid"));
+        let (stated, filled) = Self::line_and_fill(kind, n, layer_name, drawn_as);
         if layer_name == "Edge.Cuts" {
             if pattern.is_some() {
                 self.tally.add(Severity::Warning, DRAWN_SOLID);
             }
-            let stated = Self::drawn_width(kind, n, layer_name, board_drawing);
             let own_width = stated.unwrap_or(0.0);
             if let Some(width) = stated.filter(|w| *w > 0.0) {
                 // In whole nanometers, KiCad's own unit, so that equal widths are one.
@@ -1149,15 +1157,10 @@ impl Reader {
         };
         let kind_of = self.layers.get(layer).map(|l| l.kind);
         let drawn = self.drawn();
-        let filled = n
-            .child("fill")
-            .is_some_and(|x| matches!(x.str_at(0), Some("yes") | Some("solid")))
-            || n.is_yes("fill");
         // Some boards give a filled shape a width a nanometer below zero. Its area is stated in
         // full all the same, so it has no border; any other such item cannot be drawn.
         let area = filled && matches!(shape, Shape::Circle(..) | Shape::Poly(_));
-        let Some(width) = Self::drawn_width(kind, n, layer_name, board_drawing)
-            .or_else(|| (area && Self::width_is_rounding(n)).then_some(0.0))
+        let Some(width) = stated.or_else(|| (area && Self::width_is_rounding(n)).then_some(0.0))
         else {
             self.tally
                 .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
@@ -1199,7 +1202,7 @@ impl Reader {
                 // A path that stays artwork is not copper, so its net does not count.
                 let net = match shape {
                     Shape::Open(_) => None,
-                    _ => self.stated_net(n, board_drawing),
+                    _ => self.stated_net(n, drawn_as == DrawnAs::Board),
                 };
                 self.open_over(n, mask, &shape, width, filled);
                 self.copper_shape(layer, shape, width, filled, net)
@@ -2017,7 +2020,7 @@ impl Reader {
                 Node::List(vec![Node::Atom("width".into()), number(width)]),
                 layer.clone(),
             ]);
-            self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
+            self.graphic_item("line", &line, &Frame::IDENTITY, None, DrawnAs::Made);
         }
         let drawn_graphics = self.graphics.len();
         if let Some(text) = node.child("gr_text") {
@@ -2151,6 +2154,7 @@ impl Reader {
         }
         let start = self.lengths();
         let (mut whole, mut texts) = (true, 0usize);
+        let mut flat = 0usize;
         let mut edges = std::collections::BTreeSet::new();
         for (cell, (a, b)) in cells.iter().zip(bounds) {
             let left = a.0.min(b.0);
@@ -2204,6 +2208,11 @@ impl Reader {
                 )) {
                     continue;
                 }
+                if width == 0.0 {
+                    self.tally.add(Severity::Info, TABLE_NO_WIDTH);
+                    flat = flat.saturating_add(1);
+                    continue;
+                }
                 let number = |v: f64| Node::Atom(v.to_string().into());
                 let line = Node::List(vec![
                     Node::Atom("gr_line".into()),
@@ -2212,7 +2221,7 @@ impl Reader {
                     Node::List(vec![Node::Atom("width".into()), number(width)]),
                     layer.clone(),
                 ]);
-                self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
+                self.graphic_item("line", &line, &Frame::IDENTITY, None, DrawnAs::Made);
             }
             if cell.str_at(0).is_none() {
                 self.tally
@@ -2262,8 +2271,10 @@ impl Reader {
             (start.texts..end.texts).collect(),
         );
         let index = self.named_layer(node).filter(|_| whole && drawn);
-        let kept =
-            index.is_some_and(|index| self.kept.table(node, index, parts, (patterned, PATTERNED)));
+        let kept = index.is_some_and(|index| {
+            let said = [(patterned, PATTERNED), (flat, TABLE_NO_WIDTH)];
+            self.kept.table(node, index, parts, said)
+        });
         if !kept {
             self.tally.add(
                 Severity::Info,
@@ -2420,20 +2431,20 @@ impl Reader {
                 "text box fill token(s) not accepted by KiCad",
             );
         }
-        if border {
+        if border && pen == 0.0 {
+            self.tally.add(Severity::Info, TEXT_BOX_NO_WIDTH);
+        } else if border {
             let shape = Shape::Poly(contour);
             let kind = self.layers.get(layer)?.kind;
             match kind {
                 _ if kind == LayerKind::Silkscreen || self.annotates(layer) => {
-                    if border && pen > 0.0 {
-                        let (contour, holes) = text_box_border(*a, u, v, width, height, pen);
-                        self.graphics.push(Graphic::Area {
-                            layer,
-                            contour,
-                            holes,
-                            owner: self.copies.some(name),
-                        });
-                    }
+                    let (contour, holes) = text_box_border(*a, u, v, width, height, pen);
+                    self.graphics.push(Graphic::Area {
+                        layer,
+                        contour,
+                        holes,
+                        owner: self.copies.some(name),
+                    });
                 }
                 LayerKind::Copper => {
                     // Nor which net the border of a text box is on.
@@ -3406,7 +3417,7 @@ impl Reader {
                     if kind == "text_box" {
                         self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
-                        self.graphic_item(kind, item, &frame, owner, false);
+                        self.graphic_item(kind, item, &frame, owner, DrawnAs::Footprint);
                     }
                     self.keep_part_shapes(before, drawings);
                     // Copper and mask shapes of the board have no part of their own.
@@ -5823,7 +5834,7 @@ pub(crate) fn read(
             },
             h if h.starts_with("gr_") => {
                 let kind = h.trim_start_matches("gr_");
-                r.graphic_item(kind, item, &Frame::IDENTITY, None, true);
+                r.graphic_item(kind, item, &Frame::IDENTITY, None, DrawnAs::Board);
             }
             other => r.tally.add(
                 Severity::Dropped,
@@ -6202,7 +6213,7 @@ pub(crate) fn read(
     // Drawings of one width need no list. A drawing that states none gets the commonest one.
     let outline_segment_widths: Vec<Vec<f64>> = if r.edge_widths.len() > 1 {
         let common = outline_width.unwrap_or(0.0);
-        joined
+        let widths: Vec<Vec<f64>> = joined
             .widths
             .into_iter()
             .map(|contour| {
@@ -6211,7 +6222,13 @@ pub(crate) fn read(
                     .map(|w| if w > 0.0 { w } else { common })
                     .collect()
             })
-            .collect()
+            .collect();
+        // The other widths may all be of lines that are not in the outline.
+        if widths.iter().flatten().all(|w| (w - common).abs() < 1e-9) {
+            Vec::new()
+        } else {
+            widths
+        }
     } else {
         Vec::new()
     };

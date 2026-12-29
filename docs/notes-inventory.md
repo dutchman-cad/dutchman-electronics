@@ -40,8 +40,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
 | `crates/kicad-pcb/src/reader.rs` | drawing item(s) of zero width on the {side} solder mask omitted |
 | `crates/kicad-pcb/src/reader.rs` | track(s) and track arc(s) of zero width omitted: KiCad plots no copper for them |
+| `crates/kicad-pcb/src/reader.rs` | table border segment(s) of zero width omitted: KiCad plots nothing you can see for them |
+| `crates/kicad-pcb/src/reader.rs` | text box border(s) of zero width omitted: KiCad plots nothing for them |
 | `crates/kicad-pcb/src/reader.rs` | track arc(s) with all three points on one line were read as straight tracks |
 | `crates/board-model/src/connectivity.rs` | {flat} track(s) and track arc(s) of zero width are no copper; the connectivity check omitted them |
+| `crates/board-model/src/connectivity.rs` | {lost} track(s) and track arc(s) have a negative width or a number that cannot be read; the connectivity check omitted them, so an open or a short may be missed |
 | `crates/board-model/src/connectivity/layered.rs` | {aside} track(s) and track arc(s) lie wholly inside a drilled hole, where the drill leaves no copper; the connectivity check did not count them as islands |
 | `crates/board-neutral/src/models/links.rs` | A link to the 3D model file {name:?} is omitted: the board has a different  link that ends in the same name, and without its folder, which can name a  person or a computer, the two would be one. Add the right model here. |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width of zero, so it is omitted from  the new file. Draw it there by hand if the board needs it. |

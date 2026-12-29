@@ -28,7 +28,11 @@ before (`k10-bare-openings`). The outline is written with the line width of the 
 `outline_width` attribute, which the same reader sets, and 0.1 mm without one. When the source
 draws its outline with several widths, the `outline_widths` attribute lists one for each piece:
 the outer path's, then each hole's, joined by `;`, with `,` between pieces. A piece that has no
-width in the list, such as one of a cut-out joined to the outline, gets the one width, with a note. A dielectric says whether it is a core or a prepreg when the document
+width in the list, such as one of a cut-out joined to the outline, gets the one width, with a note.
+An outline whose attribute says a width of 0 gets the one width too, or 0.1 mm without one, and a
+note says so. KiCad 10.0.9 draws a line of width 0 that is not filled 0.1 mm wide
+(`k10-zero-strokes-everywhere`), and takes a width below half a nanometer for 0. So no line is
+written thinner than 0.000001 mm, which KiCad keeps. A dielectric says whether it is a core or a prepreg when the document
 does (see [the words of the stack](#the-words-of-the-stack)). Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
