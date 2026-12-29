@@ -41,9 +41,15 @@ fn read(signals: &str) -> ReadOutcome {
     Eagle.read(xml(signals).as_bytes()).unwrap()
 }
 
-/// The pour of GND from (0, 0) to (20, 20) on layer 1, and these cutouts in another signal.
+/// The pour of GND from (0, 0) to (20, 20) on layer 1, and these cutouts in another signal. The part
+/// is outside the pour, because the pour would go around its pad.
 fn cut_by(cutouts: &str) -> ReadOutcome {
-    read(&(signal("GND", &pour(1, (0.0, 0.0), 20.0)) + &signal("CUT", cutouts)))
+    let signals = signal("GND", &pour(1, (0.0, 0.0), 20.0)) + &signal("CUT", cutouts);
+    let board = xml(&signals).replace(
+        r#"x="10" y="10"/></elements>"#,
+        r#"x="-10" y="-10"/></elements>"#,
+    );
+    Eagle.read(board.as_bytes()).unwrap()
 }
 
 /// The area inside a contour of straight lines. An arc gives NaN, which fails every check.
