@@ -31,27 +31,25 @@ fn layer(name: &str, side: Option<Side>, depth: f64) -> Layer {
 
 fn board(forms: [Form; 4], side: Side, rotation: f64, covered: bool) -> Board {
     let at = Point { x: 4.0, y: 6.0 };
-    let mut copper: Vec<CopperItem> = forms
-        .into_iter()
-        .enumerate()
-        .map(|(layer, (shape, x, y))| CopperItem::Pad {
-            number: Some("1".into()),
-            net: Some("SIG".into()),
-            layer,
-            at,
-            shape,
-            size_x: x,
-            size_y: y,
-            rotation_deg: rotation,
-            hole: Some(Hole::Round { diameter: 0.9 }),
-            bottom: None,
-            inner: Vec::new(),
-            tented: [Some(covered); 2],
-            mask_expansion: [Some(0.0); 2],
-            plated: true,
-            owner: Some("J1".into()),
-        })
-        .collect();
+    // One drilled pad on all copper, with its own copper on the inner layers and the back.
+    let outline = |(shape, x, y): Form| board_model::pad_outline(shape, x, y, at, rotation);
+    let mut copper = vec![CopperItem::Pad {
+        number: Some("1".into()),
+        net: Some("SIG".into()),
+        layer: 4,
+        at,
+        shape: forms[0].0,
+        size_x: forms[0].1,
+        size_y: forms[0].2,
+        rotation_deg: rotation,
+        hole: Some(Hole::Round { diameter: 0.9 }),
+        bottom: (forms[3] != forms[0]).then_some(forms[3]),
+        inner: vec![(1, vec![outline(forms[1])]), (2, vec![outline(forms[2])])],
+        tented: [Some(covered); 2],
+        mask_expansion: [Some(0.0); 2],
+        plated: true,
+        owner: Some("J1".into()),
+    }];
     // Traces touch each layer at its source edge, beyond the common ring on larger sides.
     // Losing that side's copper would split SIG even though the drill survives.
     let (sn, cs) = rotation.to_radians().sin_cos();
@@ -79,6 +77,15 @@ fn board(forms: [Form; 4], side: Side, rotation: f64, covered: bool) -> Board {
             layer("Inner 1", None, 0.5),
             layer("Inner 2", None, 1.0),
             layer("Bottom", Some(Side::Bottom), 1.565),
+            Layer {
+                name: "All".into(),
+                kind: LayerKind::Copper,
+                side: None,
+                position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
+            },
         ],
         outline: Outline {
             outer: Contour {
