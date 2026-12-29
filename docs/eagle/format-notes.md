@@ -1371,6 +1371,6 @@ checked this with `kicad-cli` 10.0 on a square board of our own: with 0.4572 mm 
 `min_copper_edge_clearance`, a refill stops 0.458 mm from the middle of the edge line, whether
 that line is 0.05 or 0.4 mm wide. So the edge clearance rule of a board with polygons is
 `mdCopperDimension` plus half the widest line. The rule keeps the saved value in its fields. It
-is one number for the whole board: where the widths differ, a refill can bring copper as near
-to a wide line as the saved fill comes to a narrow one.
+is one number for the whole board: where the widths differ, a refill leaves more room at the
+narrower lines than our own fill does.
 

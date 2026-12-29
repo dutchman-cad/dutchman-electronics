@@ -131,7 +131,7 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
 | `crates/eagle-brd/src/pour.rs` | Polygon fills: {} outline line(s) state a width that is not from 0 to 10 mm; we count it as 0, so pours can come too near the board's edge there |
-| `crates/eagle-brd/src/pour.rs` | Polygon fills: the outline's lines have different widths. Each keeps pours away by half its own width, which we measured only with one width on a board. A zone has one edge distance, so filling it again in KiCad can bring copper nearer to the wider lines |
+| `crates/eagle-brd/src/pour.rs` | Polygon fills: the outline's lines have different widths. Each keeps pours away by half its own width, which we measured only with one width on a board. A zone has one edge distance, that of the widest line, so filling it again in KiCad leaves more room at the narrower lines |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
 | `crates/eagle-brd/src/pour/cutout.rs` | Polygon cutout on layer {id} omitted: {reason}: a pour may cover the area that it should leave free |
 | `crates/eagle-brd/src/pour/cutout.rs` | Polygon cutouts on layer {id} omitted: {reason}: a pour may cover the areas that they should leave free |

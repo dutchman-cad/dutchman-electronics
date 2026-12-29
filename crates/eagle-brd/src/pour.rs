@@ -131,6 +131,7 @@ impl Walls {
             self.push(segment.clone(), edge.width);
         }
     }
+    /// Half the width of the widest line.
     pub(super) fn widest(&self) -> f64 {
         self.pieces.iter().fold(0.0, |most, p| most.max(p.1))
     }
@@ -178,7 +179,7 @@ impl Walls {
             note(
                 notes,
                 Severity::Warning,
-                "Polygon fills: the outline's lines have different widths. Each keeps pours away by half its own width, which we measured only with one width on a board. A zone has one edge distance, so filling it again in KiCad can bring copper nearer to the wider lines",
+                "Polygon fills: the outline's lines have different widths. Each keeps pours away by half its own width, which we measured only with one width on a board. A zone has one edge distance, that of the widest line, so filling it again in KiCad leaves more room at the narrower lines",
             );
         }
     }
