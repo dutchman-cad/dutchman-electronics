@@ -351,7 +351,7 @@ fn zones_say_the_reliefs_and_each_pad_that_differs() {
         .zone_settings
         .pads
         .iter()
-        .map(|(&index, settings)| (number(index), settings.clone()))
+        .map(|(&index, settings)| (number(index), *settings))
         .collect();
     let angle = PadZone {
         spoke_angle: Some(90.0),
@@ -359,7 +359,7 @@ fn zones_say_the_reliefs_and_each_pad_that_differs() {
     };
     let narrow = PadZone {
         spoke_width: Some(0.3),
-        ..angle.clone()
+        ..angle
     };
     assert_eq!(settings, [("2".into(), narrow), ("3".into(), angle)]);
     assert!(out.board.pour_notes.iter().all(|n| {
