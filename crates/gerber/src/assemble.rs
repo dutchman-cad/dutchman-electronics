@@ -2400,7 +2400,7 @@ fn corner(a: (Point, Point), b: (Point, Point)) -> Option<Point> {
         (w.0 * v.1 - w.1 * v.0) / cross,
         (w.0 * u.1 - w.1 * u.0) / cross,
     );
-    ((0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t)).then(|| Point {
+    ((0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t)).then_some(Point {
         x: a.0.x + s * u.0,
         y: a.0.y + s * u.1,
     })
