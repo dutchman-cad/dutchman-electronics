@@ -34,7 +34,7 @@ fn explicit_courtyards_keep_exported_artwork_in_reads_and_designs() {
                 .board
                 .layers
                 .iter()
-                .position(|l| l.purpose == Some(LayerPurpose::Courtyard))
+                .position(|l| l.name == "User.Artwork")
                 .unwrap();
             let mut graphics = out.board.graphics.clone();
             let source = expected
