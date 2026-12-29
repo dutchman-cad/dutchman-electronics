@@ -47,7 +47,9 @@ repeated designators retain all elements with a counted warning.
 A part saved with `locked="yes"` is locked in the new KiCad board too. An output that has no lock
 says so in a note.
 
-We approximate missing pad diameters as 1.5 times drill and report the count.
+A pad without a saved diameter gets the ring of the board's annulus rules, and so does a pad
+of a board saved before 9.7 whose saved diameter is smaller than that ring. A note counts
+them. Without readable rules, a pad without a diameter gets 1.5 times its drill.
 Rounded corners and octagon dimensions follow our saved-file interpretations;
 independent physical measurements remain pending. Mirrored (bottom-side) parts
 are checked against the track ends their pads connect to. We compute signal polygon fills from their saved boundaries, widths, ranks,
@@ -117,7 +119,8 @@ that side. Circuit JSON has note layers only for the top and the bottom, so a la
 side is not in that file, with a note.
 
 Each keepout and restrict layer (39 to 43) is left out with a note of its own, which names the
-layer and the count: we do not know what it keeps out, so nothing is checked there. Drawings on
+layer and the count: we do not know what it keeps out, so nothing is checked there. For
+tRestrict and bRestrict (41 and 42) the note adds that a copper pour may cover these areas. Drawings on
 Milling (46), and on the Dimension layer (20) other than the outline, get a warning, because
 they may cut the board and we cut nothing there. Everything else that is not drawn is counted by
 kind, layer, and reason: the layer, the fixed font, or a shape that we cannot read (among them
@@ -290,9 +293,9 @@ name or a saved value alone does not establish its effect on geometry.
 
 | Saved parameters | Values in the CC0 XML | Current behavior and evidence limit |
 |---|---|---|
-| `rvPadTop`, `rlMinPadTop`, `rlMaxPadTop` | Ratio 0.25; limits 10mil/20mil, except f12: 0.2mm/0.2mm | Unused, named in the rule omission Note. Automatic pad restring is unsourced: every saved through-hole pad has an explicit, positive diameter. f12 changes limits but supplies no automatic pad for comparison. |
-| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Evaluated for boards with inner layers: each through pad gets a round ring of this size on every inner layer, measured on published Gerbers (see "Pad rings" in `docs/eagle/format-notes.md`). That square, octagon, and long pads are round there too is an assumption. |
-| `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Bottom pad restring and mirrored rule selection are unsourced. |
+| `rvPadTop`, `rlMinPadTop`, `rlMaxPadTop` | Ratio 0.25; limits 10mil/20mil, except f12: 0.2mm/0.2mm | Used for a pad without a saved diameter, and before 9.7 as the smallest ring; measured on published Gerbers (see "Pad rings" in `docs/eagle/format-notes.md`). These test boards save a diameter for every through pad, so they supply no comparison. |
+| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Evaluated for boards with inner layers: each through pad gets a round ring of this size on every inner layer, measured on published Gerbers for round, square, octagon, and long pads (see "Pad rings" in `docs/eagle/format-notes.md`). |
+| `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Compared with the top rule: where they differ, both sides get the top rule's ring, and a warning counts the pads. |
 | `rvViaOuter`, `rlMinViaOuter`, `rlMaxViaOuter` | Ratio 0.25; limits 8mil/20mil, except f12: 0.15mm/0.15mm | Already used for automatic rings. f13 CAM measures the automatic 0.3 mm drill at 0.7064 mm diameter; explicit outer diameters are retained for Fusion. See [via-ring observations](../eagle/format-notes.md#via-rings). |
 | `rvViaInner`, `rlMinViaInner`, `rlMaxViaInner` | 0.25, 8mil, 20mil | Already evaluated. f13 CAM measures 0.7064 mm inside for each 0.3 mm drill, regardless of explicit diameter. A counted warning reports differing inner rings because the model holds one via diameter. |
 | `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | Multiplier 1; equal bounds 4mil, except f12: 0.1mm | Equal bounds give a 0.1016 mm or 0.1 mm expansion. Unequal bounds give each pad the multiplier times its smaller side, kept between them, measured on a published board's mask Gerber files; for drilled pads and vias below the maximum that is an assumption (see "Stop frames that differ by pad" in `docs/eagle/format-notes.md`). Missing, negative, or oversized bounds, and a minimum above the maximum, receive a Note. |

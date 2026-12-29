@@ -96,6 +96,12 @@ fn each_keepout_layer_has_its_own_note() {
             out.notes
         );
         assert!(said(&out, Severity::Dropped, start, "nothing is checked"));
+        // Only the restriction layers of the two copper sides concern a pour.
+        assert_eq!(
+            said(&out, Severity::Dropped, start, "A copper pour may cover"),
+            matches!(name, "tRestrict" | "bRestrict"),
+            "{name}"
+        );
     }
 }
 
