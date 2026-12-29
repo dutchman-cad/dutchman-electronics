@@ -121,6 +121,7 @@ impl Job {
             })
             .collect();
         let before: Vec<DrawnAs> = listing.iter().map(|row| row.drawn_as).collect();
+        let retained = map.retained_drawings(&sources);
         for (index, target) in map.resolve(&sources, &mut Vec::new())? {
             let number = sources.iter().zip(&before).find_map(|(s, drawn)| {
                 (s.position.is_some() && s.position == target.position).then_some(*drawn)
@@ -135,8 +136,13 @@ impl Job {
                 (LayerKind::Paste, Some(side)) => DrawnAs::Paste(side),
                 _ => DrawnAs::LeftOut,
             };
-            // A layer left out keeps the side that its name says.
-            if row.drawn_as != DrawnAs::LeftOut {
+            // A courtyard destination assigns its side explicitly, including no side.
+            if retained.contains(&index) {
+                row.purpose = target.purpose;
+                row.role_source = Some("mapping".into());
+                row.side = target.side;
+                row.pair = None;
+            } else if row.drawn_as != DrawnAs::LeftOut {
                 row.side = target.side;
             }
         }

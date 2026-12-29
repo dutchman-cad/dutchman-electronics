@@ -51,9 +51,10 @@ uncompressed, with no BOM column options and no variant (the default variant).
 On December 7, 2026 this wrote `<IPC-2581 revision="C" ...>` with
 `units="MILLIMETER"` for `k10-empty-outline` (9127 bytes) and
 `k10-via-tenting-spans` (24726 bytes), naming no paths or people; each export does record its own
-write time in `HistoryRecord`. A
-revision B pair (`--version B`) comes later, every other setting fixed; we do
-not assume B and C are equivalent.
+write time in `HistoryRecord`. We keep revision B exports (`--version B`) with
+their revision C twins in `crates/ipc2581/tests/twins`; the README files record
+their sources and measurements. The [revision differences](format-notes.md#revision-b)
+explain which fields differ and why unplaced slots are omitted.
 
 Each export README must include the source path and SHA-256, output SHA-256,
 exact executable version, full command, and help snapshot, revision actually
