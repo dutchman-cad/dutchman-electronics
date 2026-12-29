@@ -59,7 +59,7 @@ there are `noted`, not `wrong`.
 | mask | `pcb export gerbers` of `F.Mask` and `B.Mask`, and the saved copy | [Every opening](#mask-and-paste) over a pad or via, and the drawings on the mask |
 | paste | `pcb export gerbers` of `F.Paste` and `B.Paste`, and the saved copy | [Every opening](#mask-and-paste) over a pad, and the drawings on the paste layers |
 | zones | The saved copy | The net of each copper zone on each of its layers (a zone on two layers counts once on each, however the file divides them), [every copper region](#copper-regions) and drawing on copper, the layers, edge, clearance, smallest width, priority, and thermal gap and spoke width of each zone, and each prohibiting keepout as a rule area with its layer, edge, and what it keeps out |
-| refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces. A difference is `noted` when KiCad's [width and arcs explain it](kicad-writer.md#what-a-refill-still-leaves-out), a note names the zones, the net loses no connection, and no wide copper is gone and none is new. An area that no note names is `wrong` |
+| refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces. [Own-net gap additions](#refilling-gaps-beside-own-net-tracks-and-vias) are `noted` only with the exact zone's cause-specific note and a bounded containment proof. A difference is also `noted` when KiCad's [width and arcs explain it](kicad-writer.md#what-a-refill-still-leaves-out), a note names the zones, the net loses no connection, and no wide copper is gone and none is new. An area that no note names is `wrong` |
 | texts | The saved copy, and KiCad's Python module for the ink | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part. Also [against the source board](#texts-against-the-source): the letters, the lines of a frame, and where the letters start |
 | drawings | The saved copy | [Every drawing of the board](#texts-and-drawings), and every dimension, on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name. A circle that is [a via's own opening](kicad-writer.md#mask-settings-of-vias) is left to the mask column |
 | parts | The saved copy, and the files beside the board | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted. A component that only holds pads of no part is out of the bill of materials and the position files. For each 3D model of the source part, [a `model` line and its STEP file](#3d-models), or a note that says why not |
@@ -73,8 +73,75 @@ The netlist export keeps only the last 58 characters of a longer net name, so th
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
 that use the copy. KiCad fills zones before it checks and saves. It fills the gaps
 that Altium left around tracks and vias of a pour's own net
-([why](../altium-region-nets.md#what-a-refill-in-kicad-changes)), so `refill` is `wrong` for some of our
-Altium boards.
+([why](../altium-region-nets.md#what-a-refill-in-kicad-changes)). We accept that difference only
+under the bounds below.
+
+### Refilling gaps beside own-net tracks and vias
+
+The Altium reader gives each eligible pour an Info note:
+
+> Where Altium left gaps around tracks and vias of this pour's own net, KiCad fills them when it fills the zone again
+
+We require that exact cause and the exact neutral zone path, `/boards/ID/zones/ID`.
+A general note, a note on another zone, or a note on a field of the zone gives no permission.
+We match the named zone to the written outline, layer, net, and priority, then match it to
+the refilled zone. Missing, extra, or ambiguous zones stay `wrong`.
+
+We compare each zone's saved and refilled copper separately, even where other zones share its
+net. For saved fill missing from the refill, we count the written pads and vias of the same
+net on the same layer as present copper, without subtracting drills. We use the existing pad
+outlines in board coordinates; unsupported pad shapes authorize nothing. This keeps the ends
+of thermal spokes that Altium saves under pads, where KiCad stops at the pad edge.
+
+Every added area must lie inside the zone outline, including its holes. Additions must also
+lie within the union of these reaches on the same copper layer, or the edge allowance below:
+
+- A track of the zone's net: its centerline, grown by half its width plus the zone clearance.
+- A via of the zone's net whose span includes the layer: its center, grown by half its diameter
+  on that layer plus the zone thermal gap.
+
+Pads, other nets, and items on other layers authorize no addition. The converted board does not
+carry separate Altium via connection settings; we use the zone's stated thermal gap. If the
+gap is unknown, we use only the via's disc. Unknown clearance authorizes no addition. We use
+inscribed polygons for round reaches and shrink a track arc's reach by the chord error.
+
+Two edge allowances follow from the zone's own settings:
+
+- **Lost copper:** `0.005 + (sqrt(2) - 1) * min_width / 2` mm. KiCad rounds the corners of a fill
+  with half the minimum width as the radius, so a square corner loses this much at its tip.
+- **Added copper:** `0.005 + (1 - sqrt(1/2)) * clearance` mm. KiCad rounds a gap around a square
+  corner of another net with the clearance as the radius, where Altium keeps the gap square.
+
+The 0.005 mm are for different chords of one arc, and an unknown setting allows nothing more.
+Lost fill must be wholly within its allowance of refill or own-net pad/via edges, unless covered
+by their copper. Added fill beyond reach must be wholly within its allowance of reach or
+saved-fill edges. We don't tell a corner from a straight edge, so a gap that is narrower by less
+than the allowance along a whole edge passes here; KiCad's design rule check tests the clearance.
+Copper outside the zone outline may come only from KiCad's whole nanometers.
+
+The proof uses five unions: saved fill, refill, zone outline, track/via reaches, and own-net
+pad/via copper. It splits strips at every polygon endpoint and intersection. For an edge
+allowance, all four corners of a strip piece must lie within it of one same segment.
+A segment's distance neighborhood is convex, so this proves the whole piece. Pieces that need
+different segments are subdivided along their width or height down to 0.002 mm. An unproven
+piece stays `wrong`; checking corners or centers near different edges cannot authorize it.
+A spatial index finds candidates but grants no permission. Edge pairs, grid entries, strip
+crossings, and subdivision work are bounded; an exhausted proof stays `wrong`.
+
+We compare zone coordinates and priority on KiCad's nanometer grid, and allow outline matches
+across a rounding boundary only when every corresponding corner agrees within 0.000002 mm. We use
+the matched refill outline to avoid subnanometer strips outside the original decimal outline;
+this grants no edge allowance outside it.
+Contour order, starting corner, and direction do not matter. Each old zone needs exactly one
+new match, and each new zone can be used only once. Saved fills use the same rounding care.
+Identical unchanged fills keep their earlier result; ambiguous changed zones stay `wrong`.
+
+For example, 2.4 percent more copper entirely beside the zone's own track is `noted`.
+An additional 0.5 mm² far from its own-net items is `wrong`. A vanished neck narrower than
+twice the allowance stays `wrong` when no refill or own-net pad/via edge is near it. Turned thermal
+spokes stay `wrong`, and a larger total area cannot hide a loss elsewhere. The existing area
+tolerance still applies to boards without this cause-specific note. This note explains no
+other difference in the zones or settings columns.
 
 Where the writer gave nets new names, its note lists them, and we compare under those names.
 Nothing else is renamed. The `nets` cell is `wrong` when the note states an old name the net does
