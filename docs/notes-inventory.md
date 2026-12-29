@@ -71,7 +71,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/lib.rs:409` | polygon pour settings (/Polygons6/Data) are not read; the copper each  pour holds is read as regions |
 | `crates/altium-pcbdoc/src/pours.rs` | {} pour outline(s) and their settings omitted: a layer mapping moves the saved  copper, which is kept as drawn |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} {} pour(s): the outline and settings are omitted; the saved copper is kept  as drawn |
-| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): island removal and the minimum width are  omitted, so filling them again follows the rules of the program that does it |
+| `crates/altium-pcbdoc/src/pours.rs` | {wide} solid pour(s): the minimum width is omitted, because the pour keeps narrow  necks or its neck width is not readable, so filling them again follows the rules  of the program that does it |
+| `crates/altium-pcbdoc/src/pours.rs` | {unsaid} solid pour(s): island removal is omitted, because its settings are not  readable, so filling them again follows the rules of the program that does it |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the board does not  have exactly one Clearance rule, for every object, that we can read |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the thermal relief is omitted, because no PolygonConnect  rule for every object that we can read comes before all other PolygonConnect  rules |
 | `crates/altium-pcbdoc/src/lib.rs:472` | {what} ({} bytes in {path}) are not read yet |
@@ -549,6 +550,8 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/altium-pcbdoc/src/copper.rs:1138` | {} pad(s) have a slot hole stored shorter than it is wide, read as the same slot  turned 90 degrees: at {at} |
 | `crates/altium-pcbdoc/src/copper.rs:1260` | {} pad(s) measure their solder mask expansion from the hole's edge, which  leaves the opening smaller than the pad; read as the matching negative  expansion from the pad's edge |
 | `crates/altium-pcbdoc/src/copper.rs:1271` | {} pad(s) have a paste mask expansion of their own; the paste mask is not  drawn |
+| `crates/altium-pcbdoc/src/copper.rs` | {} pad(s) have copper that is not centered on their hole; it is read at its  own place |
+| `crates/altium-pcbdoc/src/copper.rs` | {} pad(s) without a hole have copper that is not centered on their position;  they are read at the place of their copper |
 | `crates/altium-pcbdoc/src/copper.rs:1281` | {} pad(s) have their paste turned off; the paste mask is not drawn |
 | `crates/altium-pcbdoc/src/mask.rs:124` | {} pad(s) follow a solder paste rule that is not the board-wide one; whether  they get paste is unknown |
 | `crates/altium-pcbdoc/src/copper.rs:1439` | {spans} blind or buried via(s) read with the copper layers they join |
@@ -1077,7 +1080,6 @@ The new notes are below; each reason names references together, up to the existi
 | `crates/dutchman-electronics/src/board_data/build/devices/names.rs` | display or actuator claims contradict each other, so those fields are unknown |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator pin names contradict each other |
 | `crates/dutchman-electronics/src/board_data/build/devices/roles.rs` | display or actuator role pins have different nets |
-
 ## Gerber whole sets: retained information
 
 | `crates/gerber/src/netlist.rs` | the net names are those of the Gerber files (.N attributes); the test netlist {name} gave the names of {filled} more connected copper area(s) |
