@@ -41,7 +41,9 @@ fn the_fusion_pour_is_a_kicad_zone_with_its_fill() {
     assert_eq!(count("(filled_polygon "), 1, "{text}");
     assert_eq!(count("(gr_poly "), 0, "{text}");
     for token in [
-        "(connect_pads yes (clearance 0.5",
+        "(connect_pads (clearance 0.5",
+        "(thermal_gap 0.254)",
+        "(thermal_bridge_width 0.4)",
         "(min_thickness 0.2",
         "(island_removal_mode 1)",
     ] {
