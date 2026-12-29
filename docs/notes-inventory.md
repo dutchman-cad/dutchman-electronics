@@ -319,7 +319,9 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/tscircuit-json/src/design.rs` | oval solder paste opening(s): approximated by pill contours |
 | `crates/tscircuit-json/src/design.rs` | text(s) on copper or in notes with an unusable field: drawn with the default |
 | `crates/tscircuit-json/src/design.rs` | dashed note drawing(s): drawn solid |
-| `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
+| `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; the board has no readable annulus rules for pads |
+| `crates/eagle-brd/src/copper.rs` | {ruled} pad diameters taken from the outer annulus rules (missing or smaller saved diameter) |
+| `crates/eagle-brd/src/copper.rs` | {uneven_rings} pad(s) have the ring of the top annulus rule on both sides; the bottom rule differs or is missing, and is not used |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings of bottom parts stay on {layer}: whether a mirrored part moves them to a layer of the other side is not known |
 | `crates/ipc2581/src/lib.rs:702` | no stack-up: default stack-up assumed; inner copper placed evenly |

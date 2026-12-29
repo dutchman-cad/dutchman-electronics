@@ -247,6 +247,18 @@ fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadErro
     Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
 }
 
+/// The outer diameter of a through pad by the top annulus rule, and whether the bottom rule gives
+/// the same. Without a readable bottom rule there is nothing to compare, so it counts as different.
+fn pad_ring(drill: f64, rules: &Attrs) -> Result<(f64, bool), ReadError> {
+    let top = ring_rule(drill, rules, ["rvPadTop", "rlMinPadTop", "rlMaxPadTop"])?;
+    let bottom = ring_rule(
+        drill,
+        rules,
+        ["rvPadBottom", "rlMinPadBottom", "rlMaxPadBottom"],
+    );
+    Ok((top, bottom.is_ok_and(|b| (b - top).abs() < 0.001)))
+}
+
 /// The data fields of a part, from its saved attributes. `NAME` and `VALUE` only place the part's
 /// name and value on the board. Whether an attribute shows, `display`, stays with its text in
 /// `silk.rs`, so a field never draws anything.
@@ -972,6 +984,8 @@ impl Saved {
         }
         let mut expanded = 0usize;
         let mut assumed = 0usize;
+        let mut ruled = 0_usize;
+        let mut uneven_rings = 0_usize;
         let mut bad_holes = 0usize;
         let mut bad_package_holes = 0usize;
         let mut holed = 0usize;
@@ -1101,16 +1115,28 @@ impl Saved {
                 let through = tag == "pad";
                 let (shape, sx, sy, oct) = if through {
                     let drill = positive(a, "drill")?;
-                    let d = match a.get("diameter") {
-                        Some(v) => num(v)?,
-                        None => {
+                    let saved = a.get("diameter").map(|v| num(v)).transpose()?;
+                    if saved.is_some_and(|d| d <= 0.0) {
+                        return Err(invalid("invalid pad diameter"));
+                    }
+                    // See "Pad rings" in docs/eagle/format-notes.md: before 9.7 a saved
+                    // diameter is a lower bound; from 9.7 on it is kept, as a via's is.
+                    let d = match (saved, pad_ring(drill, rules)) {
+                        (Some(d), _) if self.keeps_saved_rings => d,
+                        (Some(d), Ok((ring, _))) if ring <= d => d,
+                        (_, Ok((ring, same))) => {
+                            ruled += 1;
+                            if !same {
+                                uneven_rings += 1;
+                            }
+                            ring
+                        }
+                        (Some(d), Err(_)) => d,
+                        (None, Err(_)) => {
                             assumed += 1;
                             drill * 1.5
                         }
                     };
-                    if d <= 0.0 {
-                        return Err(invalid("invalid pad diameter"));
-                    }
                     match a.get("shape").map(String::as_str).unwrap_or("round") {
                         "round" => (PadShape::Round, d, d, false),
                         // Round here; the copper beyond the round end is drawn below.
@@ -1437,7 +1463,25 @@ impl Saved {
                 &mut out.notes,
                 Severity::Info,
                 format!(
-                    "{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"
+                    "{assumed} pads without diameter approximated as 1.5 times drill; the board has no readable annulus rules for pads"
+                ),
+            );
+        }
+        if ruled > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{ruled} pad diameters taken from the outer annulus rules (missing or smaller saved diameter)"
+                ),
+            );
+        }
+        if uneven_rings > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "{uneven_rings} pad(s) have the ring of the top annulus rule on both sides; the bottom rule differs or is missing, and is not used"
                 ),
             );
         }

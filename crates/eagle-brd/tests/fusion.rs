@@ -1279,14 +1279,12 @@ fn omitted_rules_have_named_notes_with_a_serial_comma() {
     let xml = r#"<eagle version="9"><drawing><board><plain/>
 <designrules><param name="mdWireWire" value="0.2mm"/>
 <param name="mdSmdPad" value="0.2mm"/>
-<param name="rlMinPadTop" value="0.2mm"/>
-<param name="rlMaxPadTop" value="0.2mm"/></designrules>
+<param name="rlMinMicroViaOuter" value="0.2mm"/>
+<param name="rlMaxMicroViaOuter" value="0.2mm"/></designrules>
 </board></drawing></eagle>"#;
     let out = Eagle.read(xml.as_bytes()).unwrap();
-    assert!(out
-        .notes
-        .iter()
-        .any(|note| note.message == "Design rules not represented: rlMaxPadTop and rlMinPadTop"));
+    assert!(out.notes.iter().any(|note| note.message
+        == "Design rules not represented: rlMaxMicroViaOuter and rlMinMicroViaOuter"));
 }
 
 #[test]
