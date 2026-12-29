@@ -684,8 +684,7 @@ pub(super) fn explain(
             "target.feature_dropped",
             Stage::Encode,
             format!(
-                "The copper of this plated pad differs between layers in a way that Circuit JSON \
-                 cannot hold: {}",
+                "The copper of this plated pad differs between layers. {}",
                 details.join("; ")
             ),
         );
