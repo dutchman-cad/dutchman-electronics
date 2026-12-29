@@ -825,6 +825,16 @@ did before: the area is filled (the nonzero rule). Such a pour is written as fix
 zone, and a warning names the place. A pour outline with more crossings than the limit in
 `docs/input-limits.md` is omitted, with a note.
 
+### A solder mask outline that goes around an area twice
+
+A polygon on a mask layer can hold holes, joined to its outline by slits, and one of them can turn
+the same way as the outline, so that the outline goes around that area twice. No source that we may
+use says whether the area is open. We open it (the nonzero rule, as for a pour), since leaving the
+whole opening out loses much more, and a warning says to check the mask. The union has straight
+edges in place of arcs; every other mask outline keeps its own. The
+[test board](../../crates/eagle-brd/tests/boards/mask-twice/README.txt) has one such area. To settle
+it we need the program's own Gerber of that board.
+
 ## Additional Fusion exports f08–f12
 
 Source: the contributor's original CC0 boards and numeric design records in

@@ -205,6 +205,8 @@ pub struct Knobs {
     pub buzzers: Vec<Value>,
     /// Whether the board has such a part, also when we have to leave it out.
     pub seen: bool,
+    /// Only switches were looked for, so the file has no other of the lists.
+    pub only_switches: bool,
 }
 
 impl Knobs {
@@ -343,7 +345,10 @@ impl BoardData {
             fields.insert("jumpers".into(), json!(self.controls.jumpers));
         }
         if let Some(fields) = data.as_object_mut().filter(|_| !self.knobs.is_empty()) {
-            for (name, list) in self.knobs.lists() {
+            let lists = self.knobs.lists().into_iter();
+            for (name, list) in
+                lists.filter(|(name, _)| !self.knobs.only_switches || *name == "switches")
+            {
                 fields.insert(name.into(), json!(list));
             }
         }

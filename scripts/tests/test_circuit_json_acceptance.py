@@ -2448,6 +2448,27 @@ class PartTests(unittest.TestCase):
         cell = self.compare()
         self.assertEqual((cell.wrong, cell.noted, cell.compared), ([], [], 1))
 
+    def test_a_button_is_one_only_when_the_source_names_it(self):
+        def wrong(ftype, library, kind=None):
+            source = [{'key': self.KEY, 'ref': 'SW1', 'at': (0, 5), 'side': 'top',
+                       'value': 'RESET', 'footprint': 'B3U-1000P', 'library': library,
+                       'kind': kind, 'part number': None}]
+            elements = [
+                {'type': 'source_component', 'source_component_id': 's', 'name': 'SW1',
+                 'ftype': ftype, 'display_value': 'RESET'},
+                {'type': 'pcb_component', 'pcb_component_id': 'p', 'source_component_id': 's',
+                 'center': {'x': 0, 'y': 5}, 'layer': 'top',
+                 'metadata': {'kicad_footprint': {'footprintName': 'B3U-1000P'}}}]
+            said = check.Notes([], False)
+            return check.compare_parts(source, check.written_parts(elements), said).wrong
+
+        self.assertEqual(wrong('simple_push_button', 'Button_Switch_SMD'), [])
+        self.assertEqual(wrong('simple_switch', 'Button_Switch_SMD'), [])
+        self.assertEqual(wrong('simple_push_button', None, 'simple_push_button'), [])
+        self.assertEqual(len(wrong('simple_push_button', 'Connector')), 1)
+        self.assertEqual(len(wrong('simple_switch', 'Button_SMD')), 1)
+        self.assertEqual(len(wrong('simple_push_button', 'Button_SMD', 'simple_switch')), 1)
+
     def test_wrong_values(self):
         for changes, words in (({'source': {'display_value': '1k'}}, "value '1k'"),
                                ({'source': {'display_resistance': '1k'}}, "displays '1k'"),

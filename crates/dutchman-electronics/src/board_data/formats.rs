@@ -19,6 +19,12 @@ pub(crate) fn looks_beyond_leds(format: &str) -> bool {
     )
 }
 
+/// Do we look for switches in this format? In a Circuit JSON file, only for the parts that it
+/// calls a switch itself (`ftype` `simple_switch`).
+pub(super) fn finds_switches(format: &str) -> bool {
+    is_first(format) || format == "tscircuit_circuit_json"
+}
+
 /// Do we look for heat sink surfaces in this format? That also takes pours with their nets: a
 /// GenCAD file has no pours, and a Fritzing sketch does not say which net a copper fill is on.
 pub(crate) fn finds_surfaces(format: &str) -> bool {

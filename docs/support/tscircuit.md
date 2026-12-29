@@ -74,7 +74,7 @@ reader's [`lib.rs`][libsource] unless another file is named.
 
 | Element type | Status | Reader code path |
 |---|---|---|
-| `pcb_board` | Read in part | `Reader::read` (outline, or center, width, and height; thickness; layer count) and `view_look` (colors). The material and copper weight are only noted. |
+| `pcb_board` | Read in part | `Reader::read` (outline, or center, width, and height; thickness; layer count) and `view_look` (colors). `default_nominal_trace_width` becomes the board's track width rule. The material and copper weight are only noted. |
 | `pcb_hole` | Read | `hole_contour`, into the outline's cutouts. |
 | `pcb_cutout` | Read in part | `cutout_contour` (rectangle, circle, and polygon), into the outline's cutouts. A `path` cutout is noted and left out. |
 | `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. A conversion joins it with the surface pads over it into one pad whose layers differ, in [`layered.rs`][layeredsource]. |

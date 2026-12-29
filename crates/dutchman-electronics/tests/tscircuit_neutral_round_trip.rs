@@ -642,3 +642,29 @@ fn silkscreen_keeps_its_recorded_numbers() {
         }
     }
 }
+
+#[test]
+fn every_board_keeps_its_preferred_track_width_in_circuit_json() {
+    // No test board of a file states the width, so we add one made of elements.
+    let elements = serde_json::json!([{"type": "pcb_board", "pcb_board_id": "b",
+        "center": {"x": 0, "y": 0}, "width": 20, "height": 10, "thickness": 1.6, "num_layers": 2,
+        "default_nominal_trace_width": 0.15}]);
+    let read = CircuitJson
+        .read_board(&serde_json::to_vec(&elements).unwrap(), Some("1"))
+        .unwrap();
+    let mut trips = every(Target::Circuit);
+    trips.push(neutral_round_trip::trip(
+        "a board that states a width",
+        read,
+        Target::Circuit,
+    ));
+    let stated = trips.iter().filter(|t| !t.source.design_rules.is_empty());
+    assert!(stated.clone().count() > 0);
+    for trip in stated {
+        assert_eq!(
+            trip.back.design_rules, trip.source.design_rules,
+            "{}",
+            trip.label
+        );
+    }
+}

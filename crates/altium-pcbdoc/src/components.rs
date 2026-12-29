@@ -156,6 +156,7 @@ pub(crate) fn read(
     let mut placement_of = vec![None; records.len()];
     let mut unnamed = 0usize;
     let mut unread = 0usize;
+    let mut libraries = 0usize;
     for (index, record) in records.iter().enumerate() {
         let designator = designators.get(index).cloned().flatten();
         let label = designator
@@ -170,6 +171,10 @@ pub(crate) fn read(
                     *slot = Some(placements.len());
                 }
                 placements.push(p);
+                let library = record.get("SOURCEFOOTPRINTLIBRARY");
+                if library.is_some_and(|l| !l.trim().is_empty()) {
+                    libraries += 1;
+                }
             }
             Err(why) => {
                 unread += 1;
@@ -188,6 +193,16 @@ pub(crate) fn read(
             message: format!(
                 "and {} more component(s) were not read",
                 unread - MAX_UNREAD_NOTES
+            ),
+        });
+    }
+    // The value can be a path on the designer's computer, so the note does not repeat it.
+    if libraries > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{libraries} component(s) name the library their footprint came from: omitted, \
+                 since we have no test board that shows what the field holds"
             ),
         });
     }

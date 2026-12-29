@@ -427,10 +427,11 @@ fn wording_matcher_rejects_unagreed_notes() {
     }
     assert!(kind("3 pcb_example elements omitted (not supported yet)").is_some());
     assert!(kind("no stack-up: default stack-up assumed; inner copper placed evenly").is_some());
-    assert!(
-        kind("Circuit JSON board material: FR4; substrate uses the default FR4 appearance")
-            .is_some()
-    );
+    assert!(kind(
+        "Circuit JSON board material: FR4; substrate uses the default FR4 appearance, and the \
+         name is not kept: a file without a material means fr4"
+    )
+    .is_some());
     assert!(matches_template(
         "2 text(s) could not be read",
         "{n} text(s) could not be read"

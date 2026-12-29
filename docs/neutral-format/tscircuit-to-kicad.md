@@ -38,8 +38,8 @@ numbers that are not finite) are in `crates/tscircuit-json/tests/hostile_element
 | `default_via_tented_on_top`, `_bottom` | R | N | Via tenting, K | - |
 | `default_via_plugged` | R | N | `plugging` of each via on both sides, K | - |
 | `solder_mask_color`, `silkscreen_color` | R | N | - | The appearance is noted where the document cannot hold it |
-| `material` | R | - | - | Info note |
-| `default_nominal_trace_width` | - | - | - | counted, L. It is a wish for new tracks, and every track states its own width. The board settings we write for KiCad hold only the smallest width, so it would not get there |
+| `material` | R | - | - | Noted: `fr4` is what a file without the field means; `fr1` and `flex` are lost |
+| `default_nominal_trace_width` | R | A track width rule for all objects with only a preferred width, N | - | A note at `rules/ID/constraint/preferred`: the board settings we write for KiCad hold only the smallest width. Circuit JSON output keeps the field |
 | `is_via_in_pad_allowed`, `allow_blind_and_buried_vias`, `position_mode` | - | - | - | counted, L. The board model has no field for them |
 | the `min_*` limits | - | - | - | counted, L: see Unsourced |
 | `pcb_panel_id`, `carrier_pcb_board_id`, `subcircuit_id`, `is_subcircuit`, `is_mounted_to_carrier_board`, `anchor_position`, `anchor_alignment`, `display_offset_x`, `display_offset_y`, `shape` | R | - | - | Used to choose the board, or layout data of the editor; the outline is already placed |

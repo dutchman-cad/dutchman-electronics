@@ -240,6 +240,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/eagle-brd/src/silk.rs` | {twice} solder mask opening(s) whose outline goes around some area twice: we open that area too, with straight edges in place of arcs. No test board shows what Eagle does there: check the mask |
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
 | `crates/dutchman-electronics/src/package/block_height.rs` | the height of the file's own body of this part was not used ({why}); the body keeps the standard {height} mm |
 | `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
@@ -269,7 +270,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2713` | board(s) whose stack-up has no dielectric thickness: the board thickness was used instead |
 | `crates/kicad-pcb/src/reader.rs:2792` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/tscircuit-json/src/lib.rs:635` | Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper |
-| `crates/tscircuit-json/src/lib.rs:638` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance |
+| `crates/tscircuit-json/src/lib.rs` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance, and the name is not kept: a file without a material means fr4 |
+| `crates/tscircuit-json/src/lib.rs` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance, and the material is not kept: we hold a material only on a sheet of the stack, and this file lists no sheets |
 | `crates/tscircuit-json/src/lib.rs:1112` | {ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view |
 | `crates/tscircuit-json/src/lib.rs:1122` | {open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them |
 | `crates/tscircuit-json/src/lib.rs` | trace route via(s) that join an inner layer: read as through, since a route does not say how deep the hole goes |
@@ -361,6 +363,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/altium-pcbdoc/src/components.rs` | {libraries} component(s) name the library their footprint came from: omitted, since we have no test board that shows what the field holds |
 | `crates/altium-pcbdoc/src/appearance.rs:280` | {unreadable} solder mask or silkscreen color(s) in 3DCONFIGURATION could not be  read; left out |
 | `crates/altium-pcbdoc/src/components.rs:118` | {label} was not read: {why} |
 | `crates/altium-pcbdoc/src/copper.rs:730` | {count} {what} on plane layer {layer} not read yet |
@@ -1188,3 +1191,12 @@ work safeguards, not limits on ordinary board sizes.
 | Source | Reported assumption or omission |
 |---|---|
 | `crates/board-neutral/src/repair.rs` | `target.feature_dropped`: a drawing with a non-finite coordinate is omitted on its own, with its path and the validation reason; the remaining board is kept. |
+| `crates/dutchman-electronics/src/board_data/build/knobs.rs` | its names give no kind of switch |
+
+## Controls that a conversion to Circuit JSON does not keep
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/dutchman-electronics/src/board_data/carried.rs` | Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
+| `crates/dutchman-electronics/src/board_data/carried.rs` | Circuit JSON has no kind of part for an encoder, a relay, or a buzzer. Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
+| `crates/dutchman-electronics/src/board_data/carried.rs` | The new file does not say all that the source says of how these work, such as which pins close: {names}. The board data file beside it does. |

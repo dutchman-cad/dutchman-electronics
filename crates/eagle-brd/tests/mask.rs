@@ -211,3 +211,77 @@ fn a_via_saved_as_always_open_is_not_covered() {
         vec![[Some(true); 2], [Some(false); 2], [Some(true); 2]]
     );
 }
+
+/// The numbers of `boards/mask-twice/README.txt`.
+#[test]
+fn a_mask_outline_that_goes_around_an_area_twice_opens_it() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/boards/mask-twice/mask-twice.brd"
+    );
+    let out = Eagle.read(&std::fs::read(path).unwrap()).unwrap();
+    // Whether a point is in an opening: inside its outline and in none of its holes.
+    let ring = |c: &board_model::Contour, x: f64, y: f64| {
+        let mut inside = false;
+        for segment in &c.segments {
+            let Segment::Line { from, to } = *segment else {
+                return None;
+            };
+            if (from.y > y) != (to.y > y)
+                && x < from.x + (y - from.y) / (to.y - from.y) * (to.x - from.x)
+            {
+                inside = !inside;
+            }
+        }
+        Some(inside)
+    };
+    let open = |x: f64, y: f64| {
+        out.board.mask_openings.iter().any(|o| {
+            ring(&o.contour, x, y) == Some(true)
+                && o.holes.iter().all(|h| ring(h, x, y) == Some(false))
+        })
+    };
+    // The other openings are the strokes of the pen, whose ends are round. The area is one outline
+    // with one hole: the slits leave no slivers.
+    let areas: Vec<_> = out
+        .board
+        .mask_openings
+        .iter()
+        .filter(|o| ring(&o.contour, 0.0, 0.0).is_some())
+        .collect();
+    assert_eq!(areas.len(), 1, "{areas:?}");
+    assert_eq!(areas[0].holes.len(), 1);
+    assert!(open(4.0, 5.0), "{:?}", out.board.mask_openings);
+    assert!(open(5.0, 5.0));
+    assert!(!open(6.0, 5.0));
+    let said = |n: &board_model::Note| n.message.contains("goes around some area twice");
+    assert!(out.notes.iter().any(said), "{:?}", out.notes);
+}
+
+/// The two edges of a circle with a wide pen are drawn the same way, and it stays a ring.
+#[test]
+fn a_mask_ring_keeps_its_hole_and_its_arcs() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/boards/mask-twice/mask-twice.brd"
+    ))
+    .unwrap();
+    let ring = "<circle x=\"5\" y=\"1.5\" radius=\"0.9\" width=\"0.6\" layer=\"29\"/></plain>";
+    assert_eq!(text.matches("</plain>").count(), 1);
+    let out = Eagle
+        .read(text.replace("</plain>", ring).as_bytes())
+        .unwrap();
+    let arcs = |c: &board_model::Contour| {
+        let mut segments = c.segments.iter();
+        segments.all(|s| !matches!(s, Segment::Line { .. }))
+    };
+    let rings = out
+        .board
+        .mask_openings
+        .iter()
+        .filter(|o| o.holes.len() == 1 && arcs(&o.contour) && o.holes.iter().all(arcs));
+    assert_eq!(rings.count(), 1, "{:?}", out.board.mask_openings);
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .starts_with("1 solder mask opening(s) whose outline")));
+}
