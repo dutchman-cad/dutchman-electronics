@@ -73,9 +73,13 @@ fn courtyard_destinations_keep_document_geometry_and_listing_sides() {
                 .board
                 .layers
                 .iter()
-                .position(|l| l.purpose == Some(LayerPurpose::Courtyard))
+                .position(|l| l.name == "F.SILKSCREEN")
                 .unwrap();
             assert_eq!(out.board.layers[layer].kind, LayerKind::Other);
+            assert_eq!(
+                out.board.layers[layer].purpose,
+                Some(LayerPurpose::Courtyard)
+            );
             assert_eq!(out.board.layers[layer].side, side);
             assert_eq!(
                 geometry(&out.board.graphics),
