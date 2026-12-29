@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<eagle version="9.6.2">
+<drawing>
+<layers>
+<layer number="1" name="Top" active="yes"/>
+<layer number="16" name="Bottom" active="yes"/>
+<layer number="20" name="Dimension" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="40" y2="0" width="0" layer="20"/>
+<wire x1="40" y1="0" x2="40" y2="30" width="0" layer="20"/>
+<wire x1="40" y1="30" x2="0" y2="30" width="0" layer="20"/>
+<wire x1="0" y1="30" x2="0" y2="0" width="0" layer="20"/>
+</plain>
+<libraries>
+<library name="L">
+<packages>
+<package name="P">
+<smd name="1" x="0" y="0" dx="1.5" dy="0.3" layer="1" cream="no"/>
+<smd name="2" x="3" y="0" dx="1.6" dy="0.44" layer="1" cream="no"/>
+<smd name="3" x="6" y="0" dx="0.5" dy="0.7" layer="1" cream="no"/>
+<smd name="4" x="9" y="0" dx="0.6" dy="0.54" layer="1" cream="no"/>
+<smd name="5" x="12" y="0" dx="1.6" dy="0.5" layer="1" rot="R90" cream="no"/>
+<smd name="6" x="15" y="0" dx="1" dy="0.44" layer="16" cream="no"/>
+<smd name="7" x="18" y="0" dx="1" dy="1" layer="1" stop="no" cream="no"/>
+<pad name="8" x="0" y="4" drill="0.8" diameter="1.5"/>
+<pad name="9" x="3" y="4" drill="0.2" diameter="0.45"/>
+<hole x="6" y="4" drill="1"/>
+</package>
+</packages>
+</library>
+</libraries>
+<designrules>
+<param name="mvStopFrame" value="0.2"/>
+<param name="mlMinStopFrame" value="3mil"/>
+<param name="mlMaxStopFrame" value="4mil"/>
+<param name="mlViaStopLimit" value="0.35mm"/>
+</designrules>
+<elements>
+<element name="U1" library="L" package="P" x="10" y="10"/>
+</elements>
+<signals>
+<signal name="N">
+<via x="10" y="20" extent="1-16" drill="0.2" diameter="0.45"/>
+<via x="12" y="20" extent="1-16" drill="0.4" diameter="1"/>
+<via x="14" y="20" extent="1-16" drill="0.36" diameter="0.45"/>
+</signal>
+</signals>
+</board>
+</drawing>
+</eagle>

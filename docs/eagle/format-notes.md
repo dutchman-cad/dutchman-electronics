@@ -395,8 +395,9 @@ mvStopFrame=1, mdSmdStop=0mil, mvCreamFrame=0, minimum/maximum cream frames
 (0.1016 mm) except LiPo Fuel Gauge, 2.5mil (0.0635 mm). These files cannot
 establish what dimension mvStopFrame multiplies: the equal clamp determines
 the result. We use that result with a counted Info assumption. Unequal bounds
-remain unmeasured and are noted rather than extrapolated. Negative frames and
-frames over 10 mm are rejected with a counted note.
+are read by the rule in "Stop frames that differ by pad" below. Negative
+frames, frames over 10 mm, and a minimum above the maximum are rejected with a
+counted note.
 
 WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, and RedBot save a 20mil
 (0.508 mm) mlViaStopLimit; Qwiic Joystick, LiPo Fuel Gauge, MicroMod ESP32,
@@ -417,6 +418,32 @@ Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
 through pads). Cream switches describe paste; they do not change mask. No thermals,
 first, or alwaysstop attributes occur on these pads.
+
+### Stop frames that differ by pad
+
+When `mlMinStopFrame` is below `mlMaxStopFrame`, each mask opening grows past
+each edge of its pad by `mvStopFrame` times the smaller side of the pad, kept
+between the two bounds.
+
+We measured this in the mask Gerber files that a maker published beside an
+Eagle board (see the [provenance log](../provenance-log.md)), with a multiplier
+of 0.2 and bounds of 0.0762 and 0.1016 mm. Surface pads show all three cases,
+within 0.006 mm: a smaller side of 0.3 mm gives 0.076 mm (the minimum), 0.44 mm
+gives 0.088 mm, 0.5 mm gives 0.1 mm, and 0.54 mm and larger give 0.102 mm (the
+maximum).
+
+Drilled pads and open vias there reach only the maximum, on the size of their
+finished ring. That the multiplier takes the ring's diameter below the maximum
+is our assumption, and a counted Info note names the drilled pads and open vias
+where it matters. A `long` or `offset` pad is as wide as its diameter, so that
+is its smaller side.
+
+The maximum is the board's value: a via that reaches it keeps no value of its
+own. A hole without a pad gets it too. No measurement shows what Eagle does
+there, and a note says so. A pad with `stop="no"` stays covered, and a via with
+a drill up to `mlViaStopLimit` stays covered unless it is `alwaysstop="yes"`.
+Our [hand-written board](../../crates/eagle-brd/tests/written-boards/mask-stop/README.txt)
+tests these cases.
 
 ### Paste of each pad
 

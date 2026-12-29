@@ -50,7 +50,11 @@ fn invalid_or_unmeasured_frames_are_not_invented() {
         String::new(),
         rules("-1mm", "-1mm"),
         rules("11mm", "11mm"),
-        rules("1mil", "4mil"),
+        rules("4mil", "1mil"),
+        rules("-1mil", "4mil"),
+        rules("1mil", "11mm"),
+        rules("NaNmm", "4mil"),
+        rules("1mil", "4mil").replace(r#"value="1"/>"#, r#"value="-1"/>"#),
     ] {
         let out = board(&r);
         assert_eq!(out.board.solder_mask_expansion, None);
@@ -284,4 +288,82 @@ fn a_mask_ring_keeps_its_hole_and_its_arcs() {
     assert!(out.notes.iter().any(|n| n
         .message
         .starts_with("1 solder mask opening(s) whose outline")));
+}
+
+/// The numbers of `written-boards/mask-stop/README.txt`.
+#[test]
+fn each_pad_grows_by_its_smaller_side_between_the_bounds() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/written-boards/mask-stop/mask-stop.brd"
+    );
+    let out = Eagle.read(&std::fs::read(path).unwrap()).unwrap();
+    let near = |got: Option<f64>, want: f64| got.is_some_and(|v| (v - want).abs() < 0.001);
+    assert!(near(out.board.solder_mask_expansion, 0.1016));
+    let pad = |name: &str| {
+        out.board
+            .copper
+            .iter()
+            .find_map(|c| match c {
+                CopperItem::Pad {
+                    number,
+                    tented,
+                    mask_expansion,
+                    ..
+                } if number.as_deref() == Some(name) => Some((*tented, *mask_expansion)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    for (name, want) in [
+        ("1", 0.0762),
+        ("2", 0.088),
+        ("3", 0.1),
+        ("4", 0.1016),
+        ("5", 0.1),
+        ("6", 0.088),
+        ("8", 0.1016),
+        ("9", 0.09),
+    ] {
+        let (tented, own) = pad(name);
+        assert_eq!(tented, [Some(false); 2], "pad {name}");
+        assert!(
+            near(own[0], want) && near(own[1], want),
+            "pad {name}: {own:?}"
+        );
+    }
+    assert_eq!(pad("7"), ([Some(true); 2], [None; 2]));
+    let vias: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                tented,
+                mask_expansion,
+                ..
+            } => Some((*tented, *mask_expansion)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vias.len(), 3);
+    assert_eq!(vias[0], ([Some(true); 2], [None; 2]));
+    // At the largest bound a via takes the board's value.
+    assert_eq!(vias[1], ([Some(false); 2], [None; 2]));
+    assert_eq!(vias[2].0, [Some(false); 2]);
+    assert!(near(vias[2].1[0], 0.09) && near(vias[2].1[1], 0.09));
+    let said = |start: &str| {
+        out.notes
+            .iter()
+            .filter(|n| n.message.starts_with(start))
+            .count()
+    };
+    assert_eq!(
+        said("2 drilled pad(s) or open via(s)"),
+        1,
+        "{:?}",
+        out.notes
+    );
+    assert_eq!(said("1 hole(s) without a pad"), 1, "{:?}", out.notes);
+    assert!(!out.notes.iter().any(|n| n.message.contains("stop-frame")));
 }
