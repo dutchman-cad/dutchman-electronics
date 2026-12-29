@@ -69,7 +69,7 @@ pub(crate) struct DrillFile {
     pub type_comment: Option<bool>,
     pub holes: Vec<DrillHole>,
     /// The step between coordinates in mm, when the file gives them in a fixed format
-    /// (`;FILE_FORMAT=`); coordinates with a decimal point give none.
+    /// (`;FILE_FORMAT=` or a template in the unit line); coordinates with a decimal point give none.
     pub resolution: Option<f64>,
     pub warnings: Vec<String>,
     /// Design information the file carries that is read without its meaning (Info notes).
@@ -112,10 +112,39 @@ impl DrillFile {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct FixedFormat {
     integers: usize,
     decimals: usize,
+}
+
+impl FixedFormat {
+    fn new(integers: usize, decimals: usize) -> Option<Self> {
+        ((1..=7).contains(&integers) && (1..=7).contains(&decimals))
+            .then_some(Self { integers, decimals })
+    }
+
+    /// A number template (`000.000`): zeros around one point, as many as there are digits.
+    fn from_template(field: &str) -> Option<Self> {
+        let (integers, decimals) = field.split_once('.')?;
+        let zeros = |s: &str| s.bytes().all(|b| b == b'0');
+        (zeros(integers) && zeros(decimals))
+            .then(|| Self::new(integers.len(), decimals.len()))
+            .flatten()
+    }
+
+    /// The format of a file that may state it twice: by `;FILE_FORMAT=` and by the template of
+    /// its unit line. We do not choose between two that differ.
+    fn agreed(comment: Option<Self>, template: Option<Self>) -> Result<Option<Self>, String> {
+        match (comment, template) {
+            (Some(c), Some(t)) if c != t => Err(format!(
+                ";FILE_FORMAT={}:{} and the number template of the unit line ({}.{} digits) \
+                 disagree",
+                c.integers, c.decimals, t.integers, t.decimals
+            )),
+            (c, t) => Ok(c.or(t)),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -205,6 +234,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
     let mut unit: Option<f64> = None;
     let mut lz = false;
     let mut fixed: Option<FixedFormat> = None;
+    let mut comment_format = None;
+    let mut template_format = None;
     let mut tools: std::collections::HashMap<u32, Tool> = std::collections::HashMap::new();
     let mut tool: Option<Tool> = None;
     let mut aperture_plating = None;
@@ -230,7 +261,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                     .ok_or_else(|| format!("{s} is not a number"))?;
                 return Ok(v * unit);
             }
-            // Without a decimal point: the observed Altium form, FILE_FORMAT a:b with LZ.
+            // Without a decimal point: a stated format (`;FILE_FORMAT=a:b` or the unit line's
+            // template) with LZ, which keeps leading zeros and may leave out trailing ones.
             let (Some(f), true) = (fixed, lz) else {
                 return Err(format!(
                     "coordinate {s} has no decimal point and the file gives no format we read"
@@ -350,22 +382,40 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                     _ => {}
                 }
             } else if let Some(f) = line.strip_prefix(";FILE_FORMAT=") {
-                let parsed = f.trim().split_once(':').and_then(|(a, b)| {
-                    let (a, b) = (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?);
-                    ((1..=7).contains(&a) && (1..=7).contains(&b)).then_some(FixedFormat {
-                        integers: a,
-                        decimals: b,
-                    })
-                });
-                fixed = parsed.or(fixed);
+                let parsed = f
+                    .trim()
+                    .split_once(':')
+                    .and_then(|(a, b)| FixedFormat::new(a.parse().ok()?, b.parse().ok()?));
+                comment_format = parsed.or(comment_format);
+                fixed = FixedFormat::agreed(comment_format, template_format)?;
             }
             continue;
         }
-        // The unit, with the zero suppression XNC allows after it: `METRIC,LZ`, `INCH,TZ`.
-        let (unit_name, zeros) = line.split_once(',').unwrap_or((line, ""));
-        if matches!(unit_name, "METRIC" | "INCH") && matches!(zeros.trim(), "" | "LZ" | "TZ") {
+        // The unit, with the zero suppression XNC allows after it (`METRIC,LZ`, `INCH,TZ`),
+        // and the number template some files put after that (`METRIC,LZ,000.000`).
+        let mut fields = line.split(',');
+        let unit_name = fields.next().unwrap_or("");
+        if matches!(unit_name, "METRIC" | "INCH") {
+            let zeros = fields.next().map(str::trim);
+            let template = fields.next().map(|f| FixedFormat::from_template(f.trim()));
+            let known = match (zeros, template) {
+                (None | Some("" | "LZ" | "TZ"), None) => true,
+                (Some("LZ" | "TZ"), Some(Some(_))) => fields.next().is_none(),
+                _ => false,
+            };
+            if !known {
+                let shown: String = line.chars().take(60).collect();
+                return Err(format!(
+                    "we do not read the unit line {shown}: after METRIC or INCH we read LZ or TZ, \
+                     and then a number template such as 000.000"
+                ));
+            }
             unit = Some(if unit_name == "METRIC" { 1.0 } else { 25.4 });
-            lz = zeros.trim() == "LZ";
+            lz = zeros == Some("LZ");
+            if let Some(template) = template.flatten() {
+                template_format = Some(template);
+                fixed = FixedFormat::agreed(comment_format, template_format)?;
+            }
             continue;
         }
         match line {
@@ -675,6 +725,60 @@ mod tests {
         assert!(near(at[1].0, 13.8) && near(at[1].1, 12.5), "{at:?}");
         assert!(near(at[2].0, 13.8) && near(at[2].1, 5.0), "{at:?}");
         assert!(near(f.holes[0].diameter, 0.3));
+    }
+
+    // Original hand-written CC0 text: the number template of the unit line.
+    #[test]
+    fn the_unit_lines_number_template_places_the_point() {
+        let f = read(
+            b"M48\nMETRIC,LZ,000.000\n; a comment\nT01C2.501\nT02C3.000\n%\nT01\n\
+              X218180Y080594\nX2Y05\nM30\n",
+        )
+        .expect("reads");
+        let at: Vec<(f64, f64)> = f.holes.iter().map(|h| (h.at.x, h.at.y)).collect();
+        assert_eq!(at.len(), 2);
+        assert!(near(at[0].0, 218.18) && near(at[0].1, 80.594), "{at:?}");
+        assert!(near(at[1].0, 200.0) && near(at[1].1, 50.0), "{at:?}");
+        assert!(near(f.holes[0].diameter, 2.501));
+        assert_eq!(f.resolution, Some(0.001));
+        let inch = read(b"M48\nINCH,LZ,00.0000\nT1C0.1\n%\nT1\nX01Y-005\nM30\n").expect("reads");
+        let at = inch.holes[0].at;
+        assert!(near(at.x, 25.4) && near(at.y, -12.7), "{at:?}");
+    }
+
+    #[test]
+    fn a_unit_line_we_do_not_read_is_named() {
+        for line in [
+            "METRIC,LZ,000.00a",
+            "METRIC,LZ,000000",
+            "METRIC,LZ,.000",
+            "METRIC,LZ,00000000.000",
+            "METRIC,LZ,000.000,1",
+            "METRIC,LZ,",
+            "METRIC,,000.000",
+            "METRIC,000.000",
+        ] {
+            let text = format!("M48\n{line}\nT1C1.0\n%\nM30\n");
+            let error = read(text.as_bytes()).expect_err(line);
+            assert!(error.contains(&format!("unit line {line}")), "{error}");
+        }
+        // The header of tests/hostile.rs: its second template has more digits than we read.
+        assert!(
+            read(b"M48\nMETRIC,TZ,000.000\nMETRIC,LZ,00.0000000000000000000000\n%\nM30\n").is_err()
+        );
+    }
+
+    #[test]
+    fn a_template_and_a_file_format_that_disagree_are_refused() {
+        let comment = ";FILE_FORMAT=4:4\n";
+        let unit = "METRIC,LZ,000.000\n";
+        for head in [format!("{comment}{unit}"), format!("{unit}{comment}")] {
+            let error = read(format!("M48\n{head}%\nM30\n").as_bytes()).expect_err("refuses");
+            assert!(error.contains("disagree"), "{error}");
+        }
+        let same = format!("M48\n;FILE_FORMAT=3:3\n{unit}T1C1.0\n%\nT1\nX001Y002\nM30\n");
+        let f = read(same.as_bytes()).expect("reads");
+        assert!(near(f.holes[0].at.x, 1.0) && near(f.holes[0].at.y, 2.0));
     }
 
     // Original hand-written fixture, released under CC0 1.0.

@@ -268,6 +268,22 @@ Attributes take precedence, followed by job-file roles, then names. We do not in
 Altium `.GP<n>` plane roles from names; the layer-comment fallback below can identify them.
 No existing fixture or package hash changes: this is a new fixture.
 
+### A number template in the unit line
+
+Some drill files write `METRIC,LZ,000.000` (or `INCH,TZ,00.0000`). XNC does not define the third
+field, and none of our own exports has it, so what we take it to mean is read from the line itself:
+zeros around one point, as many as a coordinate has digits before and after its point. The only
+outside description we used is the FlatCAM project's page about file formats
+(<https://flatcam.org/fileformats>, read on 2026-12-29; the page states no license). About
+coordinates without a point it says: "If the units are inches the base format is 00.0000. If the
+units are millimeters, it's 000.000." and "If leading zeros, it means all zeros to the left are
+already present." It does not describe the third field of the unit line.
+
+With `METRIC,LZ,000.000`, `X218180Y080594` is therefore 218.180 mm and 80.594 mm, and digits that
+are left out at the right are zeros. Each side of the point has 1 to 7 zeros. A third field of any
+other shape makes the file unreadable, and so does a template that disagrees with a
+`;FILE_FORMAT=` comment in the same file: we do not guess between them.
+
 ### Drill files without a header, and coordinates in rout mode
 
 XNC 3.2 puts `M48` on the first line. A file with tool lines and hole coordinates but no `M48`
