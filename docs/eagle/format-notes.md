@@ -606,12 +606,8 @@ Attribute handling and the limits of this reconstruction:
   applied: none of our test boards shows what Fusion removes for one, so a
   Dropped note says that a pour may cover the area that it should leave free. Other
   pour styles are omitted with a Dropped note.
-- `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
-  establish any spoke geometry (see the fixture audit below). We connect
-  same-net pads and vias solidly and warn only when such a shape intersects
-  the final fill. Tracks alone, remote contacts, and contacts removed by
-  clipping or clearance subtraction do not trigger that warning.
-  `thermals="no"` requests solid connections and needs no such warning.
+- `thermals`: unless the polygon says `thermals="no"`, pads of its own net get the
+  reliefs of [Thermal reliefs](#thermal-reliefs).
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
   for this reader uses smaller ranks first (1–6, absent rank treated as 1),
   subtracts only strictly higher-priority other-net polygons, and drops
@@ -683,8 +679,11 @@ What a zone says, and where each value comes from:
   zone uses a smaller width derived from a neck, `msWidth`, or a track.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
   as in our fill.
-- Pad connections: solid, as in our fill, also when the polygon asks for thermal
-  reliefs, whose gap and spokes are not established (a Warning says so).
+- Pad connections: thermal reliefs with the design rule's gap, four spokes at 90 degrees,
+  and twice the polygon's width, or solid where the polygon or the file gives no relief.
+  A pad that differs carries its own setting: its spoke width, or a solid connection. A
+  pad under two polygons that need different widths takes the narrower one, and an Info
+  note says so. See [Thermal reliefs](#thermal-reliefs).
 - Islands: removed as in our fill, see [Islands of a pour](#islands-of-a-pour).
 - Priority: the smaller rank first, as in our fill. No test board shows the order of
   ranks.
@@ -777,17 +776,16 @@ via positions, and pads outside the pours. Changing only `pour="solid"` to
 `pour="hatch"` in each of the six saved boards checks the disclosed solid
 fallback; these modified inputs do not measure Fusion's hatch geometry.
 
-These boards cannot establish spoke count, width, orientation, thermal
-isolation behavior, or differences between pad and via reliefs. The saved
-slThermalIsolate value does not supply those missing observations. No board
-in this comparison requests hatch, so grid orientation, origin, and the
-relationship between spacing and line pitch also remain unmeasured. We keep
-the solid fallback for both features, as required when a fact is missing;
-we do not infer a grid or spokes from another program's convention.
+The boards of this audit cannot establish spoke count, width, orientation, thermal
+isolation behavior, or differences between pad and via reliefs;
+[Thermal reliefs](#thermal-reliefs) rests on another board. No board in this comparison
+requests hatch, so grid orientation, origin, and the relationship between spacing and line
+pitch also remain unmeasured. We keep the solid fallback for hatch, as required when a fact
+is missing; we do not infer a grid from another program's convention.
 Synthetic XML tests check fallback disclosure and contact detection only;
 they are not independent evidence of Eagle's rendered geometry. A measured
-Fusion export with a connected pad/via and a hatch variant is needed before
-these fallbacks can be replaced.
+Fusion export with a connected pad or via and a hatch variant is still needed to check
+the relief rules on Fusion's own output.
 
 ### Hatched copper of no signal
 
@@ -1259,41 +1257,45 @@ The requested read-only timing comparison against a932f9a36 remains blocked by
 the refused build. Supplied converter timings include packaging and are not a
 substitute for reader timings. We do not claim the 25% runtime limit has passed.
 
-### Thermal relief evidence still missing
+### Thermal reliefs
 
-We found no spoke construction in the reader. Its current warning is accurate:
-we connect contacts solidly, and per-pad thermal switches are reported as omitted.
-The following limited checks do not justify changing that fallback.
+We measured how a board's Gerber files draw the pads under a pour of their own net. The
+source is one openly licensed board with the maker's Gerber files of the same revision
+(see [the provenance log](../provenance-log.md), 2026-12-29). Under a polygon with thermals on:
 
-We sampled export copper at one-degree steps around circular contacts with
-explicit positive diameters, at the saved radius plus half `slThermalIsolate`.
-Counts below are contact-layer samples, so one through pad can occur on both
-faces. Four evenly spaced copper intervals are only spoke candidates; neighboring
-tracks can also cross this ring. An empty ring does not establish a thermal gap.
+1. The gap around the pad's copper on that layer is `slThermalIsolate`, whatever the
+   polygon's own `isolate` is.
+2. Four spokes cross the gap through the pad's center, along X, and along Y.
+3. On a pad with a hole, a spoke is twice the polygon's width, at most half the drill.
+4. On a surface pad, a spoke is twice the polygon's width, at most half the pad's smaller
+   side, and never narrower than the polygon's width.
+5. Vias join solidly when `slThermalsForVias` is 0.
+6. `thermals="no"` on a pad, or on the polygon, joins solidly.
 
-| Saved version | Four-spoke pad candidates | Ambiguous pad rings | Empty pad rings | Solid via rings | Empty via rings | Same-net SMD positions with shape unmeasured |
-|---|---:|---:|---:|---:|---:|---:|
-| 6.1 | 4 | 0 | 0 | 0 | 0 | 58 |
-| 6.6.0 | 0 | 0 | 0 | 0 | 0 | 12 |
-| 7.2.0 | 0 | 0 | 32 | 0 | 0 | 32 |
-| 7.6.0 | 0 | 42 | 0 | 0 | 0 | 233 |
-| 7.7.0 | 0 | 352 | 0 | 0 | 0 | 1001 |
-| 9.5.2 | 0 | 27 | 27 | 9 | 9 | 396 |
-| 9.6.2 | 0 | 0 | 6 | 0 | 0 | 15 |
+The board never reaches the lower limit of rule 4 on a pad with a hole. We apply it there
+too, because no line that the pen draws is narrower than the pen. This is our assumption.
 
-The 6.1 candidates have polygon width 0.3048 mm and isolate 0.381 mm. Their
-spokes lie near 0°, 90°, 180°, and 270°; the ring estimates widths of
-0.6080–0.6457 mm. Twice the polygon width is a hypothesis, not an implemented
-rule. The observed pad turns are multiples of 90°, so these cases cannot tell
-whether the spokes follow a pad's arbitrary rotation. The exports checked save
-`slThermalIsolate=10mil` (0.254 mm) and `slThermalsForVias=0`; we have no controlled
-variation of either and no observed `mlThermalIsolate` relation. The sampling
-radius assumes a gap; it does not measure that gap independently.
+These cases are not measured, so they stay solid, and a Warning counts them by reason:
 
-Before drawing reliefs we still need independently measured pad-edge gaps and
-spoke widths, non-right-angle pad turns, SMD perimeter measurements, derived
-via diameters, inner-layer exports, overlapping reliefs, and useful variations
-of polygon width, isolate, thermals, and the thermal rules. Per-pad switches
-need separate checks.
-The solid and empty via rings alone cannot establish a via policy. We leave all
-thermal fallbacks and their warnings in place until those relations are established.
+- pads turned by other than a multiple of 90 degrees (the pad's turn plus the part's);
+- long and offset pads with a hole;
+- vias when `slThermalsForVias` is not 0 or is absent;
+- a missing, zero, or unreadable `slThermalIsolate`, or one above 100 mm.
+
+The round and octagon pads with a hole were measured. A square pad with a hole follows the
+same rule by assumption.
+
+We take the ring minus the spokes out of the pour before fitting the [fill pen](#circular-fill-pens).
+A spoke is drawn 0.004 mm wider than the rule, so that one as wide as the pen survives the
+fit. Other copper's clearance and the board's edge still cut spokes. When a pad is left with
+none, we keep what the rules give, and a Warning counts such pads and names the first ones.
+
+A zone says the same: a relief with the gap, four spokes at 90 degrees, and twice the
+width, with a pad's own setting where it differs. KiCad 10 keeps a spoke that is as wide
+as the zone's minimum width; we checked this by filling a board of our own again with
+`kicad-cli pcb drc --refill-zones`. The check that decides whether a polygon can be a zone
+is careful about narrow spokes, so some such pours stay fixed copper.
+
+We have no measurement of spokes on turned pads, of vias with `slThermalsForVias` set, or
+of how Eagle treats a pad under two polygons.
+

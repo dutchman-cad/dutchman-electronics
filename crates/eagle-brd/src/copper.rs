@@ -70,7 +70,7 @@ pub(super) fn count_unkept(tag: &str, a: &Attrs, unkept: &mut Unkept) {
             lost("line(s) with a saved line style drawn solid: the line style was omitted");
         }
     }
-    // Nor does one explain these three. A pour joins its pads solidly, whatever they save.
+    // Nor does one explain these two. A pour takes a pad's thermal switch into account.
     if matches!(tag, "pad" | "smd") {
         if a.contains_key("first") {
             lost("pad(s) saved with a first mark: the mark was omitted");

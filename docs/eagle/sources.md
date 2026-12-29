@@ -138,7 +138,8 @@ CC BY-SA 4.0 terms. We read local files without downloading anything and commit
 none of them. No installation files, SDKs, importers, or vendor program code
 supply these rules. The [pen observations](format-notes.md#circular-fill-pens)
 state the saved-version scope. They report agreement, disagreement, and
-projected area differences. They also state the limits of the thermal screening. Individual hashes and
+projected area differences. The [thermal reliefs](format-notes.md#thermal-reliefs) come from
+the board named in the [provenance log](../provenance-log.md). Individual hashes and
 measurements remain in the local hand-off.
 
 The tests are original CC0 XML written by hand, with exact dimensions in

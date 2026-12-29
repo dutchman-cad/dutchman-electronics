@@ -81,7 +81,17 @@ fn the_measured_pour_is_listed_with_its_outer_edge() {
     assert_eq!(pour.fill, PourFill::Solid);
     assert!(near(pour.min_width.unwrap(), 0.2));
     assert!(near(pour.clearance.unwrap(), 0.5));
-    assert_eq!(pour.thermal, Some(PourThermal::Solid));
+    // The file's slThermalIsolate is 10 mil, and the spokes are twice the pen.
+    let Some(PourThermal::Relief {
+        gap,
+        spoke_width,
+        spoke_count: 4,
+        spoke_angle: Some(angle),
+    }) = pour.thermal
+    else {
+        panic!("{:?}", pour.thermal);
+    };
+    assert!(near(gap, 0.254) && near(spoke_width, 0.4) && near(angle, 90.0));
     assert_eq!(pour.islands, Some(PourIslands::Keep));
     assert_eq!(pour.priority, Some(0));
     let [item] = pour.copper.as_slice() else {
@@ -93,7 +103,7 @@ fn the_measured_pour_is_listed_with_its_outer_edge() {
     assert_eq!(net.as_deref(), Some("GND"));
     assert_eq!(pour.layers.iter().collect::<Vec<_>>(), [layer]);
     assert!(!said(&out, "fixed copper"), "{:?}", out.notes);
-    assert!(out
+    assert!(!out
         .board
         .pour_notes
         .iter()

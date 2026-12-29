@@ -17,8 +17,8 @@ The polygon has thermals=no and orphans=yes.
 Tests also change just the saved version, the pen width, the neck width, or the
 orphan switch; remove the two copper rectangles; and add a 0.1 mm GND track from
 (3, 4) to (9, 4) mm. That track preserves the connection independently of the pour.
-We test the same geometry with thermals=yes: until relief geometry is established,
-we keep the solid connection and its existing warning.
+We test the same geometry with thermals=yes: the board states no
+slThermalIsolate, so we keep the solid connection, with a warning.
 
 We also move J2 from (9, 4) mm to (6, 4) mm, so its only pour contact is in the
 narrow neck. Fitting alone would remove that contact. We retain its neck patch too.
