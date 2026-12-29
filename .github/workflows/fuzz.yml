@@ -67,7 +67,7 @@ jobs:
       if: ${{ !cancelled() }}
       env:
         EVENT: ${{ github.event_name }}
-      run: "if [ \"$EVENT\" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \\\n  board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \\\n  crates/kicad-pcb crates/kicad-sexpr crates/eagle-brd crates/dutchman-electronics crates/gerber \\\n  crates/tscircuit-json \\\n  scripts/kicad_acceptance.py scripts/kicad-known.json scripts/tests/test_kicad_acceptance.py \\\n  scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \\\n  scripts/tests/test_circuit_json_acceptance.py \\\n  scripts/circuit-json-check .github/workflows/ci.yml; then\n  echo \"run=false\" >> \"$GITHUB_OUTPUT\"\nelse\n  echo \"run=true\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+      run: "if [ \"$EVENT\" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \\\n  board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \\\n  crates/kicad-pcb crates/kicad-sexpr crates/eagle-brd crates/dutchman-electronics crates/gerber \\\n  crates/tscircuit-json \\\n  scripts/kicad_acceptance.py scripts/kicad_refill.py scripts/kicad-known.json scripts/tests/test_kicad_acceptance.py \\\n  scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \\\n  scripts/tests/test_circuit_json_acceptance.py \\\n  scripts/circuit-json-check .github/workflows/ci.yml; then\n  echo \"run=false\" >> \"$GITHUB_OUTPUT\"\nelse\n  echo \"run=true\" >> \"$GITHUB_OUTPUT\"\nfi\n"
     - name: Convert every Altium, KiCad, and Fusion test board
       id: convert
       if: ${{ !cancelled() && steps.writers.outputs.run == 'true' }}

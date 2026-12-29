@@ -126,9 +126,20 @@ it has, and why.
 
 ## A set without a named outline
 
+A `.gko` file (the keep-out layer, which many programs use for the outline) is taken as the outline
+by its name when no attribute, job file entry, other file name, or layer mapping gives one, and there
+is one such file without a role. A warning says so and names the `--layer` option that changes it.
+A `.gko` file that gives no closed path is not taken.
+
 When no file name tells which file is the outline, we find it by its shape and name it in a warning.
 Only its outer edge is taken from such a file; the warning counts the closed paths inside it that were
 not read as cutouts. When a file that could be the outline cannot be read, none is chosen.
+
+## Gaps in an outline
+
+Two ends of an outline that the drawn line itself covers are joined by a straight line: ends no farther
+apart than the round pen is wide, at most 0.2 mm, and with no other end that near. A warning gives the
+number of gaps and the largest one. Other paths that do not close are left out, with a warning.
 
 ## Test netlist and placement file
 
