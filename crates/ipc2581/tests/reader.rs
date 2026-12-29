@@ -90,12 +90,12 @@ fn limits_and_revision() {
             .read(base.replace("150.0", value).as_bytes())
             .is_err());
     }
-    let revision = base.replace("revision=\"C\"", "revision=\"B\"");
-    assert!(Ipc2581
-        .read(revision.as_bytes())
-        .unwrap_err()
-        .to_string()
-        .contains('B'));
+    for other in ["A", "D", "C1", ""] {
+        let revision = base.replace("revision=\"C\"", &format!("revision=\"{other}\""));
+        let error = Ipc2581.read(revision.as_bytes()).unwrap_err().to_string();
+        assert!(error.contains(&format!("revision {other}")), "{error}");
+        assert_eq!(Ipc2581.detect(revision.as_bytes(), None), Detection::No);
+    }
     let deep = base.replace("<Profile>", &format!("<Profile>{}", "<a>".repeat(64)));
     assert!(Ipc2581.read(deep.as_bytes()).is_err());
     let attributes = (0..65).map(|i| format!(" a{i}='v'")).collect::<String>();
