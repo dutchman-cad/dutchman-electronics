@@ -120,18 +120,30 @@ corner has another `KIND`.
 The thermal relief and the clearance come from the [design rules](altium-design-rules.md). For
 the relief we take the `PolygonConnect` rule that is on, is for every object, and comes before
 every other one that is on (the lowest `PRIORITY`, as `plane-polygon-connect` shows). A rule for
-some objects that comes first may hold for a pour, so then we give nothing. No board of ours has
-two clearance rules, so the clearance is read only when one `Clearance` rule is on and it is for
-every object. `CONNECTSTYLE` is
+some objects that comes first may hold for a pour, so then we give nothing. `CONNECTSTYLE` is
 `Relief`, `Direct`, or `NoConnect` (`plane-polygon-connect`), with `AIRGAPWIDTH` 10mil,
 `RELIEFCONDUCTORWIDTH` 10mil, and `RELIEFENTRIES` 4.
+
+For the clearance, `pour-clearances-a`, `-b`, and `-c` have the same pours and tracks under the
+same `Clearance` rules in another order. The gaps that Altium left show that the first rule (the
+lowest `PRIORITY`) that is for the pour or for the other object decides, also when a later rule
+asks for more. A first scope of `InPolygon` is for every pour, against every object. Of two rules
+for every object the first one counts.
+
+So the clearance of a pour is that of the first rule that is on and is for every object, for
+polygons, for the net of the pour, or for a net class with that net. The rules before it are each
+for another net or class, and stay rules of their own. The clearance is left out, with a note that
+names the rule, when a rule before that one has another scope or values that we do not read, or
+when the rule asks for less than the one for every object, which a program that fills the pour
+again would keep instead. When all rules are for every object with one distance, their order does
+not matter.
 
 ### What becomes of each pour setting
 
 | Setting | Where the file holds it | Read | Neutral zone | KiCad zone |
 |---|---|---|---|---|
 | Outline, layer, net | The polygon record | Yes, for solid pours with edges that are lines or arcs | `boundary`, `layers`, `net` | Written |
-| Clearance | `Clearance` rule, `GAP` | Yes, when it is the only rule of its kind | `clearance` | `connect_pads` `clearance` |
+| Clearance | `Clearance` rule, `GAP` | Yes: the first rule for the pour, as above | `clearance` | `connect_pads` `clearance` |
 | Pad connection | `PolygonConnect` rule, `CONNECTSTYLE` | Yes: `Relief`, `Direct`, and `NoConnect` | `thermal.mode` | `connect_pads`, plain, `yes`, or `no` |
 | Relief gap and spoke width | `AIRGAPWIDTH` and `RELIEFCONDUCTORWIDTH` of that rule | Yes | `thermal.gap`, `thermal.spoke_width` | `thermal_gap`, `thermal_bridge_width` |
 | Spoke count | The same rule, `RELIEFENTRIES` | Yes | `thermal.spoke_count` | No token; a note says it is left out |
@@ -184,9 +196,7 @@ These fields stay unread, and each needs a test board:
 | A small piece with a pad of the net | One pour with a pad in a piece smaller than the area limit |
 | A spoke angle other than `90 Angle` | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
 | Spoke count | Two copies of one pour that differ only in the number of spokes |
-| The order of two clearance rules | Two clearance rules with stated gaps, and the same board with their priorities swapped |
 | A connect rule by kind of object | One pour with a rule that gives surface pads, through-hole pads, and vias different connections |
-| A clearance rule for polygons only | One pour with a second clearance rule with the scope `InPolygon` and a stated gap |
 | `LAYER` of a pour on an inner signal layer | `four-layer` with one pour on each inner layer |
 | A shelved pour | `one-pour` with the pour shelved |
 | A cutout inside a pour | `one-pour` with a polygon cutout of stated corners |

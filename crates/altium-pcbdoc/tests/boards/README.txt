@@ -1984,6 +1984,39 @@ pour-settings.PcbDoc  (from empty-outline)
     Other than these and the outline, the records differ only in POURINDEX.
     It went through the same privacy steps as the others (no font was embedded).
 
+Pours on a board with several clearance rules
+---------------------------------------------
+pour-clearances-a.PcbDoc, pour-clearances-b.PcbDoc, pour-clearances-c.PcbDoc  (from empty-outline)
+    Made on 2026-12-28 in Altium Designer 26.12.2 for issue #525, by my own script. The three
+    boards differ only in their Clearance rules. Nets GND, HV, PWR, and SIG; the net class POWER
+    holds HV and PWR. All on Top Layer:
+        pour of GND   (2, 2) to (24, 28), solid, with tracks from x 5 to 21, 0.200 wide:
+                      HV at y 7, PWR at y 12, SIG at y 17
+        pour of HV    (26, 2) to (48, 28), solid, with tracks from x 29 to 45, 0.200 wide:
+                      GND at y 7, PWR at y 12, SIG at y 17
+        pads          Multi-Layer, round 1.600, plated hole 0.800: 1 of GND at (13, 23), 2 of HV
+                      at (37, 23)
+    Clearance rules, each with the second scope All, Different Nets Only, and the same layer. The
+    number is the PRIORITY in the file, and 1 comes first:
+        rule               first scope           gap     a   b   c
+        Clearance_Net      InNet('HV')           0.500   1   2   1
+        Clearance_Class    InNetClass('POWER')   0.350   2   3   2
+        Clearance_Polygon  InPolygon             0.400   3   1   none
+        Clearance_All      All                   0.200   4   4   3
+        Clearance          All                   0.300   5   5   4
+    The gap Altium left between a track and the pour, measured at the track's round ends:
+        pour  track   a      b      c
+        GND   HV      0.500  0.400  0.500
+        GND   PWR     0.350  0.400  0.350
+        GND   SIG     0.400  0.400  0.200
+        HV    GND     0.500  0.400  0.500
+        HV    PWR     0.500  0.400  0.500
+        HV    SIG     0.500  0.400  0.500
+    So the first rule that holds for the pour or for the track gives the gap, also when a later one
+    asks for more (PWR on a, HV on b, SIG on c).
+    Along the straight sides the gap is 0.006 to 0.012 larger than at the ends.
+    They went through the same privacy steps as the others (no font was embedded).
+
 Paths inside the files
 ----------------------
 Altium writes a few paths from the PC that saved a board into the file. After the last save, I

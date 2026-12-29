@@ -539,6 +539,7 @@ impl Altium {
             &poured_pieces,
             &layers,
             &design_rules,
+            &net_classes,
             !mapping.0.is_empty(),
         )
         .map_err(ReadError::Invalid)?;
