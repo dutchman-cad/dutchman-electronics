@@ -117,6 +117,7 @@ A board with 3D models has a line for each model file too. If you see no line th
 |---|---|
 | `already exists` or `already exist`, and `add --force` | Files from an earlier try are there. Add ` --force` to the end of the command to replace them. This also throws away changes that you made to them in KiCad. |
 | `cannot read` and a file name | The name is typed wrong, or the board is in another folder. |
+| `not a readable board file` | The file is damaged or not complete. Copy it again, or save it again in Altium. |
 | `not a board file this module reads` | The file isn't a board we know. A schematic (`.SchDoc`) can't be converted. |
 
 ## 5. Open it in KiCad

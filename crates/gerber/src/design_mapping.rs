@@ -150,6 +150,10 @@ pub(crate) fn plan(
             first.insert(name);
             continue;
         }
+        if board_model::LayerMap::courtyard_side(role).is_some() {
+            later(&mut plan, name, role, own);
+            continue;
+        }
         let function: Vec<String> = function_of(role)?.split(',').map(str::to_string).collect();
         let target = assemble::role(&function).and_then(|role| role.key());
         let applies_to_file = role == "outline"
