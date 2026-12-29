@@ -271,7 +271,7 @@ impl<'a> CopperNets<'a> {
         let name = direct.or(traced).or(port).or(via_trace).or(via_ports);
         let linked = ["source_net_id", "source_trace_id"]
             .iter()
-            .any(|key| e.get(*key).is_some_and(|v| !v.is_null()))
+            .any(|key| e.get(key).is_some_and(|v| !v.is_null()))
             || text(e, "pcb_port_id").is_some_and(|id| self.unresolved.contains(id));
         (name.map(str::to_owned), linked && name.is_none())
     }

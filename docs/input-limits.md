@@ -105,6 +105,8 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Crossings and crowded places of Gerber regions | One `CrossingBudget` over the set; the region is omitted, with a note that names its place and net, for the first `MAX_NAMED_REGIONS` (20) | Thirty star regions (`gerber/tests/hostile.rs`) |
 | Crossings of the outlines in Gerber aperture macros, united at each flash | `MAX_OUTLINE_CROSSINGS` (1,000) over the set; the aperture's error names the primitive | A star as a macro outline (`gerber/tests/hostile.rs`) |
 | Each edge of a contour that crosses itself, compared with all others when it is taken apart | A grid of the places and boxes over stretches of edges (`board-neutral/src/copper/course.rs`, `untangle.rs`); no answer changes, and the work limit stays | 70,000 edges with 900 crossings, and an outline of 10,000 edges with 800 holes |
+| Files of an ODB++ job folder, each within its own limit | `DirTree`: `MAX_INPUT_BYTES` over all files read, as for an archive; an error that names the file | Three files with room for two |
+| JSON tree of a Circuit JSON file | `json.rs`: one element at a time in the large form; no new limit | Our boards and broken texts, compared with the tree of the whole text |
 | Holes of all drill files of a Gerber set | `drill.rs:MAX_SET_HOLES` (2,000,000), beside the limit of each file; a file past it is omitted with a warning | The count at its edge (`gerber/src/drill.rs`) |
 | Points of the arcs and lines of all layer files of a Gerber set | `layer.rs:MAX_SET_POINTS` (160,000,000), beside the limit of each file; a file past it is omitted with a warning | Two files under a budget for one (`gerber/src/layer.rs`) |
 | Net, part, and pin names of a Gerber set, given once for many copper objects | `assemble.rs:MAX_COPIED_NAMES` (`MAX_INPUT_BYTES`), checked before the copies are made; `ReadError::Invalid` | 300,000 flashes of one net with a long name (`gerber/tests/hostile.rs`) |
@@ -136,6 +138,43 @@ preflight and excessive moire-ring rejection; we do not duplicate those changes.
 At this base, moire generation still uses its existing `MAX_MOIRE_RINGS` clamp.
 Gerber job JSON remains dependent on the first-pass preflight change for its
 nesting bound; the byte cap alone does not provide that protection.
+
+## Time and memory of each reader
+
+For each reader, this table says what bounds its time and its memory. The limits are
+the ones declared in the code; past one, a reader returns an error or leaves
+the item out with a note. All readers refuse more than `MAX_INPUT_BYTES` (256 MiB)
+first.
+
+| Reader | What bounds its time | What bounds its memory |
+|---|---|---|
+| Altium | `MAX_CHAIN_STEPS` and `MAX_NAMES_COMPARED` over all reads of the container; the limits on records in each stream; `MAX_EDGE_TESTS` for planes | Each stream once, as bytes, next to the board; `MAX_OUTLINE_CORNERS` for drawn corners, and one budget each for copied names and for unpacked models |
+| KiCad | `MAX_NODES` (4,000,000) and `MAX_DEPTH` for the tree, `MAX_FILL_TESTS` for fills, and the crossings and crowded places of a widened fill (`Widening`) | The tree: at most about 200 MB at `MAX_NODES` before long texts (336 MB before). The text of the file is not copied. Then the board, and `MAX_CURVE_PIECES` for curves |
+| Gerber set | `MAX_SET_OBJECTS`, `MAX_SET_SEGMENTS`, and `MAX_SET_POINTS` over the set, the `CrossingBudget` of its regions, and `MAX_OVERLAP_CHECKS` for clear objects | The files' bytes and the objects of all layers. A layer's objects go when it is on the board, except copper flashes, which name the nets of holes |
+| Circuit JSON | `MAX_JSON_VALUES` (2,000,000) and `MAX_JSON_DEPTH`, counted before anything is read, `MAX_POINTS`, and `MAX_TEXT_STROKES` | The small tree, one element in the large form, and the board; `MAX_COPIED_NAME_BYTES` for names |
+| Eagle | 2,000,000 XML elements; `OPERATIONS`, `TOTAL_VERTICES`, and the `CrossingBudget` for pours; `COMPARISONS` and `OVERLAPS` for zones | No tree: elements are read in a stream. The board, `MAX_PLACED_ITEMS`, and `MAX_COPIED_NAME_BYTES` for names |
+| ODB++ | `MAX_RECORDS` and `MAX_POINTS` for a layer, and one test budget each for holes, pads, vias, and outlines | One layer file at a time as bytes (`MAX_FEATURE_BYTES`, 32 MiB), all files together `MAX_INPUT_BYTES`; the board; `MAX_NET_NAME_BYTES` and `MAX_PART_NAME_BYTES` for names |
+| IPC-2581 | `MAX_COPIED_SEGMENTS` for shapes, `MAX_OUTLINE_WORK` for outlines, and tests for mask and holes; the XML is read in a few passes | No tree: elements are read in a stream. The board, the dictionary, and the byte budgets for copied names and values |
+| STEP (written, not read) | `MAX_BOARD_ITEMS`, `MAX_HOLES`, and the limits of its shapes | The solid's faces, within the same limits |
+
+### Memory for each byte of the file
+
+These factors come from reading the code (the sizes of the types on a 64-bit
+machine and the copies that are alive together), not from a measurement. Each is
+for a file made of the short record that costs the most, which a real file is not.
+
+| Reader | Largest copy | Before | Now | What changed |
+|---|---|---|---|---|
+| KiCad, a zone point `(xy X Y)` | The tree | About 10 | About 6.5 | Short words are kept inside the node, and closed lists have no spare room |
+| Gerber, a draw of about 20 bytes | The objects of a layer, next to what they become | About 60 | About 40 for the layer being placed, and 25 for the layers done | A copper layer with pads was copied whole; the objects of all layers stayed to the end |
+| Gerber, a region corner of about 20 bytes | The same | About 12 | About 5, then 2.5 | The outline was kept beside the areas for every layer; now only for the profile |
+| Circuit JSON, a point `{"x":1.23,"y":4.56}` | The tree | 20 to 30 | 4 to 6 | An object took a map node of more than 600 bytes; now 40 bytes a field |
+| Circuit JSON, a panel | The tree twice | 40 to 60 | 4 to 6 | The chosen board's elements were copied; now the others are let go |
+| ODB++, a line record of about 28 bytes | The copper items | 10 to 20 for the board, and 1.6 for the file being read | About 10 for the board, and 1 for the file being read | The list of lines is gone, a file goes when its records are read, and the finished lists give back their spare room |
+
+A list that grows still needs room for its old and its new self for a moment, so
+the peak can pass these factors while the last large list grows. One element that
+is most of a Circuit JSON file is still held once in the large form.
 
 ## KiCad schematics
 

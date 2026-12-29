@@ -14,7 +14,6 @@
 //! the shared layer roles and validation. Empty mappings preserve the original output.
 //! Everything else is counted in a [`Note`]; nothing is dropped silently.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use board_model::{
@@ -22,11 +21,11 @@ use board_model::{
     LayerKind, MaskOpening, Note, Outline, PadShape, Placement, Point, ReadError, ReadOutcome,
     Segment, Severity, Side, SurfaceFinish, MAX_INPUT_BYTES,
 };
-use serde_json::Value;
 
 mod alphabet;
 mod courtyard;
 mod design;
+mod json;
 mod keepout;
 mod layer_list;
 mod layered;
@@ -34,6 +33,8 @@ mod loss;
 mod mapping;
 mod nets;
 mod via_span;
+
+use json::Value;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -177,9 +178,8 @@ impl InputFormat for CircuitJson {
 impl CircuitJson {
     /// Reads one board, selected by its one-based index in file order.
     pub fn read_board(&self, bytes: &[u8], board: Option<&str>) -> Result<ReadOutcome, ReadError> {
-        let elements = parse(bytes)?;
-        let (chosen, notes) = board_elements(&elements, board)?;
-        let mut result = Reader::default().read(&chosen)?;
+        let (elements, notes) = board_elements(parse(bytes)?, board)?;
+        let mut result = Reader::default().read(&elements)?;
         result.notes.extend(notes);
         Ok(result)
     }
@@ -188,13 +188,12 @@ impl CircuitJson {
     /// Courtyards, fabrication and other notes, solder paste openings, and copper text go on
     /// layers of their own, and a round or slotted hole stays a drilled hole.
     pub fn read_design(&self, bytes: &[u8], board: Option<&str>) -> Result<ReadOutcome, ReadError> {
-        let elements = parse(bytes)?;
-        let (chosen, notes) = board_elements(&elements, board)?;
+        let (elements, notes) = board_elements(parse(bytes)?, board)?;
         let reader = Reader {
             design: true,
             ..Reader::default()
         };
-        let mut result = reader.read(&chosen)?;
+        let mut result = reader.read(&elements)?;
         result.notes.extend(notes);
         Ok(result)
     }
@@ -206,11 +205,11 @@ impl CircuitJson {
         board: Option<&str>,
         mapping: &board_model::LayerMap,
     ) -> Result<ReadOutcome, ReadError> {
-        let mut result = self.read_board(bytes, board)?;
+        let (elements, notes) = board_elements(parse(bytes)?, board)?;
+        let mut result = Reader::default().read(&elements)?;
+        result.notes.extend(notes);
         if !mapping.0.is_empty() {
-            let listed = self.layers_of_board(bytes, board)?;
-            let all = parse(bytes)?;
-            let (elements, _) = board_elements(&all, board)?;
+            let listed = layer_list::rows(&elements, &result.board);
             let (courtyards, total) = courtyard::read(&elements);
             courtyard::add(
                 &mut result.board.layers,
@@ -240,9 +239,9 @@ fn parse(bytes: &[u8]) -> Result<Vec<Value>, ReadError> {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
     board_model::input_limits::check_json(bytes)?;
-    let value: Value =
-        serde_json::from_slice(bytes).map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
-    let Value::Array(elements) = value else {
+    let elements =
+        json::elements(bytes).map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
+    let Some(elements) = elements else {
         return Err(ReadError::Invalid(
             "Circuit JSON is a list of elements".into(),
         ));
@@ -270,10 +269,12 @@ fn board_ids<'a>(boards: &[&'a Value]) -> BTreeMap<&'a str, usize> {
 // Membership comes from our CC0 panel export: board and hole subcircuit_id values match.
 // Nested subcircuits follow source_group.parent_subcircuit_id. Linked geometry may inherit
 // membership from its pcb_component_id.
-fn board_elements<'a>(
-    elements: &'a [Value],
+//
+// The elements of the other boards are let go, so that nothing is held twice.
+fn board_elements(
+    mut elements: Vec<Value>,
     selection: Option<&str>,
-) -> Result<(Cow<'a, [Value]>, Vec<Note>), ReadError> {
+) -> Result<(Vec<Value>, Vec<Note>), ReadError> {
     let boards: Vec<_> = elements
         .iter()
         .filter(|e| text(e, "type") == Some("pcb_board"))
@@ -299,7 +300,7 @@ fn board_elements<'a>(
         .get(index)
         .ok_or_else(|| ReadError::Invalid("no pcb_board element".into()))?;
     if boards.len() == 1 {
-        return Ok((Cow::Borrowed(elements), Vec::new()));
+        return Ok((elements, Vec::new()));
     }
     let roots: BTreeMap<_, _> = boards
         .iter()
@@ -335,12 +336,12 @@ fn board_elements<'a>(
     };
     let mut unowned = 0usize;
     let mut excluded = 0usize;
-    let filtered: Vec<_> = elements
+    let kept: Vec<bool> = elements
         .iter()
-        .filter(|e| {
+        .map(|e| {
             let kind = text(e, "type").unwrap_or("");
             if kind == "pcb_board" {
-                return std::ptr::eq(*e, *chosen);
+                return std::ptr::eq(e, *chosen);
             }
             if kind == "pcb_panel" {
                 return false;
@@ -358,7 +359,6 @@ fn board_elements<'a>(
                 None => true,
             }
         })
-        .cloned()
         .collect();
     let notes = vec![
         Note {
@@ -376,7 +376,10 @@ fn board_elements<'a>(
             ),
         },
     ];
-    Ok((Cow::Owned(filtered), notes))
+    let mut kept = kept.into_iter();
+    elements.retain(|_| kept.next().unwrap_or(false));
+    elements.shrink_to_fit();
+    Ok((elements, notes))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1234,8 +1237,10 @@ impl Reader {
                     let footprint = text(e, "pcb_component_id")
                         .and_then(|id| footprints.get(id).copied())
                         .or_else(|| {
-                            e.pointer("/metadata/kicad_footprint/footprintName")
-                                .and_then(Value::as_str)
+                            e.get("metadata")?
+                                .get("kicad_footprint")?
+                                .get("footprintName")?
+                                .as_str()
                         })
                         .unwrap_or_default();
                     let source_kind = text(e, "source_component_id")
@@ -1624,6 +1629,10 @@ impl Reader {
             });
         }
 
+        // These lists grew item by item, which leaves room for up to as many items again.
+        copper.shrink_to_fit();
+        mask_openings.shrink_to_fit();
+        graphics.shrink_to_fit();
         Ok(ReadOutcome {
             board: Board {
                 name: text(board, "name").unwrap_or_default().into(),

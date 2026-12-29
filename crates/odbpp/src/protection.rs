@@ -66,6 +66,8 @@ pub(super) fn read(
             continue;
         }
         let parsed = copper::parse(&bytes, job.info.units)?;
+        // The records hold copies of all they need from the file.
+        drop(bytes);
         let span = layer.span.as_ref().and_then(|(first, last)| {
             Some((
                 signals.iter().position(|l| l.name == *first)?,

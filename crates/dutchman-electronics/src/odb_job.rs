@@ -203,15 +203,31 @@ pub(crate) fn is_job(path: &Path) -> bool {
 }
 
 /// A job folder as the files `odbpp` asks for: only plain files reached without a symbolic link,
-/// by paths of plain parts.
-struct DirTree(PathBuf);
+/// by paths of plain parts. All files read whole may hold [`MAX_INPUT_BYTES`] together, as those of
+/// an archive may (see [`ArchiveTree`]): thousands of layers of the largest size would not fit
+/// into any memory.
+struct DirTree {
+    root: PathBuf,
+    /// The bytes the files not read yet may hold.
+    left: std::cell::Cell<usize>,
+    /// The files read, by their path from the folder.
+    seen: std::cell::RefCell<std::collections::BTreeSet<String>>,
+}
 
 impl DirTree {
+    fn new(root: PathBuf, most: usize) -> Self {
+        Self {
+            root,
+            left: std::cell::Cell::new(most),
+            seen: std::cell::RefCell::default(),
+        }
+    }
+
     fn plain(&self, rel: &str) -> Option<PathBuf> {
         let safe = rel
             .split('/')
             .all(|p| !p.is_empty() && p != "." && p != ".." && !p.contains(['\\', ':']));
-        (safe && is_plain_file(&self.0, rel)).then(|| self.0.join(rel))
+        (safe && is_plain_file(&self.root, rel)).then(|| self.root.join(rel))
     }
 }
 
@@ -224,12 +240,19 @@ impl odbpp::Tree for DirTree {
         let Some(path) = self.plain(rel) else {
             return Ok(None);
         };
-        read_bounded(&path, most)
-            .map(Some)
-            .map_err(|e| match e.contains("is larger than") {
-                true => board_model::ReadError::TooLarge { bytes: most },
-                false => io_error(rel, &e),
-            })
+        let first = !self.seen.borrow().contains(rel);
+        let left = self.left.get();
+        let limit = if first { most.min(left) } else { most };
+        let bytes = read_bounded(&path, limit).map_err(|e| match e.contains("is larger than") {
+            true if limit < most => io_error(rel, "the files of the job are too large together"),
+            true => board_model::ReadError::TooLarge { bytes: most },
+            false => io_error(rel, &e),
+        })?;
+        if first {
+            self.left.set(left.saturating_sub(bytes.len()));
+            self.seen.borrow_mut().insert(rel.to_string());
+        }
+        Ok(Some(bytes))
     }
 
     fn head(&self, rel: &str, most: usize) -> Result<Option<Vec<u8>>, board_model::ReadError> {
@@ -349,7 +372,7 @@ fn with_tree<T>(
         let Some(root) = locate_dir(path)? else {
             return Ok(None);
         };
-        return f(&DirTree(root)).map(Some);
+        return f(&DirTree::new(root, MAX_INPUT_BYTES)).map(Some);
     }
     if !is_archive_file(path) {
         return Ok(None);
@@ -586,6 +609,44 @@ mod tests {
         let link =
             crate::tar::tests::tar(&[("misc/info", INFO, b'0'), ("matrix/matrix", MATRIX, b'2')]);
         assert_eq!(archive_holds_job(&link), Ok(false));
+    }
+
+    #[test]
+    fn the_files_of_a_folder_are_bounded_together() -> Result<(), String> {
+        use odbpp::Tree;
+        let name = format!("odb-folder-together-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        for (name, size) in [("a", 60), ("b", 40), ("c", 1)] {
+            std::fs::write(root.join(name), vec![b'#'; size]).map_err(|e| e.to_string())?;
+        }
+        let size = |tree: &DirTree, name: &str| {
+            let read = tree.file(name, 1000).map_err(|e| e.to_string());
+            read.map(|bytes| bytes.map(|b| b.len()))
+        };
+        // Each file counts once, however often it is read.
+        let enough = DirTree::new(root.clone(), 101);
+        let read: Vec<_> = ["a", "b", "a", "b", "c", "d"]
+            .map(|name| size(&enough, name))
+            .to_vec();
+        let short = DirTree::new(root.clone(), 99);
+        let part: Vec<_> = ["a", "b", "a", "c"].map(|name| size(&short, name)).to_vec();
+        let own = enough.file("a", 59);
+        std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
+        let sizes = [Some(60), Some(40), Some(60), Some(40), Some(1), None];
+        assert_eq!(read, sizes.map(Ok).to_vec());
+        // A file past the limit is refused, and takes nothing from the ones after it.
+        assert!(
+            matches!(&part[1], Err(e) if e.contains("too large together")),
+            "{part:?}"
+        );
+        assert_eq!(
+            (&part[0], &part[2], &part[3]),
+            (&Ok(Some(60)), &Ok(Some(60)), &Ok(Some(1)))
+        );
+        // A file over its own limit says so.
+        assert!(matches!(own, Err(board_model::ReadError::TooLarge { .. })));
+        Ok(())
     }
 
     #[test]

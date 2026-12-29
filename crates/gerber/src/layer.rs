@@ -73,8 +73,9 @@ pub(crate) const MAX_COMPONENTS: usize = 10_000;
 pub(crate) enum Path {
     /// The line or arc a draw's aperture was dragged along.
     Stroke(Segment),
-    /// A region's contour.
-    Region(Contour),
+    /// A region. Its contour as the file has it is kept only for a profile: the areas of the
+    /// object hold the same points, so for any other layer it would be a second copy of them.
+    Region(Option<Contour>),
 }
 
 /// One graphical object (2.3).
@@ -110,7 +111,7 @@ impl Object {
             areas: self.areas.iter().map(|a| a.transformed(t)).collect(),
             path: self.path.as_ref().map(|p| match p {
                 Path::Stroke(s) => Path::Stroke(t.segment(s)),
-                Path::Region(c) => Path::Region(t.contour(c)),
+                Path::Region(c) => Path::Region(c.as_ref().map(|c| t.contour(c))),
             }),
             net: self.net.clone(),
             pen: self.pen.map(|width| width * t.scale),
@@ -392,6 +393,8 @@ struct Reader {
     set: SetBudget,
     /// Read the attributes and count the operations only: no aperture, object, or copy is made.
     attributes_only: bool,
+    /// Keep the contour of each region (see [`Path::Region`]).
+    keep_contours: bool,
     aperture_budget: usize,
     flattened_budget: usize,
     out: LayerFile,
@@ -426,7 +429,7 @@ impl Default for SetBudget {
 /// Reads a Gerber layer file. An error says why the file as a whole cannot be read.
 #[cfg(test)]
 pub(crate) fn read(bytes: &[u8]) -> Result<LayerFile, String> {
-    read_in_set(bytes, &mut SetBudget::default())
+    read_profile_in_set(bytes, &mut SetBudget::default())
 }
 
 /// Reads a layer file of a set, and takes what it makes from the set's budget.
@@ -436,8 +439,30 @@ pub(crate) fn read_in_set(bytes: &[u8], set: &mut SetBudget) -> Result<LayerFile
         MAX_APERTURE_SEGMENTS,
         MAX_FLATTENED_POINTS,
         set,
-        false,
+        Want::Objects,
     )
+}
+
+/// Reads the profile of a set: like [`read_in_set`], and each region keeps its contour.
+pub(crate) fn read_profile_in_set(bytes: &[u8], set: &mut SetBudget) -> Result<LayerFile, String> {
+    read_within(
+        bytes,
+        MAX_APERTURE_SEGMENTS,
+        MAX_FLATTENED_POINTS,
+        set,
+        Want::Contours,
+    )
+}
+
+/// What a read of a layer file makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    /// Its attributes only.
+    Attributes,
+    /// Its objects too.
+    Objects,
+    /// Its objects, and the contour of each region as the file has it.
+    Contours,
 }
 
 /// What a layer file says of itself (its attributes, and how many operations it has), with no
@@ -448,7 +473,7 @@ pub(crate) fn attributes(bytes: &[u8]) -> Result<LayerFile, String> {
         MAX_APERTURE_SEGMENTS,
         MAX_FLATTENED_POINTS,
         &mut SetBudget::default(),
-        true,
+        Want::Attributes,
     )
 }
 
@@ -457,7 +482,7 @@ fn read_within(
     aperture_budget: usize,
     flattened_budget: usize,
     set: &mut SetBudget,
-    attributes_only: bool,
+    want: Want,
 ) -> Result<LayerFile, String> {
     let mut r = Reader {
         format: None,
@@ -489,7 +514,8 @@ fn read_within(
         total_segments: 0,
         total_points: 0,
         set: *set,
-        attributes_only,
+        attributes_only: want == Want::Attributes,
+        keep_contours: want == Want::Contours,
         aperture_budget,
         flattened_budget,
         out: LayerFile::default(),
@@ -1713,7 +1739,7 @@ impl Reader {
             self.push(Object {
                 dark: self.dark,
                 areas: found.areas,
-                path: Some(Path::Region(c)),
+                path: Some(Path::Region(self.keep_contours.then_some(c))),
                 net,
                 pen: None,
                 part,
@@ -1888,6 +1914,8 @@ impl Reader {
             ));
         }
         self.out.objects = std::mem::take(&mut self.objects);
+        // The list grew one by one, which leaves room for up to as many objects again.
+        self.out.objects.shrink_to_fit();
         if let (Some(f), Some(unit)) = (self.format, self.unit) {
             self.out.resolution = Some(10f64.powi(-(f.decimals as i32)) * unit);
         }
@@ -1992,7 +2020,13 @@ mod tests {
     const HEAD: &str = "%FSLAX46Y46*%\n%MOMM*%\n";
 
     fn read_full(bytes: &[u8], apertures: usize, points: usize) -> Result<LayerFile, String> {
-        read_within(bytes, apertures, points, &mut SetBudget::default(), false)
+        read_within(
+            bytes,
+            apertures,
+            points,
+            &mut SetBudget::default(),
+            Want::Objects,
+        )
     }
 
     // Original hand-written CC0 text: 2 by 2 copies of one flash.
@@ -2242,12 +2276,31 @@ mod tests {
                 ..Default::default()
             }
         );
-        let Some(Path::Region(c)) = &f.objects[0].path else {
+        let Some(Path::Region(Some(c))) = &f.objects[0].path else {
             panic!("{:?}", f.objects[0].path);
         };
         // A half disc of radius 2 above the x axis.
         let a = shape::contour_area(c);
         assert!((a - std::f64::consts::PI * 2.0).abs() < 1e-2, "{a}");
+    }
+
+    #[test]
+    fn only_a_profile_keeps_the_contours_of_its_regions() {
+        let text = format!(
+            "{HEAD}G36*\nX0Y0D02*\nG01*\nX4000000Y0D01*\nX4000000Y3000000D01*\nX0Y0D01*\n\
+             G37*\nM02*\n"
+        );
+        let mut set = SetBudget::default();
+        let plain = read_in_set(text.as_bytes(), &mut set).expect("reads");
+        assert_eq!(plain.objects[0].path, Some(Path::Region(None)));
+        let profile = read_profile_in_set(text.as_bytes(), &mut set).expect("reads");
+        let Some(Path::Region(Some(c))) = &profile.objects[0].path else {
+            panic!("{:?}", profile.objects[0].path);
+        };
+        assert_eq!(c.segments.len(), 3);
+        // What is drawn is the same.
+        assert_eq!(plain.objects[0].areas, profile.objects[0].areas);
+        assert_eq!(plain.objects.capacity(), plain.objects.len());
     }
 
     #[test]

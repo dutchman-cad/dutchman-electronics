@@ -6,17 +6,97 @@
 
 /// The deepest nesting a file may have. Real boards go about 8 deep.
 pub const MAX_DEPTH: usize = 64;
-/// The most nodes (atoms, strings and lists) a file may have: about 100 bytes each once parsed,
-/// so a few hundred megabytes at most. A filled zone point is four nodes.
+/// The most nodes (atoms, strings and lists) a file may have. A node takes 32 bytes, and a list 16
+/// more for the memory that holds its nodes; a short word has no memory of its own ([`Word`]). A
+/// filled zone point is four nodes and takes about 150 bytes, so a tree is at most about 200 MB
+/// beside its long texts, which are no longer than the file.
 pub const MAX_NODES: usize = 4_000_000;
 /// Maximum bytes in one atom, quoted string, or embedded-data token.
 const MAX_TOKEN_BYTES: usize = 64 << 20;
+
+/// The most bytes of a word that is kept in its node: every number, and nearly every name that
+/// KiCad writes without quotes.
+const SHORT: usize = 22;
+
+/// The text of an atom. Most nodes of a board are short numbers, and a `String` for each would
+/// take more memory than all the rest of the tree.
+#[derive(Clone)]
+pub struct Word(Kept);
+
+#[derive(Clone)]
+enum Kept {
+    Short { len: u8, text: [u8; SHORT] },
+    Long(Box<str>),
+}
+
+impl Word {
+    fn bytes(&self) -> &[u8] {
+        match &self.0 {
+            Kept::Short { len, text } => text.get(..usize::from(*len)).unwrap_or_default(),
+            Kept::Long(text) => text.as_bytes(),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            // The bytes came from a text, so they are one.
+            Kept::Short { .. } => std::str::from_utf8(self.bytes()).unwrap_or_default(),
+            Kept::Long(text) => text,
+        }
+    }
+}
+
+impl From<&str> for Word {
+    fn from(word: &str) -> Self {
+        let mut text = [0; SHORT];
+        let Ok(len) = u8::try_from(word.len()) else {
+            return Word(Kept::Long(word.into()));
+        };
+        let Some(room) = text.get_mut(..word.len()) else {
+            return Word(Kept::Long(word.into()));
+        };
+        room.copy_from_slice(word.as_bytes());
+        Word(Kept::Short { len, text })
+    }
+}
+
+impl From<String> for Word {
+    fn from(word: String) -> Self {
+        Word::from(word.as_str())
+    }
+}
+
+impl std::ops::Deref for Word {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq for Word {
+    fn eq(&self, other: &Word) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl PartialEq<str> for Word {
+    fn eq(&self, other: &str) -> bool {
+        self.bytes() == other.as_bytes()
+    }
+}
+
+impl std::fmt::Debug for Word {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
 
 /// One element of the text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     /// An unquoted word or number: `kicad_pcb`, `1.6`, `yes`.
-    Atom(String),
+    Atom(Word),
     /// A quoted string, without its quotes.
     Str(String),
     /// `( ... )`: the first element is usually the token's name.
@@ -28,10 +108,18 @@ impl Node {
     pub fn head(&self) -> Option<&str> {
         match self {
             Node::List(items) => match items.first() {
-                Some(Node::Atom(name)) => Some(name),
+                Some(Node::Atom(name)) => Some(name.as_str()),
                 _ => None,
             },
             _ => None,
+        }
+    }
+
+    /// Whether this is a list with this name.
+    fn is_named(&self, name: &str) -> bool {
+        match self {
+            Node::List(items) => matches!(items.first(), Some(Node::Atom(head)) if head == name),
+            _ => false,
         }
     }
 
@@ -46,7 +134,8 @@ impl Node {
     /// The text of an atom or a string.
     pub fn text(&self) -> Option<&str> {
         match self {
-            Node::Atom(s) | Node::Str(s) => Some(s),
+            Node::Atom(s) => Some(s.as_str()),
+            Node::Str(s) => Some(s),
             Node::List(_) => None,
         }
     }
@@ -61,12 +150,12 @@ impl Node {
 
     /// The first list among the arguments with this name.
     pub fn child(&self, name: &str) -> Option<&Node> {
-        self.args().iter().find(|n| n.head() == Some(name))
+        self.args().iter().find(|n| n.is_named(name))
     }
 
     /// Every list among the arguments with this name.
     pub fn children<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> + 'a {
-        self.args().iter().filter(move |n| n.head() == Some(name))
+        self.args().iter().filter(move |n| n.is_named(name))
     }
 
     /// The `i`th argument as a number.
@@ -163,6 +252,8 @@ fn parse_limited(text: &str, max_token_bytes: usize) -> Result<Node, String> {
     let mut done: Option<Node> = None;
     let mut nodes = 0usize;
     let mut chars = text.chars().peekable();
+    // Each word is put together here, and its node keeps no more than its letters.
+    let mut word = String::new();
     while let Some(c) = chars.next() {
         if is_space(c) {
             continue;
@@ -183,7 +274,9 @@ fn parse_limited(text: &str, max_token_bytes: usize) -> Result<Node, String> {
                 continue;
             }
             ')' => {
-                let items = stack.pop().ok_or("a ) with no matching (")?;
+                let mut items = stack.pop().ok_or("a ) with no matching (")?;
+                // Growing it left room for up to as many nodes again.
+                items.shrink_to_fit();
                 Node::List(items)
             }
             '"' => {
@@ -202,6 +295,7 @@ fn parse_limited(text: &str, max_token_bytes: usize) -> Result<Node, String> {
                         Some(other) => push_token(&mut s, other, max_token_bytes)?,
                     }
                 }
+                s.shrink_to_fit();
                 Node::Str(s)
             }
             // KiCad writes an embedded file's data between two `|`, over several lines.
@@ -214,19 +308,20 @@ fn parse_limited(text: &str, max_token_bytes: usize) -> Result<Node, String> {
                         Some(other) => push_token(&mut s, other, max_token_bytes)?,
                     }
                 }
+                s.shrink_to_fit();
                 Node::Str(s)
             }
             first => {
-                let mut s = String::new();
-                push_token(&mut s, first, max_token_bytes)?;
+                word.clear();
+                push_token(&mut word, first, max_token_bytes)?;
                 while let Some(&next) = chars.peek() {
                     if is_space(next) || next == '(' || next == ')' || next == '"' {
                         break;
                     }
-                    push_token(&mut s, next, max_token_bytes)?;
+                    push_token(&mut word, next, max_token_bytes)?;
                     chars.next();
                 }
-                Node::Atom(s)
+                Node::Atom(word.as_str().into())
             }
         };
         match stack.last_mut() {
@@ -279,6 +374,38 @@ mod tests {
         assert_eq!(n.str_at(1), Some("b c"));
         assert_eq!(n.child("d").and_then(|d| d.num(0)), Some(-2.0));
         assert!(n.has_flag("yes"));
+    }
+
+    #[test]
+    fn a_word_keeps_its_text_whatever_its_length() {
+        let longest = "a".repeat(SHORT);
+        let longer = "b".repeat(SHORT + 1);
+        // Letters of several bytes, which end within and past the room of a short word.
+        let fits = "\u{e9}".repeat(SHORT / 2);
+        let over = "\u{1f600}".repeat(SHORT / 4 + 1);
+        for text in ["", "1.5", &longest, &longer, &fits, &over] {
+            let word = Word::from(text);
+            assert_eq!(word.as_str(), text);
+            assert_eq!(word, *text);
+            assert_eq!(word, Word::from(text.to_string()));
+            assert_eq!(format!("{word:?}"), format!("{text:?}"));
+            let short = matches!(word.0, Kept::Short { .. });
+            assert_eq!(short, text.len() <= SHORT);
+        }
+        assert_ne!(Word::from("1.5"), Word::from("1.50"));
+        let read = parse(&format!("({longer} {fits} 7)")).unwrap();
+        assert_eq!(read.head(), Some(longer.as_str()));
+        assert_eq!(read.str_at(0), Some(fits.as_str()));
+        assert_eq!(read.num(1), Some(7.0));
+    }
+
+    #[test]
+    fn a_node_is_small_and_a_list_holds_no_spare_room() {
+        assert!(std::mem::size_of::<Node>() <= 32);
+        let Node::List(items) = parse("(pts (xy 1 2) (xy 3 4) (xy 5 6) (xy 7 8))").unwrap() else {
+            panic!("no list");
+        };
+        assert_eq!(items.capacity(), items.len());
     }
 
     #[test]

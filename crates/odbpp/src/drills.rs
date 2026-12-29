@@ -198,7 +198,7 @@ struct Tools {
 
 fn tools(bytes: &[u8], job: Units) -> Result<Tools, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "drill tools")?;
-    let units = Units::of_file(&all, job, "a drill layer's tools file")?;
+    let units = Units::of_file(all.clone(), job, "a drill layer's tools file")?;
     let mut out = Tools::default();
     let mut blocks = 0usize;
     let mut block = None::<BTreeMap<&str, &str>>;
@@ -369,7 +369,7 @@ pub(super) fn counts(tree: &dyn Tree, step: &str, name: &str) -> Option<LayerCou
     let bytes = tree.file(&path, MAX_FEATURE_BYTES).ok()??;
     let lines = text_lines(&bytes, MAX_FEATURE_BYTES, "drill features").ok()?;
     Some(LayerCounts {
-        pads: lines.iter().filter(|l| l.starts_with("P ")).count(),
+        pads: lines.filter(|l| l.starts_with("P ")).count(),
         ..LayerCounts::default()
     })
 }
@@ -441,7 +441,7 @@ pub(super) fn read(
         let mut drill_attribute = None;
         let mut no_tool = 0usize;
         let all = text_lines(&bytes, MAX_FEATURE_BYTES, "drill features")?;
-        let units = Units::of_file(&all, job.info.units, "a drill layer's features file")?;
+        let units = Units::of_file(all.clone(), job.info.units, "a drill layer's features file")?;
         // The size and kind of the tool for each symbol name and stated kind: 100,000 hits have a
         // few of these, and looking through 4,096 tools for each hit would take seconds.
         let mut chosen: BTreeMap<(&str, Option<&str>), Option<SizeAndKind<'_>>> = BTreeMap::new();
