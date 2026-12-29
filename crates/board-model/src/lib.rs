@@ -1488,6 +1488,8 @@ pub enum PourThermal {
         gap: f64,
         spoke_width: f64,
         spoke_count: u32,
+        /// Degrees: 90 is along X and Y, 45 is diagonal, and `None` is unknown.
+        spoke_angle: Option<f64>,
     },
     /// Spokes across a gap, where the source states no number of spokes.
     Spokes { gap: f64, spoke_width: f64 },

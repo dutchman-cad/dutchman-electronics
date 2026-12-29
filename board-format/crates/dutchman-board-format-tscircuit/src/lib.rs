@@ -8,6 +8,7 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 mod areas;
 mod beyond;
+mod common_ring;
 mod drawings;
 mod envelope;
 mod fit;
@@ -595,7 +596,17 @@ fn pads<'a>(
         // The surface pads hold these.
         held.layers.retain(|lid, _| !written.over.contains(lid));
         copper.unheld(&held, &written.shape, &layers, bottom, &path, notes);
-        plated::explain(&written.why, &path, notes, before);
+        let differing = ls
+            .first()
+            .is_some_and(|(_, first)| ls.iter().any(|(_, shape)| shape != first));
+        plated::explain(
+            &written.why,
+            (copper, bottom),
+            differing,
+            &path,
+            notes,
+            before,
+        );
         if !walled {
             copper.assumed(&p.padstack, &path, notes);
         }

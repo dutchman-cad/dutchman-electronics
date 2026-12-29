@@ -206,69 +206,114 @@ fn an_oval_pad_keeps_its_round_hole() {
     assert_eq!(pads.count(), 3);
 }
 
+/// A shape as its width, height, and corner radius: two spellings of one outline are equal.
+fn outline_of(shape: PadShape, x: f64, y: f64) -> [f64; 3] {
+    let radius = match shape {
+        PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
+        PadShape::Rectangle => 0.0,
+        PadShape::RoundedRectangle { radius_ratio } => x.min(y) * radius_ratio,
+    };
+    [x, y, radius]
+}
+
+/// The same three numbers of a contour centered on `at`.
+fn outline_in(contour: &Contour, at: (f64, f64)) -> [f64; 3] {
+    let (mut x, mut y, mut radius) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut reach = |p: Point, r: f64| {
+        x = x.max((p.x - at.0).abs() + r);
+        y = y.max((p.y - at.1).abs() + r);
+    };
+    for segment in &contour.segments {
+        match segment {
+            Segment::Line { from, to } => {
+                reach(*from, 0.0);
+                reach(*to, 0.0);
+            }
+            Segment::Arc {
+                center, radius: r, ..
+            } => {
+                reach(*center, *r);
+                radius = radius.max(*r);
+            }
+        }
+    }
+    [2.0 * x, 2.0 * y, radius]
+}
+
+fn same(a: [f64; 3], b: [f64; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| near(*a, b))
+}
+
+impl Trip {
+    /// The one pad at this place has this front, this back, and this copper on each of
+    /// `inner_layers` inner layers, and no note says that any of it is lost.
+    fn keeps(
+        &self,
+        at: (f64, f64),
+        front: [f64; 3],
+        back: [f64; 3],
+        inner_layers: usize,
+        within: [f64; 3],
+    ) {
+        let CopperItem::Pad {
+            shape,
+            size_x,
+            size_y,
+            bottom: Some((bottom, bottom_x, bottom_y)),
+            inner,
+            hole,
+            plated: true,
+            ..
+        } = self.pad_at(at)
+        else {
+            panic!("{:?}", self.pad_at(at))
+        };
+        let got = outline_of(*shape, *size_x, *size_y);
+        assert!(same(got, front), "{at:?} front: {got:?}");
+        let got = outline_of(*bottom, *bottom_x, *bottom_y);
+        assert!(same(got, back), "{at:?} back: {got:?}");
+        assert!(round(*hole, 0.8), "{at:?}: {hole:?}");
+        assert_eq!(inner.len(), inner_layers, "{at:?}: {inner:?}");
+        for (layer, contours) in inner {
+            let [only] = contours.as_slice() else {
+                panic!("{at:?} layer {layer}: {contours:?}")
+            };
+            let got = outline_in(only, at);
+            assert!(same(got, within), "{at:?} layer {layer}: {got:?}");
+        }
+        assert!(self.lost_at(at).is_empty(), "{:?}", self.lost_at(at));
+    }
+}
+
 #[test]
 fn copper_that_differs_between_layers_keeps_its_hole() {
-    // Round 2 on top and 2.4 by 1.6 below: the smaller one is written, and the other is named.
+    // Round 2 on top and 2.4 by 1.6 below, on a board of two layers.
     let stack = trip("pad-stack-tmb.PcbDoc");
-    let (shape, x, _, hole) = stack.plain((25.0, 15.0));
-    assert_eq!(shape, PadShape::Round);
-    assert!(near(x, 2.0) && round(hole, 0.8), "{x} {hole:?}");
-    assert_eq!(
-        stack.lost_at((25.0, 15.0)),
-        ["/padstack/layers/layer-1"],
-        "{:?}",
-        stack.lost
-    );
+    let below = [2.4, 1.6, 0.0];
+    stack.keeps((25.0, 15.0), [2.0, 2.0, 1.0], below, 0, [0.0; 3]);
 
     let trip = trip("k10-padstack.kicad_pcb");
-    // The copper layers are 3 to 6 of the document, from the front to the back.
-    let back = "/padstack/layers/layer-6";
-    for (at, shape, size, notes) in [
-        (page(20.0, 12.0), PadShape::Rectangle, 2.0, vec![back]),
-        (page(30.0, 12.0), PadShape::Round, 1.8, vec![back]),
-        // On the bottom side the document names the layers as if the part were on top.
-        (page(25.0, 22.0), PadShape::Round, 2.0, vec![back]),
-    ] {
-        let (got, x, y, hole) = trip.plain(at);
-        assert_eq!(got, shape, "{at:?}");
-        assert!(near(x, size) && near(y, size), "{at:?}: {x} by {y}");
-        assert!(round(hole, 0.8), "{at:?}: {hole:?}");
-        assert_eq!(trip.lost_at(at), notes, "{at:?}");
-    }
-    // Pad 1 is round 1.2 on the inner layers, inside its front of 2 and its back of 3 by 1.5:
-    // the hole's pad is the inner one, and a surface pad over it holds each of the others.
-    let at = page(10.0, 12.0);
-    let mut pads: Vec<_> = trip
-        .pads_at(at)
-        .iter()
-        .map(|c| match c {
-            CopperItem::Pad {
-                shape,
-                size_x,
-                size_y,
-                hole,
-                ..
-            } => (hole.is_some(), *shape, *size_x, *size_y),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    pads.sort_by(|a, b| a.2.total_cmp(&b.2));
-    let [(true, PadShape::Round, hole, _), (false, PadShape::Round, front, _), (false, PadShape::Rectangle, width, height)] =
-        pads.as_slice()
-    else {
-        panic!("{pads:?}")
-    };
-    assert!(near(*hole, 1.2) && near(*front, 2.0), "{pads:?}");
-    assert!(near(*width, 3.0) && near(*height, 1.5), "{pads:?}");
-    assert!(trip.lost_at(at).is_empty(), "{:?}", trip.lost_at(at));
+    let square = [2.0, 2.0, 0.0];
+    let oval = [3.0, 1.6, 0.8];
+    trip.keeps(page(20.0, 12.0), square, oval, 2, square);
+    let circle = [1.8, 1.8, 0.9];
+    let rounded = [2.4, 1.6, 0.4];
+    trip.keeps(page(30.0, 12.0), circle, rounded, 2, circle);
+    // Pad 1 is round 1.2 on the inner layers, inside its front of 2 and its back of 3 by 1.5.
+    let round_2 = [2.0, 2.0, 1.0];
+    let long = [3.0, 1.5, 0.0];
+    trip.keeps(page(10.0, 12.0), round_2, long, 2, [1.2, 1.2, 0.6]);
+    // U2 is on the bottom side: the rectangle is on top, and the inner layers keep the circle.
+    trip.keeps(page(25.0, 22.0), long, round_2, 2, round_2);
 
-    // Pad 4 has rounded corners on three layers and a trapezoid on the back.
+    // Pad 4 has rounded corners on three layers and a trapezoid on the back, which no surface pad
+    // over a hole can be: the back is named as lost. The copper layers are 3 to 6 of the document.
     let at = page(40.0, 12.0);
     let (points, hole) = trip.drawn(at);
     let got = area(&points);
     assert!(near(got, 3.0627), "{got}");
     assert!(round(hole, 0.8), "{hole:?}");
-    assert_eq!(trip.lost_at(at), [back]);
+    assert_eq!(trip.lost_at(at), ["/padstack/layers/layer-6"]);
     assert!(trip.in_chords());
 }
 

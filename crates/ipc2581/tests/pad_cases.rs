@@ -9,7 +9,7 @@
 
 use board_model::{
     Contour, CopperItem, Detection, Graphic, Hole, InputFormat, LayerKind, PadShape, Point,
-    ReadError, ReadOutcome, Segment, Side,
+    ReadOutcome, Segment, Side,
 };
 use ipc2581::Ipc2581;
 
@@ -284,20 +284,20 @@ fn pads_with_cut_corners_hold_their_holes() {
 }
 
 #[test]
-fn revision_b_is_refused() {
-    assert_eq!(Ipc2581.detect(KINDS_B.as_bytes(), None), Detection::No);
-    let refused = Ipc2581.read(KINDS_B.as_bytes());
-    assert!(matches!(refused, Err(ReadError::NotYet(why)) if why == "IPC-2581 revision B"));
+fn revision_b_is_detected_and_read() {
+    assert_eq!(Ipc2581.detect(KINDS_B.as_bytes(), None), Detection::Yes);
+    assert!(Ipc2581.read(KINDS_B.as_bytes()).is_ok());
 }
 
 /// Read as if it were revision C, KiCad's revision B export gives the same pads. Its slots have no
 /// place in the file, so they are missing, and a note counts them.
 #[test]
 fn a_revision_b_export_has_the_same_pads_and_no_place_for_its_slots() {
-    let out = read(&as_revision_c(KINDS_B));
-    check_side(&out, Side::Top, false);
-    check_side(&out, Side::Bottom, false);
-    assert_eq!(counted(&out, "slot cavities that cannot be read"), 14);
+    for out in [read(KINDS_B), read(&as_revision_c(KINDS_B))] {
+        check_side(&out, Side::Top, false);
+        check_side(&out, Side::Bottom, false);
+        assert_eq!(counted(&out, "slot cavities that cannot be read"), 14);
+    }
 }
 
 /// The size and the corner radius of an outline that is not turned.
@@ -325,6 +325,7 @@ fn measured(contour: &Contour) -> (Point, [f64; 3]) {
 #[test]
 fn mask_and_paste_openings_have_the_sizes_the_pads_ask_for() {
     check_openings(&read(SETTINGS_C));
+    check_openings(&read(SETTINGS_B));
     check_openings(&read(&as_revision_c(SETTINGS_B)));
 }
 
@@ -415,7 +416,7 @@ const PARTS: [(&str, f64, f64, Side); 4] = [
 fn each_pad_loses_the_corner_it_names() {
     let b = include_str!("cases/k10-cut-corners-b.xml");
     let c = include_str!("cases/k10-cut-corners-c.xml");
-    for out in [read(c), read(&as_revision_c(b))] {
+    for out in [read(c), read(b), read(&as_revision_c(b))] {
         assert_eq!(out.board.copper.len(), 28);
         assert_eq!(out.board.mask_openings.len(), 28);
         for (part, y, turn, side) in PARTS {

@@ -804,10 +804,7 @@ fn layers_cannot_list_a_file_that_is_missing_unreadable_or_not_a_board() -> Resu
         let out = command(&["layers", path])?;
         assert_eq!(out.status.code(), Some(1), "{path}");
         assert!(out.stdout.is_empty());
-        assert!(
-            String::from_utf8(out.stderr)?.starts_with(message),
-            "{path}"
-        );
+        assert!(String::from_utf8(out.stderr)?.contains(message), "{path}");
     }
     Ok(())
 }
@@ -959,12 +956,51 @@ fn convert_cannot_convert_a_file_that_is_missing_unreadable_or_not_a_board() -> 
         let out = command(&["convert", path, "--to", "neutral", "--out", shown(&file)?])?;
         assert_eq!(out.status.code(), Some(1), "{path}");
         assert!(out.stdout.is_empty());
-        assert!(
-            String::from_utf8(out.stderr)?.starts_with(message),
-            "{path}"
-        );
+        let stderr = String::from_utf8(out.stderr)?;
+        assert!(stderr.contains(message), "{stderr}");
+        assert_eq!(stderr.matches(path).count(), 1, "{stderr}");
         assert!(!file.exists());
     }
+    Ok(())
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn a_damaged_board_is_named_once_and_json_keeps_the_plain_message() -> Result<()> {
+    let scratch = Scratch::new("damaged")?;
+    let board = scratch.file("damaged.kicad_pcb", b"(kicad_pcb (version")?;
+    let board = shown(&board)?;
+    let out_dir = scratch.0.join("out");
+    let out_file = scratch.0.join("out.json");
+    for args in [
+        vec!["read", board, "--out", shown(&out_dir)?],
+        vec!["layers", board],
+        vec![
+            "convert",
+            board,
+            "--to",
+            "neutral",
+            "--out",
+            shown(&out_file)?,
+        ],
+    ] {
+        let out = command(&args)?;
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = String::from_utf8(out.stderr)?;
+        assert!(
+            stderr.starts_with(&format!("{board}: not a readable board file: ")),
+            "{stderr}"
+        );
+        assert_eq!(stderr.matches(board).count(), 1, "{stderr}");
+    }
+    let (ok, reply) = json(&["layers", board, "--json"])?;
+    assert!(!ok);
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("not a readable board file: ")),
+        "{reply}"
+    );
     Ok(())
 }
 

@@ -1432,7 +1432,7 @@ fn write_board(
         &mut notes,
         &at,
     )?;
-    let layers = pad_shapes::Layers::new(board, &copper);
+    let layers = pad_shapes::Layers::new(board, &copper, budget)?;
     let mut marks = marks::Marks::new(board, budget)?;
     let mut lines = std::collections::BTreeMap::new();
     routes(
@@ -1472,6 +1472,7 @@ fn write_board(
         (&mut output, &mut marks),
         &mut notes,
         &at,
+        layers.kept_angles(),
     )?;
     let written = dimensions::dimensions(document, board);
     annotations.board(

@@ -19,7 +19,7 @@ No. Your file is only read. The program also refuses to write over the board tha
 | Eagle 6 to 9, and Fusion Electronics | `.brd` |
 | KiCad 4 to 10 | `.kicad_pcb` |
 | Gerber | The folder or a ZIP file, by the name of one file |
-| IPC-2581 | `.xml`, version C |
+| IPC-2581 | `.xml` (version B or C) |
 | ODB++ | The folder, or a ZIP or TGZ file |
 | tscircuit | `.circuit.json`, or `.tsx` |
 | EasyEDA Standard | `.json`, but only the board's outline and cutouts so far |
@@ -91,7 +91,7 @@ name. No copper is lost.
 
 ## 13. Why can't I fill my pours again?
 
-They are fixed copper, not zones. We do this when we can't read every setting, because a wrong fill
+Those pours are fixed copper, not zones. We do this when we can't read every setting, because a wrong fill
 could open a connection. [The Altium guide](altium-to-kicad.md#7-check-the-pours-first) says how to work
 with them.
 

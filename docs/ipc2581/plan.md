@@ -2,8 +2,9 @@
 
 We plan to read whole-board IPC-2581 exports into the neutral board model,
 starting with board shape and stack, then copper, drills, and placed parts.
-Steps 1–9 are done for our twelve CC0 revision-C exports;
-this is not general revision-C support.
+Steps 1–9 are done for our CC0 exports. We also read their measured revision B
+counterparts, with the [documented differences](format-notes.md#revision-b).
+This is not general support for either revision.
 
 The [sources ledger](sources.md) explains why the standard and its schema are
 not used: the standard is sold and copy-protected. The reader is derived from

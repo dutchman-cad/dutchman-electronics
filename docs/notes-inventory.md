@@ -4,6 +4,16 @@ We inventory the reader messages and dynamic message fragments in `origin/main` 
 
 We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
 
+## Zone spoke angles in KiCad output
+
+The KiCad writer's `target.feature_dropped` note at a zone's `thermal/spoke_angle` says that
+it "loses the angle of the spokes to its pads." We keep this note when a round pad of the zone's
+net inside its outline cannot keep that angle. We omit it when every such pad keeps the angle,
+or there is no such pad. Conflicting or unknown angles on overlapping relief zones, unmeasured
+pad turns, and a pad's own settings can prevent an assignment. The source is
+`board-format/crates/dutchman-board-format-kicad/src/copper_areas.rs`, with the pad checks in
+`src/pad_shapes/spokes.rs` of the same crate.
+
 ## Dropped geometry
 
 | Source | Message or dynamic fragment |
@@ -21,6 +31,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/lib.rs` | {count} pads that cover or tent a via (the file does not say which) omitted |
 | `crates/ipc2581/src/lib.rs` | {count} via protection features omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavity Xform settings other than rotation omitted |
+| `crates/ipc2581/src/revision.rs` | {count} slot cavities that cannot be read because the file does not say where they are (a slot is missing, which can open a net) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} repeated slot cavities (the first is kept) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} slot cavities at the center of another one (the first is kept; a slot is  missing, which can open a net) omitted |
 | `crates/ipc2581/src/copper.rs` | {count} pad Xform settings other than rotation and mirror omitted |
@@ -1205,3 +1216,10 @@ work safeguards, not limits on ordinary board sizes.
 | `crates/dutchman-electronics/src/board_data/carried.rs` | Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
 | `crates/dutchman-electronics/src/board_data/carried.rs` | Circuit JSON has no kind of part for an encoder, a relay, or a buzzer. Read back, the new file does not list these as a {kind}: {names}. The board data file beside it does. |
 | `crates/dutchman-electronics/src/board_data/carried.rs` | The new file does not say all that the source says of how these work, such as which pins close: {names}. The board data file beside it does. |
+
+## Circuit JSON plated pads with different layer shapes
+
+| Source | Note |
+|---|---|
+| `board-format/crates/dutchman-board-format-tscircuit/src/plated.rs` | `target.feature_dropped`: a layer difference that Circuit JSON cannot hold. Pads that lose the same copper share one note, which names the pads, the differing layers, and the source and written shapes. Pads with one shape on all layers keep a note per layer. |
+| `crates/tscircuit-json/src/layered.rs` | Ordinary reads and design reads combine a plated hole with its surface copper into one pad when the copper and openings allow it. Incompatible mask or paste still receives the existing separate-pad note. |
