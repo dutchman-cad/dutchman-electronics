@@ -138,7 +138,8 @@ not read as cutouts. When a file that could be the outline cannot be read, none 
 ## Gaps in an outline
 
 Two ends of an outline that the drawn line itself covers are joined by a straight line: ends no farther
-apart than the round pen is wide, at most 0.2 mm, and with no other end that near. A warning gives the
+apart than the round pen is wide, at most 0.2 mm, and with no other end that near. A line that
+runs past the corner by that little is cut back to it instead. A warning gives the
 number of gaps and the largest one. Other paths that do not close are left out, with a warning.
 
 ## Test netlist and placement file

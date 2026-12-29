@@ -101,14 +101,11 @@ fn a_mapping_wins_over_the_name() {
         file("plain.GKO", rectangle(20, 10)),
         file("edge.gbr", rectangle(22, 12)),
     ]);
-    for (mapping, outline) in [
-        ("edge.gbr=outline", Some("edge.gbr")),
-        // The other drawing runs around the copper, so it is found by its shape.
-        ("plain.GKO=none", Some("edge.gbr")),
-    ] {
+    // The other drawing runs around the copper, so it is found by its shape.
+    for mapping in ["plain.GKO=mechanical", "plain.GKO=none"] {
         let mapping = LayerMap::parse(mapping).unwrap();
         let out = read_set_mapped("plain.GTL", &files, &mapping).unwrap();
-        assert_eq!(outlines(&out).first().copied(), outline);
+        assert_eq!(outlines(&out), ["edge.gbr"]);
         assert!(!says(&out, "for its name alone"), "{:?}", out.notes);
         let listed = set_layers_mapped(&files, &mapping).unwrap();
         let row = listed.iter().find(|l| l.name == "plain.GKO").unwrap();
@@ -197,6 +194,53 @@ fn a_gap_is_closed_in_a_path_with_lines_shorter_than_the_pen() {
     assert_eq!(out.board.outline.outer.segments.len(), 7, "{:?}", out.notes);
     assert!(says(&out, "closed 1 gap(s)"));
     assert!(!says(&out, "do not close"));
+}
+
+#[test]
+fn a_line_past_the_corner_is_cut_back() {
+    // The points of an outline of 20 by 10 mm whose last corner is drawn too far: the last line
+    // runs past the first point, both lines run past the corner, and the first line starts early.
+    for (start, end) in [
+        ("X0Y0", "X0Y-50000"),
+        ("X-50000Y0", "X0Y-50000"),
+        ("X-50000Y0", "X0Y0"),
+    ] {
+        let text = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\n{start}D02*\nG01*\nX20000000Y0D01*\n\
+             X20000000Y10000000D01*\nX0Y10000000D01*\n{end}D01*\nM02*\n"
+        );
+        let out = read_gapped("plain.GKO", text);
+        let segments = &out.board.outline.outer.segments;
+        assert_eq!(segments.len(), 4, "{start} {end}: {segments:?}");
+        for s in segments {
+            let Segment::Line { from, .. } = s else {
+                panic!("{s:?}");
+            };
+            assert!(
+                [0.0, 20.0].iter().any(|x| (from.x - x).abs() < 1e-9)
+                    && [0.0, 10.0].iter().any(|y| (from.y - y).abs() < 1e-9),
+                "{start} {end}: {segments:?}"
+            );
+        }
+        assert!(says(&out, "closed 1 gap(s)"), "{:?}", out.notes);
+    }
+}
+
+#[test]
+fn a_line_past_the_end_of_an_arc_is_cut_back() {
+    // The left side runs 0.02 mm past the end of the corner arc.
+    let text = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nG75*\nX1000000Y10000000D02*\nG03*\n\
+                X0Y9000000I0J-1000000D01*\nG01*\nX0Y0D02*\nX0Y9020000D01*\nX0Y0D02*\n\
+                X20000000Y0D01*\nX20000000Y10000000D01*\nX1000000Y10000000D01*\nM02*\n";
+    let out = read_gapped("plain.GKO", text.into());
+    let segments = &out.board.outline.outer.segments;
+    assert_eq!(segments.len(), 5, "{segments:?} {:?}", out.notes);
+    assert!(segments.iter().all(|s| match s {
+        Segment::Line { from, to } =>
+            from.y.max(to.y) <= 10.0 + 1e-9
+                && !((from.y - 9.02).abs() < 1e-6 || (to.y - 9.02).abs() < 1e-6),
+        _ => true,
+    }));
 }
 
 #[test]
