@@ -45,7 +45,7 @@ Manual: [Layer controls](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#layer
 ## 5. Zones, before and after filling
 
 First find out what you have. A KiCad zone has a clearance and a minimum width among its properties.
-A pour from Altium, Gerber, IPC-2581, or ODB++ is a fixed copper shape without them, and filling
+A pour from Gerber, IPC-2581, or ODB++, and some pours from Altium, are fixed copper shapes without them, and filling
 doesn't change it.
 
 If the board has zones, press B to fill them all. Compare the copper with what you saw in check 4, mainly at

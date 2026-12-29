@@ -622,10 +622,21 @@ kicad` writes it as a zone again, with its saved fill. `k10-zone-settings` shows
 | Teardrop areas | `attr` with `teardrop` of type `padvia` |
 | Never filled | `fill` without `yes`, and no `filled_polygon` |
 | A pad's or its footprint's own settings | `clearance`, `zone_connect` (0, 1, 2, or 3), `thermal_gap`, `thermal_bridge_width`, `thermal_bridge_angle` on the pad |
+| A zone's spoke angle on eligible round pads | `thermal_bridge_angle` on each pad; the neutral zone retains `thermal.spoke_angle` |
 
 The pad tokens of this table are written for a pad's clearance and connection from any source.
 A pad that states a different connection on each layer gets none, and a number of spokes is not
 written; both get a note.
+
+We write a zone's spoke angle on round copper pads of its net inside its outline, on its copper
+layer, when every relief zone sharing a copper layer and containing the pad's center states the
+same angle. Pads keep their own relief settings and spoke angles. The written pad turn, including
+the footprint and copper shape turns, must be a whole quarter turn within 0.000001 degrees;
+we have no measurement for other turns. Rectangular and other pad shapes get no derived angle.
+The angle is a pad setting because KiCad has no zone token for it. We remove the zone's loss note
+only when every round pad of its net inside it received that angle, or there is no such pad.
+We meter the outline and pad comparisons. Zones with no spoke angle produce the same output
+as before.
 
 A zone stays fixed copper, with a note that says why, when it has any other setting or value: a
 connection that relieves only pads with a hole (`thru_hole_only`), a hatch at another angle, a
@@ -666,8 +677,8 @@ such layer names these zones.
 These stay outside the envelope, each with a note:
 
 - A negative zone priority and tie behavior.
-- An inherited pad connection, the spoke count, and the spoke angle of a zone. KiCad may then
-  apply its own relief to the zone.
+- An inherited pad connection, the spoke count, and a zone spoke angle that cannot be kept on
+  every round pad inside it. KiCad may then apply its own relief to the zone.
 - Zones and keepouts with ellipses, Béziers, or splines, or with too much to join.
   A zone with such a region, or with a region that has no copper left, is left out whole, but
   its current fill stays as plain copper.

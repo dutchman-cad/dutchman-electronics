@@ -299,8 +299,7 @@ fn a_kicad_pad_stack_comes_back_or_is_named() {
         assert_eq!(inner.len(), 2);
         assert!(inner.iter().all(|(_, c)| near(across(&c[0]), 1.2)));
     }
-    // No shape of these lies inside the others, so one layer changes, and a note says from what
-    // to what.
+    // These shapes cross. A common ring now keeps their copper without a layer loss note.
     for (x, y, sizes) in [
         (
             20.0,
@@ -323,6 +322,6 @@ fn a_kicad_pad_stack_comes_back_or_is_named() {
     ] {
         pad(&out.board, x, y);
         let told = |n: &&dutchman_board_core::Note| sizes.iter().all(|s| n.message.contains(s));
-        assert!(written.notes.iter().any(|n| told(&n)), "{sizes:?}");
+        assert!(!written.notes.iter().any(|n| told(&n)), "{sizes:?}");
     }
 }

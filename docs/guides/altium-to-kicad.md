@@ -149,11 +149,21 @@ any text editor. [Reading the report](reading-the-report.md) explains both.
 
 ## 7. Check the pours first
 
-A pour from Altium arrives as **fixed copper**, not as a KiCad zone. The copper has the shape that it
-had when the board was saved in Altium. We can't read every setting of the pour, and a new fill with
-a wrong setting could break a connection.
+Every pour arrives with the copper that it had when the board was saved in Altium. From version 0.6.0
+on, a solid pour becomes a **KiCad zone** when we can read its minimum width, clearance, and pad
+connection. Any other pour becomes **fixed copper**, because a new fill with a wrong setting could
+break a connection. To see which one you have, click the copper: a zone has a clearance and a minimum
+width among its properties.
 
-What this means for you:
+If it is a zone:
+
+- It adapts when you move a track and press B to fill all zones.
+- A new fill can add copper. KiCad covers the tracks and vias of the zone's own net, and Altium can
+  keep a gap there. The spokes at round pads can turn by 45 degrees. The report has a note for each
+  such zone.
+- Look at the copper before you press B, and compare it afterward.
+
+If it is fixed copper:
 
 - Filling all zones in KiCad doesn't change this copper.
 - When you add a track or a via, the copper doesn't move away from it. A new track of another net can
