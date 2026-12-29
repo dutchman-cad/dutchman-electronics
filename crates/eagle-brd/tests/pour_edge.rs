@@ -123,9 +123,11 @@ fn cut_outs_follow_the_same_rule() {
         panic!("{holes:?}");
     };
     near(*square, [3.55, 3.55, 8.45, 8.45]);
-    // The circle is sampled, and we keep up to 0.001 more for that.
-    for (got, want) in circle.iter().zip([11.55, 11.55, 16.45, 16.45]) {
-        assert!((got - want).abs() <= 0.0015, "{circle:?}");
+    // The circle and the round ends of its strips are sampled. Each can keep the pour up to 0.001
+    // farther away, never nearer.
+    let [left, bottom, right, top] = *circle;
+    for more in [11.55 - left, 11.55 - bottom, right - 16.45, top - 16.45] {
+        assert!((-1e-6..=0.002).contains(&more), "{circle:?}");
     }
 }
 
