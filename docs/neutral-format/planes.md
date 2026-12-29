@@ -94,8 +94,8 @@ plane without its net.
 
 A connect rule for vias only (`IsVia`) with a better priority than the board-wide rule says how
 vias join their plane. With `Direct`, a plane runs up to each via of its net. We measured this on
-openly licensed boards against their makers' plane Gerbers, which flash no thermal relief at any
-via. A rule with any other narrower scope, such as one for a net, is still not read, and a note
+one openly licensed board against its maker's plane Gerber, which leaves the copper whole at every
+via of the plane's net ([provenance log](../provenance-log.md)). A rule with any other narrower scope, such as one for a net, is still not read, and a note
 names it.
 
 ## In Circuit JSON

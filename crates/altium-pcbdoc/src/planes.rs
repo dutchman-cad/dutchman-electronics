@@ -59,15 +59,15 @@
 //! and is read as poured (see `board.rs`).
 //!
 //! A connect rule may also be for vias only: `SCOPE1EXPRESSION=IsVia`. With a better priority than
-//! the `All` rule it says how every via joins its net's plane. We measured this on openly licensed
-//! boards with such a rule saying `Direct` and an `All` rule saying `Relief`: the makers' plane
-//! Gerbers flash no thermal relief at any via, and the copper runs up to the vias of the plane's
-//! net. Without the rule, the rings of air of close vias cut a plane into pieces that the board
-//! does not have.
+//! the `All` rule it says how every via joins its net's plane. An openly licensed board (see
+//! `docs/provenance-log.md`) has such a rule saying `Direct` and an `All` rule saying `Relief`: its
+//! maker's plane Gerber leaves the copper whole at every via of the plane's net and has thermal
+//! reliefs only elsewhere. Without the rule, the rings of air of close vias cut a plane into pieces
+//! that the board does not have.
 //!
 //! The scopes read exactly: `All`, `IsVia` for a connect rule, and `IsPad And (Name = '…')` for a
-//! free pad (`Free-` and its designator). Any other scope, or a name scope on a component's pad, whose query name no test
-//! board shows yet, is not read, and a note names the rule.
+//! free pad (`Free-` and its designator). Any other scope, or a name scope on a component's pad,
+//! whose query name no test board shows yet, is not read, and a note names the rule.
 //!
 //! A connect rule may keep a setting for pads and one for vias: its keys then start with `PAD.` and
 //! `VIA.` (`PAD.PLANECONNECTSTYLE=Relief`, `VIA.PLANECONNECTSTYLE=Direct`) and the plain keys are
