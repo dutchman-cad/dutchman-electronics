@@ -95,6 +95,21 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
         .with_path(path),
     );
 }
+/// What the note says of copper whose net the document does not know. It is the same for a pad, a
+/// track, a via, a copper area, and a zone, so [`dutchman_board_core::gather`] makes one counted
+/// note of them all, with the path of each. `scripts/kicad_acceptance.py` reads the start.
+const UNKNOWN_NET: &str = "The original does not say which net this copper is on, so it has no \
+     net in the KiCad board. Set one there if it needs one.";
+
+/// Notes that the object at `path` has a net that the document does not know. KiCad has no form
+/// for that: a KiCad 10 file says a net or none.
+fn unknown_net(notes: &mut Vec<Note>, path: &str) {
+    notes.push(
+        Note::new("target.feature_dropped", Stage::Encode, UNKNOWN_NET)
+            .with_path(format!("{path}/net")),
+    );
+}
+
 /// Millimeters: corners of a new outline closer than this are one corner. KiCad 10.0.9 calls an
 /// outline with a much shorter segment malformed.
 const WELD: f64 = 0.001;
@@ -640,7 +655,7 @@ fn net_token(
         NetRef::Net { id } => board.nets.get(id)?.net_name.as_str(),
         NetRef::Unconnected => "",
         NetRef::Unknown => {
-            dropped(notes, &format!("{path}/net"));
+            unknown_net(notes, path);
             ""
         }
     };

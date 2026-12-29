@@ -94,6 +94,12 @@ fn only_a_pad_whose_net_is_unknown_gets_a_net_note() {
     // The file is the same: a pad of either kind has no net token.
     assert_eq!(text, bare);
     assert!(bare.contains("(size 2 2)") && !bare.contains("(net"));
+    // A pad that `pad_nets` leaves out is on no known net either.
+    let part = doc.boards.get_mut("b").unwrap().components.get_mut("c");
+    part.unwrap().pad_nets.clear();
+    let (text, result) = write(&doc);
+    assert_eq!(codes(&result, net), ["target.feature_dropped"]);
+    assert_eq!(text, bare);
 }
 
 /// The codes of the notes at exactly this path.

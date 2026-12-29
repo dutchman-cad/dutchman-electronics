@@ -466,7 +466,7 @@ impl Writer<'_> {
         // A filled graphic with no net says exactly that it is unconnected. The saved copper of a
         // zone has the net of its zone, which has a note of its own.
         if net.is_empty() && copper.net != NetRef::Unconnected && !of_zone {
-            self.dropped(&format!("{path}/net"), UNKNOWN);
+            super::unknown_net(self.notes, path);
         }
         // The lock is added to the written shapes.
         self.metadata(
@@ -504,7 +504,7 @@ impl Writer<'_> {
                  there is no KiCad zone for it in the new file. Draw it there again",
             );
             if zone.net != NetRef::Unconnected && self.net_name(&zone.net).is_none() {
-                self.dropped(&format!("{path}/net"), UNKNOWN);
+                super::unknown_net(self.notes, path);
             }
             return self.fill_as_copper(path, zone, &BTreeMap::new());
         };
@@ -541,7 +541,7 @@ impl Writer<'_> {
             Some(name) => format!(" (net {name})"),
             None => {
                 if zone.net != NetRef::Unconnected {
-                    self.dropped(&format!("{path}/net"), UNKNOWN);
+                    super::unknown_net(self.notes, path);
                 }
                 String::new()
             }

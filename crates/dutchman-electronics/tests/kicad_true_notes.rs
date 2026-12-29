@@ -9,7 +9,7 @@
 )]
 #![cfg(feature = "kicad")]
 
-use dutchman_board_core::Note;
+use dutchman_board_core::{Note, Severity};
 use dutchman_electronics::convert::{self, Request, Target};
 
 /// A board of an older version with KiCad's layers of notes, empty ones among them, the board's
@@ -75,6 +75,39 @@ fn a_kicad_board_gets_no_note_of_what_it_keeps() {
             "{untrue}: {found:?}"
         );
     }
+}
+
+/// The pads that state no net are named for the check of the written board, and are no loss. A
+/// track that states none is one.
+#[test]
+fn pads_without_a_net_are_named_and_not_lost() {
+    let of = |text: &str, name: &str| -> Vec<Note> {
+        let mut found = notes(text, name);
+        found.retain(|n| {
+            n.message
+                .starts_with("The original does not say which net this ")
+        });
+        found
+    };
+    let pads_alone = of(BOARD, "pads");
+    let [pads] = pads_alone.as_slice() else {
+        panic!("{pads_alone:?}");
+    };
+    assert_eq!((pads.severity, pads.count), (Severity::Info, 2), "{pads:?}");
+    assert_eq!(pads.field_paths.len(), 2);
+    let is_pad = |path: &String| path.contains("/pads/") && path.ends_with("/net");
+    assert!(pads.field_paths.iter().all(is_pad), "{pads:?}");
+
+    let track = r#"(segment (start 1 20) (end 5 20) (width 0.2) (layer "F.Cu"))"#;
+    let with_track = BOARD.replacen("(gr_rect ", &format!("{track}\n(gr_rect "), 1);
+    assert_ne!(with_track, BOARD);
+    let both = of(&with_track, "track");
+    let [copper, pads] = both.as_slice() else {
+        panic!("{both:?}");
+    };
+    assert_eq!((copper.severity, copper.count), (Severity::Dropped, 1));
+    assert!(copper.field_paths[0].contains("/routes/"), "{copper:?}");
+    assert_eq!((pads.severity, pads.count), (Severity::Info, 2));
 }
 
 /// A pad whose net the board does not list does lose it, and a note says so.

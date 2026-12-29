@@ -136,6 +136,48 @@ fn through_via_requires_known_geometry() {
     }
 }
 
+/// KiCad has no form for a net that is not known, so one counted note names every such object.
+#[test]
+fn one_note_counts_all_copper_whose_net_is_unknown() {
+    use dutchman_board_model::NetRef;
+    let mut doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let board = doc.boards.get_mut("b1").unwrap();
+    board.vias.remove("via2");
+    board.vias.get_mut("via1").unwrap().net = NetRef::Unknown;
+    let mut route = board.routes.values().next().unwrap().clone();
+    // The path goes on with a curve that KiCad tracks do not have.
+    route.path.truncate(1);
+    let mut stated = route.clone();
+    stated.net = NetRef::Unconnected;
+    route.net = NetRef::Unknown;
+    board.routes = [("bare".to_string(), route), ("none".to_string(), stated)].into();
+    board.groups.clear();
+    let mut wanted = vec![
+        "/boards/b1/routes/bare/net".to_string(),
+        "/boards/b1/vias/via1/net".to_string(),
+    ];
+    for (pad, net) in &mut board.components.get_mut("c_r1").unwrap().pad_nets {
+        *net = NetRef::Unknown;
+        wanted.push(format!("/boards/b1/components/c_r1/pads/{pad}/net"));
+    }
+    assert_eq!(wanted.len(), 4);
+    let encoded = encode(&doc, &Budget::default(), false).unwrap();
+    let said: Vec<_> = encoded
+        .notes
+        .iter()
+        .filter(|n| n.message.starts_with("The original does not say which net"))
+        .collect();
+    let [note] = said.as_slice() else {
+        panic!("{said:?}");
+    };
+    for path in &wanted {
+        assert!(note.field_paths.contains(path), "{path}: {note:?}");
+    }
+    assert_eq!(note.count, note.field_paths.len() as u64);
+    assert!(!note.field_paths.iter().any(|p| p.contains("/routes/none")));
+}
+
 #[test]
 fn copper_without_a_net_is_written_with_an_empty_name() {
     use dutchman_board_model::NetRef;

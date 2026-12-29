@@ -490,9 +490,13 @@ fn convert(
     if request.target == Target::Kicad {
         // Notes of the document that are not true of a KiCad board: a board rule that it holds as
         // its own setting, and the purpose of a layer that it keeps.
-        // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none.
+        // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none: an
+        // Info note names those pads.
         let kept = dutchman_board_format_kicad::SharedSettings::new(&document);
-        notes.retain(|n| !kept.keeps(n) && !(own_rules && is_pad_net(n)));
+        notes.retain(|n| !kept.keeps(n));
+        if own_rules {
+            pads_as_the_source_has_them(&mut notes);
+        }
         board_neutral::leave_out_kept_purposes(&outcome.board, &mut notes);
     }
     *losses = summary(&document, &notes, request);
@@ -689,15 +693,42 @@ fn board_data_path(out: &Path) -> PathBuf {
     out.with_file_name(format!("{stem}.{}", crate::board_data::FILE))
 }
 
-/// Whether a note of the KiCad writer is only that pads get no net. A KiCad board gives a pad a
-/// net or none, and the reader notes a net that it cannot find.
-fn is_pad_net(note: &Note) -> bool {
-    note.code == "target.feature_dropped"
-        && !note.field_paths.is_empty()
-        && note
-            .field_paths
-            .iter()
-            .all(|path| path.contains("/pads/") && path.ends_with("/net"))
+/// What the KiCad writer's note on nets that the source does not state starts with.
+const NET_NOT_STATED: &str = "The original does not say which net this copper is on";
+
+/// Takes the pads out of the KiCad writer's note on nets that the source does not state, and names
+/// them in an Info note. A KiCad board gives a pad a net or none, and the reader notes a net that
+/// it cannot find, so the new board says of these pads what the source says.
+/// `scripts/kicad_acceptance.py` reads the start of the message.
+fn pads_as_the_source_has_them(notes: &mut Vec<Note>) {
+    let mut pads = Vec::new();
+    notes.retain_mut(|note| {
+        if !note.message.starts_with(NET_NOT_STATED) {
+            return true;
+        }
+        let known = pads.len();
+        note.field_paths.retain(|path| {
+            let pad = path.contains("/pads/") && path.ends_with("/net");
+            if pad {
+                pads.push(path.clone());
+            }
+            !pad
+        });
+        let taken = pads.len().saturating_sub(known);
+        note.count = note.count.saturating_sub(taken as u64);
+        taken == 0 || !note.field_paths.is_empty()
+    });
+    if pads.is_empty() {
+        return;
+    }
+    let mut note = Note::new(
+        "target.setting_derived",
+        Stage::Encode,
+        "The original does not say which net this pad is on, and the new file says the same",
+    );
+    note.count = pads.len() as u64;
+    note.field_paths = pads;
+    notes.push(note);
 }
 
 /// The shorts of the source's own copper, as notes of the report, with the paths of the copper in
