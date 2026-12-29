@@ -190,8 +190,8 @@ pub(super) fn stacked(count: usize, path: &str, notes: &mut Vec<Note>) {
     }
     let plural = if count == 1 { "" } else { "s" };
     let message = format!(
-        "The pad has more copper on {count} layer{plural} than on the others, so it becomes a \
-         plated hole with {count} surface pad{plural} over it that share its port and number"
+        "The copper of this pad is not the same on all layers, so it becomes a plated hole \
+         with {count} surface pad{plural} over it that share its port and number"
     );
     notes.push(
         Note::new("target.intent_flattened", Stage::Encode, message)
