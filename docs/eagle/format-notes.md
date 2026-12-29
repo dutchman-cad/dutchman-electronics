@@ -1373,4 +1373,3 @@ that line is 0.05 or 0.4 mm wide. So the edge clearance rule of a board with pol
 `mdCopperDimension` plus half the widest line. The rule keeps the saved value in its fields. It
 is one number for the whole board: where the widths differ, a refill leaves more room at the
 narrower lines than our own fill does.
-
