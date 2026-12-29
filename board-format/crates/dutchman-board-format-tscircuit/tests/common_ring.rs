@@ -47,7 +47,8 @@ fn fallback_names_the_pad_and_each_differing_side_once() {
     let ring = |diameter: f64| {
         json!({"state":"shape", "shape":{"type":"custom", "operations":[{
             "op":"union", "region":{"outer":[{"curve":{"type":"circle", "center":{"x":0,"y":0}, "radius":diameter/2.0}}],
-            "holes":[[{"curve":{"type":"circle", "center":{"x":0,"y":0}, "radius":0.2}}]]}
+            "holes":[[{"curve":{"type":"arc", "center":{"x":0,"y":0}, "radius":0.2,
+                "start_angle":0, "sweep":-360}}]]}
         }]}})
     };
     layers["top"] = ring(1.0);
