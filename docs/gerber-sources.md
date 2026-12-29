@@ -250,7 +250,9 @@ Gaps in an outline: the draws of a circle aperture have a width, so two path end
 than the narrower of the two apertures look joined in the drawing. That we close such a gap is our
 choice; no source says that a reader should. We do so for any profile file, only between ends that
 do not already close, only up to 0.2 mm, only when each end has no other end within that reach, and
-with a straight line that moves no drawn point. A note gives the number of gaps and the largest.
+with a straight line that moves no drawn point. When a line runs past the point where the next one
+starts, or both run past their corner, we cut it back there instead, because a line back along it
+would make the outline touch itself. A note gives the number of gaps and the largest.
 
 Our CC0 Altium 26.12.2 export
 `crates/gerber/tests/boards/altium-all-features/` supplies these additional

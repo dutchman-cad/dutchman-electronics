@@ -2383,39 +2383,112 @@ fn bridge_gaps(chains: &[Chain], pens: &[Option<f64>], limit: usize) -> Bridged 
     out
 }
 
-/// Adds to `out` the contour of a ring of chains, with a straight line across each gap. A ring that
-/// encloses nothing is left open.
+/// Where line `a` ends and line `b` starts when they run past their common corner: the point in
+/// which they cross.
+fn corner(a: (Point, Point), b: (Point, Point)) -> Option<Point> {
+    let (u, v) = (
+        (a.1.x - a.0.x, a.1.y - a.0.y),
+        (b.1.x - b.0.x, b.1.y - b.0.y),
+    );
+    let cross = u.0 * v.1 - u.1 * v.0;
+    // Nearly parallel lines have no usable corner.
+    if cross.abs() <= 1e-3 * u.0.hypot(u.1) * v.0.hypot(v.1) {
+        return None;
+    }
+    let w = (b.0.x - a.0.x, b.0.y - a.0.y);
+    let (s, t) = (
+        (w.0 * v.1 - w.1 * v.0) / cross,
+        (w.0 * u.1 - w.1 * u.0) / cross,
+    );
+    ((0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t)).then(|| Point {
+        x: a.0.x + s * u.0,
+        y: a.0.y + s * u.1,
+    })
+}
+
+/// Whether `p` lies on the line between `from` and `to`, away from both of its ends.
+fn lies_on(p: Point, from: Point, to: Point) -> bool {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let length = dx.hypot(dy);
+    let (px, py) = (p.x - from.x, p.y - from.y);
+    let along = (px * dx + py * dy) / length;
+    let beside = (px * dy - py * dx) / length;
+    // A line without length gives values that are not numbers, and so no match.
+    along > JOIN && along < length - JOIN && beside.abs() <= JOIN
+}
+
+/// Makes `before` end where `after` starts, by cutting back a line that runs past the other's end.
+/// A straight piece back along such a line would make the outline touch itself. Returns `false`,
+/// and changes nothing, when neither runs past the other.
+fn cut_back(before: &mut Segment, after: &mut Segment) -> bool {
+    let (end, start) = (shape::ends(before).1, shape::ends(after).0);
+    if let (Segment::Line { from: a, to: b }, Segment::Line { from: c, to: d }) =
+        (&*before, &*after)
+    {
+        if let Some(p) = corner((*a, *b), (*c, *d)) {
+            // Only near the gap: lines that cross elsewhere are another shape.
+            if shape::dist(p, end) <= PEN_GAP && shape::dist(p, start) <= PEN_GAP {
+                (*before, *after) = (
+                    Segment::Line { from: *a, to: p },
+                    Segment::Line { from: p, to: *d },
+                );
+                return true;
+            }
+        }
+    }
+    if let Segment::Line { from, to } = before {
+        if lies_on(start, *from, *to) {
+            *to = start;
+            return true;
+        }
+    }
+    if let Segment::Line { from, to } = after {
+        if lies_on(end, *from, *to) {
+            *from = end;
+            return true;
+        }
+    }
+    false
+}
+
+/// Adds to `out` the contour of a ring of chains. Across each gap goes a straight line, or a line
+/// that runs past the other end is cut back to it. A ring that encloses nothing is left open.
 fn close_ring(chains: &[Chain], ring: &[(usize, bool)], out: &mut Bridged) {
     let mut segments: Vec<Segment> = Vec::new();
     let (mut gaps, mut largest) = (0usize, 0.0f64);
-    let mut bridge = |segments: &mut Vec<Segment>, to: Point| {
-        let Some(from) = segments.last().map(|s| shape::ends(s).1) else {
-            return;
-        };
+    let mut bridge = |before: &mut Segment, after: &mut Segment| {
+        let (from, to) = (shape::ends(before).1, shape::ends(after).0);
         let gap = shape::dist(from, to);
-        if gap > JOIN {
-            segments.push(Segment::Line { from, to });
-            gaps = gaps.saturating_add(1);
-            largest = largest.max(gap);
+        if gap <= JOIN {
+            return None;
         }
+        gaps = gaps.saturating_add(1);
+        largest = largest.max(gap);
+        (!cut_back(before, after)).then_some(Segment::Line { from, to })
     };
     for &(n, backwards) in ring {
         let Some(chain) = chains.get(n) else {
             return;
         };
-        let part: Vec<Segment> = if backwards {
+        let mut part: Vec<Segment> = if backwards {
             chain.segments.iter().rev().map(shape::reversed).collect()
         } else {
             chain.segments.clone()
         };
-        if let Some(to) = part.first().map(|s| shape::ends(s).0) {
-            bridge(&mut segments, to);
+        if let (Some(before), Some(after)) = (segments.last_mut(), part.first_mut()) {
+            let piece = bridge(before, after);
+            segments.extend(piece);
         }
         segments.extend(part);
     }
-    if let Some(to) = segments.first().map(|s| shape::ends(s).0) {
-        bridge(&mut segments, to);
-    }
+    // The last gap, back to the start.
+    let piece = match segments.as_mut_slice() {
+        [first, .., last] => bridge(last, first),
+        // One arc that nearly closes has no other line to be cut back to.
+        [only] => bridge(&mut only.clone(), only),
+        [] => None,
+    };
+    segments.extend(piece);
     let contour = Contour { segments };
     if shape::contour_area(&contour).abs() <= 1e-12 {
         return;
@@ -2502,7 +2575,8 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
             Severity::Warning,
             format!(
                 "{name}: closed {} gap(s) of the profile that the width of the pen covers, the \
-                 largest {:.3} mm, each with a straight line",
+                 largest {:.3} mm, each with a straight line or by cutting back a line that \
+                 runs past the corner",
                 bridged.gaps, bridged.largest
             ),
         );
