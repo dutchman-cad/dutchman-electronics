@@ -26,6 +26,14 @@ pub enum Target {
     Circuit,
 }
 
+/// The copper of a pad on one layer: its outline, the diameter of the circle around the pad's
+/// place that fits into it, and whether it is that circle.
+struct Copper {
+    contour: Contour,
+    extent: f64,
+    round: bool,
+}
+
 /// One board before and after its trip through one target format.
 pub struct Trip {
     pub label: String,
@@ -1163,12 +1171,13 @@ impl Trip {
 
     fn check_copper(&self) {
         let mut left = self.back.copper.clone();
+        let layered = self.layered_pads(&mut left);
         // Arcs come last: a target may hold one as many short tracks.
         let arc = |c: &CopperItem| matches!(c, CopperItem::TrackArc { .. });
-        let (copper, joined) = (&self.source.copper, &self.joined);
+        let (copper, joined, layered) = (&self.source.copper, &self.joined, &layered);
         let items = || {
             let all = copper.iter().enumerate();
-            all.filter(move |(i, _)| !joined.contains(i))
+            all.filter(move |(i, _)| !joined.contains(i) && !layered.contains(i))
         };
         for (i, item) in items()
             .filter(|(_, c)| !arc(c))
@@ -1189,6 +1198,325 @@ impl Trip {
             "{}: copper that is not in the source: {left:?}",
             self.label
         );
+    }
+
+    /// The source pads that came back as one pad whose copper differs from layer to layer. Our
+    /// Circuit JSON reader makes one pad of a plated hole and the surface pads over it, so all
+    /// pads of one number at one place are compared with it together, copper layer by copper
+    /// layer. Surface pads that stayed apart from it are part of the comparison.
+    fn layered_pads(&self, left: &mut Vec<CopperItem>) -> BTreeSet<usize> {
+        let mut done = BTreeSet::new();
+        let stack = self.faced_stack();
+        if self.target != Target::Circuit || stack.is_empty() {
+            return done;
+        }
+        for (i, item) in self.source.copper.iter().enumerate() {
+            let (at, hole, rotation_deg) = match item {
+                CopperItem::Pad {
+                    at,
+                    hole: Some(hole),
+                    rotation_deg,
+                    plated: true,
+                    ..
+                } => (at, hole, rotation_deg),
+                // The turn of a drawn pad's hole is its turn on the board.
+                CopperItem::PolygonPad {
+                    at,
+                    hole: Some(hole),
+                    plated: true,
+                    ..
+                } => (at, hole, &0.0),
+                _ => continue,
+            };
+            if done.contains(&i) || self.joined.contains(&i) {
+                continue;
+            }
+            let owner = self.owner_name(item);
+            // Every source pad that is part of this one.
+            let family: Vec<usize> = (0..self.source.copper.len())
+                .filter(|j| !self.joined.contains(j))
+                .filter(|&j| {
+                    let other = &self.source.copper[j];
+                    matches!(other, CopperItem::Pad { at: p, .. }
+                        | CopperItem::PolygonPad { at: p, .. } if close(*p, *at))
+                        && self.owner_name(other) == owner
+                        && other.net() == item.net()
+                        && other.pad_number() == item.pad_number()
+                })
+                .collect();
+            // Copper that a note gives up is left to the other checks.
+            let given_up = family.iter().any(|&j| {
+                let path = self.pad_path(j, &self.source.copper[j]);
+                let layers = format!("{path}/padstack/layers/");
+                self.lost.iter().any(|p| p.starts_with(&layers))
+            });
+            // So is a drawn pad with several pieces on one layer, or with chords for its arcs.
+            let pieces = family.iter().any(|&j| match &self.source.copper[j] {
+                other @ CopperItem::PolygonPad {
+                    shapes,
+                    bottom,
+                    inner,
+                    ..
+                } => {
+                    shapes.len() != 1
+                        || bottom.as_ref().is_some_and(|b| b.len() > 1)
+                        || inner.iter().any(|(_, c)| c.len() > 1)
+                        || self.approximated.contains(&self.pad_path(j, other))
+                }
+                _ => false,
+            });
+            if given_up || pieces {
+                continue;
+            }
+            let same_pad = |b: &CopperItem| {
+                let (p, o) = match b {
+                    CopperItem::Pad { at, owner, .. }
+                    | CopperItem::PolygonPad { at, owner, .. } => (*at, owner),
+                    _ => return false,
+                };
+                close(p, *at)
+                    && o.as_deref() == owner.as_deref()
+                    && b.net() == item.net()
+                    && (b.pad_number() == item.pad_number()
+                        || (item.pad_number().is_none() && item.net().is_some()))
+            };
+            let joined = left.iter().position(|b| {
+                let layered = match b {
+                    CopperItem::Pad {
+                        layer,
+                        hole: Some(h),
+                        rotation_deg: r,
+                        bottom,
+                        inner,
+                        plated: true,
+                        ..
+                    } => {
+                        self.on_all_copper(*layer)
+                            && same_hole(Some(*hole), *rotation_deg, Some(*h), *r)
+                            && (bottom.is_some() || !inner.is_empty())
+                    }
+                    CopperItem::PolygonPad {
+                        layer,
+                        hole: Some(h),
+                        bottom,
+                        inner,
+                        plated: true,
+                        ..
+                    } => {
+                        self.on_all_copper(*layer)
+                            && same_hole(Some(*hole), *rotation_deg, Some(*h), 0.0)
+                            && (bottom.is_some() || !inner.is_empty())
+                    }
+                    _ => false,
+                };
+                layered && same_pad(b)
+            });
+            let Some(joined) = joined else {
+                continue;
+            };
+            let whole = left.remove(joined);
+            let apart = |b: &CopperItem| {
+                let surface = matches!(
+                    b,
+                    CopperItem::Pad { hole: None, layer, .. }
+                    | CopperItem::PolygonPad { hole: None, layer, .. }
+                        if !self.on_all_copper(*layer)
+                );
+                surface && same_pad(b)
+            };
+            let surface: Vec<CopperItem> = left.iter().filter(|b| apart(b)).cloned().collect();
+            left.retain(|b| !apart(b));
+            self.same_layers(&family, &stack, (&whole, &surface), *at);
+            for &j in &family {
+                let other = &self.source.copper[j];
+                let path = self.pad_path(j, other);
+                assert!(!self.is_lost(&path), "{}: {path} is there", self.label);
+                self.check_number(j, other);
+                done.insert(j);
+            }
+        }
+        done
+    }
+
+    /// Fails unless every copper layer has the copper of the source pads, no more and no less.
+    fn same_layers(
+        &self,
+        family: &[usize],
+        stack: &[usize],
+        (whole, surface): (&CopperItem, &[CopperItem]),
+        at: Point,
+    ) {
+        let mut used = 0;
+        for (rank, &layer) in stack.iter().enumerate() {
+            let last = rank + 1 == stack.len();
+            let wanted: Vec<Copper> = family
+                .iter()
+                .filter_map(|&j| self.source_copper(&self.source.copper[j], layer, last))
+                .collect();
+            let over: Vec<&CopperItem> = surface
+                .iter()
+                .filter(|b| {
+                    matches!(b, CopperItem::Pad { layer: k, .. }
+                        | CopperItem::PolygonPad { layer: k, .. } if self.on_layer(layer, *k))
+                })
+                .collect();
+            assert!(over.len() <= 1, "{}: {over:?}", self.label);
+            used += over.len();
+            let got = match over.first() {
+                Some(pad) => self.back_copper(pad, layer, rank == 0, last),
+                None => self.back_copper(whole, layer, rank == 0, last),
+            };
+            let largest = wanted.iter().max_by(|a, b| a.extent.total_cmp(&b.extent));
+            let fits = match largest {
+                Some(largest) => {
+                    // The others add nothing to the largest one.
+                    for other in &wanted {
+                        assert!(
+                            same_contour(&other.contour, &largest.contour)
+                                || (other.round && other.extent <= largest.extent + TOLERANCE),
+                            "{}: layer {layer} of {family:?} has copper that crosses",
+                            self.label
+                        );
+                    }
+                    got.len() == 1 && drawn_as(std::slice::from_ref(&largest.contour), &got)
+                }
+                // The source has no ring of its own here, as on a plane, and our reader draws
+                // the plated hole on every layer: what it draws lies inside all of the copper.
+                None => {
+                    let all = family.iter().flat_map(|&j| {
+                        let item = &self.source.copper[j];
+                        let ends = [(stack.first(), false), (stack.last(), true)];
+                        ends.into_iter().filter_map(move |(layer, last)| {
+                            self.source_copper(item, *layer?, last)
+                        })
+                    });
+                    let least = all.min_by(|a, b| a.extent.total_cmp(&b.extent));
+                    least.is_some_and(|least| {
+                        let size = least.extent;
+                        let ring = plain_contour(PadShape::Round, size, size, at, 0.0);
+                        got.len() == 1
+                            && (drawn_as(std::slice::from_ref(&ring), &got)
+                                || drawn_as(std::slice::from_ref(&least.contour), &got))
+                    })
+                }
+            };
+            assert!(
+                fits,
+                "{}: layer {layer} of {family:?} came back as {got:?}, wanted {:?}",
+                self.label,
+                largest.map(|c| &c.contour)
+            );
+        }
+        assert_eq!(used, surface.len(), "{}: {surface:?}", self.label);
+    }
+
+    /// The copper a source pad has on one layer of the stack, if it has any there.
+    fn source_copper(&self, item: &CopperItem, layer: usize, last: bool) -> Option<Copper> {
+        let (own, at, front, back, inner, drilled) = match item {
+            CopperItem::Pad {
+                layer,
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                bottom,
+                inner,
+                hole,
+                ..
+            } => {
+                let drawn = |(shape, x, y)| vec![plain_contour(shape, x, y, *at, *rotation_deg)];
+                let front = drawn((*shape, *size_x, *size_y));
+                (*layer, *at, front, bottom.map(drawn), inner, hole.is_some())
+            }
+            CopperItem::PolygonPad {
+                layer,
+                at,
+                shapes,
+                bottom,
+                inner,
+                hole,
+                ..
+            } => {
+                let front = shapes.clone();
+                (*layer, *at, front, bottom.clone(), inner, hole.is_some())
+            }
+            _ => return None,
+        };
+        // The one outline, with the widest circle around the pad's place that fits into it.
+        let only = |contours: &[Contour]| {
+            let [contour] = contours else {
+                return None;
+            };
+            let edges = contour.segments.iter().map(|s| to_segment(at, s));
+            // A round pad has straight pieces of no length between its arcs.
+            let round = contour.segments.iter().all(|s| match s {
+                Segment::Arc { center, radius, .. } => {
+                    close(*center, at) && near(*radius, to_segment(at, s))
+                }
+                Segment::Line { from, to } => close(*from, *to),
+            });
+            Some(Copper {
+                contour: contour.clone(),
+                extent: 2.0 * edges.fold(f64::INFINITY, f64::min),
+                round,
+            })
+        };
+        if own == layer {
+            return only(&front);
+        }
+        if !self.source.is_all_copper(own) {
+            return None;
+        }
+        if let Some((_, contours)) = inner.iter().find(|(k, _)| *k == layer) {
+            return only(contours);
+        }
+        if let Some(back) = back.filter(|_| last) {
+            return only(&back);
+        }
+        let plane = self.source.layers[layer].kind == LayerKind::Plane;
+        (!(plane && drilled)).then(|| only(&front)).flatten()
+    }
+
+    /// What a pad that came back draws on the layer of the source layer `layer`.
+    fn back_copper(
+        &self,
+        item: &CopperItem,
+        layer: usize,
+        first: bool,
+        last: bool,
+    ) -> Vec<Contour> {
+        let (front, back, inner) = match item {
+            CopperItem::Pad {
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                bottom,
+                inner,
+                ..
+            } => {
+                let drawn = |(shape, x, y)| vec![plain_contour(shape, x, y, *at, *rotation_deg)];
+                let front = drawn((*shape, *size_x, *size_y));
+                (front, bottom.map(drawn), inner)
+            }
+            CopperItem::PolygonPad {
+                shapes,
+                bottom,
+                inner,
+                ..
+            } => (shapes.clone(), bottom.clone(), inner),
+            _ => return Vec::new(),
+        };
+        if first {
+            front
+        } else if last {
+            back.unwrap_or(front)
+        } else {
+            let own = inner.iter().find(|(k, _)| self.on_layer(layer, *k));
+            own.map_or(front, |(_, contours)| contours.clone())
+        }
     }
 
     /// A curve drawn on copper is a graphic of the source, and so is a stroke of a Circuit JSON

@@ -359,6 +359,9 @@ fn thermal_of(rule: &DesignRule) -> Option<PourThermal> {
             gap: length("AIRGAPWIDTH")?,
             spoke_width: length("RELIEFCONDUCTORWIDTH")?,
             spoke_count: text("RELIEFENTRIES")?.parse().ok()?,
+            spoke_angle: (rule.fields.get("POLYGONRELIEFANGLE").map(String::as_str)
+                == Some("90 Angle"))
+            .then_some(90.0),
         }),
         "Direct" => Some(PourThermal::Solid),
         "NoConnect" => Some(PourThermal::Isolated),
@@ -830,3 +833,7 @@ mod tests {
 #[cfg(test)]
 #[path = "layer_name/pour_tests.rs"]
 mod layer_name_tests;
+
+#[cfg(test)]
+#[path = "pour_thermal_tests.rs"]
+mod thermal_tests;

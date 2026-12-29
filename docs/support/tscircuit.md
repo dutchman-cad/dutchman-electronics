@@ -55,8 +55,13 @@ copper text, and round or slotted holes without plating. See the [element and fi
   JSON they name the part. A keepout also keeps its name. If a part is left out, a note says that its
   keepouts lost their owner. A LibrePCB keepout inside a footprint names its part too.
 - **A pad with a different shape on some layers** is stored in Circuit JSON as a plated hole with
-  surface pads over it. We join them into one pad again only where the copper stays exactly the same;
-  otherwise they stay apart, with a note that names the pad.
+  surface pads over it. We use the smallest source shape that fits inside every layer. For crossing
+  circles, rectangles, ovals, or evenly rounded rectangles, we can instead use a common circular
+  ring that still surrounds the drill. Each larger layer keeps its complete copper, with the same
+  net and port, so the union adds no copper beyond the source. An ordinary read and a conversion
+  join these elements into one pad again when copper, mask, and paste permit it. Any other pad
+  gets the shape that is right on the most layers. Pads that lose the same copper share one note,
+  which names the pads and the layers that differ.
 - **A knockout text** stays a text that can be edited. The other program draws it in its own letters and
   chooses the size of the box, and a note says so.
 - The line spacing of a text with one line is not reported as lost.
@@ -77,7 +82,7 @@ reader's [`lib.rs`][libsource] unless another file is named.
 | `pcb_board` | Read in part | `Reader::read` (outline, or center, width, and height; thickness; layer count) and `view_look` (colors). `default_nominal_trace_width` becomes the board's track width rule. The material and copper weight are only noted. |
 | `pcb_hole` | Read | `hole_contour`, into the outline's cutouts. |
 | `pcb_cutout` | Read in part | `cutout_contour` (rectangle, circle, and polygon), into the outline's cutouts. A `path` cutout is noted and left out. |
-| `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. A conversion joins it with the surface pads over it into one pad whose layers differ, in [`layered.rs`][layeredsource]. |
+| `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. Ordinary reads and conversions join it with the surface pads over it into one pad whose layers differ, in [`layered.rs`][layeredsource]. |
 | `pcb_smtpad` | Read | `smt_pad` and `pad_mask`, into pads and mask openings. |
 | `pcb_trace` | Read | `traces`, into tracks and vias. |
 | `pcb_via` | Read | The `pcb_via` arm of `Reader::read`, with `via_tenting` and `via_span::read`. |

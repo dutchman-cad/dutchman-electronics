@@ -634,8 +634,10 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
                 gap,
                 spoke_width,
                 spoke_count,
+                spoke_angle,
             }) => named("relief")
                 .word(spoke_count)
+                .maybe(spoke_angle)
                 .number(gap)
                 .number(spoke_width),
             Some(PourThermal::Spokes { gap, spoke_width }) => {

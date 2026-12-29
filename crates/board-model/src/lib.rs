@@ -25,6 +25,7 @@ mod design_mapping;
 pub use design_mapping::{map_design, DesignMapping};
 pub use english_list::{english_list, Conjunction};
 
+mod courtyard_mapping;
 mod item_places;
 mod layer_list;
 mod layer_mapping;
@@ -1487,6 +1488,8 @@ pub enum PourThermal {
         gap: f64,
         spoke_width: f64,
         spoke_count: u32,
+        /// Degrees: 90 is along X and Y, 45 is diagonal, and `None` is unknown.
+        spoke_angle: Option<f64>,
     },
     /// Spokes across a gap, where the source states no number of spokes.
     Spokes { gap: f64, spoke_width: f64 },

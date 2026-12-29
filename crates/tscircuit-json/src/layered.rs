@@ -1,9 +1,10 @@
 //! Pads whose copper differs from layer to layer. A `pcb_plated_hole` has one shape for all its
 //! layers and a `pcb_smtpad` lies on one layer (`pcb_plated_hole.ts` and `pcb_smtpad.ts` in
 //! `third_party/circuit-json/src/pcb`), so a file gives such a pad as a hole with surface pads over
-//! it, which share its port and its part, or its number and its part when it has no port. A design
-//! read makes one pad of them again. It does so only when the copper stays the same: each surface
-//! pad holds all the copper of the hole.
+//! it, which share its port and its part, or its number and its part when it has no port. A pad of
+//! no part has neither: there the ID of each surface pad is the hole's ID, then its layer, as we
+//! write them. Both ordinary reads and design reads make one pad of them again, only when the
+//! copper stays the same: each surface pad holds all the copper of the hole.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -46,6 +47,8 @@ enum Shared<'e> {
     Port(&'e str, Option<&'e str>),
     /// A pad without a net may have no port. Then its number and its part say which pad it is.
     Number(&'e str, &'e str),
+    /// A pad of no part has neither: the hole's ID, which the surface pad's ID begins with.
+    Id(&'e str),
 }
 
 /// The holes by what they share with their surface pads, with the corners of their copper.
@@ -360,6 +363,21 @@ fn combined(
     })
 }
 
+/// What stands before the layer in the ID of a surface pad: `{hole}/{layer}`, or
+/// `{hole}/{layer}/{piece}` for a further piece of copper on that layer.
+fn stem(e: &Value) -> Option<&str> {
+    let layer = text(e, "layer").filter(|layer| !layer.is_empty())?;
+    let id = text(e, "pcb_smtpad_id")?;
+    let before =
+        |id: &'_ str| -> Option<usize> { Some(id.strip_suffix(layer)?.strip_suffix('/')?.len()) };
+    let end = before(id).or_else(|| {
+        let (rest, piece) = id.rsplit_once('/')?;
+        let number = !piece.is_empty() && piece.bytes().all(|b| b.is_ascii_digit());
+        number.then(|| before(rest)).flatten()
+    })?;
+    id.get(..end).filter(|stem| !stem.is_empty())
+}
+
 /// Makes one pad of each plated hole and the surface pads over it. `count` is the number of copper
 /// layers, which are the first ones of the board from the top down.
 pub(super) fn merge<'e>(
@@ -384,9 +402,11 @@ pub(super) fn merge<'e>(
         let number = hint.filter(|number| !number.is_empty())?;
         Some(Shared::Number(number, part?))
     };
+    let of_hole = |e: &'e Value| key(e).or_else(|| text(e, "pcb_plated_hole_id").map(Shared::Id));
+    let of_surface = |e: &'e Value| key(e).or_else(|| stem(e).map(Shared::Id));
     for d in drawn.iter().filter(|d| !d.surface) {
         let own = copper.get(d.index).and_then(face);
-        if let (Some(key), Some(own)) = (key(d.element), own) {
+        if let (Some(key), Some(own)) = (of_hole(d.element), own) {
             let list = holes.entry(key).or_default();
             list.push((d.index, ring(&own.contour)));
         }
@@ -405,7 +425,7 @@ pub(super) fn merge<'e>(
     let mut apart: BTreeMap<usize, String> = BTreeMap::new();
     let mut work = 0usize;
     for d in drawn.iter().filter(|d| d.surface) {
-        let Some(list) = key(d.element).and_then(|key| holes.get(&key)) else {
+        let Some(list) = of_surface(d.element).and_then(|key| holes.get(&key)) else {
             continue;
         };
         let Some(item) = copper.get(d.index) else {
