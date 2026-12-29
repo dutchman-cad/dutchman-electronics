@@ -152,10 +152,13 @@ any text editor. [Reading the report](reading-the-report.md) explains both.
 
 Every pour arrives with the copper that it had when the board was saved in Altium. From version 0.6.0
 on, a solid pour becomes a **KiCad zone** when we can read its minimum width, clearance, and pad
-connection. For that, the board needs one clearance rule and one polygon connection rule for all
-objects. Larger boards often have more rules. Their pours, and all others, become **fixed copper**,
-because a new fill with a wrong setting could break a connection. To see which one you have, click the copper: a zone has a clearance and a minimum
-width among its properties.
+connection. The board can have several clearance rules, for example for one net or net class, but we
+must be able to read each one that comes before the pour's own (version 0.6.0 itself still needs one
+clearance rule for all objects). For the pad connection, it needs one
+polygon connection rule for all objects. All other pours become **fixed copper**, because a new fill
+with a wrong setting could break a connection. The report says which setting is missing. To see
+which one you have, click the copper: a zone has a clearance and a minimum width among its
+properties.
 
 If it is a zone:
 

@@ -84,7 +84,12 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/altium-pcbdoc/src/pours.rs` | {count} {} pour(s): the outline and settings are omitted; the saved copper is kept  as drawn |
 | `crates/altium-pcbdoc/src/pours.rs` | {wide} solid pour(s): the minimum width is omitted, because the pour keeps narrow  necks or its neck width is not readable, so filling them again follows the rules  of the program that does it |
 | `crates/altium-pcbdoc/src/pours.rs` | {unsaid} solid pour(s): island removal is omitted, because its settings are not  readable, so filling them again follows the rules of the program that does it |
-| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the board does not  have exactly one Clearance rule, for every object, that we can read |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the board has no Clearance rule that is on |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rules do not say which of them comes first |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" asks for less than the one for every object |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" may be for them, and we cannot read what it is for |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" has values that we cannot read |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because no Clearance rule is for them |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the thermal relief is omitted, because no PolygonConnect  rule for every object that we can read comes before all other PolygonConnect  rules |
 | `crates/altium-pcbdoc/src/lib.rs:472` | {what} ({} bytes in {path}) are not read yet |
 | `crates/altium-pcbdoc/src/mask.rs:52` | {narrower} solder mask expansion rule(s) for some objects only are not read;  the board-wide rule is used for every pad |

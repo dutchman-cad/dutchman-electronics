@@ -920,6 +920,12 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         let rank = first.entry(rule.kind.as_str()).or_insert(rule.priority);
         *rank = (*rank).max(rule.priority);
     }
+    // A clearance rule that we cannot read may be for other pairs, so it hides none below it.
+    let first_clearance = (board.design_rules.iter())
+        .filter(|r| r.enabled && r.board_wide)
+        .filter(|r| matches!(r.constraint, Some(b::RuleConstraint::Clearance { .. })))
+        .filter_map(|r| r.priority)
+        .max();
     for (i, rule) in board.design_rules.iter().enumerate() {
         // A preferred width is all that such a rule states: the neutral rule holds it whole, so
         // there is no source record to keep, and no value that differs by layer.
@@ -949,7 +955,10 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
             )
             && first
                 .get(rule.kind.as_str())
-                .is_some_and(|&rank| rank != rule.priority);
+                .is_some_and(|&rank| rank != rule.priority)
+            || rule.board_wide
+                && matches!(rule.constraint, Some(b::RuleConstraint::Clearance { .. }))
+                && (rule.priority.zip(first_clearance)).is_some_and(|(own, first)| own < first);
         match rule.constraint {
             _ if !rule.enabled => off.push(label),
             _ if below => shadowed.push(label),

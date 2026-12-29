@@ -259,6 +259,23 @@ fn a_neck_width_from_the_rules_is_read_and_gaps_on_the_own_net_are_said() {
 }
 
 #[test]
+fn the_first_clearance_rule_for_a_pour_gives_its_clearance() {
+    // README.txt, pour-clearances: the rule for one net comes first on a and c, and the one for
+    // polygons on b. The GND pour is under the rule for polygons on a, and for all objects on c.
+    for (name, gnd, hv) in [("a", 0.4, 0.5), ("b", 0.4, 0.4), ("c", 0.2, 0.5)] {
+        let out = read(&format!("pour-clearances-{name}.PcbDoc"));
+        assert_eq!(out.board.pours.len(), 2);
+        for (net, gap) in [("GND", gnd), ("HV", hv)] {
+            let mut pours = out.board.pours.iter();
+            let pour = pours.find(|p| p.net.as_deref() == Some(net)).unwrap();
+            let found = pour.clearance.unwrap();
+            assert!((found - gap).abs() <= TOLERANCE, "{name} {net}: {found}");
+        }
+        assert!(!says(&out, "the clearance is omitted"));
+    }
+}
+
+#[test]
 fn a_pour_setting_that_is_not_readable_stays_unsaid() {
     let area = "AREATHRESHOLD=250000000000.000000";
     for (old, new, width, islands) in [
