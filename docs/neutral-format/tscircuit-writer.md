@@ -596,6 +596,8 @@ must be circles, ovals, rectangles, or rounded rectangles with one corner radius
 reader that does not put the two together sees more than one pad with that number.
 Our ordinary read and design read make one pad of the hole and its surface pads again, so such a pad survives the
 way from KiCad to Circuit JSON and back.
+A pad of no part and no net has no port or part to share: there each surface pad's ID is the plated
+hole's ID, then its layer, and that is how our readers put the two together.
 
 **Common circular ring.** When the source shapes cross, we use the largest centered circle
 inside their common copper, provided it leaves a positive ring around the round drill or the
