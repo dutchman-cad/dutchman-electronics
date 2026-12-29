@@ -78,6 +78,7 @@ fn assert_relief(pour: &Pour) {
         gap,
         spoke_width,
         spoke_count,
+        ..
     }) = pour.thermal
     else {
         panic!("{:?}", pour.thermal);
@@ -149,6 +150,13 @@ fn each_pour_setting_is_read_and_shows_in_the_saved_copper() {
     // pieces of each pour, and how much its body differs from that of pour 1 through its necks.
     let out = read("pour-settings.PcbDoc");
     assert_eq!(out.board.pours.len(), 9);
+    assert!(out.board.pours.iter().all(|pour| matches!(
+        pour.thermal,
+        Some(PourThermal::Relief {
+            spoke_angle: Some(90.0),
+            ..
+        })
+    )));
     let default = PourIslands::RemoveSmaller(1.612_9);
     let [small, middle, large, head] = [0.972, 2.516, 5.226, 2.25];
     for (at, width, islands, pieces, necks) in [

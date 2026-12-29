@@ -49,6 +49,7 @@ pub(super) fn write(
     (output, marks): (&mut String, &mut Marks),
     notes: &mut Vec<Note>,
     path: &str,
+    kept_angles: &BTreeSet<Id>,
 ) -> Result<Vec<String>, Refusal> {
     let mut writer = Writer {
         board,
@@ -61,6 +62,7 @@ pub(super) fn write(
         notes,
         placed: Vec::new(),
         shapes: Vec::new(),
+        spoke_angle_kept: false,
     };
     for (id, region) in super::in_order(&board.copper_regions) {
         writer.check()?;
@@ -79,6 +81,7 @@ pub(super) fn write(
     }
     for (id, zone) in super::in_order(&board.zones) {
         writer.check()?;
+        writer.spoke_angle_kept = kept_angles.contains(id);
         let from = writer.output.len();
         writer.zone(&object_path(path, "zones", id), zone)?;
         // A KiCad zone has its lock among its own words.
@@ -130,6 +133,7 @@ pub(super) fn footprint_shapes(
         notes,
         placed: Vec::new(),
         shapes: Vec::new(),
+        spoke_angle_kept: false,
     };
     for (id, region) in super::in_order(&board.copper_regions) {
         let Some(part) = part_of(board, region.owner.as_ref()) else {
@@ -213,6 +217,8 @@ fn layer_names<'a>(board: &'a Board, copper: &[(String, String)]) -> BTreeMap<&'
 }
 
 struct Writer<'a> {
+    /// Every round pad within the current zone kept its angle, or there was no round pad.
+    spoke_angle_kept: bool,
     board: &'a Board,
     layers: BTreeMap<&'a Id, String>,
     /// Whether the stack of the board is one KiCad can have.
@@ -933,7 +939,10 @@ impl Writer<'_> {
         }
         for (key, present) in [
             ("spoke_count", thermal.spoke_count.is_some()),
-            ("spoke_angle", thermal.spoke_angle.is_some()),
+            (
+                "spoke_angle",
+                thermal.spoke_angle.is_some() && !self.spoke_angle_kept,
+            ),
         ] {
             if present {
                 self.left_out(&format!("{path}/{key}"));
