@@ -22,6 +22,8 @@ pub struct MappedBoard {
     pub original: Vec<Layer>,
     /// The layers, as indexes into [`Board::layers`], whose role the mapping changed.
     pub changed: BTreeSet<usize>,
+    /// Mapped layers whose drawings stay as courtyards instead of being omitted.
+    pub retained_drawings: BTreeSet<usize>,
 }
 
 /// What a reader says of its board for [`apply_roles`]. Layers are indexes into [`Board::layers`].
@@ -35,6 +37,8 @@ pub struct RoleRules {
     /// The layers without a role whose drawings the reader keeps, as for a design. A layer that
     /// the mapping leaves out is never one of them.
     pub keeps_drawings: BTreeSet<usize>,
+    /// Mapped layers explicitly retained as courtyards, even though their kind is `Other`.
+    pub retained_drawings: BTreeSet<usize>,
     /// Whether filled drawings on a solder mask layer become its openings. A reader whose own mask
     /// drawings are openings says so; otherwise they stay drawings on that layer.
     pub areas_are_openings: bool,
@@ -112,7 +116,9 @@ pub fn apply_roles(
         let drawn = layers
             .get(layer)
             .is_some_and(|l| l.kind != LayerKind::Other);
-        drawn || !rules.mapped.contains(&layer) && rules.keeps_drawings.contains(&layer)
+        drawn
+            || rules.retained_drawings.contains(&layer)
+            || !rules.mapped.contains(&layer) && rules.keeps_drawings.contains(&layer)
     });
     board.layers = layers;
     if dropped > 0 {
@@ -160,6 +166,8 @@ pub(crate) fn map_board_by(
     let mut resolved = map.resolve(&sources, notes)?;
     // The added layers follow in the file's order, whatever the order of the entries.
     resolved.sort_by_key(|(index, _)| *index);
+    let retained_sources = map.retained_drawings(&sources);
+    let mut retained_drawings = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut added = BTreeSet::new();
     for (index, target) in resolved {
@@ -169,6 +177,13 @@ pub(crate) fn map_board_by(
         // A layer that is only a drawing by itself has this kind too, and `none` omits it.
         if *source == target && target.kind != LayerKind::Other {
             continue;
+        }
+        if retained_sources.contains(&index) {
+            retained_drawings.insert(if index < known {
+                index
+            } else {
+                board.layers.len()
+            });
         }
         if index < known {
             if let Some(layer) = board.layers.get_mut(index) {
@@ -207,13 +222,18 @@ pub(crate) fn map_board_by(
             .collect(),
         keeps_drawings: (0..used).collect(),
         mapped: changed.clone(),
+        retained_drawings: retained_drawings.clone(),
         areas_are_openings: false,
         ..rules
     };
     apply_roles(board, &original, &rules, notes)?;
     board.layers.truncate(used);
     original.truncate(used);
-    Ok(MappedBoard { original, changed })
+    Ok(MappedBoard {
+        original,
+        changed,
+        retained_drawings,
+    })
 }
 
 /// Moves the openings of the mapped masks: to the face that their layer is the mask of now, or to
@@ -638,7 +658,8 @@ pub fn settle_layers(
         let Some(target) = board.layers.get(*index) else {
             continue;
         };
-        if target.kind == LayerKind::Other {
+        let retained = mapped.retained_drawings.contains(index);
+        if target.kind == LayerKind::Other && !retained {
             gone.insert(*index);
             continue;
         }
@@ -648,14 +669,16 @@ pub fn settle_layers(
             } else {
                 l.kind == target.kind
             };
-            kind && l.side == target.side && l.position == target.position
+            kind && l.side == target.side
+                && l.position == target.position
+                && (!retained || l.purpose == target.purpose)
         };
         let at = match layers.iter().enumerate().position(same) {
             Some(at) => at,
             None => {
                 layers.push(Layer {
                     name: role_name(target),
-                    purpose: None,
+                    purpose: target.purpose.clone().filter(|_| retained),
                     pair: None,
                     counts: None,
                     ..target.clone()
@@ -924,6 +947,7 @@ fn role_name(layer: &Layer) -> String {
         LayerKind::SolderMask => "mask",
         LayerKind::Paste => "paste",
         LayerKind::Outline => "outline",
+        LayerKind::Other if layer.purpose == Some(crate::LayerPurpose::Courtyard) => "courtyard",
         LayerKind::Other => "drawing",
     };
     match layer.side {

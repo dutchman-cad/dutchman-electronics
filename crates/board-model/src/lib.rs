@@ -25,6 +25,7 @@ mod design_mapping;
 pub use design_mapping::{map_design, DesignMapping};
 pub use english_list::{english_list, Conjunction};
 
+mod courtyard_mapping;
 mod item_places;
 mod layer_list;
 mod layer_mapping;
