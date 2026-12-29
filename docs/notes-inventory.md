@@ -523,6 +523,8 @@ The adapter and the writers say these at the detail, not at the object: the obje
 | `crates/tscircuit-json/src/lib.rs:811` | silkscreen texts past the stroke budget |
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
+| `crates/eagle-brd/src/copper.rs` | {assumed_openings} drilled pad(s) or open via(s) get less than the largest stop frame: we assume that mvStopFrame multiplies the diameter of their ring, as it does the smaller side of a surface pad |
+| `crates/eagle-brd/src/copper.rs` | {bare_holes} hole(s) without a pad get the largest stop frame as their mask opening: no measurement shows what Eagle does there |
 | `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 | `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color was not changed: {reason} (several STEP colors, an unreadable color scheme, no usable body, or the color copy size limit) |
 | `board-format/crates/dutchman-board-core/src/listed.rs` | This note lists only the first {MAX_LISTED} of them |
@@ -774,7 +776,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/eagle-brd/src/lib.rs:513` | No readable Dimension outline wires |
 | `crates/eagle-brd/src/lib.rs:530` | {duplicates} repeated Dimension wires read once |
 | `crates/eagle-brd/src/lib.rs:647` | Copper layers follow the layerSetup design rule {setup}, not the layers marked active |
-| `crates/eagle-brd/src/mask.rs:18` | 1 unavailable or unmeasured stop-frame rule: missing, negative, oversized, or unequal bounds; no expansion invented |
+| `crates/eagle-brd/src/mask.rs` | 1 unavailable or invalid stop-frame rule: missing, negative, oversized, or with a minimum above the maximum; no expansion invented |
 | `crates/eagle-brd/src/pour.rs:552` | Polygon fills could not be clipped: no board outline |
 | `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
