@@ -178,7 +178,13 @@ fn the_angle_note_goes_only_when_every_round_pad_keeps_it() {
 #[test]
 fn a_pad_in_a_zone_hole_takes_no_angle() {
     let mut value = example();
-    value["boards"]["b"]["zones"]["z"]["boundary"][0]["holes"] = json!([outline(4.0, 6.0)]);
+    // A hole goes around the other way than the outline.
+    let corners = [[4, 4], [4, 6], [6, 6], [6, 4]];
+    let ends = corners.iter().cycle().skip(1);
+    let hole: Value = corners.iter().zip(ends).map(|(a, b)| {
+        json!({"curve": {"type": "line", "start": {"x": a[0], "y": a[1]}, "end": {"x": b[0], "y": b[1]}}})
+    }).collect();
+    value["boards"]["b"]["zones"]["z"]["boundary"][0]["holes"] = json!([hole]);
     let (text, out) = write(&value);
     assert!(!text.contains("thermal_bridge_angle"));
     assert!(!angle_note(&out, "z"));
