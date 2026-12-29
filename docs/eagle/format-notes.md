@@ -602,10 +602,9 @@ Attribute handling and the limits of this reconstruction:
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
   Solid is implemented; a requested hatch is rendered solid with a Warning
   identifying the missing grid orientation and origin evidence. The spacing
-  attribute alone does not settle those choices. A `cutout` polygon is not
-  applied: none of our test boards shows what Fusion removes for one, so a
-  Dropped note says that a pour may cover the area that it should leave free. Other
-  pour styles are omitted with a Dropped note.
+  attribute alone does not settle those choices. A `cutout` polygon of a signal
+  takes copper out of the pours of its layer ([Polygon cutouts](#polygon-cutouts)).
+  Other pour styles are omitted with a Dropped note.
 - `thermals`: unless the polygon says `thermals="no"`, pads of its own net get the
   reliefs of [Thermal reliefs](#thermal-reliefs).
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
@@ -1299,3 +1298,23 @@ is careful about narrow spokes, so some such pours stay fixed copper.
 We have no measurement of spokes on turned pads, of vias with `slThermalsForVias` set, or
 of how Eagle treats a pad under two polygons.
 
+### Polygon cutouts
+
+We measured where the copper of a pour ends around a polygon with `pour="cutout"`. The source is
+one openly licensed board with the maker's Gerber files of the same revision (see
+[the provenance log](../provenance-log.md), 2026-12-29).
+
+1. A cutout cuts every pour on its layer, whatever the signal of the cutout or of the pour, and
+   whatever the rank of the pour.
+2. Copper stops at the cutout's outline moved outward by half of the cutout's own line width. The
+   cutouts that we measured are all 0.2032 mm wide, on pours with line widths of 0.2032, 0.3048,
+   0.508, and 0.6096 mm.
+3. Thermal spokes stop there too. The maker's plot keeps a round end of a spoke up to about 0.2 mm
+   inside the cutout. We leave that out.
+4. Tracks, pads, and vias inside a cutout are not cut, and their clearances do not change.
+
+A cutout with another line width follows rule 2 by our assumption, and an Info note counts them.
+A read for a design also gives each free area as a keepout of poured copper only, so that a
+program that fills the pours again keeps it free. A `cutout` polygon that belongs to no signal (on
+the board itself or in a package) is not measured: a Dropped note counts them, and the pours may
+cover their areas.

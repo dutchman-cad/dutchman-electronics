@@ -125,6 +125,18 @@ fn the_gap_is_the_design_rules_and_four_spokes_run_along_x_and_y() {
 }
 
 #[test]
+fn a_cutout_takes_the_spoke_that_it_covers() {
+    // Its line is 0.2 wide, so copper stops at x = 6.05, inside the gap along +X.
+    let cutout = r#"<signal name="CUT"><polygon width="0.2032" layer="1" pour="cutout"><vertex x="6.15" y="4.5"/><vertex x="7" y="4.5"/><vertex x="7" y="5.5"/><vertex x="6.15" y="5.5"/></polygon></signal>"#;
+    let out = Board {
+        other: cutout,
+        ..Board::default()
+    }
+    .read();
+    assert_eq!(ring(&out, 1.0), ([false, true, true, true], [false; 4]));
+}
+
+#[test]
 fn the_spoke_width_follows_the_drill_or_the_smaller_side_and_the_pen() {
     for (pad, half, width) in [
         // With a hole: twice the pen, at most half the drill, at least the pen.

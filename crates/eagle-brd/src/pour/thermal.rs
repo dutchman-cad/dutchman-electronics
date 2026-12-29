@@ -342,7 +342,7 @@ pub(super) fn report(drawn: &[Drawn], rule: Rule, board: &Board, notes: &mut Vec
             notes,
             Severity::Warning,
             format!(
-                "Polygon fills: thermal reliefs leave {} pad(s) with no spoke to their pour (first: {}): other copper or the board's edge blocks all four, so check how these pads connect",
+                "Polygon fills: thermal reliefs leave {} pad(s) with no spoke to their pour (first: {}): other copper, a cutout, or the board's edge blocks all four, so check how these pads connect",
                 lost.len(),
                 first.join(", ")
             ),
