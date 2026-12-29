@@ -14,7 +14,7 @@ Open the board in KiCad's PCB editor.
 
 1. Choose File → Fabrication Outputs → IPC-2581 File (.xml).
 2. Leave Units as it is: we read millimeters and inches.
-3. Set Version to C.
+3. Set Version to C. We also read version B, but our exports omit slot locations in that version.
 4. Turn Compress output off.
 5. Export.
 
@@ -28,8 +28,8 @@ Open the board in KiCad's PCB editor.
 The KiCad manual shows both windows: [IPC-2581](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#ipc-2581-export)
 and [ODB++](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#odb-export).
 
-We refuse IPC-2581 files of version B. Version 0.5.0 also refuses both formats in inches: update the
-program, or export in millimeters.
+Version 0.5.0 refuses both formats in inches and IPC-2581 files of version B: update the
+program, or export version C in millimeters.
 
 ## Convert them
 

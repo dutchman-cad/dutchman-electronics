@@ -548,7 +548,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             ExitCode::FAILURE
         }
         (Err(e), false) => {
-            eprintln!("{e}");
+            eprintln!("{}", naming_file(&args.path, &e));
             ExitCode::FAILURE
         }
     }
@@ -711,9 +711,28 @@ fn layers(args: &LayersArgs) -> ExitCode {
             ExitCode::FAILURE
         }
         (Err(e), false) => {
-            eprintln!("{e}");
+            eprintln!("{}", naming_file(&args.path, &e));
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The error with the board file's name in front, when the message is about the file's content.
+/// Other messages name their own file, or are about something else, such as the output.
+fn naming_file(path: &str, error: &impl std::fmt::Display) -> String {
+    let error = error.to_string();
+    let about_content = [
+        "not a readable board file",
+        "not a board file",
+        "not supported yet",
+        "the file is too large",
+    ]
+    .iter()
+    .any(|start| error.starts_with(start));
+    if about_content && !error.contains(path) {
+        format!("{path}: {error}")
+    } else {
+        error
     }
 }
 
@@ -734,7 +753,7 @@ fn schematic(path: &str, json: bool) -> ExitCode {
             ExitCode::FAILURE
         }
         (Err(e), false) => {
-            eprintln!("{e}");
+            eprintln!("{}", naming_file(path, &e));
             ExitCode::FAILURE
         }
     }
@@ -755,7 +774,7 @@ fn convert(request: &dutchman_electronics::convert::Request) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("{}", naming_file(&request.input.to_string_lossy(), &e));
             ExitCode::FAILURE
         }
     }
