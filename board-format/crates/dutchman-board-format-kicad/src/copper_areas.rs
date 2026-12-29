@@ -9,9 +9,9 @@ use super::{point, quoted};
 use crate::numbers::HALF_TURN;
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    contours_meet as edges_meet, point_in_polygon, Board, Bounds, CopperRegion, Curve, CurveUse,
-    FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, ObjectKind, Point,
-    Region, Restriction, Side, Thermal, ThermalMode, Zone,
+    contours_meet as edges_meet, object_path, point_in_polygon, Board, Bounds, CopperRegion, Curve,
+    CurveUse, FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, ObjectKind,
+    Point, Region, Restriction, Side, Thermal, ThermalMode, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,9 +69,10 @@ pub(super) fn write(
             continue;
         }
         let from = writer.output.len();
-        writer.copper_region(&format!("{path}/copper_regions/{id}"), region, false)?;
+        let at = object_path(path, "copper_regions", id);
+        writer.copper_region(&at, region, false)?;
         if region.owner.is_some() && writer.output.len() > from {
-            writer.left_out(&format!("{path}/copper_regions/{id}/owner"));
+            writer.left_out(&format!("{at}/owner"));
         }
         let locked = region.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::CopperRegion, id, locked);
@@ -79,7 +80,7 @@ pub(super) fn write(
     for (id, zone) in super::in_order(&board.zones) {
         writer.check()?;
         let from = writer.output.len();
-        writer.zone(&format!("{path}/zones/{id}"), zone)?;
+        writer.zone(&object_path(path, "zones", id), zone)?;
         // A KiCad zone has its lock among its own words.
         let own = has_kicad_settings(zone) && !written_as_shapes(zone);
         let locked = !own && zone.locked == Some(true);
@@ -93,9 +94,10 @@ pub(super) fn write(
             continue;
         }
         let from = writer.output.len();
-        writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
+        let at = object_path(path, "keepouts", id);
+        writer.keepout(&at, keepout)?;
         if keepout.owner.is_some() && writer.output.len() > from {
-            writer.left_out(&format!("{path}/keepouts/{id}/owner"));
+            writer.left_out(&format!("{at}/owner"));
         }
         let locked = keepout.locked == Some(true);
         marks.stamp(writer.output, from, ObjectKind::Keepout, id, locked);
@@ -137,7 +139,7 @@ pub(super) fn footprint_shapes(
             continue;
         };
         writer.check()?;
-        let path = format!("{path}/copper_regions/{id}");
+        let path = object_path(path, "copper_regions", id);
         let turned: Option<Vec<_>> = region
             .regions
             .iter()
@@ -466,7 +468,7 @@ impl Writer<'_> {
         // A filled graphic with no net says exactly that it is unconnected. The saved copper of a
         // zone has the net of its zone, which has a note of its own.
         if net.is_empty() && copper.net != NetRef::Unconnected && !of_zone {
-            super::unknown_net(self.notes, path);
+            super::unknown_net(self.notes, format!("{path}/net"));
         }
         // The lock is added to the written shapes.
         self.metadata(
@@ -504,7 +506,7 @@ impl Writer<'_> {
                  there is no KiCad zone for it in the new file. Draw it there again",
             );
             if zone.net != NetRef::Unconnected && self.net_name(&zone.net).is_none() {
-                super::unknown_net(self.notes, path);
+                super::unknown_net(self.notes, format!("{path}/net"));
             }
             return self.fill_as_copper(path, zone, &BTreeMap::new());
         };
@@ -541,7 +543,7 @@ impl Writer<'_> {
             Some(name) => format!(" (net {name})"),
             None => {
                 if zone.net != NetRef::Unconnected {
-                    super::unknown_net(self.notes, path);
+                    super::unknown_net(self.notes, format!("{path}/net"));
                 }
                 String::new()
             }

@@ -47,7 +47,7 @@ pub(super) fn traces(
             continue;
         }
         sink.growth.check(sink.out, sink.notes)?;
-        let path = format!("{bp}/graphics/{id}");
+        let path = object_path(bp, "graphics", id);
         let area = filled(copper.board, g);
         if copper.is_beyond(&g.layer) {
             let what = if area.is_some() {

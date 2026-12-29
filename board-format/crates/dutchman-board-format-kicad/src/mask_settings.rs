@@ -2,7 +2,9 @@
 //! object has no place for. The evidence is in `docs/neutral-format/kicad-writer.md`.
 use super::pad_shapes::num;
 use dutchman_board_core::{Note, Stage};
-use dutchman_board_model::{Board, LayerKind, Margin, Pad, Padstack, Side, Via, ViaType};
+use dutchman_board_model::{
+    object_path, Board, LayerKind, Margin, Pad, Padstack, Side, Via, ViaType,
+};
 use std::collections::BTreeMap;
 
 /// How far a via's margin may be from the board's and still give the same opening, millimeters.
@@ -315,7 +317,7 @@ pub(super) fn far_side(board: &Board, pad: &Pad, near: Side, notes: &mut Vec<Not
         if on_side(board, id, far) {
             lost(
                 notes,
-                format!("{path}/padstack/layers/{id}"),
+                object_path(path, "padstack/layers", id),
                 MESSAGE.into(),
             );
         }

@@ -2526,6 +2526,37 @@ def kicad(*items):
 class UnseenLossTests(unittest.TestCase):
     """Faults that once came out right."""
 
+    def test_a_note_on_a_pad_of_a_footprint_is_for_each_part_that_uses_it(self):
+        value = board()
+        part = value['components']['c']
+        value['components'] = {'c': part, 'd': part, 'other': {**part, 'footprint': 'g/1'}}
+        note = {'code': 'target.feature_dropped', 'count': 5, 'paths': [
+            '/boards/b/footprints/f/pads/p/padstack/margins/mask',
+            '/boards/b/components/c/pad_nets/p', '/boards/b/footprints/f/name',
+            '/boards/b/footprints/g~11/texts/t', '/boards/b/footprints/unused/pads/p']}
+        [placed] = check.at_parts([note], value)
+        self.assertEqual(placed['paths'], [
+            '/boards/b/components/c/pads/p/padstack/margins/mask',
+            '/boards/b/components/d/pads/p/padstack/margins/mask',
+            '/boards/b/components/c/pads/p/net',
+            '/boards/b/footprints/f/name', '/boards/b/components/c/footprint/name',
+            '/boards/b/components/d/footprint/name',
+            '/boards/b/components/other/texts/t', '/boards/b/footprints/unused/pads/p'])
+        self.assertEqual(note['paths'][0], '/boards/b/footprints/f/pads/p/padstack/margins/mask')
+        # The pads that we compare have these paths.
+        said = check.Losses([placed])
+        for path, _, _, _ in check.pads('b', {**value, 'footprints': {
+                **value['footprints'], 'g/1': {'pads': {}}}}):
+            self.assertTrue(said.cover(path + '/padstack/margins/mask/absolute'), path)
+        self.assertTrue(said.cover('/boards/b/components/c/pads/p/net'))
+        self.assertFalse(said.cover('/boards/b/components/d/pads/p/net'))
+
+    def test_the_report_of_the_writer_names_fields_the_same_way(self):
+        note = {'field_paths': ['/boards/b/components/c/pad_nets/p', '/boards/b/vias/v']}
+        [placed] = check.at_parts([note], board())
+        self.assertEqual(placed, {'field_paths': ['/boards/b/components/c/pads/p/net',
+                                                  '/boards/b/vias/v']})
+
     def test_a_note_on_a_whole_object_does_not_explain_another_value(self):
         said = losses('/boards/b/components/c', '/boards/b/components/c/pads/p',
                       '/boards/b/routes/r/width')

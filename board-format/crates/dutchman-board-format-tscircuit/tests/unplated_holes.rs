@@ -16,7 +16,9 @@ use serde_json::{json, Value};
 mod areas_board;
 use areas_board::{document, value};
 
-const PAD: &str = "/boards/b/components/c/pads/slot";
+const PAD: &str = "/boards/b/footprints/fp/pads/slot";
+/// The ID of its hole, which belongs to one part.
+const HOLE: &str = "/boards/b/components/c/pads/slot/drills/0";
 
 fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {
     let mut v = value();
@@ -33,8 +35,7 @@ fn pad(board: &mut Value) -> &mut Value {
 }
 
 fn hole(elements: &[Value]) -> Option<&Value> {
-    let id = format!("{PAD}/drills/0");
-    elements.iter().find(|e| e["pcb_hole_id"] == id.as_str())
+    elements.iter().find(|e| e["pcb_hole_id"] == HOLE)
 }
 
 fn assert_slot(elements: &[Value]) {

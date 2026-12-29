@@ -52,7 +52,7 @@ fn stated(
     for (id, tented) in &padstack.tenting {
         match face(board, id, &mut faces) {
             Some(f) if f.tented.is_none_or(|t| t == *tented) => f.tented = Some(*tented),
-            _ => loss(notes, &format!("{path}/padstack/tenting/{id}")),
+            _ => loss(notes, &object_path(path, "padstack/tenting", id)),
         }
     }
     for (id, margin) in padstack.margins.iter().filter(|(id, _)| !skip(id)) {
@@ -64,7 +64,7 @@ fn stated(
                 f.margin = Some(value);
                 f.ruled = margin.inherited_from == Some(Inheritance::BoardRule);
             }
-            _ => loss(notes, &format!("{path}/padstack/margins/{id}")),
+            _ => loss(notes, &object_path(path, "padstack/margins", id)),
         }
     }
     faces
@@ -356,10 +356,10 @@ pub(super) fn openings(
                     .any(|v| v.is_some_and(|v| v != 0.0))
         });
         if own {
-            loss(notes, &format!("{path}/padstack/margins/{id}"));
+            loss(notes, &object_path(path, "padstack/margins", id));
         }
         if padstack.tenting.get(*id) == Some(&true) {
-            loss(notes, &format!("{path}/padstack/tenting/{id}"));
+            loss(notes, &object_path(path, "padstack/tenting", id));
         }
     }
     let alike = |margin: Option<f64>| {
@@ -376,7 +376,7 @@ pub(super) fn openings(
         for (id, _) in drawn.iter().filter(|_| written) {
             notes.push(
                 Note::new("target.feature_dropped", Stage::Encode, OTHER_MARGIN)
-                    .with_path(format!("{path}/padstack/layers/{id}")),
+                    .with_path(object_path(path, "padstack/layers", id)),
             );
         }
         return;
@@ -402,7 +402,7 @@ pub(super) fn openings(
             if !at_copper(margin) {
                 notes.push(
                     Note::new("target.feature_dropped", Stage::Encode, UNSAID)
-                        .with_path(format!("{path}/padstack/layers/{id}")),
+                        .with_path(object_path(path, "padstack/layers", id)),
                 );
             }
         }

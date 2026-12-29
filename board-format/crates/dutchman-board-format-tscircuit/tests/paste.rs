@@ -12,7 +12,7 @@ use dutchman_board_core::{Budget, Note};
 use dutchman_board_format_tscircuit::encode;
 use serde_json::{json, Value};
 
-const PAD: &str = "/boards/b/components/c/pads/p";
+const PAD: &str = "/boards/b/footprints/fp/pads/p";
 const DROPPED: &str = "target.feature_dropped";
 const CHORDS: &str = "geometry.approximated";
 
@@ -79,7 +79,7 @@ fn noted(notes: &[Note], code: &str, path: &str) -> bool {
 }
 
 fn lost(notes: &[Note]) -> bool {
-    noted(notes, DROPPED, &format!("{PAD}/paste"))
+    noted(notes, DROPPED, &format!("{PAD}/padstack"))
 }
 
 fn near(value: &Value, expected: f64) {
@@ -194,7 +194,7 @@ fn only_the_rounded_corners_follow_the_margin() {
         }
     }
     assert!(arc > 3);
-    assert!(noted(&notes, CHORDS, &format!("{PAD}/paste")));
+    assert!(noted(&notes, CHORDS, &format!("{PAD}/padstack")));
     assert!(!lost(&notes));
 }
 
@@ -312,7 +312,7 @@ fn a_pad_with_a_hole_gets_paste_on_each_side_that_states_it() {
     near(&paste[0]["radius"], 0.25);
     near(&paste[0]["x"], -9.0);
     near(&paste[0]["y"], 0.0);
-    let margin = "/boards/b/components/c/pads/plated/padstack/margins/top_paste";
+    let margin = "/boards/b/footprints/fp/pads/plated/padstack/margins/top_paste";
     assert!(!noted(&notes, DROPPED, margin), "{notes:?}");
 
     let both = json!({"top_paste": {"absolute": 0.0}, "bottom_paste": {"absolute": 0.1}});
@@ -337,7 +337,7 @@ fn a_margin_on_paste_of_neither_side_of_a_pad_with_a_hole_is_noted() {
     let margins = json!({"inner_paste": {"absolute": -0.05}});
     let (paste, notes) = pin_in_paste(margins, "top");
     assert!(paste.is_empty(), "{paste:?}");
-    let margin = "/boards/b/components/c/pads/plated/padstack/margins/inner_paste";
+    let margin = "/boards/b/footprints/fp/pads/plated/padstack/margins/inner_paste";
     assert!(noted(&notes, DROPPED, margin), "{notes:?}");
 }
 

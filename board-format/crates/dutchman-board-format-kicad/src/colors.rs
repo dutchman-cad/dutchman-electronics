@@ -6,7 +6,7 @@
 //! from KiCad 10, in `docs/kicad-colors.md`.
 use super::{annotations, quoted};
 use dutchman_board_core::{Note, Stage};
-use dutchman_board_model::{Board, Color, LayerKind, Side};
+use dutchman_board_model::{object_path, Board, Color, LayerKind, Side};
 
 /// How far a stated channel may be from KiCad's color, in parts of one: half of one 8-bit step.
 const SAME_CHANNEL: f64 = 0.5 / 255.0;
@@ -162,7 +162,7 @@ pub(super) fn write_materials(
                          material {material:?} is left out"
                     ),
                 )
-                .with_path(format!("{path}/layers/{id}/attributes/material")),
+                .with_path(object_path(path, "layers", id) + "/attributes/material"),
             );
         }
     }

@@ -15,7 +15,10 @@ the note's severity (`Dropped`, `Warning`, or `Info`).
 We use **omitted** for data excluded from the result, retain the count and reason,
 and say when a feature is not supported yet. Approximations and assumed values
 keep their specific explanation: an approximation does not necessarily omit the
-whole object. We preserve the existing Altium messages because their text is
+whole object. A counted note of the neutral
+formats counts every time the same is said, such as for a pad of a footprint
+that two parts use. It lists each path once, and `omitted_examples` has the
+rest. We preserve the existing Altium messages because their text is
 part of the frozen package manifests.
 
 The [baseline inventory](notes-inventory.md) lists messages and dynamic fragments

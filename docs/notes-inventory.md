@@ -39,7 +39,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | net number(s) that the board does not list: the nets of that copper were omitted |
 | `crates/kicad-pcb/src/reader.rs` | footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them |
 | `crates/board-neutral/src/classes.rs` | A component class without a name is omitted, so its {} part(s) are in no such class in the new file. Give the class a name there if you need it. |
-| `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of  the board now, so moving the part does not move them. |
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
 | `crates/kicad-pcb/src/reader.rs` | drawing item(s) of zero width on the {side} solder mask omitted |
@@ -464,6 +463,22 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-sch/src/lib.rs` | {} text variables are not known and stay as they are written |
 | `crates/kicad-sch/src/nets.rs` | {count} sheet pins have no hierarchical label of their name on the sheet below; nothing is connected through them |
 
+## Changed details of objects that are kept
+
+The adapter and the writers say these at the detail, not at the object: the object is in the new file.
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of the board now, so moving the part does not move them. |
+| `crates/board-neutral/src/drawings.rs` | The original places this text by the line its letters stand on. The new file places it by its bottom edge instead, so it can sit a little higher or lower. |
+| `crates/board-neutral/src/drawings.rs` | The TrueType font of this text has no name, so the new file does not name it, and a program draws the letters in another font. |
+| `crates/board-neutral/src/drawings.rs` | The new file names the font {name:?} but does not include it. Install that font, or the letters can look different. |
+| `crates/board-neutral/src/drawings.rs` | This text can start a little farther along its line than on the original board: the new file does not take off the empty space beside its first letter. |
+| `crates/board-neutral/src/drawings.rs` | The new file does not state the size of the box behind these cut-out letters, so it can be different. Compare it with the original board. |
+| `crates/board-neutral/src/drawings.rs` | This text is on copper in KiCad's own stroke font. A program that does not have that font draws other letters, and they may touch other copper. |
+| `board-format/crates/dutchman-board-format-kicad/src/lib.rs` | This footprint has a colon in its name. The new file holds the whole name, but KiCad reads what is before the colon as the name of a library, so only the rest is the name of the footprint there. Rename it there if you need the whole name |
+| `board-format/crates/dutchman-board-format-kicad/src/pad_shapes.rs` | We do not know whether the solder mask opens over the {front or back} of this pad, so it stays covered there. Check it before you make the board |
+
 ## Limits reached
 
 | Source | Message or dynamic fragment |
@@ -483,6 +498,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
 | `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 | `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color was not changed: {reason} (several STEP colors, an unreadable color scheme, no usable body, or the color copy size limit) |
+| `board-format/crates/dutchman-board-core/src/listed.rs` | This note lists only the first {MAX_LISTED} of them |
 
 ## Retained information
 

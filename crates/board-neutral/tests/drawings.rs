@@ -33,6 +33,20 @@ fn board(doc: &Document) -> &Board {
     &doc.boards["board"]
 }
 
+/// The notes at this path or below it that say that a detail changed.
+fn changed(doc: &Document, path: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for note in &doc.notes {
+        for at in &note.field_paths {
+            let detail = at.strip_prefix(path).filter(|d| d.starts_with('/'));
+            if let Some(detail) = detail.filter(|_| note.code == "target.feature_dropped") {
+                found.push((detail.to_string(), note.message.clone()));
+            }
+        }
+    }
+    found
+}
+
 /// The loss notes at this path.
 fn lost<'a>(doc: &'a Document, path: &str) -> Vec<&'a str> {
     doc.notes
@@ -143,8 +157,15 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
         .iter()
         .position(|t| t.content == "R1")
         .unwrap();
-    let path = format!("/texts/{i}");
-    let says = |source: &ReadOutcome| lost(&converted(source), &path).join("|");
+    // The text is in the document, so each note is on its detail, and none is on the whole text.
+    let path = format!("/boards/board/texts/text-{i}");
+    let says = |source: &ReadOutcome| {
+        let doc = converted(source);
+        for whole in [&path, &format!("/texts/{i}")] {
+            assert!(lost(&doc, whole).is_empty(), "{:?}", doc.notes);
+        }
+        changed(&doc, &path)
+    };
     let text = &mut source.board.texts[i];
     text.font = TextFont::Stroke {
         width: 0.2,
@@ -155,7 +176,7 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
         vertical: VerticalAnchor::Bottom,
     };
     // Every field of this text is in the document.
-    assert_eq!(says(&source), "");
+    assert!(says(&source).is_empty());
     let doc = converted(&source);
     let made = &board(&doc).texts[&format!("text-{i}")];
     assert_eq!((made.pen_width, made.bold), (Some(0.2), Some(true)));
@@ -163,11 +184,12 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
 
     // Each real loss has its words, and only those.
     source.board.texts[i].anchor = TextAnchor::default();
-    let note = says(&source);
-    assert!(
-        note.contains("letters stand on") && !note.contains("font"),
-        "{note}"
-    );
+    let notes = says(&source);
+    let [(detail, note)] = &notes[..] else {
+        panic!("{notes:?}")
+    };
+    assert_eq!(detail, "/position");
+    assert!(note.contains("letters stand on"), "{note}");
     let text = &mut source.board.texts[i];
     text.anchor.vertical = VerticalAnchor::Top;
     text.font = TextFont::TrueType {
@@ -175,11 +197,13 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
         bold: false,
         italic: true,
     };
-    let note = says(&source);
-    assert!(
-        note.contains("\"Sample Sans\"") && !note.contains("letters stand on"),
-        "{note}"
-    );
+    let notes = says(&source);
+    let [(font, named), (place, starts)] = &notes[..] else {
+        panic!("{notes:?}")
+    };
+    assert_eq!((font.as_str(), place.as_str()), ("/font", "/position"));
+    assert!(named.contains("\"Sample Sans\""), "{named}");
+    assert!(starts.contains("empty space beside"), "{starts}");
     let text = &mut source.board.texts[i];
     text.font = TextFont::Stroke {
         width: 0.2,
@@ -187,11 +211,12 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
     };
     text.knockout = true;
     text.knockout_margin = Some(0.3);
-    let note = says(&source);
-    assert!(
-        note.contains("box behind") && !note.contains("font"),
-        "{note}"
-    );
+    let notes = says(&source);
+    let [(detail, note)] = &notes[..] else {
+        panic!("{notes:?}")
+    };
+    assert_eq!(detail, "/knockout");
+    assert!(note.contains("box behind"), "{note}");
 }
 
 #[test]
@@ -249,7 +274,10 @@ fn a_font_without_a_name_is_not_stated() {
     };
     let doc = converted(&source);
     assert!(board(&doc).texts["text-0"].font.is_none());
-    assert!(lost(&doc, "/texts/0").join(" ").contains("has no name"));
+    let notes = changed(&doc, "/boards/board/texts/text-0");
+    let unnamed =
+        |(detail, note): &(String, String)| detail == "/font" && note.contains("has no name");
+    assert!(notes.iter().any(unnamed), "{notes:?}");
 }
 
 #[test]

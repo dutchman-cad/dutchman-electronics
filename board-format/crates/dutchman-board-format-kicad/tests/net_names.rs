@@ -168,3 +168,63 @@ fn the_project_file_and_the_board_agree_on_the_new_names() {
     assert_eq!(notes[0].field_paths, ["/boards/b/netclasses/y/name"]);
     assert!(notes[0].message.ends_with("\"Fast\" is now \"Fast_3\""));
 }
+
+/// A board whose IDs all hold a slash and a tilde: one layer that nothing knows, a net with another
+/// name, a footprint that two parts use, and a pad whose net is not known.
+fn odd_ids() -> Value {
+    let on = json!({"state":"net","id":"n/~"});
+    let copper = json!({"state":"shape","shape":{"type":"rectangle","width":1,"height":1}});
+    let part = |x: f64, name: &str, net: &Value| {
+        json!({"footprint":"f/~","designator":name,"body_mode":"unknown",
+            "placement":{"position":{"x":x,"y":8},"side":"top"},"pad_nets":{"p/~":net}})
+    };
+    json!({"format":"name.pcb","format_version":"1.0","project":{"id":"p"},"boards":{"b/~":{
+        "boundary":[{"outer":[line([0.0, 0.0], [20.0, 0.0]), line([20.0, 0.0], [20.0, 10.0]),
+            line([20.0, 10.0], [0.0, 10.0]), line([0.0, 10.0], [0.0, 0.0])]}],
+        "layers":{"top/~":{"kind":"copper","side":"top"},"bot/~":{"kind":"copper","side":"bottom"},
+            "none/~":{"kind":"copper","side":"none"}},
+        "stackup":{"nominal_thickness":1.6,"strata":[
+            {"id":"s1","layer":"top/~"},{"id":"s2","layer":"bot/~"}]},
+        "nets":{"n/~":{"net_name":"GND","aliases":["GROUND"]}},
+        "footprints":{"f/~":{"name":"Mark","pads":{"p/~":{"number":"1","position":{"x":0,"y":0},
+            "attributes":{"note":"x"},"padstack":{"layers":{"top/~":copper}}},
+            "q/~":{"number":"2","position":{"x":2,"y":0},
+            "padstack":{"layers":{"top/~":copper,"none/~":copper}}}}}},
+        "components":{"c/~":part(5.0, "H1", &on),
+            "d/~":part(9.0, "H2", &json!({"state":"unknown"}))},
+        "routes":{"r/~":{"net":on,"layer":"none/~","width":{"type":"fixed","width":0.2},
+            "path":[line([1.0, 1.0], [8.0, 1.0])]}}
+    }}})
+}
+
+#[test]
+fn every_note_names_an_object_of_the_document_whatever_its_id_holds() {
+    let value = odd_ids();
+    let document = serde_json::from_value(value.clone()).unwrap();
+    let encoded = encode(&document, &Budget::default(), false).unwrap();
+    let paths: Vec<&str> = encoded
+        .notes
+        .iter()
+        .flat_map(|n| &n.field_paths)
+        .map(String::as_str)
+        .collect();
+    for path in &paths {
+        // The object: `/boards/ID/COLLECTION/ID`. A field that states nothing is not in the text.
+        let object: Vec<&str> = path.split('/').take(5).collect();
+        assert!(value.pointer(&object.join("/")).is_some(), "{path}");
+    }
+    for path in [
+        "/boards/b~1~0/nets/n~1~0/aliases",
+        "/boards/b~1~0/routes/r~1~0",
+        "/boards/b~1~0/components/d~1~0/pad_nets/p~1~0",
+        "/boards/b~1~0/footprints/f~1~0/pads/p~1~0/attributes",
+        "/boards/b~1~0/footprints/f~1~0/pads/q~1~0",
+    ] {
+        assert!(paths.contains(&path), "{path}: {paths:?}");
+    }
+    // Two parts use the pad, and each note names it once.
+    for note in &encoded.notes {
+        let own: std::collections::BTreeSet<_> = note.field_paths.iter().collect();
+        assert_eq!(own.len(), note.field_paths.len(), "{note:?}");
+    }
+}

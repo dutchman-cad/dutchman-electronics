@@ -427,7 +427,7 @@ fn pad_stacks_keep_their_recorded_inner_copper() {
     let parts = &trip.source.components;
     let part = parts.iter().position(|c| c.designator == "U1").unwrap();
     let pad = index.unwrap();
-    let path = format!("/boards/board/components/component-{part}/pads/pad-{pad}");
+    let path = format!("/boards/board/footprints/footprint-{part}/pads/pad-{pad}");
     assert!(!trip.is_lost(&path), "{path}");
     assert!(trip.back.copper.iter().any(|c| matches!(c,
         CopperItem::PolygonPad { at, bottom: Some(_), hole: Some(_), .. } if close(*at, turned))));

@@ -13,7 +13,7 @@ use dutchman_board_format_kicad::{encode, Encoded};
 use dutchman_board_model::Document;
 use serde_json::{json, Value};
 
-const PAD: &str = "/boards/b/components/c/pads/p";
+const PAD: &str = "/boards/b/footprints/f/pads/p";
 
 fn layers() -> Value {
     let mut layers = json!({});
@@ -83,7 +83,7 @@ fn drilled(copper: Value, drill: Value) -> Value {
 fn only_a_pad_whose_net_is_unknown_gets_a_net_note() {
     let pad = surface(shape(json!({"type": "circle", "diameter": 2})));
     let mut doc = document(pad, "top", 0.0);
-    let net = "/boards/b/components/c/pads/p/net";
+    let net = "/boards/b/components/c/pad_nets/p";
     let (bare, result) = write(&doc);
     assert_eq!(codes(&result, net), Vec::<&str>::new());
     let part = doc.boards.get_mut("b").unwrap().components.get_mut("c");
@@ -110,6 +110,12 @@ fn codes<'a>(result: &'a Encoded, path: &str) -> Vec<&'a str> {
         .filter(|n| n.field_paths.iter().any(|p| p == path))
         .map(|n| n.code.as_str())
         .collect()
+}
+
+/// Whether a note says that we do not know the copper around the hole of the pad on some layer.
+fn copper_unknown(result: &Encoded) -> bool {
+    let path = format!("{PAD}/padstack/layers");
+    codes(result, &path).contains(&"target.feature_dropped")
 }
 
 fn assert_has(text: &str, part: &str) {
@@ -315,12 +321,10 @@ fn mask_and_paste_layers_follow_what_is_known() {
     // Unknown: no layer is named, and two notes say so.
     let (text, result) = write(&document(surface(copper()), "top", 0.0));
     assert_has(&text, "(layers \"F.Cu\") ");
-    for field in ["mask/top", "paste"] {
-        assert_eq!(
-            codes(&result, &format!("{PAD}/{field}")),
-            ["target.feature_dropped"]
-        );
-    }
+    assert_eq!(
+        codes(&result, &format!("{PAD}/padstack/margins")),
+        ["target.feature_dropped"; 2]
+    );
     // Known margins, on the side the part is on.
     let mut pad = surface(copper());
     pad["padstack"]["margins"] =
@@ -339,8 +343,7 @@ fn mask_and_paste_layers_follow_what_is_known() {
             &text,
             "(1 \"F.Mask\" user) (3 \"B.Mask\" user) (13 \"F.Paste\" user) (15 \"B.Paste\" user) ",
         );
-        assert!(codes(&result, &format!("{PAD}/mask/top")).is_empty());
-        assert!(codes(&result, &format!("{PAD}/paste")).is_empty());
+        assert!(codes(&result, &format!("{PAD}/padstack/margins")).is_empty());
         // The ratio is a fraction of the pad's size, as k9-paste-ratio of the reader shows.
         assert_has(
             &text,
@@ -354,7 +357,7 @@ fn mask_and_paste_layers_follow_what_is_known() {
     pad["padstack"]["tenting"] = json!({"top_mask": true});
     let (text, result) = write(&document(pad.clone(), "top", 0.0));
     assert_has(&text, "(layers \"F.Cu\" \"F.Paste\")");
-    assert!(codes(&result, &format!("{PAD}/mask/top")).is_empty());
+    assert!(codes(&result, &format!("{PAD}/padstack/margins")).is_empty());
     // A paste shape of its own is not written, and neither is a full one in its place.
     pad["padstack"]["layers"]["top_paste"] = shape(json!({"type": "circle", "diameter": 1}));
     let (text, result) = write(&document(pad, "top", 0.0));
@@ -407,7 +410,7 @@ fn unplated_holes_are_pads_the_size_of_the_hole() {
     let form = "np_thru_hole oval (size 2.4 1) (layers \"*.Cu\" \"*.Mask\") (drill oval 2.4 1)";
     let (text, result) = write(&document(pad.clone(), "top", 0.0));
     assert_has(&text, form);
-    assert!(codes(&result, &format!("{PAD}/copper")).is_empty());
+    assert!(!copper_unknown(&result));
     // With only one side described, the copper on the other is unknown.
     pad["padstack"]["layers"]
         .as_object_mut()
@@ -415,10 +418,7 @@ fn unplated_holes_are_pads_the_size_of_the_hole() {
         .remove("bottom");
     let (text, result) = write(&document(pad, "top", 0.0));
     assert_has(&text, form);
-    assert_eq!(
-        codes(&result, &format!("{PAD}/copper")),
-        ["target.feature_dropped"]
-    );
+    assert!(copper_unknown(&result));
 }
 
 /// The form KiCad 10.0.9 keeps for an unplated pad with rings on the outer layers only: it loads
@@ -434,7 +434,7 @@ fn an_unplated_hole_with_rings_on_the_outer_layers_keeps_them() {
     let (text, result) = write(&serde_json::from_value(doc.clone()).unwrap());
     assert_has(&text, form);
     assert!(codes(&result, PAD).is_empty());
-    assert!(codes(&result, &format!("{PAD}/copper")).is_empty());
+    assert!(!copper_unknown(&result));
     // Inner layers that say nothing get no copper, with a note.
     let layers = &mut doc["boards"]["b"]["footprints"]["f"]["pads"]["p"]["padstack"]["layers"];
     let layers = layers.as_object_mut().unwrap();
@@ -442,10 +442,7 @@ fn an_unplated_hole_with_rings_on_the_outer_layers_keeps_them() {
     layers.remove("in2");
     let (text, result) = write(&serde_json::from_value(doc).unwrap());
     assert_has(&text, form);
-    assert_eq!(
-        codes(&result, &format!("{PAD}/copper")),
-        ["target.feature_dropped"]
-    );
+    assert!(copper_unknown(&result));
 }
 
 /// An unplated pad with rings of `across` on the outer layers of a board of four copper layers
@@ -624,7 +621,7 @@ fn a_pad_on_the_far_face_names_the_layers_of_that_face() {
             token,
             "(solder_mask_margin 0.07) (solder_paste_margin -0.05)",
         );
-        for field in ["", "/mask/bottom", "/paste", "/padstack/layers"] {
+        for field in ["", "/padstack/margins", "/padstack/layers"] {
             assert!(codes(&result, &format!("{PAD}{field}")).is_empty());
         }
     }
@@ -883,7 +880,7 @@ fn a_plated_hole_without_copper_is_kept_and_gets_no_ring() {
         let (text, result) = write(&four_layers(copper, profile));
         assert_has(&text, &format!("(pad \"1\" thru_hole {form} {tokens}"));
         assert!(codes(&result, PAD).is_empty());
-        assert!(codes(&result, &format!("{PAD}/copper")).is_empty());
+        assert!(!copper_unknown(&result));
     }
 }
 

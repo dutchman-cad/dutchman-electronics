@@ -8,7 +8,7 @@
     clippy::panic,
     clippy::unreachable
 )]
-use dutchman_board_core::Budget;
+use dutchman_board_core::{Budget, Note};
 use dutchman_board_format_kicad::{encode, Encoded};
 use dutchman_board_model::Document;
 use serde_json::{json, Value};
@@ -402,8 +402,11 @@ fn an_internal_layer_needs_a_written_stack() {
     let (text, encoded) = write(&outside);
     assert!(!text.contains("(zone (net \"GND\")") && !text.contains("(gr_poly"));
     for path in ["zones/plain/layers/0", "copper_regions/ell"] {
-        let reason = reason(&encoded, path);
-        assert!(reason.starts_with("The layer stack does not list this inner copper layer"));
+        // The note on the whole layer lists the region too.
+        let listed = format!("/boards/b1/{path}");
+        let why = "The layer stack does not list this inner copper layer";
+        let found = |n: &Note| n.field_paths.contains(&listed) && n.message.starts_with(why);
+        assert!(encoded.notes.iter().any(found), "{path}");
     }
     value["boards"]["b1"]
         .as_object_mut()

@@ -46,8 +46,8 @@ pub(super) struct Copper<'a> {
     /// The inner copper layers of the stack below `inner8`, from the top down. The target has no
     /// name for them.
     beyond: Vec<&'a str>,
-    /// The inner copper layers that the stack does not have, with the number of objects on each.
-    outside: BTreeMap<&'a str, u64>,
+    /// The inner copper layers that the stack does not have.
+    outside: BTreeSet<&'a str>,
     /// Whether the board element says that vias are plugged, which every via of the board is.
     pub(super) plugged: bool,
 }
@@ -92,9 +92,9 @@ impl<'a> Copper<'a> {
         let first = |side: &str| names.iter().find(|(_, name)| *name == side).map(|n| n.0);
         let outer = [first("top"), first("bottom")];
         let outside = if order.is_empty() {
-            BTreeMap::new()
+            BTreeSet::new()
         } else {
-            copper_outside_stack(board)
+            layers_outside_stack(board)
         };
         Copper {
             board,
@@ -168,7 +168,7 @@ impl<'a> Copper<'a> {
 
     /// Whether this is an inner copper layer that the stack does not have.
     pub(super) fn is_outside(&self, id: &str) -> bool {
-        self.outside.contains_key(id)
+        self.outside.contains(id)
     }
 
     /// How many copper layers one pad or via may look at.
@@ -189,26 +189,25 @@ impl<'a> Copper<'a> {
             .count()
     }
 
-    /// Notes each inner copper layer that has copper and is not in the stack, with the number of
-    /// objects on it.
+    /// Notes each inner copper layer that has copper and is not in the stack, with the objects
+    /// on it.
     pub(super) fn outside_stack(&self, path: &str, notes: &mut Vec<Note>) {
-        for (&id, &count) in &self.outside {
-            if count == 0 {
-                continue;
-            }
+        if self.outside.is_empty() {
+            return;
+        }
+        for (id, objects) in copper_outside_stack(self.board, path) {
+            let count = objects.count();
             let layer = self.board.layers.get(id);
             let name = layer.and_then(|l| l.name.as_deref()).unwrap_or(id);
-            let mut note = Note::new(
+            let note = Note::new(
                 "target.feature_dropped",
                 Stage::Encode,
                 format!(
                     "The stack of the board does not have the inner copper layer {name:?}, so the \
                      copper of {count} object(s) on it is left out"
                 ),
-            )
-            .with_path(format!("{path}/layers/{id}"));
-            note.count = count;
-            notes.push(note);
+            );
+            notes.push(objects.note(note));
         }
     }
 
@@ -239,7 +238,7 @@ impl<'a> Copper<'a> {
 
     /// Whether a layer is copper with a known side, and not one that the stack does not have.
     pub(super) fn in_stack(&self, id: &str) -> bool {
-        self.is_copper(id) && !self.outside.contains_key(id) && !self.is_unsided(id)
+        self.is_copper(id) && !self.outside.contains(id) && !self.is_unsided(id)
     }
 
     /// Whether a layer is copper whose side is not known. Its copper is written nowhere else.
@@ -283,7 +282,7 @@ impl<'a> Copper<'a> {
                     .is_some_and(|name| layers.contains(&name));
             let turned = *rotation != 0.0 && !matches!(shape, Shape::Circle { .. });
             if !listed || shape != ring || *offset != Point::default() || turned {
-                loss(notes, &format!("{path}/padstack/layers/{id}"));
+                loss(notes, &object_path(path, "padstack/layers", id));
             }
         }
     }
@@ -690,10 +689,11 @@ pub(super) fn pours<'a>(
     notes: &mut Vec<Note>,
     (work, growth): (&mut WorkMeter, &mut Growth),
 ) -> Result<BTreeSet<&'a str>, Refusal> {
+    let bp = board_path(bid);
     let openings = openings(copper.board);
     let mut exposed = BTreeSet::new();
     let mut write = |region: &Region,
-                     id: String,
+                     (id, path): (String, &str),
                      layer: &str,
                      net: &NetRef,
                      growth: &mut Growth,
@@ -709,13 +709,12 @@ pub(super) fn pours<'a>(
             let message =
                 "Outlines that cross are joined, and the copper becomes separate pieces. The \
              covered area is the same";
-            notes.push(
-                Note::new("target.intent_flattened", Stage::Encode, message).with_path(id.as_str()),
-            );
+            notes
+                .push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
             if let Some(deviation) = shapes.deviation {
                 let message = "Circular arcs are written as chords where contours are joined";
-                let mut note = Note::new("geometry.approximated", Stage::Encode, message)
-                    .with_path(id.as_str());
+                let mut note =
+                    Note::new("geometry.approximated", Stage::Encode, message).with_path(path);
                 note.method = Some("Uniform angular chords".into());
                 note.error_bound = Some((deviation * 1e6).ceil() / 1e6);
                 notes.push(note);
@@ -742,7 +741,7 @@ pub(super) fn pours<'a>(
                 }
                 set(&mut element, "covered_with_solder_mask", json!(false));
                 if exposed.insert(*graphic) {
-                    let path = format!("/boards/{bid}/graphics/{graphic}");
+                    let path = object_path(&bp, "graphics", graphic);
                     extras(
                         &bare_graphic(g),
                         &["layer", "geometry", "filled"],
@@ -764,7 +763,7 @@ pub(super) fn pours<'a>(
         Ok(true)
     };
     for (id, c) in &copper.board.copper_regions {
-        let path = format!("/boards/{bid}/copper_regions/{id}");
+        let path = object_path(&bp, "copper_regions", id);
         if copper.is_beyond(&c.layer) {
             tally.add(Lost::Area, path, Some(&c.net));
             continue;
@@ -772,7 +771,7 @@ pub(super) fn pours<'a>(
         for (i, region) in c.regions.iter().enumerate() {
             if !write(
                 region,
-                format!("{path}/{i}"),
+                (format!("{path}/{i}"), &format!("{path}/regions/{i}")),
                 &c.layer,
                 &c.net,
                 growth,
@@ -795,7 +794,7 @@ pub(super) fn pours<'a>(
     }
     for (id, zone) in &copper.board.zones {
         growth.report(notes)?;
-        let path = format!("/boards/{bid}/zones/{id}");
+        let path = object_path(&bp, "zones", id);
         let current = zone
             .fill
             .as_ref()
@@ -804,7 +803,7 @@ pub(super) fn pours<'a>(
         if let Some(fill) = current {
             for layer in &zone.layers {
                 growth.report(notes)?;
-                let place = format!("{path}/fill/regions/{layer}");
+                let place = object_path(&path, "fill/regions", layer);
                 if copper.is_beyond(layer) {
                     tally.add(Lost::Area, place, Some(&zone.net));
                     continue;
@@ -815,7 +814,14 @@ pub(super) fn pours<'a>(
                 };
                 for (i, region) in regions.iter().enumerate() {
                     let part = format!("{place}/{i}");
-                    if write(region, part.clone(), layer, &zone.net, growth, notes)? {
+                    if write(
+                        region,
+                        (part.clone(), &part),
+                        layer,
+                        &zone.net,
+                        growth,
+                        notes,
+                    )? {
                         written = true;
                     } else {
                         loss(notes, &part);
@@ -870,9 +876,9 @@ pub(super) fn pours<'a>(
             continue;
         }
         growth.report(notes)?;
-        let path = format!("/boards/{bid}/graphics/{id}");
+        let path = object_path(&bp, "graphics", id);
         let net = NetRef::Unconnected;
-        if !write(region, path.clone(), &g.layer, &net, growth, notes)? {
+        if !write(region, (path.clone(), &path), &g.layer, &net, growth, notes)? {
             loss(notes, &path);
             growth.report(notes)?;
         }
@@ -966,17 +972,34 @@ pub(super) fn set(element: &mut Value, field: &str, value: Value) {
     }
 }
 
+/// What a pad of a part is called where it is written as holes.
+#[derive(Clone, Copy)]
+pub(super) struct PadPlace<'b> {
+    /// The ID of the part's element.
+    pub(super) owner: &'b str,
+    /// The path of the pad in the document. All parts that use the footprint share it.
+    pub(super) path: &'b str,
+    /// What the IDs of its holes start with: `part_pad`.
+    pub(super) holes: &'b str,
+}
+
+/// What the IDs of the holes of a part's pad start with. `source` is the path of the part. Two
+/// parts may use one footprint, so the path of the pad would not tell their holes apart.
+pub(super) fn part_pad(source: &str, pad: &str) -> String {
+    object_path(source, "pads", pad)
+}
+
 /// Completes a hole element and notes what the drill says beyond it.
 fn push_hole(
     mut element: Value,
     drill: &Drill,
     at: Point,
-    path: &str,
+    (id, path): (&str, &str),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) {
     set(&mut element, "type", json!("pcb_hole"));
-    set(&mut element, "pcb_hole_id", json!(path));
+    set(&mut element, "pcb_hole_id", json!(id));
     set(&mut element, "x", json!(at.x));
     set(&mut element, "y", json!(at.y));
     out.push(element);
@@ -1004,7 +1027,7 @@ pub(super) fn holes(
             continue;
         };
         let at = Point::new(drill.offset.x + center.x, drill.offset.y + center.y);
-        push_hole(element, drill, at, &path, out, notes);
+        push_hole(element, drill, at, (&path, &path), out, notes);
     }
     Ok(())
 }
@@ -1056,7 +1079,7 @@ pub(super) fn no_copper_left(drawn: &LayerShape, drills: &[Drill]) -> bool {
 pub(super) fn drill_holes(
     pad: &Pad,
     place: &Placement,
-    (owner, path): (&str, &str),
+    pad_place: PadPlace,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) -> bool {
@@ -1076,13 +1099,16 @@ pub(super) fn drill_holes(
             pad.position.x + x * cs - y * sn,
             pad.position.y + x * sn + y * cs,
         );
-        set(&mut element, "pcb_component_id", json!(owner));
+        set(&mut element, "pcb_component_id", json!(pad_place.owner));
         let at = transform(local, place);
         push_hole(
             element,
             drill,
             at,
-            &format!("{path}/drills/{i}"),
+            (
+                &format!("{}/drills/{i}", pad_place.holes),
+                &format!("{}/drills/{i}", pad_place.path),
+            ),
             out,
             notes,
         );
@@ -1096,7 +1122,7 @@ pub(super) fn copperless_pad(
     copper: &Copper,
     pad: &Pad,
     place: &Placement,
-    (owner, path): (&str, &str),
+    pad_place: PadPlace,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) -> bool {
@@ -1110,14 +1136,14 @@ pub(super) fn copperless_pad(
     let first = out.len();
     if stated.peek().is_none()
         || !stated.all(|s| no_copper_left(s, &pad.drills))
-        || !drill_holes(pad, place, (owner, path), out, notes)
+        || !drill_holes(pad, place, pad_place, out, notes)
     {
         return false;
     }
     beside_holes(
         copper,
         pad,
-        path,
+        pad_place.path,
         out.get_mut(first..).unwrap_or_default(),
         notes,
     );
@@ -1131,23 +1157,23 @@ pub(super) fn lost_copper_pad(
     copper: &Copper,
     pad: &Pad,
     place: &Placement,
-    (owner, path): (&str, &str),
+    pad_place: PadPlace,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) -> bool {
     let first = out.len();
-    if !drill_holes(pad, place, (owner, path), out, notes) {
+    if !drill_holes(pad, place, pad_place, out, notes) {
         return false;
     }
     for (id, shape) in &pad.padstack.layers {
         if copper.is_copper(id) && *shape != LayerShape::NoCopper {
-            loss(notes, &format!("{path}/padstack/layers/{id}"));
+            loss(notes, &object_path(pad_place.path, "padstack/layers", id));
         }
     }
     beside_holes(
         copper,
         pad,
-        path,
+        pad_place.path,
         out.get_mut(first..).unwrap_or_default(),
         notes,
     );
@@ -1165,7 +1191,7 @@ fn beside_holes(
     // The copper is gone, but a shape on a mask or paste layer is not.
     for (id, shape) in &pad.padstack.layers {
         if !copper.is_copper(id) && *shape != LayerShape::NoCopper {
-            loss(notes, &format!("{path}/padstack/layers/{id}"));
+            loss(notes, &object_path(path, "padstack/layers", id));
         }
     }
     mask::bare_hole(copper.board, pad, path, holes, notes);
@@ -1190,26 +1216,34 @@ pub(super) fn missing_holes(board: &Board, bp: &str, out: &[Value], notes: &mut 
         .iter()
         .filter_map(|e| e.get("pcb_hole_id")?.as_str())
         .collect();
-    let mut check = |drill: &Drill, path: String| {
-        if drill.plating != Plating::Plated && !written.contains(path.as_str()) {
+    let mut check = |drill: &Drill, id: &str, path: &str| {
+        if drill.plating != Plating::Plated && !written.contains(id) {
             let message = "A hole that is not stated to be plated is not in the file; \
                            a board made from it lacks this hole";
             let note = Note::new("target.feature_dropped", Stage::Encode, message);
-            notes.push(note.with_path(&path));
+            notes.push(note.with_path(path));
         }
     };
     for (i, drill) in board.drills.iter().enumerate() {
-        check(drill, format!("{bp}/drills/{i}"));
+        let path = format!("{bp}/drills/{i}");
+        check(drill, &path, &path);
     }
     for (id, component) in &board.components {
         let Some(footprint) = board.footprints.get(&component.footprint) else {
             continue;
         };
+        let source = object_path(bp, "components", id);
         for (pad_id, pad) in &footprint.pads {
+            if pad.drills.is_empty() {
+                continue;
+            }
+            let holes = part_pad(&source, pad_id);
+            let path = pad_path(bp, &component.footprint, pad_id);
             for (i, drill) in pad.drills.iter().enumerate() {
                 check(
                     drill,
-                    format!("{bp}/components/{id}/pads/{pad_id}/drills/{i}"),
+                    &format!("{holes}/drills/{i}"),
+                    &format!("{path}/drills/{i}"),
                 );
             }
         }

@@ -410,8 +410,8 @@ fn footprint_drawings_are_reflected_onto_the_other_side() {
     // The angle of a footprint text includes the footprint's 30 degrees.
     assert!(top.contains("(fp_text user \"AB\" (at 1 -2 30) (layer \"F.SilkS\")"));
     assert!(top.contains("(justify left)"));
-    assert!(!any_note(&encoded, "components/r/texts"));
-    assert!(dropped(&encoded, "components/r/graphics/c_ellipse"));
+    assert!(!any_note(&encoded, "footprints/f/texts"));
+    assert!(dropped(&encoded, "footprints/f/graphics/c_ellipse"));
 
     let (bottom, encoded) = write(&part("bottom", graphics, json!({"t": label})));
     // The contour is walked backward, so it keeps its direction after the reflection.
@@ -423,7 +423,7 @@ fn footprint_drawings_are_reflected_onto_the_other_side() {
     // 180 + 30 degrees is not upright, so KiCad must not turn the text.
     assert!(bottom.contains("(fp_text user \"AB\" (at 1 2 210) (unlocked yes) (layer \"B.SilkS\")"));
     assert!(bottom.contains("(justify left mirror)"));
-    assert!(!any_note(&encoded, "components/r/texts"));
+    assert!(!any_note(&encoded, "footprints/f/texts"));
 }
 
 /// What the footprint of the only part holds, one object per line, and what follows it.
@@ -706,10 +706,10 @@ fn courtyard_lines_that_close_nothing_go_to_the_fabrication_layer() {
         for id in ["east", "east_again", "north", "west", "south"] {
             assert!(flattened(
                 &encoded,
-                &format!("components/r/graphics/{id}/layer")
+                &format!("footprints/f/graphics/{id}/layer")
             ));
         }
-        assert!(!any_note(&encoded, "components/r/graphics/square"));
+        assert!(!any_note(&encoded, "footprints/f/graphics/square"));
     }
 }
 

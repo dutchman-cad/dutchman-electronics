@@ -433,7 +433,7 @@ fn what_is_left_out_is_said_in_plain_words() {
              board.",
         ),
         (
-            "/boards/b/components/c/pads/1/padstack/thermal",
+            "/boards/b/footprints/f/pads/1/padstack/thermal",
             "A pad loses its settings for how pads and zones join in the file. Check there how \
              pads and zones join.",
         ),

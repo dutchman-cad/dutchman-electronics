@@ -4,9 +4,9 @@
 //! `docs/neutral-format/kicad-writer.md` has the form and what we checked.
 use std::collections::BTreeSet;
 
-use dutchman_board_core::{Note, Refusal, Stage};
+use dutchman_board_core::{Listed, Note, Refusal, Stage};
 use dutchman_board_model::{
-    Color, Component, Document, Id, ModelFile, ModelFiles, ModelInstance, NoModelFile,
+    object_path, Color, Component, Document, Id, ModelFile, ModelFiles, ModelInstance, NoModelFile,
     ResourceData, BODIES_OF_NO_PART, HOLDS_ATTRIBUTE, MODEL_FOLDER,
 };
 
@@ -32,7 +32,7 @@ pub(super) struct Models {
     /// The resources that are written, or counted as withheld.
     used: BTreeSet<Id>,
     /// The models of parts that a caller of the board alone does not get.
-    withheld: u64,
+    withheld: Listed,
 }
 
 impl Models {
@@ -41,7 +41,7 @@ impl Models {
             take,
             files: ModelFiles::default(),
             used: BTreeSet::new(),
-            withheld: 0,
+            withheld: Listed::default(),
         }
     }
 
@@ -67,7 +67,7 @@ impl Models {
             let field = format!("{path}/models/{i}");
             let link = link(document, &model.resource);
             if !self.take && link.is_none() {
-                self.withheld = self.withheld.saturating_add(1);
+                self.withheld.add_times(field, 1);
                 self.used.insert(model.resource.clone());
                 continue;
             }
@@ -182,24 +182,23 @@ impl Models {
         output: &str,
         notes: &mut Vec<Note>,
     ) -> Result<Vec<ModelFile>, Refusal> {
-        if self.withheld > 0 {
-            let mut note = Note::new(
+        if !self.withheld.is_empty() {
+            let note = Note::new(
                 "target.feature_dropped",
                 Stage::Encode,
                 format!(
                     "The {} 3D models of the parts are not included: only the board was asked for",
-                    self.withheld
+                    self.withheld.count()
                 ),
-            )
-            .with_path("/resources");
-            note.count = self.withheld;
-            notes.push(note);
+            );
+            notes.push(self.withheld.note(note));
         }
         for (id, resource) in &document.resources {
+            let path = object_path("", "resources", id);
             if !self.used.contains(id) {
-                dropped(notes, &format!("/resources/{id}"));
+                dropped(notes, &path);
             } else if self.take && resource.license.is_some() {
-                dropped(notes, &format!("/resources/{id}/license"));
+                dropped(notes, &format!("{path}/license"));
             }
             growth.report(notes)?;
         }

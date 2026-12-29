@@ -308,6 +308,26 @@ fn an_empty_copper_text_leaves_nothing_but_a_note() {
 }
 
 #[test]
+fn a_copper_text_of_a_part_is_there_and_only_its_part_is_not() {
+    let mut read = dejavu("DejaVu");
+    let part = kicad("k10-one-resistor").board.components.remove(0);
+    read.board.components = vec![part];
+    read.board.texts[0].component = Some(0);
+    let doc = converted(&read);
+    assert_eq!(letters(&doc, 0).len(), 7);
+    let owner = "/boards/board/copper_regions/copper-text-0/owner";
+    let notes = at(&doc.notes, owner);
+    let [note] = notes.as_slice() else {
+        panic!("{:?}", doc.notes)
+    };
+    assert_eq!(note.code, "target.intent_flattened");
+    assert!(note.message.contains("part of a footprint"));
+    // The other note says that the letters are no longer editable. None says that they are lost.
+    let notes = at(&doc.notes, "/texts/0");
+    assert!(notes.iter().all(|n| n.code != "target.feature_dropped"));
+}
+
+#[test]
 fn a_board_without_copper_text_has_the_same_bytes_as_before() {
     let mut read = altium("one-dejavu-text");
     // The `convert` command, which wrote the recorded bytes, names a board after its file.
@@ -327,10 +347,11 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
     // only the messages of four notes differ. And again when colors and more rules were read: the
     // faces have Altium's 3D view colors, with a note that says so in place of the one that they
     // are lost, the distance between holes is a rule, and the note about the 26 rules left names
-    // their kinds.
+    // their kinds. Only notes differ since: the one about the rules lists the record of each, and
+    // the one about the text is one for each detail that changed, at that detail.
     assert_eq!(
         dutchman_board_format_neutral::sha256_hex(&written),
-        "55e69f4d76741991ea44951d8c9ec300ad435da2b9a312d235c7509239e56053"
+        "bb992f267226edb663ab69ab92f473c64a5913e3c557f639d7c7d462cedd3988"
     );
     // Without the font file, `convert` differs only for a TrueType text's size.
     read.fonts.clear();

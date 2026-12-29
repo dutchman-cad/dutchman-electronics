@@ -231,7 +231,7 @@ fn inner_layers_without_a_known_order_are_left_out() {
     for path in [
         "routes/r",
         "copper_regions/disk",
-        "components/c/pads/embedded",
+        "footprints/fp/pads/embedded",
         "zones/filled/fill/regions/x/0",
     ] {
         assert!(lost(&notes, path), "{path}");
@@ -255,7 +255,7 @@ fn shapes_on_a_negative_plane_are_not_copper() {
     let pad = element(&elements, "pcb_plated_hole_id", "b/c/pads/all").unwrap();
     let listed = json!(["top", "bottom", "inner2", "inner3", "inner4"]);
     assert_eq!(pad["layers"], listed);
-    assert!(lost(&notes, "components/c/pads/all/padstack/layers/z"));
+    assert!(lost(&notes, "footprints/fp/pads/all/padstack/layers/z"));
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn a_bottom_side_part_mirrors_its_copper_layers() {
     assert_eq!(embedded["layer"], "inner4");
     near(&embedded["width"], 1.0);
     near(&embedded["height"], 0.5);
-    assert!(!lost(&notes, "components/c/pads/embedded"));
+    assert!(!lost(&notes, "footprints/fp/pads/embedded"));
     // The bare slot's turn flips with the part.
     let slot = element(
         &elements,
@@ -512,20 +512,23 @@ fn copper_on_an_inner_layer_outside_the_stack_is_counted() {
     for path in [
         "routes/stray",
         "vias/v/padstack/layers/a-unused",
-        "components/c/pads/all/padstack/layers/a-unused",
+        "footprints/fp/pads/all/padstack/layers/a-unused",
     ] {
         assert!(lost(&notes, path), "{path}");
     }
     let about: Vec<_> = notes
         .iter()
-        .filter(|n| n.field_paths == ["/boards/b/layers/a-unused"])
+        .filter(|n| n.message.contains("\"Spare\""))
         .collect();
     assert_eq!(about.len(), 1);
     assert_eq!(about[0].count, 3);
-    assert!(
-        about[0].message.contains("\"Spare\""),
-        "{}",
-        about[0].message
+    assert_eq!(
+        about[0].field_paths,
+        [
+            "/boards/b/routes/stray",
+            "/boards/b/vias/v/padstack/layers/a-unused",
+            "/boards/b/footprints/fp/pads/all/padstack/layers/a-unused"
+        ]
     );
 }
 

@@ -14,8 +14,10 @@ use dutchman_board_format_tscircuit::encode;
 use serde_json::{json, Value};
 
 const VIA: &str = "/boards/b/vias/v";
-const SURFACE: &str = "/boards/b/components/c/pads/p";
-const PLATED: &str = "/boards/b/components/c/pads/plated";
+const SURFACE: &str = "/boards/b/footprints/fp/pads/p";
+const PLATED: &str = "/boards/b/footprints/fp/pads/plated";
+/// The ID of its hole, which belongs to one part.
+const HOLE: &str = "/boards/b/components/c/pads/plated/drills/0";
 
 /// The elements and notes of the example with a mask layer on each side, after `change`.
 fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {
@@ -475,8 +477,7 @@ fn a_hole_without_copper_keeps_a_mask_opening_past_it() {
                 json!({"mask_top": {"absolute": top}, "mask_bottom": {"absolute": bottom}});
             board["components"]["c"]["pad_nets"] = json!({});
         });
-        let own = format!("{PLATED}/drills/0");
-        let hole = elements.iter().find(|e| e["pcb_hole_id"] == own.as_str());
+        let hole = elements.iter().find(|e| e["pcb_hole_id"] == HOLE);
         let hole = hole.unwrap();
         near(&hole["hole_diameter"], 1.0);
         let covered = hole.get("is_covered_with_solder_mask");
@@ -585,8 +586,7 @@ fn a_ring_that_its_unplated_hole_takes_away_is_a_hole() {
         });
         assert!(elements.iter().all(|e| e["type"] != "pcb_plated_hole"));
         // The board has a mounting hole of its own, with another ID.
-        let own = format!("{PLATED}/drills/0");
-        let hole = elements.iter().find(|e| e["pcb_hole_id"] == own.as_str());
+        let hole = elements.iter().find(|e| e["pcb_hole_id"] == HOLE);
         let hole = hole.unwrap_or_else(|| panic!("no hole for {diameter}"));
         if bare {
             for (key, expected) in [("x", -9.0), ("y", 0.0), ("hole_diameter", 1.0)] {

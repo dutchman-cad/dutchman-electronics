@@ -31,11 +31,6 @@ pub(super) fn listed(items: &[String]) -> String {
     }
 }
 
-/// A map key as one step of a JSON pointer.
-pub(super) fn step(key: &str) -> String {
-    key.replace('~', "~0").replace('/', "~1")
-}
-
 fn named(name: &Option<String>) -> Option<&str> {
     name.as_deref().filter(|n| !n.is_empty())
 }
@@ -67,7 +62,7 @@ pub(super) fn document(
         lost(notes, growth, ["/project/name".into()], message)?;
     }
     for key in doc.project.attributes.keys() {
-        let path = format!("/project/attributes/{}", step(key));
+        let path = object_path("/project", "attributes", key);
         let message = format!("Circuit JSON has no place for the project attribute {key:?}");
         lost(notes, growth, [path], message)?;
     }
@@ -83,7 +78,7 @@ pub(super) fn document(
     ];
     let keys = doc.extensions.keys();
     for key in keys.filter(|k| !known.contains(&k.as_str())) {
-        let path = format!("/extensions/{}", step(key));
+        let path = object_path("", "extensions", key);
         let message = format!(
             "The extension {key:?} is not in the file: we do not know what it holds, and we have \
              no element for it"
@@ -123,7 +118,7 @@ pub(super) fn component_classes(
     );
     let paths = classes
         .iter()
-        .map(|(id, _)| format!("{path}/groups/{}", step(id)));
+        .map(|(id, _)| object_path(path, "groups", id));
     lost(notes, growth, paths, message)?;
     // One note for all classes counts each of them.
     if let Some(note) = notes.last_mut() {
@@ -309,7 +304,7 @@ impl<'a> Fields<'a> {
                     Side::Internal => ("internal", false),
                     Side::None => ("none", false),
                 };
-                let path = format!("{path}/{field}/{name}");
+                let path = object_path(&path, field, name);
                 if !written || !faced || chosen.as_ref() != Some(&text) {
                     let why = if written && faced {
                         ": Circuit JSON has one color for both sides, and it is the top's"
@@ -367,7 +362,7 @@ impl<'a> Fields<'a> {
         growth: &mut Growth,
     ) -> Result<(), Refusal> {
         for (id, rule) in &board.rules {
-            let path = format!("{path}/rules/{id}");
+            let path = object_path(path, "rules", id);
             let held = written && self.track_width.is_some_and(|(held, _)| held == id);
             if !held {
                 let what = match rule.constraint {
@@ -580,7 +575,7 @@ fn layers(
         if copper.is_outside(id) || copper.is_beyond(id) {
             continue;
         }
-        let path = format!("{path}/layers/{id}");
+        let path = object_path(path, "layers", id);
         let faced = matches!(layer.side, Side::Top | Side::Bottom);
         let held = match layer.kind {
             // Without an order, an inner layer still counts in `num_layers`.
@@ -700,7 +695,12 @@ pub(super) fn note_names(
             "Circuit JSON has no list of layers, and nothing that is drawn on layer {called:?} is \
              written, so the file does not hold its name"
         );
-        lost(notes, growth, [format!("{path}/layers/{id}/name")], message)?;
+        lost(
+            notes,
+            growth,
+            [object_path(path, "layers", id) + "/name"],
+            message,
+        )?;
     }
     Ok(())
 }
@@ -725,7 +725,12 @@ fn footprints(
             "No part uses the footprint {called:?}, and the file holds footprints only as parts \
              of the board, so it is not there"
         );
-        lost(notes, growth, [format!("{path}/footprints/{id}")], message)?;
+        lost(
+            notes,
+            growth,
+            [object_path(path, "footprints", id)],
+            message,
+        )?;
     }
     Ok(())
 }

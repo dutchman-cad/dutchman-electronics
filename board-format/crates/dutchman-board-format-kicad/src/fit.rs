@@ -4,8 +4,8 @@ use super::kept::{VariantDetails, VariantPart};
 use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
 use dutchman_board_model::{
-    Board, Component, Footprint, Id, Placement, Plating, Side, VariantOverride, BODIES_OF_NO_PART,
-    HOLDS_ATTRIBUTE, PADS_OF_NO_PART,
+    object_path, Board, Component, Footprint, Id, Placement, Plating, Side, VariantOverride,
+    BODIES_OF_NO_PART, HOLDS_ATTRIBUTE, PADS_OF_NO_PART,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,7 +70,7 @@ impl<'a> Variants<'a> {
         let mut list = String::new();
         for (id, variant) in super::in_order(&board.variants) {
             growth.report(notes)?;
-            let field = format!("{path}/variants/{id}");
+            let field = object_path(path, "variants", id);
             let given = variant.name.as_deref().filter(|n| !n.is_empty());
             let name = given.unwrap_or(id);
             if !names.insert(name) {
@@ -238,9 +238,7 @@ pub(super) fn part(
     taken.extend(OWN_FIELDS.map(String::from));
     for (name, text) in &component.properties {
         growth.check(output, notes)?;
-        // A JSON pointer escapes these two characters, which an ID rarely has and a name may.
-        let key = name.replace('~', "~0").replace('/', "~1");
-        let field = format!("{path}/properties/{key}");
+        let field = object_path(path, "properties", name);
         if name.is_empty() {
             dropped(notes, &field, "A data field with no name is missing from the new file, because KiCad needs a name");
             continue;

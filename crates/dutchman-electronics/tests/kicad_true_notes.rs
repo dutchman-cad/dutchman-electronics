@@ -95,7 +95,7 @@ fn pads_without_a_net_are_named_and_not_lost() {
     };
     assert_eq!((pads.severity, pads.count), (Severity::Info, 2), "{pads:?}");
     assert_eq!(pads.field_paths.len(), 2);
-    let is_pad = |path: &String| path.contains("/pads/") && path.ends_with("/net");
+    let is_pad = |path: &String| path.contains("/pad_nets/");
     assert!(pads.field_paths.iter().all(is_pad), "{pads:?}");
 
     let track = r#"(segment (start 1 20) (end 5 20) (width 0.2) (layer "F.Cu"))"#;
@@ -158,7 +158,7 @@ fn a_short_of_the_source_names_its_track_via_and_pad() {
         panic!("{with_pad:?}");
     };
     assert!(
-        pad.starts_with("/boards/board/components/component-0/pads/"),
+        pad.starts_with("/boards/board/footprints/footprint-0/pads/"),
         "{pad}"
     );
     assert_eq!(same_route, route);

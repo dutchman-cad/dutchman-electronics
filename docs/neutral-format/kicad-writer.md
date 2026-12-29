@@ -38,7 +38,7 @@ with a list of nets. We split full circles and sweeps above 180 degrees into two
 Route layers follow the order of the copper strata, with or without their
 thicknesses; outer copper layers also work without a stack. A track or via without a net is
 written with an empty net name, as KiCad 10.0.9 saves one; when the document does not know the
-net, a note says so at the object's `net`. One counted note names all such pads, tracks, vias, and
+net, a note says so at the object's `net`, and for a pad at its part's `pad_nets`. One counted note names all such pads, tracks, vias, and
 copper areas. Variable widths and unsupported curves omit the entire route with an encode note. Route metadata,
 cap, and join fields receive separate loss notes. So do the aliases, classes, ties, and other
 data of a net. The pads say which pins are on it.
@@ -127,6 +127,13 @@ value that is written, an empty value, and a value that KiCad takes without a wo
 so a board with nothing to lose has none. We use `target.feature_dropped`, stage `encode`, for
 what is left out.
 
+A pad, a drawing, or a text of a footprint is in the footprint, so its notes are at
+`/boards/b/footprints/f/pads/p`, listed once, however many parts use the footprint. The net of a pad is in
+the part, at `/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0` or `~1` in a path.
+
+A note that counts objects, such as the copper on a layer that the stack does not have, or the 3D
+models of a board written alone, [lists each of them](tscircuit-writer.md#notes-that-count-objects).
+
 | What the document says | Board file | Note |
 |---|---|---|
 | The board's name | `(title_block (title "..."))`, before the layer table, as on `k10-all-features` | None |
@@ -139,9 +146,10 @@ what is left out.
 | A layer that the layer table does not get | Not there | `layers/ID`, one note that lists those that an object of the board names; a layer that holds nothing is no loss |
 | A second layer of one kind on one side | One KiCad layer | `layers/ID` |
 | A net that no written object is on | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
-| A NUL character in a name or a text | U+FFFD: KiCad 10.0.9 ends a net name at a NUL (measured; it keeps U+0001 and U+000B). Of two nets whose names would then be one, the later one gets a new name, as above | The nets and layers by name, and the board for the rest, counted, `target.intent_flattened` |
+| A NUL character in a name or a text | U+FFFD: KiCad 10.0.9 ends a net name at a NUL (measured; it keeps U+0001 and U+000B). Of two nets whose names would then be one, the later one gets a new name, as above | Each name and text that has one, counted, `target.intent_flattened` |
 | Spaces around the name of a layer | The name without them | `layers/ID/name` |
 | A footprint that no written part places | Not there | `footprints/ID` |
+| A colon in the name of a footprint that has no `library` | The whole name. KiCad's syntax page defines the ID as `LIBRARY_NICKNAME:ENTRY_NAME`, so what is before a colon is read as the name of a library. Our reader takes what is before the last colon as the library | `footprints/ID/name`, `target.intent_flattened`, once for each footprint |
 | Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
 | Appearance, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
@@ -870,7 +878,7 @@ tokens with the saved file.
 | Drawn mask opening | A filled `fp_poly` or `fp_circle` on the mask layer in the footprint, with a `target.intent_flattened` note |
 | Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known and not [shared](#margins-that-pads-share) |
 | Paste on a pad with a hole | The same, for each side that states it (pin in paste). The pad has one margin, so a side with another one is left out, with a note |
-| Unknown | No layer is named, and a note at `mask/top`, `mask/bottom`, or `paste` says so. KiCad then shows the pad covered, or without paste |
+| Unknown | No layer is named, and notes at `padstack/margins` say so, one for the mask of the front, one for that of the back, and one for the paste. KiCad then shows the pad covered, or without paste |
 
 `k10-mask-shapes` shows the filled polygon in a flipped footprint, and every pad of our boards
 shows the layer names, and `k10-via-mask` sets a mask margin on a pad. The paste margin token

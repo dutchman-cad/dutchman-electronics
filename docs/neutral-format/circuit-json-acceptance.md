@@ -43,6 +43,10 @@ Where the writer gave nets new names, its note lists them, and we compare under 
 [the KiCad check](kicad-acceptance.md) does. A source board knows a net by its name, so only its
 one net without a name takes the new name.
 
+A note names a pad in its footprint, and the name of a footprint there too. We compare each part, so
+the note counts for every part that uses the footprint. A note on the net of a pad names one part, and
+counts for that part alone.
+
 | Column | Compared |
 |---|---|
 | nets | For each pad and via: its net, its part, and its number. Pads and vias on one net in the source must be on one `source_net`, not on two of the same name |

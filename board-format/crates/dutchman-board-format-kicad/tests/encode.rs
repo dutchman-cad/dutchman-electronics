@@ -159,7 +159,7 @@ fn one_note_counts_all_copper_whose_net_is_unknown() {
     ];
     for (pad, net) in &mut board.components.get_mut("c_r1").unwrap().pad_nets {
         *net = NetRef::Unknown;
-        wanted.push(format!("/boards/b1/components/c_r1/pads/{pad}/net"));
+        wanted.push(format!("/boards/b1/components/c_r1/pad_nets/{pad}"));
     }
     assert_eq!(wanted.len(), 4);
     let encoded = encode(&doc, &Budget::default(), false).unwrap();
@@ -604,14 +604,16 @@ fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
     assert_eq!(text, before);
     let about: Vec<_> = notes
         .iter()
-        .filter(|n| n.field_paths == [path.as_str()])
+        .filter(|n| n.message.contains("\"Spare\""))
         .collect();
     assert_eq!(about.len(), 1);
     assert_eq!(about[0].count, 2);
-    assert!(
-        about[0].message.contains("\"Spare\""),
-        "{}",
-        about[0].message
+    assert_eq!(
+        about[0].field_paths,
+        [
+            format!("/boards/{id}/routes/stray"),
+            format!("/boards/{id}/vias/through/padstack/layers/a-unused")
+        ]
     );
     assert!(has_note(&notes, &format!("/boards/{id}/routes/stray")));
 }

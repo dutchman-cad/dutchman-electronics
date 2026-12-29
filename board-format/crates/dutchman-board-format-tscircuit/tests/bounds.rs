@@ -221,15 +221,14 @@ fn a_shared_pad_costs_its_size_for_every_part() {
     }
     let doc = document(value);
     let encoded = encode(&doc, &Budget::default(), false).unwrap();
-    // Every part still names both losses at its own paths.
-    for field in ["pads/p", "footprint/graphics"] {
-        // Notes that say the same are one note with every path.
+    // All parts use one footprint, so each loss is named there, once.
+    for field in ["pads/p", "graphics"] {
         let lost = encoded
             .notes
             .iter()
             .flat_map(|n| &n.field_paths)
-            .filter(|p| p.starts_with("/boards/b/components/") && p.ends_with(field));
-        assert_eq!(lost.count(), 1000, "{field}");
+            .filter(|p| **p == format!("/boards/b/footprints/f/{field}"));
+        assert_eq!(lost.count(), 1, "{field}");
     }
     let refusal = encode(&doc, &limits(200_000, u64::MAX), false).unwrap_err();
     assert_eq!(refusal.code, "budget.max_work_units");

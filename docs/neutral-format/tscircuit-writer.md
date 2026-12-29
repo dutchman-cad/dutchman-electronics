@@ -135,8 +135,14 @@ Our board adapter sends most text on copper as copper regions, not as text: see
 
 ## Paths and counts
 
-Loss notes use the neutral document's own paths, such as
-`/boards/b/components/c/pads/p`, so each note leads to its object. `num_layers` counts
+Loss notes use the neutral document's own paths, such as `/boards/b/vias/v`, so each note leads to
+its object. A pad is in its footprint, so what is lost of it is at `/boards/b/footprints/f/pads/p`,
+listed once, however many parts use the footprint. The net of a pad is in the part, at
+`/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0` or `~1` in a path. One helper,
+`paths.rs` of `dutchman-board-model`, makes these paths for both writers. The hole of an unplated pad
+belongs to one part, so its `pcb_hole_id` names the part: `/boards/b/components/c/pads/p/drills/0`.
+
+`num_layers` counts
 copper layers of the stack; a copper layer with the side `none` is not counted. Its side is
 not known, so we never write its copper on other layers: each route, via, pad, area, and
 graphic with copper there is written without it or left out, with a note.
@@ -254,9 +260,8 @@ must end in `F`, and an inductance in `H`. A value over 32 bytes is not read as 
 The footprint name is the source's name, as our KiCad writer also writes it. The field is
 called KiCad footprint metadata, but the name may be another program's library name. We write
 only the name in that object. A part whose document states no name, or an empty one, gets no
-`metadata`. A name over 256 bytes is not written, with a note at `footprint/name`. We write no
-footprint library: a footprint with the `library` attribute gets a note at `footprint/attributes`
-for each part that uses it.
+`metadata`. A name over 256 bytes is not written, with a note at the footprint's `name`. We write
+no footprint library: a footprint with the `library` attribute gets a note at its `attributes`.
 
 The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so
 only the name of a part with a `source_kind` goes there too. A board without an outline, and a
@@ -340,9 +345,9 @@ makes the layers past `inner8`, which hold nothing.
 | Blind, buried, or micro via with an end on such a layer | Nothing: the file cannot name its span |
 | Blind via whose two ends have names, such as `inner8` to `bottom` | The via with that span. `layers` lists the named layers only |
 
-The report does not grow with the number of objects: there is one note for each kind of loss,
-with the number of objects and the first ten of their paths. One more note names the first ten
-nets that lose copper this way, and counts the rest. Those nets may not join all their pads in the
+There is one note for each kind of loss, with the number of objects and
+[their paths](#notes-that-count-objects). One more note lists the nets that lose copper this way,
+and its sentence names the first ten. Those nets may not join all their pads in the
 file. The file's `source_trace` still lists the ports of each net.
 
 A part on the bottom side mirrors its inner layers over the whole stack, so what its footprint has
@@ -433,7 +438,8 @@ and `/paste`, from the vendored `src/pcb/pcb_solder_paste.ts`. An opening of its
 paste layer is the paste, at its own offset and rotation. A margin of the pad's own beside such an
 opening is not applied, and gets a note. Without an opening, the paste is the copper with the paste
 margin around it. A side with several paste layers gets the paste of each of them: the later ones end
-in `/paste/1` and so on. Two layers in a row that say the same are one paste.
+in `/paste/1` and so on. Two layers in a row that say the same are one paste. Paste that we cannot
+work out is left out, with a note at the pad's `padstack`, which holds its paste layers and margins.
 
 A plated pad with a hole (pin in paste) gets a `pcb_solder_paste` on each side that states paste, with
 the same shapes, around that side's copper. It has the ID of the pad, `/paste/`, and the side, names
@@ -736,6 +742,14 @@ are written whole and have no note, and objects with one real loss that keep the
 boards and reads tenting, margins, rounded corners, turned slots, and a bare hole back within
 0.001 mm.
 
+### Notes that count objects
+
+One note can stand for many objects, such as the copper on a layer that the stack does not have, or
+the drawings of a layer that has no element. Its `count` counts every time the same is said, so a
+pad of a footprint that two parts use counts twice. Its `field_paths` lists each path once, and
+`omitted_examples` is the difference. After 10,000 paths the list stops, and the sentence says that
+it is cut.
+
 ## Keepouts
 
 The element comes from the vendored `src/pcb/pcb_keepout.ts`. A `pcb_keepout` keeps out tracks,
@@ -834,7 +848,7 @@ its lines, with a note at its `fill_rule`. A paste area with one is left out, as
 
 Drawings and texts that are left out, and text fields such as the font and the pen width, share one note
 for each layer and reason, with drawings and texts apart. It names the layer, the count, and which of the
-two they are, and lists the first ten paths. Drawn solder mask openings, paste drawings that no shape
+two they are, and [lists them](#notes-that-count-objects). Drawn solder mask openings, paste drawings that no shape
 holds, drawings on outline and unclassified layers, and drawings on copper layers without a name in the
 file, are counted the same way.
 
