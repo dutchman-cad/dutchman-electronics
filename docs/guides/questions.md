@@ -91,7 +91,7 @@ name. No copper is lost.
 
 ## 13. Why can't I fill my pours again?
 
-They are fixed copper, not zones. We do this when we can't read every setting, because a wrong fill
+Those pours are fixed copper, not zones. We do this when we can't read every setting, because a wrong fill
 could open a connection. [The Altium guide](altium-to-kicad.md#7-check-the-pours-first) says how to work
 with them.
 
