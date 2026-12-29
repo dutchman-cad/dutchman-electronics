@@ -176,7 +176,8 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | `pour="solid"` or absent | We reconstruct solid copper regions. The absent-value policy is not a measured application default. |
 | `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
 | `pour="hatch"` outside a signal, on copper | We draw solid copper. One Warning names the part or the board, the layer, the place, the line width, and the spacing of the first ten polygons and counts the rest ([what is unknown](../eagle/format-notes.md#hatched-copper-of-no-signal)). |
-| `pour="cutout"` and other styles | We omit the polygon with a Dropped note, also a `pour="cutout"` polygon on copper outside a signal or in a package, which is no copper. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
+| `pour="cutout"` in a signal | We take its area, grown by half of its line width, out of every pour on its layer; tracks, pads, and vias stay ([polygon cutouts](../eagle/format-notes.md#polygon-cutouts)). A line width other than 0.2032 mm follows the same rule by assumption, with an Info note. A read for a design also gives the area as a keepout of poured copper; Circuit JSON cannot hold that, and a note says so. Physical board cutouts are handled separately. |
+| `pour="cutout"` outside a signal, and other styles | We omit the polygon with a Dropped note. A `cutout` polygon on copper outside a signal or in a package is no copper, and pours may cover its area: no test board shows what it removes. |
 | `thermals` | Unless the polygon or the pad says `no`, pads of the pour's net get the design rule's gap (`slThermalIsolate`) and four spokes along the X and Y axes ([thermal reliefs](../eagle/format-notes.md#thermal-reliefs)). Vias join solidly when `slThermalsForVias` is 0. Turned pads, pads with a hole that are long or offset, and other via settings stay solid, with a counted Warning. |
 | `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
 | `orphans` | `no` removes islands without same-net copper contact, with a counted Dropped note; `yes` keeps them. Without the attribute, versions 6, 7, and 9.0 to 9.6 remove them as the program's exports do, version 8 removes them by assumption, and 9.7 and later keep them ([Islands of a pour](../eagle/format-notes.md#islands-of-a-pour)). |
@@ -211,6 +212,8 @@ for rule details and the separate STEP area comparison.
   ([circular fill pens](../eagle/format-notes.md#circular-fill-pens)).
 - Pads in a pour of their own net get thermal reliefs
   ([the rule and what it leaves solid](../eagle/format-notes.md#thermal-reliefs)).
+- A polygon cutout of a signal leaves its area free of poured copper
+  ([polygon cutouts](../eagle/format-notes.md#polygon-cutouts)).
 - A large dense pour is read faster, with the same result.
 - A finished silkscreen layer that is not chosen is reported as an unread layer, not as broken geometry.
 

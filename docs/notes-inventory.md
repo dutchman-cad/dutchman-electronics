@@ -132,7 +132,9 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
-| `crates/eagle-brd/src/pour.rs:624` | Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free |
+| `crates/eagle-brd/src/pour/cutout.rs` | Polygon cutout on layer {id} omitted: {reason}: a pour may cover the area that it should leave free |
+| `crates/eagle-brd/src/pour/cutout.rs` | Polygon cutouts on layer {id} omitted: {reason}: a pour may cover the areas that they should leave free |
+| `crates/eagle-brd/src/pour/cutout.rs` | {n} polygon cutout(s) have a line width other than 0.2032 mm: we assume that copper stops half of that width outside the outline, as it does at 0.2032 mm |
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted{why, when the polygon has no `orphans`} |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
@@ -779,7 +781,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net} on copper layer index {layer}: kept {area} mm2 of earlier fill near ({x}, {y}) mm to preserve a connection through a neck narrower than the fill pen; our clearances may be larger than the export's; check this neck before making the board |
 | `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net}: safe fill pen connections could not be checked; kept the earlier fill for this net; check its necks before making the board |
 | `crates/eagle-brd/src/pour/thermal.rs` | Polygon fills: thermal reliefs were not drawn for {n} pad(s)\|via(s), which are joined solidly: {why} |
-| `crates/eagle-brd/src/pour/thermal.rs` | Polygon fills: thermal reliefs leave {n} pad(s) with no spoke to their pour (first: {names}): other copper or the board's edge blocks all four, so check how these pads connect |
+| `crates/eagle-brd/src/pour/thermal.rs` | Polygon fills: thermal reliefs leave {n} pad(s) with no spoke to their pour (first: {names}): other copper, a cutout, or the board's edge blocks all four, so check how these pads connect |
 | `crates/eagle-brd/src/pour/thermal.rs` | {n} pad(s) under polygons that need different spoke widths take the narrower one in the zones; the saved fill has each polygon's own |
 | `crates/eagle-brd/src/pour.rs` | {count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {why}: a target program cannot fill them again |
 | `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: these two areas overlap in the source file. We left a gap of at least {distance} mm between them near ({x}, {y}) mm{ and at {n} more place(s)}, which takes {area} mm2 of copper out of the two; please check this place before making the board |

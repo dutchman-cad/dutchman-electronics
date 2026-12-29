@@ -1081,6 +1081,10 @@ fn read_with_options(
         &mut out,
     )?;
     saved_dimensions.draw(&legend_ids, &drawings, &mut out);
+    // Only a read that keeps a design gives keepouts, and ours are the areas of pour cutouts.
+    if !design {
+        out.board.keepouts.clear();
+    }
     if design {
         board_model::map_design(&mut out, &listed, named, DesignMapping::default())?;
     }

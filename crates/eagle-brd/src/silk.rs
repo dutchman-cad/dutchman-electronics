@@ -670,7 +670,7 @@ pub(super) fn draw(
         note(
             &mut out.notes,
             Severity::Dropped,
-            format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper"),
+            format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper. They belong to no signal, and no test board shows what such a cutout removes, so a pour may cover their areas"),
         );
     }
     if twice > 0 {
