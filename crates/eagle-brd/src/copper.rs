@@ -470,7 +470,7 @@ impl Saved {
     /// The Dimension lines of every placed package, in board coordinates, or `None` when there
     /// are more than `limit`. A line or a placement that cannot be read is passed over.
     pub(super) fn outline_edges(&self, limit: usize) -> Option<Vec<crate::outline::PartEdge>> {
-        type Line = (usize, Point, Point, f64);
+        type Line = (usize, Point, Point, f64, Option<f64>);
         let line = |(shape, (tag, a, _)): (usize, &PackageShape)| -> Option<Line> {
             if tag != "wire" || a.get("layer").is_none_or(|v| v != "20") {
                 return None;
@@ -487,6 +487,7 @@ impl Saved {
                 at("x1", "y1")?,
                 at("x2", "y2")?,
                 curve.unwrap_or(0.0),
+                crate::outline_width(a.get("width")),
             ))
         };
         // Each package is gone through once, however often it is placed.
@@ -510,7 +511,7 @@ impl Saved {
                 crate::library_key(el, "library", "library_urn"),
                 package.clone(),
             );
-            for &(shape, a, b, curve) in lines.get(&key).into_iter().flatten() {
+            for &(shape, a, b, curve, width) in lines.get(&key).into_iter().flatten() {
                 if edges.len() >= limit {
                     return None;
                 }
@@ -519,12 +520,16 @@ impl Saved {
                         a: transform(a, origin, angle, mirror),
                         b: transform(b, origin, angle, mirror),
                         curve: if mirror { -curve } else { curve },
+                        width,
                     },
                     source: (element, shape),
                 });
             }
         }
         Some(edges)
+    }
+    pub(super) fn has_pours(&self) -> bool {
+        !self.pours.is_empty()
     }
     /// The names of these elements, each once, the first ten.
     pub(super) fn element_names(&self, elements: impl Iterator<Item = usize>) -> Vec<String> {
@@ -739,6 +744,7 @@ impl Saved {
                     y: n(&a, "y2")?,
                 },
                 curve: a.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
+                width: None,
             };
             let width = positive(&a, "width")?;
             // A straight wire of zero length is a dot of copper (Pro Micro saves one); a
@@ -1636,6 +1642,7 @@ pub(super) fn shape(
             a: tx(a),
             b: tx(b),
             curve: if mirror { -curve } else { curve },
+            width: None,
         })
     };
     let xy = |x, y| -> Result<Point, ReadError> {

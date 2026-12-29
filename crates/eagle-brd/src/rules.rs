@@ -96,6 +96,17 @@ pub(super) fn design_rules(
     rules
 }
 
+/// Adds `half` the width of the widest outline line to the distance from copper to the board's
+/// edge: Eagle's distance starts at the line's edge, and the model's outline is its middle. The
+/// saved value stays in the rule's fields.
+pub(super) fn widen_edge_clearance(rules: &mut [DesignRule], half: f64) {
+    for rule in rules.iter_mut().filter(|r| r.name == EDGE) {
+        if let Some(RuleConstraint::EdgeClearance { min }) = &mut rule.constraint {
+            *min += half;
+        }
+    }
+}
+
 /// One `<class>` of the board.
 pub(super) struct Class {
     pub number: String,
