@@ -117,6 +117,7 @@ A board with 3D models has a line for each model file too. If you see no line th
 |---|---|
 | `already exists` or `already exist`, and `add --force` | Files from an earlier try are there. Add ` --force` to the end of the command to replace them. This also throws away changes that you made to them in KiCad. |
 | `cannot read` and a file name | The name is typed wrong, or the board is in another folder. |
+| `not a readable board file` | The file is damaged or not complete. Copy it again, or save it again in Altium. |
 | `not a board file this module reads` | The file isn't a board we know. A schematic (`.SchDoc`) can't be converted. |
 
 ## 5. Open it in KiCad
@@ -151,8 +152,9 @@ any text editor. [Reading the report](reading-the-report.md) explains both.
 
 Every pour arrives with the copper that it had when the board was saved in Altium. From version 0.6.0
 on, a solid pour becomes a **KiCad zone** when we can read its minimum width, clearance, and pad
-connection. Any other pour becomes **fixed copper**, because a new fill with a wrong setting could
-break a connection. To see which one you have, click the copper: a zone has a clearance and a minimum
+connection. For that, the board needs one clearance rule and one polygon connection rule for all
+objects. Larger boards often have more rules. Their pours, and all others, become **fixed copper**,
+because a new fill with a wrong setting could break a connection. To see which one you have, click the copper: a zone has a clearance and a minimum
 width among its properties.
 
 If it is a zone:

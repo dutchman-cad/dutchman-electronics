@@ -4,8 +4,10 @@ mod layers;
 mod mapping;
 mod outlines;
 mod parts;
+mod revision;
 use board_model::*;
 use quick_xml::{events::Event, Reader, XmlVersion};
+use revision::{root, Revision};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Most exact outline edges (Edge.Cuts lines and arcs) we chain; chaining is quadratic.
@@ -218,22 +220,12 @@ fn attrs(
         mm: None,
     })
 }
-fn root(a: &Attrs) -> Result<(), ReadError> {
-    if get(a, "xmlns")? != "http://webstds.ipc.org/2581" {
-        return Err(bad("unsupported IPC-2581 namespace"));
-    }
-    let rev = get(a, "revision")?;
-    if rev != "C" {
-        return Err(ReadError::NotYet(format!("IPC-2581 revision {rev}")));
-    }
-    Ok(())
-}
 impl InputFormat for Ipc2581 {
     fn id(&self) -> &'static str {
         "ipc2581"
     }
     fn name(&self) -> &'static str {
-        "IPC-2581 board (measured revision C exports)"
+        "IPC-2581 board (measured revision B and C exports)"
     }
     fn extensions(&self) -> &'static [&'static str] {
         &["xml"]
@@ -488,6 +480,7 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
     let mut path: Vec<String> = Vec::new();
     let mut out = ReadOutcome::default();
     let mut seen = false;
+    let mut revision = Revision::C;
     let mut events = 0usize;
     let mut profiles = 0usize;
     let mut points = 0usize;
@@ -536,7 +529,7 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                     if seen || name != "IPC-2581" {
                         return Err(bad("expected one IPC-2581 root"));
                     }
-                    root(&a)?;
+                    revision = root(&a)?;
                     seen = true;
                 }
                 let parent = path.last().map(String::as_str);
@@ -546,7 +539,7 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
                     "CadHeader" => units_seen = true,
                     "Step" => {
                         steps += 1;
-                        if steps > 1 || get(&a, "type")? != "BOARD" {
+                        if steps > 1 || !revision.board_step(&a)? {
                             return Err(bad("multiple steps or panel unsupported"));
                         }
                         out.board.name = get(&a, "name")?.into();
@@ -1228,7 +1221,14 @@ fn read(bytes: &[u8], want: Want<'_>) -> Result<ReadOutcome, ReadError> {
         });
     }
     let left_out = parts::read(bytes, &mut out)?;
-    let openings = copper::read(bytes, &mut out, &left_out, &drawn_layers, want.design)?;
+    let openings = copper::read(
+        bytes,
+        &mut out,
+        &left_out,
+        &drawn_layers,
+        want.design,
+        revision,
+    )?;
     if out
         .board
         .copper

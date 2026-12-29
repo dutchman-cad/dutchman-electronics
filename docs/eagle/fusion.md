@@ -53,7 +53,7 @@ the measurement assertions. The assertions define the expected reader output.
 | f12 mask expansion (minimum and maximum) | 2 of 2 |
 | Thermal/hatch evidence inventory (saved XML, including boards without pours; f13 has no pour) | 11 of 11 |
 | Unconnected solid pours (STEP area, bounds, no holes, and no fallback warning) | 6 of 6 |
-| Thermal relief geometry independently measured | No connected pad/via case |
+| Thermal relief geometry measured on a Fusion export | No connected pad/via case |
 | Hatch geometry independently measured | No hatch export |
 
 We also assert via counts and hole counts, including zero counts. Numeric-field
@@ -130,9 +130,8 @@ The gaps:
 - **Polygon pours** are computed top-layer regions carrying GND. We expand
   the boundary by half its width and subtract other-net copper clearances.
   The saved XML boundary still receives its independent outer-edge check.
-  Thermal connections fall back to solid with a Warning when a same-net pad
-  or via intersects the final fill, because complete spoke geometry is not
-  established. None of these boards has such a contact. No board
+  Pads of the pour's net get [thermal reliefs](format-notes.md#thermal-reliefs),
+  by a rule measured on another board; none of these boards has such a contact. No board
   requests hatch; hatch still falls back to solid with a Warning. See the
   [reconstruction policy](format-notes.md#computed-signal-polygon-copper).
 
@@ -162,8 +161,8 @@ GND comes from the enclosing signal in each matching `.brd`.
 The regressions require bounds within 0.001 mm and area within 0.5% of STEP.
 Each of the six pour boards also gets a synthetic hatch mutation check: it
 must retain the solid region and warn that hatch was rendered solid. This is
-fallback coverage, not a measured Fusion grid. Thermal spokes, isolation
-behavior, and hatch orientation, origin, and pitch remain unmeasured.
+fallback coverage, not a measured Fusion grid. Thermal reliefs on a Fusion export
+and hatch orientation, origin, and pitch remain unmeasured.
 The six-of-six reader totals above are the regression expectations. The other five
 boards have no saved signal polygon and must produce zero regions. Pour notes
 now describe reconstruction limits, rather than omitted pours. General rule
