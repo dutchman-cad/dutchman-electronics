@@ -95,6 +95,44 @@ fn check_within(board: &Board, filled: Filled, y_down: bool, max_work: usize) ->
     notes
 }
 
+/// Where the copper of two nets touches, by the names of the nets: the layer, as an index into
+/// [`Board::layers`], and the place.
+pub type Touching = BTreeMap<(String, String), (usize, Point)>;
+
+/// The pairs of nets whose copper touches on one of `layers`, or that copper without a net joins
+/// there, whoever made that copper. `without` holds items of [`Board::copper`] that do not count.
+/// The second value is `false` when not all of the copper was compared.
+pub fn touching_nets(
+    board: &Board,
+    layers: &BTreeSet<usize>,
+    without: &BTreeSet<usize>,
+) -> (Touching, bool) {
+    let mut found = Found::default();
+    let work = Work {
+        done: 0,
+        most: MAX_WORK,
+    };
+    let mut copper = Copper::new(board, Filled::Nothing, work);
+    copper.only = Some(layers);
+    copper.without = Some(without);
+    let complete = copper.collect().is_ok() && {
+        let nodes = (copper.owners.as_slice(), copper.items.as_slice());
+        compare(copper.layers, nodes, &mut found, &mut copper.work).is_ok()
+    };
+    let touching = found
+        .pairs
+        .iter()
+        .map(|(&(a, b), short)| {
+            let at = Point {
+                x: short.at.x,
+                y: short.at.y,
+            };
+            ((a.to_string(), b.to_string()), (short.layer, at))
+        })
+        .collect();
+    (touching, complete && !copper.unreadable)
+}
+
 fn warning(message: String) -> Note {
     Note {
         severity: Severity::Warning,
@@ -352,6 +390,10 @@ struct Copper<'a> {
     /// Some copper has a shape that cannot be compared.
     unreadable: bool,
     work: Work,
+    /// The only layers to collect, if not all.
+    only: Option<&'a BTreeSet<usize>>,
+    /// Items of [`Board::copper`] to leave out.
+    without: Option<&'a BTreeSet<usize>>,
 }
 
 impl<'a> Copper<'a> {
@@ -379,6 +421,8 @@ impl<'a> Copper<'a> {
             item: MarkedItem::Copper(0),
             unreadable: false,
             work,
+            only: None,
+            without: None,
         }
     }
 
@@ -424,6 +468,9 @@ impl<'a> Copper<'a> {
         shape: Option<Shape>,
         (ring, track): (bool, bool),
     ) -> Result<(), Full> {
+        if self.only.is_some_and(|only| !only.contains(&layer)) {
+            return Ok(());
+        }
         if self.skips(layer) {
             return Ok(());
         }
@@ -607,6 +654,9 @@ impl<'a> Copper<'a> {
     fn collect(&mut self) -> Result<(), Full> {
         let board = self.board;
         for (i, item) in board.copper.iter().enumerate() {
+            if self.without.is_some_and(|without| without.contains(&i)) {
+                continue;
+            }
             self.item = MarkedItem::Copper(i);
             self.owner = match item {
                 CopperItem::Pad { owner, .. } | CopperItem::PolygonPad { owner, .. } => {

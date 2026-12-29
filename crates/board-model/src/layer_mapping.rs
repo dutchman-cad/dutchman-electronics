@@ -101,6 +101,55 @@ impl LayerMap {
         self.0.iter().any(|(source, _)| source == name)
     }
 
+    /// The role that the mapping gives this layer: that of the last entry with its name, else of the
+    /// last one with its purpose and side.
+    pub fn role_of(&self, layer: &Layer) -> Option<&str> {
+        let last = |matches: &dyn Fn(&str) -> bool| {
+            let mut entries = self.0.iter().rev();
+            entries.find(|(source, _)| matches(source))
+        };
+        last(&|source| source == layer.name)
+            .or_else(|| last(&|source| purpose_matches(source, layer)))
+            .map(|(_, role)| role.as_str())
+    }
+
+    /// Whether the mapping draws this layer: it gives it a role, and not one that leaves it out.
+    pub fn draws(&self, layer: &Layer) -> bool {
+        self.role_of(layer)
+            .is_some_and(|role| !matches!(role_kind(role), Some((LayerKind::Other, _))))
+    }
+
+    /// The entries with the file's own name where the user's name for a layer was given, and only
+    /// the last entry for each layer. An unknown name is an error. `listed` is the listing without
+    /// a mapping.
+    pub fn checked(&self, listed: &[crate::LayerListing]) -> Result<LayerMap, ReadError> {
+        let mut checked = LayerMap::default();
+        for (name, role) in &self.0 {
+            if purpose_source(name).is_some() {
+                checked.0.push((name.clone(), role.clone()));
+                continue;
+            }
+            // A name the user gave a layer counts when one layer alone has it.
+            let mut shown = listed
+                .iter()
+                .filter(|row| row.user_name.as_ref() == Some(name));
+            let own = match (shown.next(), shown.next()) {
+                _ if listed.iter().any(|row| row.name == *name) => name,
+                (Some(row), None) => &row.name,
+                _ => {
+                    let all: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
+                    return Err(ReadError::Invalid(format!(
+                        "layer mapping: no layer named {name}; available layers: {}",
+                        all.join(", ")
+                    )));
+                }
+            };
+            checked.0.retain(|(earlier, _)| earlier != own);
+            checked.0.push((own.clone(), role.clone()));
+        }
+        Ok(checked)
+    }
+
     /// Resolves every override before objects are read. Copper numbers are one-based stack order.
     /// Purpose entries apply first, in order, to every layer of that purpose (and side) that no
     /// entry names by name; then name entries, in order. So a name entry wins over a purpose
@@ -311,6 +360,23 @@ mod tests {
         assert_eq!(result[0].1.kind, LayerKind::Other);
         assert_eq!(notes.len(), 2);
         assert!(map.resolve(&[], &mut notes).is_err());
+    }
+
+    #[test]
+    fn the_role_of_a_layer_is_that_of_its_name_before_its_purpose() {
+        let map = LayerMap::parse(
+            "Mech 13=none\npurpose:Courtyard=silkscreen-top\npurpose:CourtyardBottom=mask-top\n\
+             Mech 2=mask-top\nMech 2=copper-1",
+        )
+        .unwrap();
+        let layers = mechanical();
+        let roles: Vec<_> = layers.iter().map(|l| map.role_of(l)).collect();
+        assert_eq!(
+            roles,
+            [Some("none"), Some("mask-top"), Some("copper-1"), None]
+        );
+        let drawn: Vec<_> = layers.iter().map(|l| map.draws(l)).collect();
+        assert_eq!(drawn, [false, true, true, false]);
     }
 
     /// Two courtyards and an assembly layer, as a board with Altium mechanical layer types has.

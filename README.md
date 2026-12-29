@@ -261,7 +261,7 @@ the new file. A very long list of messages is cut short and says how many more t
 |---|---|
 | `--notes` | Also writes every note to `FILE.notes.json`, here `board.kicad_pcb.notes.json` |
 | `--strict` | Writes nothing if anything would be lost |
-| `--layer NAME=ROLE`, `--layer-map FILE` | For an ODB++ job, gives a layer another role, as for `read` ([layer mapping](docs/layer-mapping.md)) |
+| `--layer NAME=ROLE`, `--layer-map FILE` | Gives a layer another role, as for `read`; the rest of the board stays as it is ([layer mapping](docs/layer-mapping.md#what-convert-keeps)) |
 | `--force` | Replaces the output, its KiCad project file, its 3D model files, and its notes file (with `--notes`) if they already exist; without it we stop and name them |
 | `--board NAME`, `--project FILE`, `--entry NAME` | Choose the board, the project, or the file inside a ZIP, as for `read` |
 
@@ -398,7 +398,8 @@ of a through pad. Moving pad copper to another copper face moves its mask openin
 with it; moving it to a drawing role removes its automatic opening. Physical drills
 and their original plating remain even when pad artwork is switched off. A drawn
 pad on a non-copper layer gains no automatic opening when mapped to copper.
-Inner copper still requires `--copper all`. Mapping supports Altium, KiCad, Gerber sets, and tscircuit.
+Inner copper still requires `--copper all`. Mapping supports Altium, KiCad, Gerber sets,
+tscircuit, Eagle XML, IPC-2581, and ODB++.
 
 The host supplies these same per-read command-line options. `info --json`
 advertises `read_options.layer` (repeatable, `layer=role`) and

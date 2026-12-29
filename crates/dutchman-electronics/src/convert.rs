@@ -95,8 +95,8 @@ options:
   --layer NAME=ROLE
                    read a layer as another one, such as F.Fab=silkscreen-top, or leave it out,
                    such as User.1=none; repeat it for more layers. The `layers` command lists
-                   the names. Only layers with a role are converted then, but an IPC-2581
-                   board keeps its other drawings
+                   the names. The whole board is converted, and only what is on the named
+                   layers moves
   --layer-map FILE a file with one NAME = ROLE on each line
   --help           print this help
 

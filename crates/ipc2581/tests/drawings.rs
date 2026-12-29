@@ -218,16 +218,21 @@ fn a_plain_read_has_none_of_it() {
 fn a_mapping_keeps_the_other_drawings_of_a_design() {
     let map = LayerMap::parse("F.Fab=silkscreen-top").unwrap();
     let out = Ipc2581.read_for_design(C.as_bytes(), &map).unwrap();
-    let fab = out.board.layers.iter().find(|l| l.name == "F.Fab").unwrap();
-    assert_eq!(fab.kind, LayerKind::Silkscreen);
-    for name in [
-        "F.Fab",
-        "B.Fab",
-        "F.Courtyard",
-        "User.Drawings",
-        TOP,
-        BOTTOM,
-    ] {
+    // The drawings of the mapped layer are on the silkscreen, and the layer itself is as it was.
+    let plain = design(C).board;
+    let fab = plain.layers.iter().position(|l| l.name == "F.Fab").unwrap();
+    assert_eq!(out.board.layers[fab], plain.layers[fab]);
+    assert!(on(&out.board, "F.Fab").is_empty());
+    let silk = plain
+        .layers
+        .iter()
+        .find(|l| l.kind == LayerKind::Silkscreen && l.side == Some(Side::Top))
+        .unwrap();
+    assert_eq!(
+        on(&out.board, &silk.name).len(),
+        on(&plain, &silk.name).len() + on(&plain, "F.Fab").len()
+    );
+    for name in ["B.Fab", "F.Courtyard", "User.Drawings", TOP, BOTTOM] {
         assert!(!on(&out.board, name).is_empty(), "{name}");
     }
 }

@@ -328,7 +328,7 @@ pub fn list_layers_mapped(
     let format = format_of(&input.path, head)?;
     #[cfg(feature = "gerber")]
     if format.id() == "gerber_x2" {
-        return crate::gerber_set::layers(&input.path, &input.bytes)
+        return crate::gerber_set::layers(&input.path, &input.bytes, mapping)
             .and_then(|l| mapped((format.id(), l)));
     }
     #[cfg(feature = "tscircuit")]
@@ -1068,44 +1068,31 @@ fn read_design_board(
     input: &Input,
     selection: &Selection<'_>,
 ) -> Result<board_model::ReadOutcome, String> {
-    // A design file also keeps the courtyards, drawings, and package outlines of an IPC-2581 board,
-    // with a mapping too.
+    // A design file also keeps what a package leaves out, and a mapping changes only what is on the
+    // layers it names. Each reader says what it keeps.
+    let none = board_model::LayerMap::default();
+    let mapping = selection.layer_map.unwrap_or(&none);
     #[cfg(feature = "ipc2581")]
     if format.id() == board_model::InputFormat::id(&ipc2581::Ipc2581) {
-        let none = board_model::LayerMap::default();
         return ipc2581::Ipc2581
-            .read_for_design(&input.bytes, selection.layer_map.unwrap_or(&none))
+            .read_for_design(&input.bytes, mapping)
             .map_err(|e| e.to_string());
-    }
-    if let Some(mapping) = selection.layer_map {
-        #[cfg(feature = "tscircuit")]
-        if format.id() == "tscircuit_circuit_json" {
-            return tscircuit_json::CircuitJson
-                .read_board_mapped(&input.bytes, selection.board, mapping)
-                .map_err(|e| e.to_string());
-        }
-        let mut outcome =
-            read_mapped_board(format, &input.path, &input.bytes, selection.entry, mapping)?;
-        outcome.notes.push(Note {
-            severity: Severity::Dropped,
-            message:
-                "With --layer, drawings on layers that have no role in `read` and none in the \
-                      mapping are omitted from the new file."
-                    .into(),
-        });
-        return Ok(outcome);
     }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
-            .read_design(&input.bytes, selection.board)
+            .read_design_mapped(&input.bytes, selection.board, mapping)
             .map_err(|e| e.to_string());
+    }
+    #[cfg(feature = "eagle")]
+    if format.id() == board_model::InputFormat::id(&eagle_brd::Eagle) {
+        return eagle_brd::read_for_design(&input.bytes, mapping).map_err(|e| e.to_string());
     }
     // A design file keeps what is drawn on the mechanical layers. A package shows a finished board.
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
         return altium_pcbdoc::Altium
-            .read_with_mechanical(&input.bytes)
+            .read_for_design(&input.bytes, mapping)
             .map_err(|e| e.to_string());
     }
     // `read_board` shows KiCad's texts as its STEP export does, which leaves board properties
@@ -1120,17 +1107,30 @@ fn read_design_board(
                 .map(str::to_string),
             project: input.parameters.clone(),
         };
-        return kicad_pcb::read_for_design(&input.bytes, &variables).map_err(|e| e.to_string());
+        return kicad_pcb::read_for_design_mapped(&input.bytes, &variables, mapping)
+            .map_err(|e| e.to_string());
     }
     // A design file also keeps a Gerber set's paste, drawings, and part data fields.
     #[cfg(feature = "gerber")]
     if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
-        return crate::gerber_set::read_with(
+        if mapping.0.is_empty() {
+            return crate::gerber_set::read_with(
+                &input.path,
+                &input.bytes,
+                selection.entry,
+                &gerber::read_set_for_design,
+            );
+        }
+        return crate::gerber_set::read_design_mapped(
             &input.path,
             &input.bytes,
             selection.entry,
-            &gerber::read_set_for_design,
+            mapping,
         );
+    }
+    // The other formats have nothing to add to a design.
+    if !mapping.0.is_empty() {
+        return read_mapped_board(format, &input.path, &input.bytes, selection.entry, mapping);
     }
     read_board(
         format,

@@ -536,6 +536,8 @@ struct Reader {
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
     mapped_layers: HashSet<usize>,
+    /// The layers that a layer mapping gives another role once a design is read (see [`leaves`]).
+    leaving: BTreeSet<usize>,
     nets: HashMap<i64, String>,
     tally: Tally,
     copper: Vec<CopperItem>,
@@ -837,6 +839,11 @@ impl Reader {
                 .layers
                 .get(layer)
                 .is_some_and(|l| l.kind == LayerKind::Other && annotation_layer(&l.name))
+            || self.leaving.contains(&layer)
+                && self
+                    .layers
+                    .get(layer)
+                    .is_some_and(|l| l.kind == LayerKind::Other)
     }
 
     fn all_copper(&mut self) -> usize {
@@ -2810,8 +2817,23 @@ impl Reader {
                 "pad(s) with an offset in one layer of their stack (omitted: that layer is centered as the others)",
             );
         }
+        let names: Vec<&str> = if self.leaving.is_empty() {
+            Vec::new()
+        } else {
+            self.layers.iter().map(|l| l.name.as_str()).collect()
+        };
+        // `draw_leaving` draws the pad there.
+        let drawn = |name: &str| {
+            let on = layer_list::expand(name, &names);
+            !on.is_empty()
+                && on.iter().all(|name| {
+                    self.layer_index(name)
+                        .is_some_and(|i| self.leaving.contains(&i))
+                })
+        };
         let other = |name: &str| {
             !(name.ends_with(".Cu") || name.ends_with(".Mask") || name.ends_with(".Paste"))
+                && !drawn(name)
                 && !self
                     .layer_index(name)
                     .is_some_and(|i| self.mapped_layers.contains(&i))
@@ -4496,7 +4518,16 @@ impl Reader {
             && (footprint_paste.margin.is_some() || footprint_paste.ratio.is_some());
         // KiCad opens the solder mask over a pad only on the faces whose mask the pad names
         // (`k10-mask-faces`). A drilled pad has both faces, a surface pad the one it lies on.
-        let [top_named, bottom_named] = Self::mask_faces(pad);
+        let mut mask = Self::mask_faces(pad);
+        let drawn = self.draw_leaving(
+            pad,
+            (&targets, drill.is_some()),
+            (&front, stack.as_ref()),
+            (copper_center, rotation_deg),
+            (margin.unwrap_or(self.board_mask), owner),
+            (&mut mask, &mut paste),
+        );
+        let [top_named, bottom_named] = mask;
         let mut kept = false;
         for &layer in &targets {
             // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
@@ -4613,10 +4644,101 @@ impl Reader {
             );
             self.far_paste(&targets, (plain, ratio), (sx, sy), place, owner, paste);
         }
-        if hole_only_note && !self.bare_openings(pad, &front, copper_center, rotation_deg, owner) {
+        if hole_only_note
+            && !self.bare_openings(pad, &front, copper_center, rotation_deg, owner)
+            && !drawn
+        {
             self.tally
                 .add(Severity::Dropped, "pad(s) with no copper layer and no hole");
         }
+    }
+
+    /// Draws a pad on the layers it names that a layer mapping gives another role once the design is
+    /// read: as its own shape, or as the opening it has in a mask or paste layer. The pad then has
+    /// no such opening of its own, so `mask` and `paste` lose that face. An opening on a face
+    /// without the pad's copper is drawn elsewhere (`far_mask`, `far_paste`, `bare_openings`).
+    /// True when it drew something.
+    fn draw_leaving(
+        &mut self,
+        pad: &Node,
+        (targets, drilled): (&[usize], bool),
+        (front, back): (&PadBack, Option<&PadBack>),
+        (at, rotation_deg): (Point, f64),
+        (margin, owner): (f64, Option<&str>),
+        (mask, paste): (&mut [bool; 2], &mut [(bool, Option<PadPaste>); 2]),
+    ) -> bool {
+        if self.leaving.is_empty() {
+            return false;
+        }
+        let names: Vec<&str> = self.layers.iter().map(|l| l.name.as_str()).collect();
+        let named: BTreeSet<usize> = pad
+            .child("layers")
+            .map(Node::args)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(Node::text)
+            .flat_map(|name| layer_list::expand(name, &names))
+            .filter_map(|name| self.layer_index(name))
+            .filter(|layer| self.leaving.contains(layer))
+            .collect();
+        let mut drawn = false;
+        for layer in named {
+            let Some((kind, side)) = self.layers.get(layer).map(|l| (l.kind, l.side)) else {
+                continue;
+            };
+            let face = usize::from(side == Some(Side::Bottom));
+            let grown = if matches!(kind, LayerKind::SolderMask | LayerKind::Paste) {
+                let on_face = |i: &usize| self.layers.get(*i).is_some_and(|l| l.side == side);
+                if side.is_none() || !(drilled || targets.iter().any(on_face)) {
+                    continue;
+                }
+                if kind == LayerKind::SolderMask {
+                    if let Some(named) = mask.get_mut(face) {
+                        *named = false;
+                    }
+                    PadPaste::Own(margin)
+                } else {
+                    let stated = paste.get_mut(face).and_then(|(named, stated)| {
+                        *named = false;
+                        *stated
+                    });
+                    stated.unwrap_or(PadPaste::Own(0.0))
+                }
+            } else {
+                PadPaste::Own(0.0)
+            };
+            let own = back.filter(|_| side == Some(Side::Bottom));
+            // The corner ratio of the pad is that of its front shape.
+            let ratio = match own.unwrap_or(front).shape {
+                PadShape::RoundedRectangle { radius_ratio } => Some(radius_ratio),
+                _ => None,
+            };
+            let shape = own.unwrap_or(front);
+            let size = (shape.size_x, shape.size_y);
+            let contours = far_outline(shape, ratio, size, grown).unwrap_or_else(|| {
+                self.tally.add(
+                    Severity::Dropped,
+                    "pad opening(s) that the layer mapping moves were drawn at the size of the \
+                     pad: the margin of a pad with its own outline was omitted",
+                );
+                shape.contours()
+            });
+            // These count with the pieces of the pads, as each pad can name many layers.
+            if !self.pad_room(piece_count(&contours)) {
+                self.tally.add(Severity::Dropped, PAD_PIECES_SPENT);
+                break;
+            }
+            for contour in contours {
+                drawn = true;
+                self.graphics.push(Graphic::Area {
+                    layer,
+                    contour: padshape::placed(&contour, at, rotation_deg),
+                    holes: Vec::new(),
+                    owner: self.copies.some(owner),
+                });
+            }
+        }
+        drawn
     }
 
     /// A pad with no copper and no hole is an opening in the paste and mask layers it names, and
@@ -5402,6 +5524,26 @@ fn board_variants(
     variants
 }
 
+/// Whether a mapping gives a layer another role than its own. Copper is not asked for: a read keeps
+/// all of it.
+fn leaves(layer: &Layer, mapping: &board_model::LayerMap) -> bool {
+    let own: &[&str] = match (layer.kind, layer.side) {
+        (LayerKind::Copper | LayerKind::Plane | LayerKind::Outline, _) => return false,
+        (LayerKind::Silkscreen, Some(Side::Top)) => &["silkscreen-top"],
+        (LayerKind::Silkscreen, Some(Side::Bottom)) => &["silkscreen-bottom"],
+        (LayerKind::SolderMask, Some(Side::Top)) => &["mask-top"],
+        (LayerKind::SolderMask, Some(Side::Bottom)) => &["mask-bottom"],
+        (LayerKind::Paste, Some(Side::Top)) => &["paste-top"],
+        (LayerKind::Paste, Some(Side::Bottom)) => &["paste-bottom"],
+        _ => &["none", "left-out", "mechanical"],
+    };
+    mapping
+        .role_of(layer)
+        .is_some_and(|role| !own.contains(&role))
+}
+
+/// Reads a parsed board. For a `design`, `mapping` changes no role here: the caller applies it to
+/// the finished board, and this read draws what it moves on its own layer first.
 pub(crate) fn read(
     mut root: Node,
     old: Option<&crate::kicad5::Old>,
@@ -5410,6 +5552,12 @@ pub(crate) fn read(
     design: bool,
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, board_model::ReadError> {
+    let none = board_model::LayerMap::default();
+    let (mapping, later) = if design {
+        (&none, Some(mapping))
+    } else {
+        (mapping, None)
+    };
     let absurd = crate::sexpr::limit_numbers(&mut root);
     let root = &root;
     let mut tally = Tally::default();
@@ -5490,6 +5638,12 @@ pub(crate) fn read(
     for layer in &mut with_purposes {
         layer.purpose = layer_list::purpose(&layer.name);
     }
+    let leaving = with_purposes
+        .iter()
+        .enumerate()
+        .filter(|(_, layer)| later.is_some_and(|map| leaves(layer, map)))
+        .map(|(index, _)| index)
+        .collect();
     let resolved = canonical.resolve(&with_purposes, &mut mapping_notes)?;
     let mapped_layers = resolved.iter().map(|(index, _)| *index).collect();
     for (index, target) in resolved {
@@ -5554,6 +5708,7 @@ pub(crate) fn read(
         layers,
         by_name,
         mapped_layers,
+        leaving,
         nets,
         tally,
         copper: Vec::new(),
@@ -5911,7 +6066,7 @@ pub(crate) fn read(
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
         // paste belongs. Pads that stay as they are keep it.
-        let board_model::MappedItems { kept, moved } =
+        let board_model::MappedItems { kept, moved, .. } =
             board_model::map_pad_roles_tracked_with_unplaced(
                 &mut r.copper,
                 &mut r.graphics,

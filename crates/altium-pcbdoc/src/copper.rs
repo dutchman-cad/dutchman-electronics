@@ -427,6 +427,9 @@ pub(crate) struct CopperLayers {
     mapped: std::collections::BTreeMap<u8, usize>,
     /// Whether the objects on mechanical, drill, and paste layers are read as drawings.
     mechanical: bool,
+    /// The paste layers whose pads are read as drawings, because a layer mapping
+    /// gives the layer another role once a design is read (see [`Self::draw_named`]).
+    pads_drawn: std::collections::BTreeSet<u8>,
     /// The keepout areas met so far, when the read keeps a design (see `mechanical`).
     pub(crate) keepouts: Vec<Keepout>,
     /// The indexes in `layers` of the stack's copper that has no side and no position.
@@ -661,6 +664,7 @@ impl CopperLayers {
             net_copies: NameCopies::default(),
             mapped: Default::default(),
             mechanical: false,
+            pads_drawn: Default::default(),
             keepouts: Vec::new(),
             unplaced,
             original_layers: Vec::new(),
@@ -674,6 +678,60 @@ impl CopperLayers {
     /// Reads the objects on mechanical, drill, and paste layers as drawings from here on.
     pub(crate) fn draw_mechanical(&mut self) {
         self.mechanical = true;
+    }
+
+    /// Whether the file has a layer of this name, used or not.
+    pub(crate) fn has_layer_named(&self, name: &str) -> bool {
+        self.names.iter().flatten().any(|n| n == name)
+    }
+
+    /// Reads the objects on the layers that `mapping` draws and that a design leaves out: copper that
+    /// the stack does not have, and the pads on a paste layer that gets another role. Each is on its
+    /// own layer, and the mapping moves it once the board is read. What is on a solder mask is an
+    /// opening of it in every read, and needs no layer here.
+    pub(crate) fn draw_named(&mut self, mapping: &board_model::LayerMap) {
+        for number in 0..=MAX_LAYER_NUMBER {
+            let named = self.names.get(usize::from(number));
+            if number == layer_number::KEEPOUT_NUMBER || !matches!(named, Some(Some(_))) {
+                continue;
+            }
+            let mech = self.mech(number);
+            let layer = Layer {
+                name: self.name(number),
+                kind: LayerKind::Other,
+                side: mech.and_then(|m| m.side),
+                position: None,
+                purpose: mech.map(|m| LayerPurpose::from_words(&m.kind)),
+                pair: None,
+                counts: None,
+            };
+            if !mapping.draws(&layer) {
+                continue;
+            }
+            if let Some(side) = layer_number::paste_side(number) {
+                let own = match side {
+                    Side::Top => "paste-top",
+                    Side::Bottom => "paste-bottom",
+                };
+                if mapping.role_of(&layer) != Some(own) {
+                    self.pads_drawn.insert(number);
+                }
+                continue;
+            }
+            if layer_number::solder_mask_side(number).is_some() {
+                continue;
+            }
+            // As in `apply_mapping`: a name that a layer of the board has does not also mean
+            // an unused layer.
+            if self.is_drawing(number)
+                || self.index_of(number).is_some()
+                || self.layers.iter().any(|l| l.name == layer.name)
+            {
+                continue;
+            }
+            let index = self.add(number, layer);
+            self.mapped.insert(number, index);
+        }
     }
 
     /// Whether an area on this layer is a drawing.
@@ -695,13 +753,15 @@ impl CopperLayers {
         layer_number::paste_side(number).filter(|_| self.mechanical)
     }
 
-    /// Whether a pad on this layer is read as a drawing. A pad on a paste layer is not: no board
-    /// of ours shows whether Altium changes its size by an expansion. A pad on a solder mask
-    /// layer is an opening instead (see [`pads`]).
+    /// Whether a pad on this layer is read as a drawing. A pad on a paste layer is not, unless a
+    /// layer mapping moves that layer: no board of ours shows whether Altium changes its size by an
+    /// expansion. A pad on a solder mask layer is an opening instead (see [`pads`]).
     fn draws_pads(&self, number: u8) -> bool {
         self.mechanical
             && !self.mapped.contains_key(&number)
-            && (layer_number::overlay_side(number).is_some() || self.is_drawn_mechanical(number))
+            && (layer_number::overlay_side(number).is_some()
+                || self.is_drawn_mechanical(number)
+                || self.pads_drawn.contains(&number))
     }
 
     pub(crate) fn apply_mapping(

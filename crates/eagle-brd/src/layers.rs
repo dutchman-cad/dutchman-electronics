@@ -9,7 +9,8 @@ pub(super) struct Prepared {
     pub(super) ids: Vec<u8>,
     pub(super) listed: Vec<LayerListing>,
     /// The layers that only document something and that no mapping changes: their drawings are
-    /// kept, on a mechanical or fabrication layer of the same name.
+    /// kept, on a mechanical or fabrication layer of the same name. For a design, also the layers
+    /// that we draw only because the mapping gives them another role.
     pub(super) drawings: BTreeSet<usize>,
     pub(super) mapped: BTreeSet<usize>,
 }
@@ -67,10 +68,13 @@ impl Inventory {
         }
         Ok(())
     }
+    /// `mapping` changes the roles now. `later` is a mapping that applies to the finished board:
+    /// what it moves is drawn on its own layer first.
     pub(super) fn prepare(
         self,
         ids: &[u8],
         mapping: &LayerMap,
+        later: Option<&LayerMap>,
         out: &mut ReadOutcome,
     ) -> Result<Prepared, ReadError> {
         let mut order = ids.to_vec();
@@ -238,6 +242,25 @@ impl Inventory {
             drawings.remove(&i);
             if let Some(l) = out.board.layers.get_mut(i) {
                 *l = target;
+            }
+        }
+        for (i, layer) in out.board.layers.iter().enumerate() {
+            let draws = later.is_some_and(|map| match layer.kind {
+                LayerKind::Other => map.draws(layer),
+                // A copper layer that the stack does not have.
+                LayerKind::Copper => layer.position.is_none() && map.draws(layer),
+                // The paste of the pads is a rule of theirs, unless it goes to another layer.
+                LayerKind::Paste => map.role_of(layer).is_some_and(|role| {
+                    let own = match layer.side {
+                        Some(Side::Top) => "paste-top",
+                        _ => "paste-bottom",
+                    };
+                    role != own
+                }),
+                _ => false,
+            });
+            if draws {
+                drawings.insert(i);
             }
         }
         Ok(Prepared {
