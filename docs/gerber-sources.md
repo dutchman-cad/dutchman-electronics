@@ -243,7 +243,14 @@ Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
 keep-out layer, which many programs use for the board outline. So it is our choice to take such a
 file as the outline, by its name alone, and only when no attribute, job file entry, other file name,
 or layer mapping gives the set an outline and there is one `.gko` file without a role. A note says
-so and how to change it. Its lines are then read as those of a `.gm1`.
+so and how to change it. Its lines are then read as those of a `.gm1`. A `.gko` file
+that gives no closed path is not taken, so it does not stop the search by shape.
+
+Gaps in an outline: the draws of a circle aperture have a width, so two path ends no farther apart
+than the narrower of the two apertures look joined in the drawing. That we close such a gap is our
+choice; no source says that a reader should. We do so for any profile file, only between ends that
+do not already close, only up to 0.2 mm, only when each end has no other end within that reach, and
+with a straight line that moves no drawn point. A note gives the number of gaps and the largest.
 
 Our CC0 Altium 26.12.2 export
 `crates/gerber/tests/boards/altium-all-features/` supplies these additional

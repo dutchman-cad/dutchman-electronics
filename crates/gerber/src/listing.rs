@@ -5,6 +5,7 @@ use board_model::{DrawnAs, LayerListing, LayerMap, ReadError, Side};
 
 pub(crate) fn mapped(
     mut listed: Vec<LayerListing>,
+    files: &[crate::SetFile],
     mapping: &LayerMap,
 ) -> Result<Vec<LayerListing>, ReadError> {
     let checked = mapping.checked(&listed)?;
@@ -63,9 +64,16 @@ pub(crate) fn mapped(
                 && crate::assemble::is_keep_out_name(&row.name)
                 && !checked.names_by_name(&row.name)
         });
+        let closes = |name: &str| {
+            files
+                .iter()
+                .any(|f| f.name == name && crate::assemble::gives_outline(&f.bytes))
+        };
         if let (Some(row), None) = (named_so.next(), named_so.next()) {
-            row.drawn_as = DrawnAs::Outline;
-            row.role_source = Some("file name".into());
+            if closes(&row.name) {
+                row.drawn_as = DrawnAs::Outline;
+                row.role_source = Some("file name".into());
+            }
         }
     }
     let bottom = listed

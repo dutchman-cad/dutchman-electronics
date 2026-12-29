@@ -82,7 +82,8 @@ called attributes (Gerber X2 and X3). Older files are only pictures.
 | Plated or unplated holes | The file says it | Read as unplated, unless the file or its name says otherwise (`-PTH` and `-NPTH`). A warning names the file |
 
 We know the file names that KiCad and Altium give, and endings such as `.gtl`. When no file is known to
-be the outline, we take a `.gko` file (the keep-out layer) for its name, else the only drawing whose lines run around all of the copper, and a note names it. If no copper layer can
+be the outline, we take a `.gko` file (the keep-out layer) for its name, else the only drawing whose lines run around all of the copper, and a note names it. Small gaps in an outline that the width of its line covers
+(at most 0.2 mm) are closed, and a note says how many. If no copper layer can
 be told from the names, nothing is converted, and the message asks you to rename the files:
 
 | Layer | Ending |

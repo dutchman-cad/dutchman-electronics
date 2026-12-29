@@ -370,7 +370,7 @@ pub fn set_layers_mapped(
             }
         }
     }
-    listing::mapped(result, mapping)
+    listing::mapped(result, files, mapping)
 }
 
 /// The `.FileFunction` of an artwork file that a mapping gives this role.
