@@ -59,9 +59,9 @@ copper text, and round or slotted holes without plating. See the [element and fi
   circles, rectangles, ovals, or evenly rounded rectangles, we can instead use a common circular
   ring that still surrounds the drill. Each larger layer keeps its complete copper, with the same
   net and port, so the union adds no copper beyond the source. An ordinary read and a conversion
-  join these elements into one pad again when copper, mask, and paste permit it. Unsupported pad
-  kinds keep the previous output, with one note per reusable pad kind naming its pad paths and
-  differing sides. Solder mask and paste use the existing policy.
+  join these elements into one pad again when copper, mask, and paste permit it. Any other pad
+  gets the shape that is right on the most layers. Pads that lose the same copper share one note,
+  which names the pads and the layers that differ.
 - **A knockout text** stays a text that can be edited. The other program draws it in its own letters and
   chooses the size of the box, and a note says so.
 - The line spacing of a text with one line is not reported as lost.

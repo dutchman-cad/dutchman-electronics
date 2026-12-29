@@ -42,8 +42,8 @@ fn fallback_names_the_pad_and_each_differing_side_once() {
     let mut value = document();
     let layers =
         &mut value["boards"]["b"]["footprints"]["fp"]["pads"]["plated"]["padstack"]["layers"];
-    // Polygon copper with a gap cannot be a single gap-free plated-hole outline. Leave the
-    // existing fallback in place, with one note for this pad kind rather than one per side.
+    // Polygon copper with a gap cannot be a single gap-free plated-hole outline. The pad gets
+    // one shape for all layers, with one note for this pad kind rather than one per side.
     let ring = |diameter: f64| {
         json!({"state":"shape", "shape":{"type":"custom", "operations":[{
             "op":"union", "region":{"outer":[{"curve":{"type":"circle", "center":{"x":0,"y":0}, "radius":diameter/2.0}}],
@@ -66,10 +66,15 @@ fn fallback_names_the_pad_and_each_differing_side_once() {
     let notes: Vec<_> = encoded
         .notes
         .iter()
-        .filter(|n| n.message.starts_with("Plated pad "))
+        .filter(|n| {
+            n.message
+                .starts_with("The copper of this plated pad differs")
+        })
         .collect();
     assert_eq!(notes.len(), 1, "{:?}", encoded.notes);
-    assert!(notes[0].message.contains("/pads/plated"));
+    assert!(!notes[0].message.contains("/pads/"));
+    let at_pad = |path: &String| path.contains("/pads/plated/");
+    assert!(notes[0].field_paths.iter().all(at_pad));
     assert!(notes[0].message.contains("top:"));
     assert!(notes[0].message.contains("bottom:"));
     assert_eq!(notes[0].field_paths.len(), 2);

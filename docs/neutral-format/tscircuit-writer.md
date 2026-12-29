@@ -604,13 +604,13 @@ inside their common copper, provided it leaves a positive ring around the round 
 whole slot. We check centered convex shapes analytically, without an outward chord tolerance.
 Each layer then keeps its full source shape over that ring. For example, 2.0 mm top, 1.5 mm
 inner, and 3.0 mm bottom circles with a 0.9 mm drill use a 1.5 mm plated pad, plus 2.0 mm top
-and 3.0 mm bottom surface copper. The net and port stay the same. Equal padstacks keep their
-existing bytes. Solder mask and paste retain their existing policy.
+and 3.0 mm bottom surface copper. The net and port stay the same. A pad with one shape on all
+layers is not affected, and neither are solder mask and paste.
 
-**What the note says.** Unsupported layer differences keep the existing fallback. One note
-per reusable pad kind names its pad paths and every differing side, with the source and written
-shape and size. Uniform padstacks keep their existing notes. A gap or disconnected copper
-retains the existing conservative fallback when a common ring cannot be established.
+**What the note says.** A layer difference that no ring can hold, such as copper with a gap, gets
+the shape that is right on the most layers. The note names every layer that differs, with the shape
+and size in the source and in the file. Pads that lose the same copper share one note, which lists
+their paths.
 
 **Copper that reaches too far.** On a layer that differs, the written copper may be larger than its
 own. So we look at everything of another net on that layer: pads, vias, tracks, copper regions,
