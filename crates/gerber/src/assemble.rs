@@ -505,6 +505,8 @@ pub(crate) fn read_set(
     // Layer files that could not be read and whose names do not tell their role: each could be
     // the outline.
     let mut unread: Vec<String> = Vec::new();
+    // Whether a file that its name or the job file calls the outline could not be read.
+    let mut profile_unread = false;
     for (at, name, kind) in kinds {
         match kind {
             Ok(kind) => read.push(Read {
@@ -524,6 +526,10 @@ pub(crate) fn read_set(
                 if layer && filename_function(name).is_none() && job_function(name).is_none() {
                     unread.push(name.to_string());
                 }
+                let called = job_function(name)
+                    .map(|f| f.function.clone())
+                    .or_else(|| filename_function(name));
+                profile_unread |= called.is_some_and(|f| matches!(role(&f), Some(Role::Profile)));
                 notes.add(Severity::Warning, format!("{name} was omitted: {e}"));
             }
         }
@@ -550,6 +556,8 @@ pub(crate) fn read_set(
     let mut found: Option<(String, LayerFile, usize)>;
     // Whether it is, so that only its edge is read.
     let mut edge_alone = false;
+    // A keep-out file (`.gko`) that is taken as the outline.
+    let mut keep_out: Option<(String, LayerFile)>;
     let mut by_role: BTreeMap<String, (Role, &str, &mut LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
     let mut netlists: Vec<(&str, &Netlist)> = Vec::new();
@@ -715,6 +723,36 @@ pub(crate) fn read_set(
                 names(&unsure_drills)
             ),
         );
+    }
+    // The keep-out layer, which many programs use for the outline. Its name alone counts only when
+    // no file is known to be the outline, and when there is one such file.
+    keep_out = None;
+    if !by_role.contains_key("profile") && !profile_unread {
+        let mut named_so = no_role.iter().filter(|name| is_keep_out_name(name));
+        let one = match (named_so.next(), named_so.next()) {
+            (Some(name), None) => files.iter().find(|f| f.name == *name),
+            _ => None,
+        };
+        if let Some(f) = one {
+            no_role.retain(|other| *other != f.name);
+            match layer::read_profile_in_set(&f.bytes, &mut set_budget) {
+                Ok(file) => keep_out = Some((f.name.clone(), file)),
+                Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
+            }
+        }
+    }
+    if let Some((name, file)) = &mut keep_out {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "we read {name} as the board outline: no file says that it is the outline, and \
+                 we took it for its name alone (.gko, the keep-out layer, which many programs use \
+                 for the outline), with the closed paths inside it as cutouts; to change this, \
+                 give another file the role with --layer FILE=outline, or leave this one out with \
+                 --layer {name}=none"
+            ),
+        );
+        by_role.insert("profile".into(), (Role::Profile, name.as_str(), file));
     }
     // Old sets name their outline in many ways. When no file is known to be it, a drawing that runs
     // around all copper of the board can be nothing else.
@@ -2918,6 +2956,13 @@ pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
             .to_string()
     };
     Some(fields.split(',').map(str::to_string).collect())
+}
+
+/// Whether a file is named as the keep-out layer (`.gko`, any case). The name is no statement that
+/// it is the outline: see where it is used.
+pub(crate) fn is_keep_out_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("gko"))
 }
 
 #[cfg(test)]

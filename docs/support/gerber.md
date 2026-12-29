@@ -126,6 +126,10 @@ it has, and why.
 
 ## A set without a named outline
 
+A `.gko` file (the keep-out layer, which many programs use for the outline) is taken as the outline
+by its name when no attribute, job file entry, other file name, or layer mapping gives one, and there
+is one such file without a role. A warning says so and names the `--layer` option that changes it.
+
 When no file name tells which file is the outline, we find it by its shape and name it in a warning.
 Only its outer edge is taken from such a file; the warning counts the closed paths inside it that were
 not read as cutouts. When a file that could be the outline cannot be read, none is chosen.

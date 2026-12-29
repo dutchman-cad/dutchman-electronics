@@ -237,6 +237,13 @@ Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
 | `-F_Silkscreen` / `-B_Silkscreen`, `.gto` / `.gbo` | Top / bottom silkscreen |
 | `-F_Paste` / `-B_Paste`, `.gtp` / `.gbp` | Paste, left out with a note |
 | `-Edge_Cuts`, `.gm1` | Outline |
+| `.gko`, when no other file is the outline (below) | Outline |
+
+`.gko` is not from that export, and no file says what it means: it is a naming convention for the
+keep-out layer, which many programs use for the board outline. So it is our choice to take such a
+file as the outline, by its name alone, and only when no attribute, job file entry, other file name,
+or layer mapping gives the set an outline and there is one `.gko` file without a role. A note says
+so and how to change it. Its lines are then read as those of a `.gm1`.
 
 Our CC0 Altium 26.12.2 export
 `crates/gerber/tests/boards/altium-all-features/` supplies these additional
