@@ -663,6 +663,12 @@ fn read_with_options(
                     ) {
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;
+                    } else if matches!(key, "slThermalIsolate" | "slThermalsForVias") {
+                        // Without a value, the pour says what it lacks.
+                        if let Some(value) = a.get("value") {
+                            rules.insert(key.to_string(), value.to_string());
+                        }
+                        used = true;
                     } else {
                         // Not written as a rule, but the least width of a pour's zone.
                         // One without a value is not used.
@@ -1093,6 +1099,7 @@ fn read_with_options(
             let lost = std::mem::take(&mut out.board.pours).len();
             out.board.pour_notes.clear();
             out.board.zone_settings.notes.clear();
+            out.board.zone_settings.pads.clear();
             note(
                 &mut out.notes,
                 Severity::Info,

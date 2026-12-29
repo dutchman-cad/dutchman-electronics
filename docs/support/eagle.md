@@ -51,10 +51,9 @@ We approximate missing pad diameters as 1.5 times drill and report the count.
 Rounded corners and octagon dimensions follow our saved-file interpretations;
 independent physical measurements remain pending. Mirrored (bottom-side) parts
 are checked against the track ends their pads connect to. We compute signal polygon fills from their saved boundaries, widths, ranks,
-isolation, and supported clearance rules, as described below. We conservatively use the largest saved
-copper clearance for obstacles, with a note. Hatch pours become solid fills, and
-thermal contacts become solid connections with warnings; their complete geometry
-is unmeasured. Unsupported styles and failed fills receive omission notes.
+isolation, thermal reliefs, and supported clearance rules, as described below. We conservatively use the largest saved
+copper clearance for obstacles, with a note. Hatch pours become solid fills. Thermal
+contacts that we have not measured become solid connections with warnings. Unsupported styles and failed fills receive omission notes.
 The [pour regressions](../../crates/eagle-brd/tests/copper.rs) cover clearances,
 net connections, orphan islands, ranks, and failure isolation. We count wires
 or SMDs outside the active stack.
@@ -178,7 +177,7 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
 | `pour="hatch"` outside a signal, on copper | We draw solid copper. One Warning names the part or the board, the layer, the place, the line width, and the spacing of the first ten polygons and counts the rest ([what is unknown](../eagle/format-notes.md#hatched-copper-of-no-signal)). |
 | `pour="cutout"` and other styles | We omit the polygon with a Dropped note, also a `pour="cutout"` polygon on copper outside a signal or in a package, which is no copper. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
-| `thermals` | Connections are solid. For enabled or absent thermals, a Warning reports missing reliefs when same-net pads or vias touch the final fill. The six CC0 pours have no such contacts, so their enabled switch does not verify relief geometry. `no` keeps solid connections. |
+| `thermals` | Unless the polygon or the pad says `no`, pads of the pour's net get the design rule's gap (`slThermalIsolate`) and four spokes along the X and Y axes ([thermal reliefs](../eagle/format-notes.md#thermal-reliefs)). Vias join solidly when `slThermalsForVias` is 0. Turned pads, pads with a hole that are long or offset, and other via settings stay solid, with a counted Warning. |
 | `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
 | `orphans` | `no` removes islands without same-net copper contact, with a counted Dropped note; `yes` keeps them. Without the attribute, versions 6, 7, and 9.0 to 9.6 remove them as the program's exports do, version 8 removes them by assumption, and 9.7 and later keep them ([Islands of a pour](../eagle/format-notes.md#islands-of-a-pour)). |
 | Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
@@ -188,10 +187,8 @@ we retain necessary patches of earlier fill with a Warning naming their net,
 layer, area, and location. Those pours stay fixed copper so a refill cannot cut
 the neck. If the bounded check cannot finish, we retain the earlier fill for that
 net and warn. Other solid zones keep the pen's minimum width. Unobstructed pours
-keep their exact copper geometry. Thermal reliefs remain solid with their existing
-warnings; the
-[thermal screening](../eagle/format-notes.md#thermal-relief-evidence-still-missing)
-does not establish enough geometry to draw spokes.
+keep their exact copper geometry. [Thermal reliefs](../eagle/format-notes.md#thermal-reliefs)
+are cut before the pen is fitted.
 
 Unavailable layers and failed or over-budget pour operations receive omission
 notes. A missing board outline receives a Warning because clipping is unavailable.
@@ -211,7 +208,9 @@ for rule details and the separate STEP area comparison.
 - Solid pours leave out corners and narrow copper that their saved round pen cannot reach, in every
   version we read, with an Info note where the version is unmeasured. We keep the neck patches that are
   needed to keep an earlier connection and report their places; those pours stay fixed copper
-  ([circular fill pens](../eagle/format-notes.md#circular-fill-pens)). Thermal reliefs are still solid.
+  ([circular fill pens](../eagle/format-notes.md#circular-fill-pens)).
+- Pads in a pour of their own net get thermal reliefs
+  ([the rule and what it leaves solid](../eagle/format-notes.md#thermal-reliefs)).
 - A large dense pour is read faster, with the same result.
 - A finished silkscreen layer that is not chosen is reported as an unread layer, not as broken geometry.
 

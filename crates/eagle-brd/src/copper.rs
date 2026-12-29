@@ -70,13 +70,10 @@ pub(super) fn count_unkept(tag: &str, a: &Attrs, unkept: &mut Unkept) {
             lost("line(s) with a saved line style drawn solid: the line style was omitted");
         }
     }
-    // Nor does one explain these three. A pour joins its pads solidly, whatever they save.
+    // Nor does one explain these two. A pour takes a pad's thermal switch into account.
     if matches!(tag, "pad" | "smd") {
         if a.contains_key("first") {
             lost("pad(s) saved with a first mark: the mark was omitted");
-        }
-        if a.contains_key("thermals") {
-            lost("pad(s) with a thermal setting of their own: the setting was omitted");
         }
     }
     if tag == "text" && a.contains_key("distance") {
@@ -983,6 +980,7 @@ impl Saved {
                 / 100.0;
         // Through pads left with their outer shape inside, and the inner rings made.
         let mut unruled = 0usize;
+        let mut thermal_pads = BTreeMap::new();
         let mut rings = 0usize;
         let mut looked_at = crate::PlacedItems::default();
         let mut named_missing = 0usize;
@@ -1349,6 +1347,17 @@ impl Saved {
                             .or_default() += 1;
                     }
                     count_unkept(tag, a, &mut unkept);
+                    let quarters = rotation / 90.0;
+                    thermal_pads.insert(
+                        index,
+                        super::pour::thermal::Pad {
+                            turned: (quarters - quarters.round()).abs() > 1e-6,
+                            off: a.get("thermals").is_some_and(|v| v == "no"),
+                            unmeasured: through
+                                && a.get("shape").is_some_and(|v| v == "long" || v == "offset"),
+                            octagon: oct,
+                        },
+                    );
                     out.board.copper.push(item);
                 }
             }
@@ -1424,7 +1433,9 @@ impl Saved {
                 ),
             );
         }
-        super::pour::draw(self.pours, ids, rules, self.pour_settings, &mut copied, out)?;
+        let mut pour_settings = self.pour_settings;
+        pour_settings.pads = thermal_pads;
+        super::pour::draw(self.pours, ids, rules, pour_settings, &mut copied, out)?;
         unused_signals(&self.signals, out);
         Ok(())
     }
