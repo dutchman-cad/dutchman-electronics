@@ -1205,5 +1205,5 @@ work safeguards, not limits on ordinary board sizes.
 
 | Source | Note |
 |---|---|
-| `board-format/crates/dutchman-board-format-tscircuit/src/plated.rs` | `target.feature_dropped`: unsupported layer differences keep the previous fallback copper. One note per reusable pad kind names the pad paths, differing sides, source shapes, and written shapes. Uniform pads keep their existing notes. |
+| `board-format/crates/dutchman-board-format-tscircuit/src/plated.rs` | `target.feature_dropped`: a layer difference that Circuit JSON cannot hold. Pads that lose the same copper share one note, which names the pads, the differing layers, and the source and written shapes. Pads with one shape on all layers keep a note per layer. |
 | `crates/tscircuit-json/src/layered.rs` | Ordinary reads and design reads combine a plated hole with its surface copper into one pad when the copper and openings allow it. Incompatible mask or paste still receives the existing separate-pad note. |

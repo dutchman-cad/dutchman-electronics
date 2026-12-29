@@ -50,7 +50,7 @@ pub(super) fn contains(outer: &Shape, inner: &Shape) -> Option<bool> {
 
 /// The largest centered circle inside every shape, leaving a positive ring around the drill.
 /// This supplies a base when none of the source shapes fits inside all the others. A slot must
-/// fit inside the circle too; otherwise the existing fallback keeps its output and notes.
+/// fit inside the circle too; otherwise the pad gets one shape for all layers, and a note.
 pub(super) fn circle<'a>(
     shapes: impl Iterator<Item = &'a Shape>,
     profile: &DrillProfile,

@@ -633,8 +633,8 @@ pub(super) fn wall_layers(
     copper.through(&Padstack::default(), bottom, joined)
 }
 
-/// One loss note per reusable pad kind, naming the pad and every side that differs. Repeated
-/// placements of the same footprint are gathered by the writer with their occurrence count.
+/// One loss note per pad, whose text names every side that differs and whose paths name the pad.
+/// The text holds no path, so the writer gathers pads with the same loss into one note.
 pub(super) fn explain(
     why: &BTreeMap<String, String>,
     (copper, bottom): (&Copper, bool),
@@ -684,7 +684,8 @@ pub(super) fn explain(
             "target.feature_dropped",
             Stage::Encode,
             format!(
-                "Plated pad {path} keeps the existing fallback copper; differing sides: {}",
+                "The copper of this plated pad differs between layers in a way that Circuit JSON \
+                 cannot hold: {}",
                 details.join("; ")
             ),
         );
