@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 //! Pours keep `mdCopperDimension` from the edge of each outline line, not from its middle
 //! ("Distance to the board's edge" in docs/eagle/format-notes.md). The boards are small
 //! hand-made ones with numbers of our own.
