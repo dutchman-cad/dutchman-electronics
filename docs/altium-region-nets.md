@@ -135,13 +135,22 @@ every object. `CONNECTSTYLE` is
 | Pad connection | `PolygonConnect` rule, `CONNECTSTYLE` | Yes: `Relief`, `Direct`, and `NoConnect` | `thermal.mode` | `connect_pads`, plain, `yes`, or `no` |
 | Relief gap and spoke width | `AIRGAPWIDTH` and `RELIEFCONDUCTORWIDTH` of that rule | Yes | `thermal.gap`, `thermal.spoke_width` | `thermal_gap`, `thermal_bridge_width` |
 | Spoke count | The same rule, `RELIEFENTRIES` | Yes | `thermal.spoke_count` | No token; a note says it is left out |
-| Spoke angle | The same rule, `POLYGONRELIEFANGLE` | No: our boards all have `90 Angle` | None | None |
+| Spoke angle | The same rule, `POLYGONRELIEFANGLE` | Yes, exactly `90 Angle` as 90 degrees; other or missing values stay unknown | `thermal.spoke_angle` on the zone | `thermal_bridge_angle` on eligible round pads; a note names a zone whose round pads could not all keep it |
 | Minimum width | The polygon record, `NECKWIDTHTHRESHOLD` with `REMOVENECKS=TRUE` | Yes; with `FALSE` there is none | `min_width` | `min_thickness` |
 | Island removal and the smallest island | The polygon record, `REMOVEDEAD`, `REMOVEISLANDSBYAREA`, and `AREATHRESHOLD` | Yes | `island_removal` | `island_removal_mode`, `island_area_min` |
 
 The KiCad writer writes a pour with saved copper as a zone only when it has the clearance, the
 minimum width, and the pad connection ([why](neutral-format/kicad-writer.md#saved-fills-and-a-refill)).
 A pour that lacks one of them is written as its saved copper.
+
+We keep the spoke angle on the neutral zone, without assigning it to pads. When writing KiCad,
+we assign it to a round pad only when all relief zones of its net that contain its center and
+share a copper layer state the same angle. The pad must have round copper on the zone's layer,
+and its written turn must be a whole quarter turn within 0.000001 degrees. A pad's own relief
+or spoke angle keeps its values. Other shapes keep their usual KiCad angle.
+At 90 degrees, round pads keep straight spokes; without that token, KiCad uses diagonal spokes
+when it fills them again. The angle turns with the pad, so we leave other pad turns unassigned
+until we have measured them.
 
 `pour-settings` shows the five fields. Six of its pours have one shape and differ in one setting each,
 with necks and islands on both sides of the limits:
@@ -173,7 +182,7 @@ These fields stay unread, and each needs a test board:
 | The order of overlapping pours (`POURINDEX`) | Two overlapping pours on two nets, filled in a stated order, then in the other |
 | Which Width rule a neck width takes | One pour with Obey Rules on, on a board with several Width rules |
 | A small piece with a pad of the net | One pour with a pad in a piece smaller than the area limit |
-| Spoke angle | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
+| A spoke angle other than `90 Angle` | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
 | Spoke count | Two copies of one pour that differ only in the number of spokes |
 | The order of two clearance rules | Two clearance rules with stated gaps, and the same board with their priorities swapped |
 | A connect rule by kind of object | One pour with a rule that gives surface pads, through-hole pads, and vias different connections |
@@ -204,3 +213,25 @@ all pads turned as Altium draws them. That gave 996.793 on the top and 1189.800 
 
 No net of these boards loses a connection by a refill. A loose track in a pour, as in pour 8, is joined
 by it.
+
+We check the cause-specific own-net refill note against the exact zone. Added copper must stay
+inside its outline and beside its own-net tracks and vias on that layer. Track reach is half
+its width plus zone clearance; via reach is half its layer diameter plus the thermal gap.
+An unknown gap authorizes only the via disc. Pads authorize no added copper.
+
+For lost saved fill, we count the refill and the written pads and vias of the same net and
+layer as present copper, without subtracting drills. Altium saves spoke ends under a pad to
+its center; KiCad stops them at its edge. We use only pad shapes the acceptance check already
+outlines; unknown shapes authorize nothing.
+
+KiCad rounds the corners of a fill with half the minimum width as the radius, and a gap around a
+square corner of another net with the clearance as the radius. We allow what these two settings
+take away or add at a corner, plus 0.005 mm for different chords. Lost copper must be that close
+to the refill or own-net pad/via edges; copper added beyond reach must be that close to the reach
+or saved-fill edges. Outside the zone outline we allow only KiCad's whole nanometers. We prove each whole strip piece, subdividing to
+0.002 mm when needed; sample points cannot authorize an area. A vanished thin neck away from
+remaining copper and turned thermal spokes stay `wrong`. Missing notes, distant additions,
+and ambiguous zone matches also stay `wrong`.
+
+The proof and its work bounds are in
+[the acceptance check](neutral-format/kicad-acceptance.md#refilling-gaps-beside-own-net-tracks-and-vias).

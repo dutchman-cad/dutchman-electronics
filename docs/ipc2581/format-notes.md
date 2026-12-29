@@ -378,3 +378,29 @@ the same `PinRef`:
   turn of 180 degrees less the rotation. The first back parts we measured were at 90 and 270 degrees,
   where both numbers agree, so this was read wrong for every other turn.
 - Two pads of `k10-oval-drills` meet no pin by either rule. We have no explanation, and read no pad from a pin.
+
+## Revision B
+
+We measured these differences in our CC0 exports under `crates/ipc2581/tests/twins`;
+that folder's README files hold the export commands, hashes, and source measurements. We use neither the
+IPC-2581 standard nor its schema. Against a revision C twin, a revision B file
+
+- says `revision="B"`, with the same namespace;
+- has a `Step` without `type`. We accept that in revision B only, and any type other than `BOARD` in neither;
+- has no `geometryUsage` on a `Set`. The `NonstandardAttribute` named `TEXT` marks a text in both;
+- has **no `Location` in a `SlotCavity`** (`tests/twins/k10-oval-drills.B.mm.xml`): the file does not say where a
+  slotted hole is. Nothing else in it does, so the slot is left out and the note says why;
+- has `level="3"` on `FunctionMode`, no `stackupStatus`, and no `DictionaryFillDesc`;
+- puts the `AssemblyDrawing` of a back part directly in its `Package`, where revision C has an
+  `OtherSideView` around it, and leaves out the back part's `Outline`;
+- leaves out the surface finish: its `Spec` and the `COATING_TOP` and `COATING_BOTTOM` layers;
+- writes `_` in a name for each character that is no letter, digit, dot, or hyphen: `Top_assembly`, `REF__`.
+
+Everything else that we read is the same: profile, layers, stack, padstacks, copper, holes, masks, paste,
+silkscreen, parts, BOM, and nets.
+
+We keep revision C's existing `geometryUsage="TEXT"` note counting. For revision B,
+we count `NonstandardAttribute` records named `TEXT` on layers whose drawings we
+read. An unplaced revision B slot receives a note explaining the missing location;
+we do not infer a slot position from another record. Other revisions remain unsupported.
+These observations describe the recorded exports, not general revision compliance.

@@ -29,6 +29,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
+
+from kicad_refill import OWN_NET_REFILL_NOTE, addition_only, own_net_additions
 
 COLUMNS = ('loads', 'nets', 'stackup', 'outline', 'drills', 'tracks', 'vias', 'pads', 'mask',
            'paste', 'zones', 'refill', 'texts', 'drawings', 'parts', 'connections', 'shorts',
@@ -2080,6 +2083,7 @@ class Losses:
                       if not (LONE_NOTE.match(note.get('message', ''))
                               or IN_PIECES in note.get('message', '')
                               or REFILL_NOTE in note.get('message', '')
+                              or note.get('message') == OWN_NET_REFILL_NOTE
                               or SOURCE_SHORT.match(note.get('message', ''))
                               or UNKNOWN_NET.match(note.get('message', ''))
                               or self.EVERY_VIA.fullmatch(path))}
@@ -4509,10 +4513,28 @@ def opened_nets(written, refilled):
             if count > written['nets'].get(net, 0)}
 
 
-def compare_refill(written, refilled, probe=None, original=None, named=None, opened=None):
+def refill_additions(board_id, board, notes, written, refilled):
+    """We supply the existing board facts to the separate own-net refill proof."""
+    geometry = SimpleNamespace(
+        children=children, value=value, xy=xy, Outline=Outline, arc_through=arc_through,
+        net_name=net_name, copper_name=copper_name, zone_layers=zone_layers,
+        without_zones=without_zones, never_filled=never_filled, neutral_outline=neutral_outline,
+        off_edges=off_edges, file_outline=file_outline, file_pad=file_pad,
+        copper_layers=copper_layers, part_frame=part_frame, ParseError=ParseError,
+        zone_fills=zone_fills, TOLERANCE=TOLERANCE, CHORD_PAIR=CHORD_PAIR,
+        MOST_FILL_EDGES=MOST_FILL_EDGES)
+    return own_net_additions(board_id, board, notes, written, refilled, geometry)
+
+
+def compare_refill(written, refilled, probe=None, original=None, named=None, opened=None,
+                   additions=None):
     """The copper of each net on each layer as we saved it, and as KiCad fills it again.
 
-    A difference is a note, not a fault, for one reason only: KiCad leaves out copper narrower
+    A bounded difference beside own-net tracks and vias needs the exact zone's Altium
+    note and the containment proof in `refill_additions`, including own-net pad/via copper
+    and the measured edge allowance.
+
+    Another difference can be a note: KiCad leaves out copper narrower
     than a zone's minimum width, and cuts round clearances as chords. The difference then needs a
     note that names the zones (`named`, from `refill_zones`), and a fill that leaves out only
     narrow copper and adds none (`beyond_narrow`). `probe` gives the board filled again with the
@@ -4541,10 +4563,21 @@ def compare_refill(written, refilled, probe=None, original=None, named=None, ope
             continue
         (area, pieces), (new_area, new_pieces) = union_of(outlines), union_of(again)
         allowed = REFILL_SHARE * area + AREA_TOLERANCE
-        if abs(new_area - area) <= allowed and new_pieces == pieces:
-            continue
         text = (f'{label}: {new_area:.3f} mm2 in {new_pieces} piece(s), saved '
                 f'{area:.3f} mm2 in {pieces}')
+        added = (additions or {}).get((layer, net))
+        if added and added[2]:
+            zones, problem, _ = added
+            if problem:
+                cell.wrong.append(f'{text}; {problem}')
+            else:
+                cell.noted.append(f'{text}; refill differs only inside the zone outline beside '
+                                  f'its own-net tracks and vias, allowing pad/via coverage '
+                                  f'and edge rounding; '
+                                  f'a note names {", ".join(zones)}')
+            continue
+        if abs(new_area - area) <= allowed and new_pieces == pieces:
+            continue
         if original is not None and source_fills is None:
             board = original()
             source_fills = {} if board is None else fills_by_net(board)
@@ -5952,8 +5985,10 @@ def check_board(kicad, name, source, work):
 
         # The reader's notes are among those of the document.
         named = refill_zones(board_id, board, notes.get('kicad_document', []) + notes['kicad'])
+        additions = refill_additions(board_id, board,
+                                     notes.get('kicad_document', []) + notes['kicad'], written, kept)
         return compare_refill(written, kept, refill_finer, original, named,
-                              lambda: opened_nets(count(pcb), count(saved)))
+                              lambda: opened_nets(count(pcb), count(saved)), additions)
 
     def texts():
         user = user_layers(kept, board)

@@ -1,0 +1,13 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+The test constructs a Circuit JSON board in memory using the vendored definitions.
+The board is 20 by 10 mm, 1.6 mm thick, with four copper layers.
+Pad 1 is at the origin with a 0.9 mm plated drill and a 1.5 mm common ring.
+Surface copper sharing port p has a 2.0 mm diameter on top and 3.0 mm on bottom.
+With uncovered mask, both reads return one pad with those outer sizes.
+With the surface pads covered, their mask differs from the existing plated-hole
+opening policy, so both reads retain three pads and the existing warning.
+
+The same board with a pad of no part, port, or number: a 1.5 mm ring with ID h and a 2.0 mm top
+surface pad. With the ID h/top or h/top/1 the two are one pad, 2.0 mm on top and 1.5 mm on the
+bottom. With the ID other/top they stay two.

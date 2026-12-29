@@ -52,6 +52,7 @@
 mod aperture;
 mod assemble;
 mod component;
+mod courtyard_mapping;
 mod design;
 mod design_mapping;
 mod drill;
@@ -370,7 +371,9 @@ pub fn set_layers_mapped(
             }
         }
     }
-    listing::mapped(result, files, mapping)
+    let mut result = listing::mapped(result, files, mapping)?;
+    courtyard_mapping::listing(&mut result, mapping);
+    Ok(result)
 }
 
 /// The `.FileFunction` of an artwork file that a mapping gives this role.
@@ -484,11 +487,12 @@ fn read_set_by_roles(
     let job = job_of(entry, &files);
     // What applies to the finished board of a design: all this read does with those files is to
     // draw them.
-    let plan = if design {
+    let mut plan = if design {
         design_mapping::plan(entry, &files, job.as_ref(), &effective)?
     } else {
         design_mapping::Plan::default()
     };
+    courtyard_mapping::plan(&files, &effective, &mut plan)?;
     // Files whose polarity the job file states: a mapping leaves that as it is.
     let job_polarity: std::collections::BTreeSet<String> = job
         .into_iter()

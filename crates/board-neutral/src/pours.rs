@@ -347,11 +347,13 @@ fn thermal(thermal: b::PourThermal) -> n::Thermal {
             gap,
             spoke_width,
             spoke_count,
+            spoke_angle,
         } => {
             out.mode = n::ThermalMode::Relief;
             out.gap = Some(gap);
             out.spoke_width = Some(spoke_width);
             out.spoke_count = Some(spoke_count);
+            out.spoke_angle = spoke_angle;
         }
         b::PourThermal::Spokes { gap, spoke_width } => {
             out.mode = n::ThermalMode::Relief;

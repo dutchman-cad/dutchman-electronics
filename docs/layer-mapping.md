@@ -52,6 +52,25 @@ We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
 at 1 at the top. `none`, `left-out`, and `mechanical` omit artwork; Gerber drills
 also accept `plated-holes` and `unplated-holes`. Mask artwork becomes openings.
 Mapping artwork to copper adds no net, plating, or automatic mask opening.
+For IPC-2581, ODB++, and Gerber, `courtyard`, `courtyard-top`, and
+`courtyard-bottom` explicitly keep artwork as courtyard drawings. The first
+assigns no side; the others assign the requested face. We keep the source
+geometry and mark the destination as `LayerKind::Other` with purpose `Courtyard`.
+These are drawings for a design file, with no copper, mask, or silkscreen role.
+An ordinary read without these entries stays the same. A later `none` entry
+still omits the artwork, including a layer whose original purpose was courtyard.
+
+For Gerber we keep the file's original attributes during the read and apply
+its courtyard destination afterward. This preserves the set's pad and net
+interpretation and allows courtyard drawings beside a legend of the same side.
+We do not infer a courtyard from an unknown file function or a file name.
+The geometry comes from the same bounded drawing readers already used for
+these formats: the CC0 exports cited above, [IPC-2581 drawings](support/ipc2581.md),
+[ODB++ documentation layers](odbpp/format-notes.md#documentation-layers), and
+[Gerber drawings](support/gerber.md). Assigning a purpose is a user choice,
+not an additional format fact. The `courtyard_mapping` tests in each reader
+check the unchanged export geometry and the destination side.
+
 A mask mapped to another role takes its openings along: as openings to the other
 face, else as filled areas. In an IPC-2581 board and an ODB++ job, we know which vias are
 covered from the mask layers, so that follows them too, and is unknown, with a note, where a

@@ -33,6 +33,10 @@ pub(crate) fn mapped(
                 row.name
             )));
         }
+        // A courtyard has no Gerber file function; `courtyard_mapping` names it afterwards.
+        if LayerMap::courtyard_side(role).is_some() {
+            continue;
+        }
         let function: Vec<String> = crate::function_of(role)?
             .split(',')
             .map(str::to_string)

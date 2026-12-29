@@ -31,6 +31,49 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 0.001
 }
 
+#[test]
+fn straight_spokes_stay_on_the_zone_until_kicad_writes_its_round_pads() {
+    // The fixture README places a round GND pad inside each designed pour.
+    let mut source = read("pour-settings.PcbDoc");
+    let doc = convert(&source);
+    let board = &doc.boards["board"];
+    assert!(board
+        .zones
+        .values()
+        .all(|zone| { zone.thermal.as_ref().unwrap().spoke_angle == Some(90.0) }));
+    assert!(board
+        .footprints
+        .values()
+        .flat_map(|f| f.pads.values())
+        .all(|pad| {
+            pad.padstack
+                .thermal
+                .values()
+                .all(|t| t.spoke_angle.is_none())
+        }));
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let text = String::from_utf8(written.bytes).unwrap();
+    assert_eq!(text.matches("(thermal_bridge_angle 90)").count(), 9);
+    assert!(!written
+        .notes
+        .iter()
+        .any(|note| note.field_paths.iter().any(|path| {
+            path.starts_with("/boards/board/zones/") && path.ends_with("/thermal/spoke_angle")
+        })));
+
+    for pour in &mut source.pours {
+        if let Some(board_model::PourThermal::Relief { spoke_angle, .. }) = &mut pour.thermal {
+            *spoke_angle = None;
+        }
+    }
+    let unknown =
+        dutchman_board_format_kicad::encode(&convert(&source), &Budget::default(), false).unwrap();
+    assert_eq!(
+        text.replace(" (thermal_bridge_angle 90)", ""),
+        String::from_utf8(unknown.bytes).unwrap()
+    );
+}
+
 /// The corners of a zone's boundary, which has only straight edges.
 fn corners(zone: &n::Zone) -> Vec<(f64, f64)> {
     let [region] = zone.boundary.as_slice() else {
