@@ -305,6 +305,16 @@ fn copper_that_differs_between_layers_keeps_its_hole() {
     trip.keeps(page(10.0, 12.0), round_2, long, 2, [1.2, 1.2, 0.6]);
     // U2 is on the bottom side: the rectangle is on top, and the inner layers keep the circle.
     trip.keeps(page(25.0, 22.0), long, round_2, 2, round_2);
+
+    // Pad 4 has rounded corners on three layers and a trapezoid on the back, which no surface pad
+    // over a hole can be: the back is named as lost. The copper layers are 3 to 6 of the document.
+    let at = page(40.0, 12.0);
+    let (points, hole) = trip.drawn(at);
+    let got = area(&points);
+    assert!(near(got, 3.0627), "{got}");
+    assert!(round(hole, 0.8), "{hole:?}");
+    assert_eq!(trip.lost_at(at), ["/padstack/layers/layer-6"]);
+    assert!(trip.in_chords());
 }
 
 #[test]
