@@ -113,11 +113,36 @@ warning counts the pads. Two-layer boards are not affected.
 
 Not measured, so an assumption until a test board shows it:
 
-- Square, octagon, and long pads are also round inside, with the same diameter rule.
-  We requested a test board. An offset pad's inner ring, too, lies around the drill, not
-  around the middle of its outer shape.
+- An offset pad's inner ring lies around the drill, not around the middle of its outer
+  shape.
 - A saved diameter below the inner rule also takes the rule, as vias do.
 - Fusion and Eagle 9.7 do the same as 9.2.2. They do for vias.
+
+RAMBo 1.3L (CC BY-SA 3.0, saved by Eagle 6.5.0; see the provenance log) shows that square,
+octagon, and long pads are round inside too, by the same rule. It also shows the outer
+layers. Its outer rules are 0.25, 12mil, and 12mil on both sides, so each ring is the drill
+plus 2 x 0.3048 mm:
+
+| Shape | Drill, mm | Saved, mm | Drawn on GTL and GBL, mm | Ring by the outer rule, mm |
+|---|---|---|---|---|
+| Round | 1.016 | none | 1.626 | 1.626 |
+| Round | 2.2 | none | 2.809 | 2.810 |
+| Round | 0.7 | 1.27 | 1.311 | 1.310 |
+| Octagon | 0.95 | 1.55 | 1.560 | 1.560 |
+| Octagon | 0.95 | 1.6764 | 1.676 | 1.560 |
+| Long | 1.016 | none | 1.626 wide, 3.251 long | 1.626 |
+| Long | 1.397 | none | 2.007 wide, 4.013 long | 2.007 |
+
+So a pad's outer diameter is the larger of the saved one and drill + 2 x clamp(drill x
+`rvPadTop`, `rlMinPadTop`, `rlMaxPadTop`), and a long pad's length follows from that
+diameter. We use this for boards saved before 9.7. From 9.7 on, we keep a saved diameter, as
+we do for vias, and use the rule only where none is saved.
+
+Not measured, so an assumption: a ring between the two limits (the inner rings and the vias
+do follow the ratio), and Eagle 9.7 and Fusion. The model holds one size for both sides, so
+a pad has the top rule's ring; where the bottom rule differs or is missing, a warning counts
+the pads. Without a readable top rule, a pad without a diameter gets 1.5 times its drill,
+with a note.
 
 ## Signal copper and placed pads
 
@@ -155,8 +180,8 @@ Electronics test boards add the long pad, which we read as an oval (see
 
 Tiny AVR Programmer, Qwiic Joystick, and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not
-supply a resolved size. We approximate these as 1.5 times drill and count that
-assumption in an Info note. Each through pad is one pad on a layer that
+supply a resolved size. They get the ring of the outer rule ("Pad rings" above), and an
+Info note counts them. Each through pad is one pad on a layer that
 stands for all copper, as in the other readers, with a round plated drill.
 
 OpenLog, Qwiic Joystick, and LiPo Fuel Gauge signal polygons contain only vertex
@@ -395,8 +420,9 @@ mvStopFrame=1, mdSmdStop=0mil, mvCreamFrame=0, minimum/maximum cream frames
 (0.1016 mm) except LiPo Fuel Gauge, 2.5mil (0.0635 mm). These files cannot
 establish what dimension mvStopFrame multiplies: the equal clamp determines
 the result. We use that result with a counted Info assumption. Unequal bounds
-remain unmeasured and are noted rather than extrapolated. Negative frames and
-frames over 10 mm are rejected with a counted note.
+are read by the rule in "Stop frames that differ by pad" below. Negative
+frames, frames over 10 mm, and a minimum above the maximum are rejected with a
+counted note.
 
 WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, and RedBot save a 20mil
 (0.508 mm) mlViaStopLimit; Qwiic Joystick, LiPo Fuel Gauge, MicroMod ESP32,
@@ -417,6 +443,32 @@ Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
 through pads). Cream switches describe paste; they do not change mask. No thermals,
 first, or alwaysstop attributes occur on these pads.
+
+### Stop frames that differ by pad
+
+When `mlMinStopFrame` is below `mlMaxStopFrame`, each mask opening grows past
+each edge of its pad by `mvStopFrame` times the smaller side of the pad, kept
+between the two bounds.
+
+We measured this in the mask Gerber files that a maker published beside an
+Eagle board (see the [provenance log](../provenance-log.md)), with a multiplier
+of 0.2 and bounds of 0.0762 and 0.1016 mm. Surface pads show all three cases,
+within 0.006 mm: a smaller side of 0.3 mm gives 0.076 mm (the minimum), 0.44 mm
+gives 0.088 mm, 0.5 mm gives 0.1 mm, and 0.54 mm and larger give 0.102 mm (the
+maximum).
+
+Drilled pads and open vias there reach only the maximum, on the size of their
+finished ring. That the multiplier takes the ring's diameter below the maximum
+is our assumption, and a counted Info note names the drilled pads and open vias
+where it matters. A `long` or `offset` pad is as wide as its diameter, so that
+is its smaller side.
+
+The maximum is the board's value: a via that reaches it keeps no value of its
+own. A hole without a pad gets it too. No measurement shows what Eagle does
+there, and a note says so. A pad with `stop="no"` stays covered, and a via with
+a drill up to `mlViaStopLimit` stays covered unless it is `alwaysstop="yes"`.
+Our [hand-written board](../../crates/eagle-brd/tests/written-boards/mask-stop/README.txt)
+tests these cases.
 
 ### Paste of each pad
 
@@ -596,22 +648,18 @@ Attribute handling and the limits of this reconstruction:
   `mdPadVia`, `mdViaVia`, and `mdCopperDimension` are present in f06's saved
   designrules (mil-valued lengths). We conservatively use the largest saved
   copper clearance for every obstacle, and inset the board, including its
-  cut-outs, by `mdCopperDimension` when present. This can remove more copper
+  cut-outs, by `mdCopperDimension` when present
+  ([Distance to the board's edge](#distance-to-the-boards-edge)). This can remove more copper
   than a pair-specific rule would. Package copper without a signal association
   is treated as an obstacle.
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
   Solid is implemented; a requested hatch is rendered solid with a Warning
   identifying the missing grid orientation and origin evidence. The spacing
-  attribute alone does not settle those choices. A `cutout` polygon is not
-  applied: none of our test boards shows what Fusion removes for one, so a
-  Dropped note says that a pour may cover the area that it should leave free. Other
-  pour styles are omitted with a Dropped note.
-- `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
-  establish any spoke geometry (see the fixture audit below). We connect
-  same-net pads and vias solidly and warn only when such a shape intersects
-  the final fill. Tracks alone, remote contacts, and contacts removed by
-  clipping or clearance subtraction do not trigger that warning.
-  `thermals="no"` requests solid connections and needs no such warning.
+  attribute alone does not settle those choices. A `cutout` polygon of a signal
+  takes copper out of the pours of its layer ([Polygon cutouts](#polygon-cutouts)).
+  Other pour styles are omitted with a Dropped note.
+- `thermals`: unless the polygon says `thermals="no"`, pads of its own net get the
+  reliefs of [Thermal reliefs](#thermal-reliefs).
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
   for this reader uses smaller ranks first (1–6, absent rank treated as 1),
   subtracts only strictly higher-priority other-net polygons, and drops
@@ -683,8 +731,11 @@ What a zone says, and where each value comes from:
   zone uses a smaller width derived from a neck, `msWidth`, or a track.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
   as in our fill.
-- Pad connections: solid, as in our fill, also when the polygon asks for thermal
-  reliefs, whose gap and spokes are not established (a Warning says so).
+- Pad connections: thermal reliefs with the design rule's gap, four spokes at 90 degrees,
+  and twice the polygon's width, or solid where the polygon or the file gives no relief.
+  A pad that differs carries its own setting: its spoke width, or a solid connection. A
+  pad under two polygons that need different widths takes the narrower one, and an Info
+  note says so. See [Thermal reliefs](#thermal-reliefs).
 - Islands: removed as in our fill, see [Islands of a pour](#islands-of-a-pour).
 - Priority: the smaller rank first, as in our fill. No test board shows the order of
   ranks.
@@ -777,17 +828,16 @@ via positions, and pads outside the pours. Changing only `pour="solid"` to
 `pour="hatch"` in each of the six saved boards checks the disclosed solid
 fallback; these modified inputs do not measure Fusion's hatch geometry.
 
-These boards cannot establish spoke count, width, orientation, thermal
-isolation behavior, or differences between pad and via reliefs. The saved
-slThermalIsolate value does not supply those missing observations. No board
-in this comparison requests hatch, so grid orientation, origin, and the
-relationship between spacing and line pitch also remain unmeasured. We keep
-the solid fallback for both features, as required when a fact is missing;
-we do not infer a grid or spokes from another program's convention.
+The boards of this audit cannot establish spoke count, width, orientation, thermal
+isolation behavior, or differences between pad and via reliefs;
+[Thermal reliefs](#thermal-reliefs) rests on another board. No board in this comparison
+requests hatch, so grid orientation, origin, and the relationship between spacing and line
+pitch also remain unmeasured. We keep the solid fallback for hatch, as required when a fact
+is missing; we do not infer a grid from another program's convention.
 Synthetic XML tests check fallback disclosure and contact detection only;
 they are not independent evidence of Eagle's rendered geometry. A measured
-Fusion export with a connected pad/via and a hatch variant is needed before
-these fallbacks can be replaced.
+Fusion export with a connected pad or via and a hatch variant is still needed to check
+the relief rules on Fusion's own output.
 
 ### Hatched copper of no signal
 
@@ -893,7 +943,7 @@ What we carry from `designrules` and `classes`, and why we take each to mean wha
 | Saved | Carried as | Evidence |
 |---|---|---|
 | `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`, `mdPadVia`, `mdViaVia`, `mdSmdPad`, `mdSmdVia`, `mdSmdSmd` | Copper clearance between the two kinds of object in the name. When all nine are one value, one rule for the whole board | f12's README.txt lists all nine, at 0.2 mm, in a rule set it calls "clearances" |
-| `mdCopperDimension` | Distance from copper to the board's edge | f12's README.txt, 0.5 mm in the same list |
+| `mdCopperDimension` | Distance from copper to the board's edge. When the board has polygons, we add half the width of the widest outline line ([below](#distance-to-the-boards-edge)) | f12's README.txt, 0.5 mm in the same list |
 | `class` with its `name` and `number`, and `class` on a `signal` | A net class and its nets. Class 0, which holds every other net, is left out | The file itself: the signal names the class by its number. Our boards have only class 0, so a small hand-made board tests the others |
 
 When the clearances differ or some are zero, each stays a rule for its two kinds of object, and
@@ -1259,41 +1309,92 @@ The requested read-only timing comparison against a932f9a36 remains blocked by
 the refused build. Supplied converter timings include packaging and are not a
 substitute for reader timings. We do not claim the 25% runtime limit has passed.
 
-### Thermal relief evidence still missing
+### Thermal reliefs
 
-We found no spoke construction in the reader. Its current warning is accurate:
-we connect contacts solidly, and per-pad thermal switches are reported as omitted.
-The following limited checks do not justify changing that fallback.
+We measured how a board's Gerber files draw the pads under a pour of their own net. The
+source is one openly licensed board with the maker's Gerber files of the same revision
+(see [the provenance log](../provenance-log.md), 2026-12-29). Under a polygon with thermals on:
 
-We sampled export copper at one-degree steps around circular contacts with
-explicit positive diameters, at the saved radius plus half `slThermalIsolate`.
-Counts below are contact-layer samples, so one through pad can occur on both
-faces. Four evenly spaced copper intervals are only spoke candidates; neighboring
-tracks can also cross this ring. An empty ring does not establish a thermal gap.
+1. The gap around the pad's copper on that layer is `slThermalIsolate`, whatever the
+   polygon's own `isolate` is.
+2. Four spokes cross the gap through the pad's center, along X, and along Y.
+3. On a pad with a hole, a spoke is twice the polygon's width, at most half the drill.
+4. On a surface pad, a spoke is twice the polygon's width, at most half the pad's smaller
+   side, and never narrower than the polygon's width.
+5. Vias join solidly when `slThermalsForVias` is 0.
+6. `thermals="no"` on a pad, or on the polygon, joins solidly.
 
-| Saved version | Four-spoke pad candidates | Ambiguous pad rings | Empty pad rings | Solid via rings | Empty via rings | Same-net SMD positions with shape unmeasured |
-|---|---:|---:|---:|---:|---:|---:|
-| 6.1 | 4 | 0 | 0 | 0 | 0 | 58 |
-| 6.6.0 | 0 | 0 | 0 | 0 | 0 | 12 |
-| 7.2.0 | 0 | 0 | 32 | 0 | 0 | 32 |
-| 7.6.0 | 0 | 42 | 0 | 0 | 0 | 233 |
-| 7.7.0 | 0 | 352 | 0 | 0 | 0 | 1001 |
-| 9.5.2 | 0 | 27 | 27 | 9 | 9 | 396 |
-| 9.6.2 | 0 | 0 | 6 | 0 | 0 | 15 |
+The board never reaches the lower limit of rule 4 on a pad with a hole. We apply it there
+too, because no line that the pen draws is narrower than the pen. This is our assumption.
 
-The 6.1 candidates have polygon width 0.3048 mm and isolate 0.381 mm. Their
-spokes lie near 0°, 90°, 180°, and 270°; the ring estimates widths of
-0.6080–0.6457 mm. Twice the polygon width is a hypothesis, not an implemented
-rule. The observed pad turns are multiples of 90°, so these cases cannot tell
-whether the spokes follow a pad's arbitrary rotation. The exports checked save
-`slThermalIsolate=10mil` (0.254 mm) and `slThermalsForVias=0`; we have no controlled
-variation of either and no observed `mlThermalIsolate` relation. The sampling
-radius assumes a gap; it does not measure that gap independently.
+These cases are not measured, so they stay solid, and a Warning counts them by reason:
 
-Before drawing reliefs we still need independently measured pad-edge gaps and
-spoke widths, non-right-angle pad turns, SMD perimeter measurements, derived
-via diameters, inner-layer exports, overlapping reliefs, and useful variations
-of polygon width, isolate, thermals, and the thermal rules. Per-pad switches
-need separate checks.
-The solid and empty via rings alone cannot establish a via policy. We leave all
-thermal fallbacks and their warnings in place until those relations are established.
+- pads turned by other than a multiple of 90 degrees (the pad's turn plus the part's);
+- long and offset pads with a hole;
+- vias when `slThermalsForVias` is not 0 or is absent;
+- a missing, zero, or unreadable `slThermalIsolate`, or one above 100 mm.
+
+The round and octagon pads with a hole were measured. A square pad with a hole follows the
+same rule by assumption.
+
+We take the ring minus the spokes out of the pour before fitting the [fill pen](#circular-fill-pens).
+A spoke is drawn 0.004 mm wider than the rule, so that one as wide as the pen survives the
+fit. Other copper's clearance and the board's edge still cut spokes. When a pad is left with
+none, we keep what the rules give, and a Warning counts such pads and names the first ones.
+
+A zone says the same: a relief with the gap, four spokes at 90 degrees, and twice the
+width, with a pad's own setting where it differs. KiCad 10 keeps a spoke that is as wide
+as the zone's minimum width; we checked this by filling a board of our own again with
+`kicad-cli pcb drc --refill-zones`. The check that decides whether a polygon can be a zone
+is careful about narrow spokes, so some such pours stay fixed copper.
+
+We have no measurement of spokes on turned pads, of vias with `slThermalsForVias` set, or
+of how Eagle treats a pad under two polygons.
+
+### Polygon cutouts
+
+We measured where the copper of a pour ends around a polygon with `pour="cutout"`. The source is
+one openly licensed board with the maker's Gerber files of the same revision (see
+[the provenance log](../provenance-log.md), 2026-12-29).
+
+1. A cutout cuts every pour on its layer, whatever the signal of the cutout or of the pour, and
+   whatever the rank of the pour.
+2. Copper stops at the cutout's outline moved outward by half of the cutout's own line width. The
+   cutouts that we measured are all 0.2032 mm wide, on pours with line widths of 0.2032, 0.3048,
+   0.508, and 0.6096 mm.
+3. Thermal spokes stop there too. The maker's plot keeps a round end of a spoke up to about 0.2 mm
+   inside the cutout. We leave that out.
+4. Tracks, pads, and vias inside a cutout are not cut, and their clearances do not change.
+
+A cutout with another line width follows rule 2 by our assumption, and an Info note counts them.
+A read for a design also gives each free area as a keepout of poured copper only, so that a
+program that fills the pours again keeps it free. A `cutout` polygon that belongs to no signal (on
+the board itself or in a package) is not measured: a Dropped note counts them, and the pours may
+cover their areas.
+
+### Distance to the board's edge
+
+Eagle counts `mdCopperDimension` from the edge of the Dimension line, not from its middle. The
+board's outline, in every output, stays on the middle of the line. A pour therefore keeps
+`mdCopperDimension` plus half the line's width from the middle.
+
+We measured this on one openly licensed board with its maker's Gerber files (see the
+[provenance log](../provenance-log.md), 2026-12-29). Its outline is 0.4064 mm wide and its
+`mdCopperDimension` is 0.254 mm. On all four sides and all four copper layers, the pour copper
+is 0.254 + 0.4064 / 2 = 0.457 mm from the middle of the line, within the rounding of the plot.
+
+That board has straight outline lines of one width. These follow the same rule by assumption:
+
+- Each line of the outline counts its own half width, also arcs, cut-outs (with Dimension
+  circles), and lines that a package adds to the edge. A note says when the widths differ.
+- A width of 0 keeps `mdCopperDimension` from the line itself. A width that is below 0, above
+  10 mm, or no number counts as 0, with a note.
+- Without `mdCopperDimension`, or with 0, pours still keep half the width.
+
+A zone that KiCad fills again measures its edge distance from the middle of the edge line. We
+checked this with `kicad-cli` 10.0 on a square board of our own: with 0.4572 mm in
+`min_copper_edge_clearance`, a refill stops 0.458 mm from the middle of the edge line, whether
+that line is 0.05 or 0.4 mm wide. So the edge clearance rule of a board with polygons is
+`mdCopperDimension` plus half the widest line. The rule keeps the saved value in its fields. It
+is one number for the whole board: where the widths differ, a refill leaves more room at the
+narrower lines than our own fill does.

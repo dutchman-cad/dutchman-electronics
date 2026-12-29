@@ -41,7 +41,9 @@ fn the_fusion_pour_is_a_kicad_zone_with_its_fill() {
     assert_eq!(count("(filled_polygon "), 1, "{text}");
     assert_eq!(count("(gr_poly "), 0, "{text}");
     for token in [
-        "(connect_pads yes (clearance 0.5",
+        "(connect_pads (clearance 0.5",
+        "(thermal_gap 0.254)",
+        "(thermal_bridge_width 0.4)",
         "(min_thickness 0.2",
         "(island_removal_mode 1)",
     ] {
@@ -137,4 +139,23 @@ fn a_refill_keeps_the_edge_and_hole_distances_of_the_saved_fill() {
         rules.contains("B.Pad_Type == 'NPTH, mechanical'"),
         "{rules}"
     );
+}
+
+/// A pour of GND with a cutout in it. Written by hand.
+#[test]
+fn a_cutout_becomes_a_rule_area_that_keeps_out_poured_copper() {
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><signals><signal name="GND"><polygon width="0.2" layer="1" isolate="0.6" orphans="yes"><vertex x="0" y="0"/><vertex x="20" y="0"/><vertex x="20" y="20"/><vertex x="0" y="20"/></polygon></signal><signal name="CUT"><polygon width="0.2032" layer="1" pour="cutout"><vertex x="8" y="8"/><vertex x="12" y="8"/><vertex x="12" y="12"/><vertex x="8" y="12"/></polygon></signal></signals></board></drawing></eagle>"#;
+    let source = eagle_brd::read_for_design(xml.as_bytes(), &Default::default())
+        .unwrap()
+        .board;
+    assert_eq!(source.keepouts.len(), 1);
+    let doc = board_neutral::convert(&source, &[]).unwrap();
+    assert_eq!(doc.boards["board"].keepouts.len(), 1);
+    let budget = Budget::default();
+    let (board, _) =
+        dutchman_board_format_kicad::encode_with_project(&doc, "b.kicad_pro", &budget, false)
+            .unwrap();
+    let text = String::from_utf8(board.bytes).unwrap();
+    assert_eq!(text.matches("(copperpour not_allowed)").count(), 1);
+    assert!(text.contains("(tracks allowed)"), "{text}");
 }

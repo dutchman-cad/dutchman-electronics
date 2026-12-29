@@ -1,6 +1,8 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
+mod cutout;
 mod joined;
 mod pen;
+pub(crate) mod thermal;
 use joined::batch;
 
 use super::{
@@ -95,6 +97,8 @@ pub(super) struct Settings {
     islands: Islands,
     measured_pen: bool,
     version: String,
+    pub(super) pads: thermal::Pads,
+    pub(super) walls: Walls,
 }
 impl Settings {
     pub(super) fn new(version: &str) -> Self {
@@ -102,6 +106,81 @@ impl Settings {
             islands: Islands::unsaid(version),
             measured_pen: pen::measured_version(version),
             version: version.chars().take(80).collect(),
+            pads: BTreeMap::new(),
+            walls: Walls::default(),
+        }
+    }
+}
+
+/// The pieces of the board's outline and of its holes, each with half the width of its line.
+/// Eagle counts `mdCopperDimension` from the edge of the line, and the outline is its middle.
+#[derive(Default)]
+pub(super) struct Walls {
+    pieces: Vec<(Segment, f64)>,
+    /// Pieces whose width we do not take, and count as 0.
+    bad: usize,
+}
+impl Walls {
+    pub(super) fn push(&mut self, segment: Segment, width: Option<f64>) {
+        self.bad = self.bad.saturating_add(usize::from(width.is_none()));
+        self.pieces.push((segment, width.unwrap_or(0.0) / 2.0));
+    }
+    /// The lines of one contour and the segments made of them, in the same order.
+    pub(super) fn add(&mut self, edges: &[crate::Edge], contour: &Contour) {
+        for (edge, segment) in edges.iter().zip(&contour.segments) {
+            self.push(segment.clone(), edge.width);
+        }
+    }
+    /// Half the width of the widest line.
+    pub(super) fn widest(&self) -> f64 {
+        self.pieces.iter().fold(0.0, |most, p| most.max(p.1))
+    }
+    fn differ(&self) -> bool {
+        let widest = self.widest();
+        self.pieces.iter().any(|p| widest - p.1 > SAME_POINT)
+    }
+    /// What no pour may cover along the lines that have a width: `margin` and half the width
+    /// from the middle of each. `None` when no line has one.
+    fn strips(&self, margin: f64) -> Result<Option<Area>, ReadError> {
+        let mut pieces = Vec::new();
+        let mut vertices = 0usize;
+        for (segment, half) in self.pieces.iter().filter(|p| p.1 > 0.0) {
+            // A sampled arc can lie that much inside the real one.
+            let chord = match segment {
+                Segment::Line { .. } => 0.0,
+                Segment::Arc { .. } => TOLERANCE,
+            };
+            let line = points(&Contour {
+                segments: vec![segment.clone()],
+            })?;
+            append(
+                &mut pieces,
+                &mut vertices,
+                stroke(&line, margin + half + chord)?,
+            )?;
+        }
+        if pieces.is_empty() {
+            return Ok(None);
+        }
+        batch(pieces).map(Some)
+    }
+    fn notes(&self, notes: &mut Vec<Note>) {
+        if self.bad > 0 {
+            note(
+                notes,
+                Severity::Warning,
+                format!(
+                    "Polygon fills: {} outline line(s) state a width that is not from 0 to 10 mm; we count it as 0, so pours can come too near the board's edge there",
+                    self.bad
+                ),
+            );
+        }
+        if self.differ() {
+            note(
+                notes,
+                Severity::Warning,
+                "Polygon fills: the outline's lines have different widths. Each keeps pours away by half its own width, which we measured only with one width on a board. A zone has one edge distance, that of the widest line, so filling it again in KiCad leaves more room at the narrower lines",
+            );
         }
     }
 }
@@ -143,7 +222,10 @@ struct Drawn {
     rank: u8,
     width: f64,
     isolate: f64,
-    thermals: bool,
+    /// The gap of the thermal reliefs, when the polygon asks for them and the rules give one.
+    gap: Option<f64>,
+    /// How the fill joins the pads and vias of its net, when the polygon asks for thermals.
+    joints: Vec<thermal::Joint>,
     remove_islands: bool,
     /// The area inside the pen's outer edge, before anything is taken from it.
     pen: Area,
@@ -728,10 +810,26 @@ pub(super) fn draw(
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     if saved.is_empty() {
+        unkept_settings(&settings.pads, out);
         return Ok(());
     }
     fill(saved, ids, rules, settings, copied, out)
 }
+/// Counts the pads whose own thermal setting no zone holds. A fill still honors it.
+fn unkept_settings(pads: &thermal::Pads, out: &mut ReadOutcome) {
+    let count = pads
+        .iter()
+        .filter(|(index, pad)| pad.off && !out.board.zone_settings.pads.contains_key(index))
+        .count();
+    if count > 0 {
+        note(
+            &mut out.notes,
+            Severity::Warning,
+            format!("{count} pad(s) with a thermal setting of their own: the setting was omitted"),
+        );
+    }
+}
+
 /// Whether a polygon loses its islands without a connection: as its `orphans` says, or as the
 /// program did when it says nothing.
 fn leaves_out_islands(orphans: Option<&String>, unsaid: Islands) -> bool {
@@ -811,12 +909,18 @@ fn fill(
     let mut drawn: Vec<Drawn> = Vec::new();
     let mut spent = 0usize;
     let mut grown_shapes = Grown::default();
+    let thermal_rule = thermal::Rule::new(rules);
     let checks = Work::new();
     // Only polygons that we try to fill count against the limit, not those left out by style.
     let mut attempted = 0usize;
     let mut crossings = CrossingBudget::default();
     // The board's outline clips every pour, and its crossings are counted once.
     let mut outline_checked = false;
+    let cutouts = cutout::take(&mut saved, ids, out);
+    let walls = &settings.walls;
+    walls.notes(&mut out.notes);
+    // The strips along the outline are the same for every pour.
+    let mut strips: Option<Option<Area>> = None;
     for (net, a, vertices) in saved {
         let get = |k: &str| {
             a.get(k)
@@ -859,14 +963,6 @@ fn fill(
                 Severity::Warning,
                 format!("Polygon net {}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn", short(&net)),
             ),
-            "cutout" => {
-                note(
-                    &mut out.notes,
-                    Severity::Dropped,
-                    format!("Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free"),
-                );
-                continue;
-            }
             _ => {
                 note(
                     &mut out.notes,
@@ -923,7 +1019,13 @@ fn fill(
                     check_crossings(&board, margin, &mut crossings, what)?;
                     outline_checked = true;
                 }
-                let board = board.buffer(-margin);
+                let mut board = board.buffer(-margin);
+                if strips.is_none() {
+                    strips = Some(walls.strips(margin)?);
+                }
+                if let Some(Some(strips)) = &strips {
+                    board = checked(board.difference(strips))?;
+                }
                 result = checked(result.intersection(&board))?;
             }
             let mut work = 0usize;
@@ -932,7 +1034,8 @@ fn fill(
             let remove_islands = leaves_out_islands(a.get("orphans"), unsaid);
             let mut anchors = Vec::new();
             let mut earlier = Vec::new();
-            let mut thermal_contacts = Vec::new();
+            let thermals = a.get("thermals").is_none_or(|v| v != "no");
+            let mut joints = Vec::new();
             let mut obstacle_vertices = 0usize;
             let mut anchor_vertices = 0usize;
             let mut count = || -> Result<(), ReadError> {
@@ -985,8 +1088,13 @@ fn fill(
             for (index, (item, cached)) in out.board.copper.iter().zip(&copper_bounds).enumerate() {
                 let same = item.net() == Some(net.as_str());
                 let grow = if same { 0.0 } else { isolate };
+                // A relief also reaches into the pour from a pad just outside it.
+                let near = match thermal_rule.gap {
+                    Some(gap) if same && thermals => gap,
+                    _ => grow,
+                };
                 if !on_layer(item, layer, &out.board)
-                    || !cached.is_some_and(|r| grown(r, grow + TOLERANCE).intersects(&bounds))
+                    || !cached.is_some_and(|r| grown(r, near + TOLERANCE).intersects(&bounds))
                 {
                     continue;
                 }
@@ -1007,15 +1115,20 @@ fn fill(
                 };
                 if let Some(shape) = shape {
                     if same {
-                        if a.get("thermals").is_none_or(|v| v != "no")
-                            && matches!(
-                                item,
-                                CopperItem::Pad { .. }
-                                    | CopperItem::PolygonPad { .. }
-                                    | CopperItem::Via { .. }
-                            )
-                        {
-                            thermal_contacts.push(shape.clone());
+                        if thermals {
+                            let under = thermal::Under {
+                                layer,
+                                width,
+                                pen: &result,
+                                board: &out.board,
+                            };
+                            let join = thermal_rule.join(index, &under, &settings.pads, &checks)?;
+                            if let Some((joint, cut)) = join {
+                                joints.push(joint);
+                                if let Some(cut) = cut {
+                                    append(&mut obstacles, &mut obstacle_vertices, cut)?;
+                                }
+                            }
                         }
                         if remove_islands {
                             append(&mut anchors, &mut anchor_vertices, shape)?;
@@ -1056,6 +1169,13 @@ fn fill(
             }
             if !obstacles.is_empty() {
                 result = checked(result.difference(&batch(obstacles)?))?;
+            }
+            // Thermal spokes are part of the pour, so the cutouts are taken out after them.
+            let (cut, cutout_vertices) = cutouts.cut(layer, result)?;
+            result = cut;
+            spent = spent.saturating_add(cutout_vertices);
+            if spent > TOTAL_VERTICES {
+                return Err(invalid("vertex limit of all pours together exceeded"));
             }
             let before_pen = if style == "solid"
                 && width > 0.0
@@ -1116,14 +1236,9 @@ fn fill(
                     );
                 }
             }
-            // Check the final fill: clipping, clearances, priorities, and orphan
-            // removal can eliminate a contact. Tracks do not request pad reliefs.
-            if any_meets(&result, &thermal_contacts, &checks) {
-                note(&mut out.notes,Severity::Warning,format!("Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid"));
-            }
-            Ok((result, pen, boundary, before_pen))
+            Ok((result, pen, boundary, before_pen, joints))
         }));
-        let (result, pen, boundary, before_pen) = match computed {
+        let (result, pen, boundary, before_pen, joints) = match computed {
             Ok(Ok(computed)) => computed,
             failure => {
                 let reason = match failure {
@@ -1180,7 +1295,10 @@ fn fill(
             rank,
             width,
             isolate,
-            thermals: a.get("thermals").is_none_or(|v| v != "no"),
+            gap: thermal_rule
+                .gap
+                .filter(|_| a.get("thermals").is_none_or(|v| v != "no")),
+            joints,
             remove_islands: leaves_out_islands(a.get("orphans"), unsaid),
             pen,
             boundary,
@@ -1204,7 +1322,10 @@ fn fill(
             });
         }
     }
-    zones(drawn, edge.unwrap_or(0.0), out);
+    thermal::report(&drawn, thermal_rule, &out.board, &mut out.notes);
+    let edge = edge.unwrap_or(0.0) + walls.widest();
+    zones(drawn, edge, &settings.pads, out);
+    unkept_settings(&settings.pads, out);
     Ok(())
 }
 
@@ -2324,7 +2445,7 @@ fn clearance_check(drawn: &mut [Drawn]) {
 }
 
 /// Lists the polygons that can be filled again as pours, and says why the others cannot.
-fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
+fn zones(mut drawn: Vec<Drawn>, edge: f64, pads: &thermal::Pads, out: &mut ReadOutcome) {
     drawn.retain(|d| d.pen.bounding_rect().is_some());
     equal_ranks(&mut drawn);
     refill_check(&mut drawn, &out.board, edge);
@@ -2354,14 +2475,6 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
     if count == 0 {
         return;
     }
-    let reliefs = zones.iter().filter(|(.., d)| d.thermals).count();
-    if reliefs > 0 {
-        note(
-            &mut out.board.pour_notes,
-            Severity::Warning,
-            format!("{reliefs} pour zone(s) ask for thermal reliefs, whose gap and spokes are not established; the zones join pads solidly, as the saved fill does"),
-        );
-    }
     if zones
         .iter()
         .any(|(rank, ..)| Some(*rank) != zones.first().map(|z| z.0))
@@ -2375,6 +2488,7 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
     // Highest first: the smaller rank, then the smaller outline, so that no two are equal.
     zones.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut priority = i32::try_from(count).unwrap_or(i32::MAX);
+    let mut relieved = Vec::new();
     for (_, _, outline, d) in zones {
         priority = priority.saturating_sub(1);
         let on = out
@@ -2400,7 +2514,15 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
             fill: PourFill::Solid,
             copper: d.items,
             clearance: Some(d.isolate),
-            thermal: Some(PourThermal::Solid),
+            thermal: Some(match d.gap {
+                Some(gap) if d.width > 0.0 => PourThermal::Relief {
+                    gap,
+                    spoke_width: 2.0 * d.width,
+                    spoke_count: 4,
+                    spoke_angle: Some(90.0),
+                },
+                _ => PourThermal::Solid,
+            }),
             min_width: Some(d.width),
             islands: Some(if d.remove_islands {
                 PourIslands::Remove
@@ -2409,7 +2531,19 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
             }),
             priority: Some(priority),
         });
+        if d.gap.is_some() {
+            relieved.push((2.0 * d.width, d.joints));
+        } else {
+            // A solid zone joins a pad whatever it says, so only the pad's own wish is kept.
+            let own = d
+                .joints
+                .into_iter()
+                .filter(|j| pads.get(&j.index()).is_some_and(|p| p.off))
+                .collect();
+            relieved.push((2.0 * d.width, own));
+        }
     }
+    thermal::pad_settings(&relieved, pads, out);
 }
 
 /// The area of the box around a shape, to order outlines by size.

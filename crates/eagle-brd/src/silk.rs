@@ -65,10 +65,16 @@ impl Tally {
             );
         }
         for (id, n) in self.keepouts {
+            // The pours are computed without the areas of the two copper restriction layers.
+            let poured = if matches!(id, 41 | 42) {
+                " A copper pour may cover these areas: compare them with the original board."
+            } else {
+                ""
+            };
             note(
                 &mut notes,
                 Severity::Dropped,
-                format!("{n} drawings on {} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there.", layer(id)),
+                format!("{n} drawings on {} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there.{poured}", layer(id)),
             );
         }
         for (id, n) in self.cuts {
@@ -670,7 +676,7 @@ pub(super) fn draw(
         note(
             &mut out.notes,
             Severity::Dropped,
-            format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper"),
+            format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper. They belong to no signal, and no test board shows what such a cutout removes, so a pour may cover their areas"),
         );
     }
     if twice > 0 {
