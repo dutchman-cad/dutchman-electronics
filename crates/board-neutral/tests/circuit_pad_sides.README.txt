@@ -1,0 +1,16 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+The test constructs these boards in memory; there is no third-party board file.
+All dimensions are in millimeters, with counterclockwise angles and Y up.
+The outline is (0, 0), (20, 0), (20, 10), (0, 10), 1.6 thick.
+Copper depths are 0, 0.5, 1, and 1.565, each 0.035 thick.
+J1 and pad 1 are at (4, 6); the pad belongs to SIG and has a 0.9 round drill.
+The round case has 2.0 top, 1.5 on both inner layers, and 3.0 bottom copper.
+The crossing case has 3.0 by 1.5 rectangular top copper, 2.0 round inner copper,
+and 2.0 round bottom copper. Its common ring is 1.5 across.
+The bottom case has 2.0 round top, 1.5 round inner, and 3.0 by 1.5 rectangular
+bottom copper, turned 30 degrees on the board. J1 is on the bottom.
+All cases open the mask at the copper edge on both sides.
+A 0.1-wide SIG trace touches each copper layer at its positive local X edge
+and runs 1.0 farther along that axis, turned with the pad. Losing the larger
+copper would split SIG. No case has solder paste. Every case has one connected SIG island and no shorts.
