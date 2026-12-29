@@ -256,6 +256,7 @@ pub(super) fn read(
     left_out: &BTreeSet<String>,
     artwork: &BTreeSet<usize>,
     design: bool,
+    revision: Revision,
 ) -> Result<Vec<usize>, ReadError> {
     validate_references(bytes)?;
     let component_ids: BTreeSet<String> = out
@@ -1055,6 +1056,21 @@ pub(super) fn read(
                         set_layer = layer;
                         skipped = false;
                     }
+                    // Revision B has no geometryUsage; its TEXT attribute marks the strokes.
+                    // Keep revision C's existing Set-based counting unchanged.
+                    "NonstandardAttribute"
+                        if revision == Revision::B
+                            && layer.is_some()
+                            && a.get("name").is_some_and(|n| n == "TEXT") =>
+                    {
+                        let n = losses
+                            .entry(
+                                "text records retained as strokes; font and anchor unavailable"
+                                    .into(),
+                            )
+                            .or_default();
+                        *n = n.saturating_add(1);
+                    }
                     "Pad" if layer.is_some() => {
                         let stack = a.get("padstackDefRef");
                         if stack.is_none() && empty {
@@ -1460,7 +1476,9 @@ pub(super) fn read(
                     }
                     b"SlotCavity" => {
                         if let Some(s) = slot.take() {
-                            if s.broken || !s.located {
+                            if revision == Revision::B && !s.broken && !s.located {
+                                lose(&mut losses, false, revision::UNPLACED_SLOT);
+                            } else if s.broken || !s.located {
                                 lose(&mut losses, false, UNREAD_SLOT);
                             } else if s.length <= 0.0 {
                                 *losses.entry("slot cavity shapes".into()).or_default() += 1;

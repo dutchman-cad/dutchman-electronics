@@ -21,6 +21,7 @@ pub(super) fn apply(
     }
     let rules = RoleRules {
         mapped: mapped.clone(),
+        retained_drawings: want.map.retained_drawings(&original),
         openings: openings.iter().copied().map(Some).collect(),
         // A design keeps the drawings of the layers without a role.
         keeps_drawings: (0..original.len()).filter(|_| want.design).collect(),
@@ -44,6 +45,10 @@ pub(super) fn apply(
         })
         .map(|(index, _)| index)
         .collect();
-    let mapped = MappedBoard { original, changed };
+    let mapped = MappedBoard {
+        retained_drawings: want.map.retained_drawings(&original),
+        original,
+        changed,
+    };
     settle_layers(&mut out.board, &mapped, &mut out.notes)
 }
