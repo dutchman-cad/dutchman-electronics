@@ -951,7 +951,6 @@ fn fill(
             let mut earlier = Vec::new();
             let thermals = a.get("thermals").is_none_or(|v| v != "no");
             let mut joints = Vec::new();
-            let mut cuts = Vec::new();
             let mut obstacle_vertices = 0usize;
             let mut anchor_vertices = 0usize;
             let mut count = || -> Result<(), ReadError> {

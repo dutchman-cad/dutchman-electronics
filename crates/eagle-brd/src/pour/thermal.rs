@@ -204,10 +204,7 @@ impl Rule {
                 )
                 .to_polygon()
             };
-            let spokes = batch(vec![
-                MultiPolygon(vec![arm(along.0, across)]),
-                MultiPolygon(vec![arm(across, along.1)]),
-            ])?;
+            let spokes = batch(vec![arm(along.0, across), arm(across, along.1)])?;
             cut = Some(checked(ring.difference(&spokes))?);
         }
         let joint = Joint {
@@ -361,7 +358,7 @@ pub(super) fn pad_settings(zoned: &[(f64, Vec<Joint>)], pads: &Pads, out: &mut R
         differs: bool,
     }
     let mut said: BTreeMap<usize, Said> = BTreeMap::new();
-    for (of_zone, joints) in zoned {
+    for (_, joints) in zoned {
         for joint in joints {
             if !matches!(
                 out.board.copper.get(joint.index),
