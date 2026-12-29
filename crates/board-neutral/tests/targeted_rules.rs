@@ -309,3 +309,69 @@ fn many_rules_for_a_large_class_stay_quick() {
         .count();
     assert_eq!(count, 1);
 }
+
+/// A board of `pour-clearances`, from its README.txt.
+fn pour_clearances(name: &str) -> Board {
+    let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards");
+    let file = boards.join(format!("pour-clearances-{name}.PcbDoc"));
+    altium_pcbdoc::Altium
+        .read(&std::fs::read(file).unwrap())
+        .unwrap()
+        .board
+}
+
+fn zones(board: &Board) -> (usize, Vec<String>) {
+    let doc = convert(board);
+    let encoded = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let text = String::from_utf8(encoded.bytes).unwrap();
+    let fixed = (encoded.notes.iter())
+        .filter(|n| {
+            n.message
+                .starts_with("This zone becomes fixed copper shapes")
+        })
+        .map(|n| n.message.clone())
+        .collect();
+    (text.matches("(connect_pads").count(), fixed)
+}
+
+#[test]
+fn only_the_first_clearance_rule_for_every_object_is_carried() {
+    // README.txt: 0.2 for every object comes before 0.3.
+    let doc = convert(&pour_clearances("c"));
+    let whole: Vec<_> = (doc.boards["board"].rules.values())
+        .filter(|r| r.scope == [Selector::All])
+        .filter_map(|r| match r.constraint {
+            Constraint::Clearance { min } => Some(min),
+            _ => None,
+        })
+        .collect();
+    let [min] = whole[..] else {
+        panic!("{whole:?}");
+    };
+    assert!((min - 0.2).abs() <= 0.001, "{min}");
+    let ranked = "Some design rules are omitted: a rule of the same kind, for every object";
+    assert_eq!(noted(&doc, ranked).len(), 1);
+}
+
+#[test]
+fn a_zone_stays_as_saved_when_kicad_cannot_have_a_clearance_rule_it_follows() {
+    let board = pour_clearances("c");
+    assert_eq!(zones(&board), (2, Vec::new()));
+    // KiCad would take the star for any text, so the rule for this net is left out, and so is the
+    // one below it for the class with that net. Each pour keeps another distance than one of them.
+    let mut renamed = board.clone();
+    let star = "HV*".to_string();
+    for rule in &mut renamed.design_rules {
+        if rule.target == Some(of_net("HV")) {
+            rule.target = Some(RuleTarget::Net(star.clone()));
+        }
+    }
+    for class in &mut renamed.net_classes {
+        if class.nets.remove("HV") {
+            class.nets.insert(star.clone());
+        }
+    }
+    let (kept, fixed) = zones(&renamed);
+    assert_eq!((kept, fixed.len()), (0, 1), "{fixed:?}");
+    assert!(fixed[0].contains("a clearance rule for one net or net class is left out"));
+}

@@ -182,9 +182,21 @@ fn only_the_designers_classes_are_read() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "PcbDoc") {
             let out = Altium.read(&std::fs::read(&path).unwrap()).unwrap();
-            assert!(out.board.net_classes.is_empty(), "{path:?}");
+            // README.txt, pour-clearances-a, -b, and -c: the net class POWER.
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            let expected: Vec<NetClass> = (name.starts_with("pour-clearances-"))
+                .then(|| NetClass {
+                    name: "POWER".into(),
+                    nets: ["HV", "PWR"].map(String::from).into(),
+                })
+                .into_iter()
+                .collect();
+            assert_eq!(out.board.net_classes, expected, "{path:?}");
             assert!(out.board.part_classes.is_empty(), "{path:?}");
-            assert!(notes(&out).is_empty(), "{path:?}: {:?}", notes(&out));
+            let left = expected
+                .iter()
+                .map(|_| "1 net class omitted (not supported yet)");
+            assert_eq!(notes(&out), left.collect::<Vec<_>>(), "{path:?}");
             boards += 1;
         }
     }

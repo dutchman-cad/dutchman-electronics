@@ -1389,7 +1389,8 @@ pub struct Pour {
     /// Empty for a pour of [`ZoneSettings`] that was saved without one.
     pub copper: Vec<usize>,
     /// The distance a rule of the board keeps between this pour and other nets, in mm; `None`
-    /// when the reader cannot tell which rule holds for the pour.
+    /// when the reader cannot tell which rule holds for the pour. A rule of
+    /// [`Board::design_rules`] for one net or net class that ranks higher keeps its own distance.
     pub clearance: Option<f64>,
     /// How a rule of the board joins pads of the pour's net; `None` as for `clearance`.
     pub thermal: Option<PourThermal>,

@@ -1351,6 +1351,7 @@ fn write_board(
     let nul_names = paths_of_nul_names(document);
     let apart = nets_apart(document);
     let (named, renamed) = name_nets(&apart);
+    let (named, unruled) = copper_areas::without_lost_rules(named, budget)?;
     let document: &Document = &named;
     let (id, board) = document
         .boards
@@ -1472,7 +1473,7 @@ fn write_board(
         (&mut output, &mut marks),
         &mut notes,
         &at,
-        layers.kept_angles(),
+        (layers.kept_angles(), &unruled),
     )?;
     let written = dimensions::dimensions(document, board);
     annotations.board(
