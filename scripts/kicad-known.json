@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "board": "pour-settings",
+    "column": "connections",
+    "difference": "net GND: 10 open in KiCad after a refill, 11 in the source",
+    "reason": "Altium keeps the clearance around a loose GND track in a GND pour (Pour Over Same Net Polygons Only). KiCad has no such setting, so a refill covers the track and joins it."
+  }
+]

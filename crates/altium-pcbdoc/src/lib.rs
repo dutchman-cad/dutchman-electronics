@@ -698,6 +698,10 @@ impl Altium {
                 pad_paste,
                 pours: pours.pours,
                 pour_notes: pours.notes,
+                zone_settings: board_model::ZoneSettings {
+                    notes: pours.own_notes,
+                    ..Default::default()
+                },
                 shown_names: Default::default(),
                 fabrication: Default::default(),
                 outline_width: None,

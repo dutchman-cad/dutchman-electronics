@@ -526,6 +526,14 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare(['sig']), 'right')
         self.assertEqual(compare(['GND']),
                          'wrong: zone z on sig is missing; a zone on GND is extra')
+        # Of two zones on one net, the one that is missing is the one a note names.
+        data['zones']['y'] = {'net': {'state': 'net', 'id': 'n1'}}
+        for zone in 'zy':
+            found = check.compare_zones('b', data, on(['sig']), [], check.Losses([
+                {'paths': [f'/boards/b/zones/{zone}']}])).result()
+            self.assertEqual(found['text'], f'noted: zone {zone} on sig is missing')
+        self.assertEqual(compare(['sig']), 'wrong: zone y on sig is missing')
+        del data['zones']['y']
         # A zone of several boundary regions may be several zones, on its own net only.
         noted = check.Losses([{
             'paths': ['/boards/b/zones/z/boundary'],
@@ -3085,9 +3093,12 @@ M30
                     json.dumps({'boards': {'b': board()}}))
                 (boards / f'{name}.notes.json').write_text(
                     json.dumps({'document': [], 'kicad': [], 'circuit_json': []}))
+            # The real list names boards that are not here.
+            known = folder / 'known.json'
+            known.write_text('[]')
             out = folder / 'out'
             argv = [str(SCRIPT), str(boards), str(out), '--kicad-cli', str(program),
-                    '--kicad-python', str(python), *options]
+                    '--kicad-python', str(python), '--known', str(known), *options]
             with mock.patch.object(sys, 'argv', argv), \
                     contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):

@@ -85,6 +85,8 @@ const ALTIUM_EXCEPTIONS: &[&str] = &[
     "{} pad(s) have a slot hole stored shorter than it is wide, read as the same slot  turned 90 degrees: at {at}",
     "{} pad(s) measure their solder mask expansion from the hole's edge, which  leaves the opening smaller than the pad; read as the matching negative  expansion from the pad's edge",
     "{} pad(s) have a paste mask expansion of their own; the paste mask is not  drawn",
+    "{} pad(s) have copper that is not centered on their hole; it is read at its  own place",
+    "{} pad(s) without a hole have copper that is not centered on their position;  they are read at the place of their copper",
     "{} pad(s) have their paste turned off; the paste mask is not drawn",
     "{spans} blind or buried via(s) read with the copper layers they join",
     "{partial} via(s) name a layer that is not a copper layer of the stack; read as  running through the whole board",
