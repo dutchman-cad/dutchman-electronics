@@ -1,4 +1,5 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
+mod cutout;
 mod joined;
 mod pen;
 pub(crate) mod thermal;
@@ -840,6 +841,7 @@ fn fill(
     let mut crossings = CrossingBudget::default();
     // The board's outline clips every pour, and its crossings are counted once.
     let mut outline_checked = false;
+    let cutouts = cutout::take(&mut saved, ids, out);
     for (net, a, vertices) in saved {
         let get = |k: &str| {
             a.get(k)
@@ -882,14 +884,6 @@ fn fill(
                 Severity::Warning,
                 format!("Polygon net {}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn", short(&net)),
             ),
-            "cutout" => {
-                note(
-                    &mut out.notes,
-                    Severity::Dropped,
-                    format!("Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free"),
-                );
-                continue;
-            }
             _ => {
                 note(
                     &mut out.notes,
@@ -1090,6 +1084,13 @@ fn fill(
             }
             if !obstacles.is_empty() {
                 result = checked(result.difference(&batch(obstacles)?))?;
+            }
+            // Thermal spokes are part of the pour, so the cutouts are taken out after them.
+            let (cut, cutout_vertices) = cutouts.cut(layer, result)?;
+            result = cut;
+            spent = spent.saturating_add(cutout_vertices);
+            if spent > TOTAL_VERTICES {
+                return Err(invalid("vertex limit of all pours together exceeded"));
             }
             let before_pen = if style == "solid"
                 && width > 0.0

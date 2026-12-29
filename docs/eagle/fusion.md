@@ -60,7 +60,7 @@ We also assert via counts and hole counts, including zero counts. Numeric-field
 coverage rejects new expected fields without an explicit measurement or gap
 policy. The report prints each unmeasured numeric schematic, pour, and rule
 value with its path and reason. General design rules have no neutral-model
-field; we use the stack, via annulus, equal stop-frame clamp, and conservative
+field; we use the stack, via annulus, stop-frame rule, and conservative
 pour clearance policy.
 
 | New board | Measured | Matched against the saved XML | Known gaps |

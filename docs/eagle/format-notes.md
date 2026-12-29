@@ -395,8 +395,9 @@ mvStopFrame=1, mdSmdStop=0mil, mvCreamFrame=0, minimum/maximum cream frames
 (0.1016 mm) except LiPo Fuel Gauge, 2.5mil (0.0635 mm). These files cannot
 establish what dimension mvStopFrame multiplies: the equal clamp determines
 the result. We use that result with a counted Info assumption. Unequal bounds
-remain unmeasured and are noted rather than extrapolated. Negative frames and
-frames over 10 mm are rejected with a counted note.
+are read by the rule in "Stop frames that differ by pad" below. Negative
+frames, frames over 10 mm, and a minimum above the maximum are rejected with a
+counted note.
 
 WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, and RedBot save a 20mil
 (0.508 mm) mlViaStopLimit; Qwiic Joystick, LiPo Fuel Gauge, MicroMod ESP32,
@@ -417,6 +418,32 @@ Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
 through pads). Cream switches describe paste; they do not change mask. No thermals,
 first, or alwaysstop attributes occur on these pads.
+
+### Stop frames that differ by pad
+
+When `mlMinStopFrame` is below `mlMaxStopFrame`, each mask opening grows past
+each edge of its pad by `mvStopFrame` times the smaller side of the pad, kept
+between the two bounds.
+
+We measured this in the mask Gerber files that a maker published beside an
+Eagle board (see the [provenance log](../provenance-log.md)), with a multiplier
+of 0.2 and bounds of 0.0762 and 0.1016 mm. Surface pads show all three cases,
+within 0.006 mm: a smaller side of 0.3 mm gives 0.076 mm (the minimum), 0.44 mm
+gives 0.088 mm, 0.5 mm gives 0.1 mm, and 0.54 mm and larger give 0.102 mm (the
+maximum).
+
+Drilled pads and open vias there reach only the maximum, on the size of their
+finished ring. That the multiplier takes the ring's diameter below the maximum
+is our assumption, and a counted Info note names the drilled pads and open vias
+where it matters. A `long` or `offset` pad is as wide as its diameter, so that
+is its smaller side.
+
+The maximum is the board's value: a via that reaches it keeps no value of its
+own. A hole without a pad gets it too. No measurement shows what Eagle does
+there, and a note says so. A pad with `stop="no"` stays covered, and a via with
+a drill up to `mlViaStopLimit` stays covered unless it is `alwaysstop="yes"`.
+Our [hand-written board](../../crates/eagle-brd/tests/written-boards/mask-stop/README.txt)
+tests these cases.
 
 ### Paste of each pad
 
@@ -602,10 +629,9 @@ Attribute handling and the limits of this reconstruction:
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
   Solid is implemented; a requested hatch is rendered solid with a Warning
   identifying the missing grid orientation and origin evidence. The spacing
-  attribute alone does not settle those choices. A `cutout` polygon is not
-  applied: none of our test boards shows what Fusion removes for one, so a
-  Dropped note says that a pour may cover the area that it should leave free. Other
-  pour styles are omitted with a Dropped note.
+  attribute alone does not settle those choices. A `cutout` polygon of a signal
+  takes copper out of the pours of its layer ([Polygon cutouts](#polygon-cutouts)).
+  Other pour styles are omitted with a Dropped note.
 - `thermals`: unless the polygon says `thermals="no"`, pads of its own net get the
   reliefs of [Thermal reliefs](#thermal-reliefs).
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
@@ -1299,3 +1325,23 @@ is careful about narrow spokes, so some such pours stay fixed copper.
 We have no measurement of spokes on turned pads, of vias with `slThermalsForVias` set, or
 of how Eagle treats a pad under two polygons.
 
+### Polygon cutouts
+
+We measured where the copper of a pour ends around a polygon with `pour="cutout"`. The source is
+one openly licensed board with the maker's Gerber files of the same revision (see
+[the provenance log](../provenance-log.md), 2026-12-29).
+
+1. A cutout cuts every pour on its layer, whatever the signal of the cutout or of the pour, and
+   whatever the rank of the pour.
+2. Copper stops at the cutout's outline moved outward by half of the cutout's own line width. The
+   cutouts that we measured are all 0.2032 mm wide, on pours with line widths of 0.2032, 0.3048,
+   0.508, and 0.6096 mm.
+3. Thermal spokes stop there too. The maker's plot keeps a round end of a spoke up to about 0.2 mm
+   inside the cutout. We leave that out.
+4. Tracks, pads, and vias inside a cutout are not cut, and their clearances do not change.
+
+A cutout with another line width follows rule 2 by our assumption, and an Info note counts them.
+A read for a design also gives each free area as a keepout of poured copper only, so that a
+program that fills the pours again keeps it free. A `cutout` polygon that belongs to no signal (on
+the board itself or in a package) is not measured: a Dropped note counts them, and the pours may
+cover their areas.

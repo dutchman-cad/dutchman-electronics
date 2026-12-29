@@ -802,6 +802,8 @@ impl Saved {
                 format!("{count} signal wires on unstacked/noncopper layer {id}"),
             );
         }
+        // Drilled pads and open vias whose opening rests on an assumption.
+        let mut assumed_openings = 0usize;
         let mut automatic = 0usize;
         let mut other_inner = 0usize;
         let mut no_ring = 0usize;
@@ -891,6 +893,20 @@ impl Saved {
                 if a.get("shape").is_some_and(|v| v != "round") {
                     shapes += 1;
                 }
+                // A via saved as always open has no cover, whatever its drill.
+                let tented = if a.get("alwaysstop").is_some_and(|v| v == "yes") {
+                    [Some(false); 2]
+                } else {
+                    [mask.via(drill); 2]
+                };
+                // An open via below the largest stop frame has an opening of its own.
+                let own = mask
+                    .growth(diameter)
+                    .filter(|g| g.below_max && tented != [Some(true); 2])
+                    .map(|g| g.by);
+                if own.is_some() {
+                    assumed_openings += 1;
+                }
                 Ok(CopperItem::Via {
                     protection: Default::default(),
                     net: (!net.is_empty()).then_some(net),
@@ -902,13 +918,8 @@ impl Saved {
                     } else {
                         Some((first, last))
                     },
-                    // A via saved as always open has no cover, whatever its drill.
-                    tented: if a.get("alwaysstop").is_some_and(|v| v == "yes") {
-                        [Some(false); 2]
-                    } else {
-                        [mask.via(drill); 2]
-                    },
-                    mask_expansion: [None; 2],
+                    tented,
+                    mask_expansion: [own; 2],
                 })
             })();
             match via {
@@ -1238,6 +1249,17 @@ impl Saved {
                     } else {
                         None
                     };
+                    // `stop="no"` keeps the pad covered, so it has no opening.
+                    let covered = a.get("stop").is_some_and(|v| v == "no");
+                    let own = match mask.growth(sx.min(sy)).filter(|_| !covered) {
+                        Some(growth) => {
+                            if through && growth.below_max {
+                                assumed_openings += 1;
+                            }
+                            Some(growth.by)
+                        }
+                        None => None,
+                    };
                     let item = if let Some(outline) = outline {
                         CopperItem::PolygonPad {
                             number: number.clone(),
@@ -1256,8 +1278,8 @@ impl Saved {
                             },
                             plated: through,
                             owner: Some(owner.clone()),
-                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
-                            mask_expansion: [None; 2],
+                            tented: [Some(covered); 2],
+                            mask_expansion: [own; 2],
                         }
                     } else {
                         CopperItem::Pad {
@@ -1280,8 +1302,8 @@ impl Saved {
                             },
                             plated: through,
                             owner: Some(owner.clone()),
-                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
-                            mask_expansion: [None; 2],
+                            tented: [Some(covered); 2],
+                            mask_expansion: [own; 2],
                         }
                     };
                     // The place the pad gets in `copper`, by which its paste is kept.
@@ -1419,6 +1441,40 @@ impl Saved {
                 Severity::Dropped,
                 format!(
                     "{unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted"
+                ),
+            );
+        }
+        if assumed_openings > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{assumed_openings} drilled pad(s) or open via(s) get less than the largest stop frame: we assume that mvStopFrame multiplies the diameter of their ring, as it does the smaller side of a surface pad"
+                ),
+            );
+        }
+        // Holes without a pad are the only unplated items here.
+        let bare_holes = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    CopperItem::Pad {
+                        plated: false,
+                        hole: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        if mask.varies() && bare_holes > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{bare_holes} hole(s) without a pad get the largest stop frame as their mask opening: no measurement shows what Eagle does there"
                 ),
             );
         }
