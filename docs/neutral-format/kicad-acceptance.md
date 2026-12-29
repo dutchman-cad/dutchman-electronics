@@ -71,7 +71,10 @@ there are `noted`, not `wrong`.
 The netlist export keeps only the last 58 characters of a longer net name, so the check reads the whole name from the saved board where one net alone ends so.
 
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
-that use the copy. KiCad fills zones before it checks and saves; none of our Altium boards has one.
+that use the copy. KiCad fills zones before it checks and saves. It fills the gaps
+that Altium left around tracks and vias of a pour's own net
+([why](../altium-region-nets.md#what-a-refill-in-kicad-changes)), so `refill` is `wrong` for some of our
+Altium boards.
 
 Where the writer gave nets new names, its note lists them, and we compare under those names.
 Nothing else is renamed. The `nets` cell is `wrong` when the note states an old name the net does
