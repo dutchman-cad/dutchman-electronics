@@ -560,7 +560,7 @@ fn read_with_options(
     let mut active = BTreeSet::new();
     let mut duplicates = 0usize;
     // Circles on the Dimension layer: circular board cut-outs (Fusion Electronics exports).
-    let mut circles: Vec<(Point, f64)> = Vec::new();
+    let mut circles: Vec<(Point, f64, Option<f64>)> = Vec::new();
     let mut rules = BTreeMap::new();
     let mut unused_rules = BTreeSet::new();
     let mut classes: Vec<rules::Class> = Vec::new();
