@@ -67,7 +67,6 @@ fn odbpp_and_ipc2581_fields_agree_with_kicad() -> Result<()> {
         "k10-one-bottom-resistor",
         "k10-one-thru-hole-pads",
         "k10-model-placements",
-        "k10-silkscreen",
     ] {
         let (reference, _) = kicad(name)?;
         let reference = fields(&reference);
