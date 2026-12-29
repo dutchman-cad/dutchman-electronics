@@ -12,9 +12,12 @@ const CUTOUTS: usize = 10_000;
 
 type Saved = Vec<(String, Attrs, Vec<Attrs>)>;
 
+/// The areas of one copper layer that are apart from each other, each with its bounds.
+type Pieces = Vec<(Rect<f64>, Polygon<f64>)>;
+
 /// What the cutouts of each copper layer cover together, by the layer's place in the stack.
 #[derive(Default)]
-pub(super) struct Cutouts(BTreeMap<usize, Vec<(Rect<f64>, Polygon<f64>)>>);
+pub(super) struct Cutouts(BTreeMap<usize, Pieces>);
 
 /// Takes the cutouts out of `saved`, so that only pours stay in it. Their areas are also given to
 /// the board as keepouts of poured copper, so that a program that fills the pours again keeps them
