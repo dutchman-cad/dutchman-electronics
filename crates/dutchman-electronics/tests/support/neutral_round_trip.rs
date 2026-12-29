@@ -26,8 +26,8 @@ pub enum Target {
     Circuit,
 }
 
-/// The copper of a pad on one layer: its outline, the smaller of its two sizes, and whether it is
-/// a circle.
+/// The copper of a pad on one layer: its outline, the diameter of the circle around the pad's
+/// place that fits into it, and whether it is that circle.
 struct Copper {
     contour: Contour,
     extent: f64,
@@ -1211,15 +1211,22 @@ impl Trip {
             return done;
         }
         for (i, item) in self.source.copper.iter().enumerate() {
-            let CopperItem::Pad {
-                at,
-                hole: Some(hole),
-                rotation_deg,
-                plated: true,
-                ..
-            } = item
-            else {
-                continue;
+            let (at, hole, rotation_deg) = match item {
+                CopperItem::Pad {
+                    at,
+                    hole: Some(hole),
+                    rotation_deg,
+                    plated: true,
+                    ..
+                } => (at, hole, rotation_deg),
+                // The turn of a drawn pad's hole is its turn on the board.
+                CopperItem::PolygonPad {
+                    at,
+                    hole: Some(hole),
+                    plated: true,
+                    ..
+                } => (at, hole, &0.0),
+                _ => continue,
             };
             if done.contains(&i) || self.joined.contains(&i) {
                 continue;
@@ -1230,7 +1237,8 @@ impl Trip {
                 .filter(|j| !self.joined.contains(j))
                 .filter(|&j| {
                     let other = &self.source.copper[j];
-                    matches!(other, CopperItem::Pad { at: p, .. } if close(*p, *at))
+                    matches!(other, CopperItem::Pad { at: p, .. }
+                        | CopperItem::PolygonPad { at: p, .. } if close(*p, *at))
                         && self.owner_name(other) == owner
                         && other.net() == item.net()
                         && other.pad_number() == item.pad_number()
@@ -1242,7 +1250,22 @@ impl Trip {
                 let layers = format!("{path}/padstack/layers/");
                 self.lost.iter().any(|p| p.starts_with(&layers))
             });
-            if given_up {
+            // So is a drawn pad with several pieces on one layer, or with chords for its arcs.
+            let pieces = family.iter().any(|&j| match &self.source.copper[j] {
+                other @ CopperItem::PolygonPad {
+                    shapes,
+                    bottom,
+                    inner,
+                    ..
+                } => {
+                    shapes.len() != 1
+                        || bottom.as_ref().is_some_and(|b| b.len() > 1)
+                        || inner.iter().any(|(_, c)| c.len() > 1)
+                        || self.approximated.contains(&self.pad_path(j, other))
+                }
+                _ => false,
+            });
+            if given_up || pieces {
                 continue;
             }
             let same_pad = |b: &CopperItem| {
@@ -1389,56 +1412,70 @@ impl Trip {
 
     /// The copper a source pad has on one layer of the stack, if it has any there.
     fn source_copper(&self, item: &CopperItem, layer: usize, last: bool) -> Option<Copper> {
-        let CopperItem::Pad {
-            layer: own,
-            at,
-            shape,
-            size_x,
-            size_y,
-            rotation_deg,
-            bottom,
-            inner,
-            hole,
-            ..
-        } = item
-        else {
-            return None;
+        let (own, at, front, back, inner, drilled) = match item {
+            CopperItem::Pad {
+                layer,
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                bottom,
+                inner,
+                hole,
+                ..
+            } => {
+                let drawn = |(shape, x, y)| vec![plain_contour(shape, x, y, *at, *rotation_deg)];
+                let front = drawn((*shape, *size_x, *size_y));
+                (*layer, *at, front, bottom.map(drawn), inner, hole.is_some())
+            }
+            CopperItem::PolygonPad {
+                layer,
+                at,
+                shapes,
+                bottom,
+                inner,
+                hole,
+                ..
+            } => {
+                let front = shapes.clone();
+                (*layer, *at, front, bottom.clone(), inner, hole.is_some())
+            }
+            _ => return None,
         };
-        let drawn = |shape: PadShape, x: f64, y: f64| Copper {
-            contour: plain_contour(shape, x, y, *at, *rotation_deg),
-            extent: x.min(y),
-            round: matches!(shape, PadShape::Round | PadShape::Oval) && near(x, y),
+        // The one outline, with the widest circle around the pad's place that fits into it.
+        let only = |contours: &[Contour]| {
+            let [contour] = contours else {
+                return None;
+            };
+            let edges = contour.segments.iter().map(|s| to_segment(at, s));
+            // A round pad has straight pieces of no length between its arcs.
+            let round = contour.segments.iter().all(|s| match s {
+                Segment::Arc { center, radius, .. } => {
+                    close(*center, at) && near(*radius, to_segment(at, s))
+                }
+                Segment::Line { from, to } => close(*from, *to),
+            });
+            Some(Copper {
+                contour: contour.clone(),
+                extent: 2.0 * edges.fold(f64::INFINITY, f64::min),
+                round,
+            })
         };
-        if *own == layer {
-            return Some(drawn(*shape, *size_x, *size_y));
+        if own == layer {
+            return only(&front);
         }
-        if !self.source.is_all_copper(*own) {
+        if !self.source.is_all_copper(own) {
             return None;
         }
         if let Some((_, contours)) = inner.iter().find(|(k, _)| *k == layer) {
-            let [contour] = contours.as_slice() else {
-                return None;
-            };
-            let radius = contour
-                .segments
-                .iter()
-                .try_fold(0.0_f64, |most, s| match s {
-                    Segment::Arc { center, radius, .. } if close(*center, *at) => {
-                        (most == 0.0 || near(most, *radius)).then_some(*radius)
-                    }
-                    _ => None,
-                });
-            return Some(Copper {
-                contour: contour.clone(),
-                extent: radius.map_or(0.0, |r| 2.0 * r),
-                round: radius.is_some(),
-            });
+            return only(contours);
         }
-        if let Some((shape, x, y)) = bottom.filter(|_| last) {
-            return Some(drawn(shape, x, y));
+        if let Some(back) = back.filter(|_| last) {
+            return only(&back);
         }
         let plane = self.source.layers[layer].kind == LayerKind::Plane;
-        (!(plane && hole.is_some())).then(|| drawn(*shape, *size_x, *size_y))
+        (!(plane && drilled)).then(|| only(&front)).flatten()
     }
 
     /// What a pad that came back draws on the layer of the source layer `layer`.
