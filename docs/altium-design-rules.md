@@ -117,18 +117,22 @@ number of its own, such as KiCad's 0.2 mm.
 
 The neutral priority is the negative of Altium's, because the higher one wins there.
 
+Of several `Clearance` rules for every object, only the first becomes a neutral rule, because the
+later ones never apply (`pour-clearances-a`, `-b`, and `-c`). A note names those.
+
 ## Rules for one net or net class
 
 We read one more scope: a first scope that is exactly `InNet('name')` or `InNetClass('name')`,
 beside a second scope of `All`. A scope with `And`, `Or`, or `Not`, one in brackets, and one with
 another function stays as it is, with its note.
 
-No board of ours has this scope; `rule-scopes`, below, will. Until then the form rests on openly
-licensed boards. Several of them have `Width` rules with `InNetClass('name')` where the name is,
-letter for letter, a class of kind 0 in `Classes6` of the same board. `InNet('name')` with the
-name of a net of the board is on several of them too, mostly in rules of other kinds. No board we
-looked at has a `Clearance` rule of this plain form: we read its scope as the same words say in
-other rules. A name that no class or net of the board has is not guessed.
+`pour-clearances-a`, `-b`, and `-c` have a `Clearance` rule of each form, for the net `HV` and for
+the class `POWER`. The gaps around their pours show that each holds for that net, or for the nets
+of that class. For `Width` rules the form rests on openly licensed boards. Several of them have
+`Width` rules with `InNetClass('name')` where the name is, letter for letter, a class of kind 0 in
+`Classes6` of the same board. `InNet('name')` with the name of a net of the board is on several of
+them too, mostly in rules of other kinds. A name that no class or net of the board has is not
+guessed.
 
 Such a `Width` or `Clearance` rule becomes a neutral rule for that net or class when its values
 are read as for a rule for every object, and the neutral priorities then give the answer Altium

@@ -84,7 +84,12 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/altium-pcbdoc/src/pours.rs` | {count} {} pour(s): the outline and settings are omitted; the saved copper is kept  as drawn |
 | `crates/altium-pcbdoc/src/pours.rs` | {wide} solid pour(s): the minimum width is omitted, because the pour keeps narrow  necks or its neck width is not readable, so filling them again follows the rules  of the program that does it |
 | `crates/altium-pcbdoc/src/pours.rs` | {unsaid} solid pour(s): island removal is omitted, because its settings are not  readable, so filling them again follows the rules of the program that does it |
-| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the board does not  have exactly one Clearance rule, for every object, that we can read |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the board has no Clearance rule that is on |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rules do not say which of them comes first |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" asks for less than the one for every object |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" may be for them, and we cannot read what it is for |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" has values that we cannot read |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because no Clearance rule is for them |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the thermal relief is omitted, because no PolygonConnect  rule for every object that we can read comes before all other PolygonConnect  rules |
 | `crates/altium-pcbdoc/src/lib.rs:472` | {what} ({} bytes in {path}) are not read yet |
 | `crates/altium-pcbdoc/src/mask.rs:52` | {narrower} solder mask expansion rule(s) for some objects only are not read;  the board-wide rule is used for every pad |
@@ -131,18 +136,22 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/eagle-brd/src/lib.rs:788` | {} open or unreadable outline pieces |
 | `crates/eagle-brd/src/lib.rs:423` | Part of the board edge is drawn in the package of {}; we took {} Dimension line(s) from there |
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
+| `crates/eagle-brd/src/pour.rs` | Polygon fills: {} outline line(s) state a width that is not from 0 to 10 mm; we count it as 0, so pours can come too near the board's edge there |
+| `crates/eagle-brd/src/pour.rs` | Polygon fills: the outline's lines have different widths. Each keeps pours away by half its own width, which we measured only with one width on a board. A zone has one edge distance, that of the widest line, so filling it again in KiCad leaves more room at the narrower lines |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
-| `crates/eagle-brd/src/pour.rs:624` | Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free |
+| `crates/eagle-brd/src/pour/cutout.rs` | Polygon cutout on layer {id} omitted: {reason}: a pour may cover the area that it should leave free |
+| `crates/eagle-brd/src/pour/cutout.rs` | Polygon cutouts on layer {id} omitted: {reason}: a pour may cover the areas that they should leave free |
+| `crates/eagle-brd/src/pour/cutout.rs` | {n} polygon cutout(s) have a line width other than 0.2032 mm: we assume that copper stops half of that width outside the outline, as it does at 0.2032 mm |
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted{why, when the polygon has no `orphans`} |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
 | `crates/eagle-brd/src/copper.rs` | {} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted. The design asks for a grid of copper lines there, and the new board has copper in its gaps too. We do not know at what angle the lines run or where the grid starts. Compare these places with the original: {}{more} |
 | `crates/eagle-brd/src/copper.rs` | {count} pad(s) saved with a first mark: the mark was omitted |
-| `crates/eagle-brd/src/copper.rs` | {count} pad(s) with a thermal setting of their own: the setting was omitted |
+| `crates/eagle-brd/src/pour.rs` | {count} pad(s) with a thermal setting of their own: the setting was omitted |
 | `crates/eagle-brd/src/copper.rs` | {count} text(s) with a saved line distance: the distance was omitted |
 | `crates/eagle-brd/src/copper.rs` | {} signal(s) omitted, because no copper that we read is on them: {}{more} |
 | `crates/eagle-brd/src/silk.rs` | {n} {tag} on {place} omitted: {reason} |
-| `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
+| `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there.{poured, on layers 41 and 42: A copper pour may cover these areas: compare them with the original board.} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
 | `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
 | `crates/board-model/src/board_mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |
@@ -316,7 +325,9 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/tscircuit-json/src/design.rs` | oval solder paste opening(s): approximated by pill contours |
 | `crates/tscircuit-json/src/design.rs` | text(s) on copper or in notes with an unusable field: drawn with the default |
 | `crates/tscircuit-json/src/design.rs` | dashed note drawing(s): drawn solid |
-| `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
+| `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; the board has no readable annulus rules for pads |
+| `crates/eagle-brd/src/copper.rs` | {ruled} pad diameters taken from the outer annulus rules (missing or smaller saved diameter) |
+| `crates/eagle-brd/src/copper.rs` | {uneven_rings} pad(s) have the ring of the top annulus rule on both sides; the bottom rule differs or is missing, and is not used |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings of bottom parts stay on {layer}: whether a mirrored part moves them to a layer of the other side is not known |
 | `crates/ipc2581/src/lib.rs:702` | no stack-up: default stack-up assumed; inner copper placed evenly |
@@ -521,6 +532,8 @@ The adapter and the writers say these at the detail, not at the object: the obje
 | `crates/tscircuit-json/src/lib.rs:811` | silkscreen texts past the stroke budget |
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
+| `crates/eagle-brd/src/copper.rs` | {assumed_openings} drilled pad(s) or open via(s) get less than the largest stop frame: we assume that mvStopFrame multiplies the diameter of their ring, as it does the smaller side of a surface pad |
+| `crates/eagle-brd/src/copper.rs` | {bare_holes} hole(s) without a pad get the largest stop frame as their mask opening: no measurement shows what Eagle does there |
 | `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 | `crates/dutchman-electronics/src/model_map_color.rs` | model map line {line}: {part}'s body color was not changed: {reason} (several STEP colors, an unreadable color scheme, no usable body, or the color copy size limit) |
 | `board-format/crates/dutchman-board-core/src/listed.rs` | This note lists only the first {MAX_LISTED} of them |
@@ -772,13 +785,15 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/eagle-brd/src/lib.rs:513` | No readable Dimension outline wires |
 | `crates/eagle-brd/src/lib.rs:530` | {duplicates} repeated Dimension wires read once |
 | `crates/eagle-brd/src/lib.rs:647` | Copper layers follow the layerSetup design rule {setup}, not the layers marked active |
-| `crates/eagle-brd/src/mask.rs:18` | 1 unavailable or unmeasured stop-frame rule: missing, negative, oversized, or unequal bounds; no expansion invented |
+| `crates/eagle-brd/src/mask.rs` | 1 unavailable or invalid stop-frame rule: missing, negative, oversized, or with a minimum above the maximum; no expansion invented |
 | `crates/eagle-brd/src/pour.rs:552` | Polygon fills could not be clipped: no board outline |
 | `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
 | `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net} on copper layer index {layer}: kept {area} mm2 of earlier fill near ({x}, {y}) mm to preserve a connection through a neck narrower than the fill pen; our clearances may be larger than the export's; check this neck before making the board |
 | `crates/eagle-brd/src/pour/pen.rs` | Polygon net {net}: safe fill pen connections could not be checked; kept the earlier fill for this net; check its necks before making the board |
-| `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
+| `crates/eagle-brd/src/pour/thermal.rs` | Polygon fills: thermal reliefs were not drawn for {n} pad(s)\|via(s), which are joined solidly: {why} |
+| `crates/eagle-brd/src/pour/thermal.rs` | Polygon fills: thermal reliefs leave {n} pad(s) with no spoke to their pour (first: {names}): other copper, a cutout, or the board's edge blocks all four, so check how these pads connect |
+| `crates/eagle-brd/src/pour/thermal.rs` | {n} pad(s) under polygons that need different spoke widths take the narrower one in the zones; the saved fill has each polygon's own |
 | `crates/eagle-brd/src/pour.rs` | {count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {why}: a target program cannot fill them again |
 | `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: these two areas overlap in the source file. We left a gap of at least {distance} mm between them near ({x}, {y}) mm{ and at {n} more place(s)}, which takes {area} mm2 of copper out of the two; please check this place before making the board |
 | `crates/eagle-brd/src/pour.rs` | Polygon net {net}: the gap cuts off {n} part(s) of the net that this copper joined before, one at ({x}, {y}) mm; connect them before making the board |

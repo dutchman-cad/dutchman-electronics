@@ -6,13 +6,15 @@
 use super::annotations::{area_in_footprint, owner as part_of};
 use super::marks::Marks;
 use super::{point, quoted};
+use crate::net_rules;
 use crate::numbers::HALF_TURN;
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    contours_meet as edges_meet, object_path, point_in_polygon, Board, Bounds, CopperRegion, Curve,
-    CurveUse, FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, ObjectKind,
-    Point, Region, Restriction, Side, Thermal, ThermalMode, Zone,
+    contours_meet as edges_meet, name_net_classes, object_path, point_in_polygon, Board, Bounds,
+    CopperRegion, Curve, CurveUse, Document, FillStyle, FillValidity, Id, Keepout, LayerKind,
+    NetRef, ObjectClass, ObjectKind, Point, Region, Restriction, Side, Thermal, ThermalMode, Zone,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bridges;
@@ -49,7 +51,7 @@ pub(super) fn write(
     (output, marks): (&mut String, &mut Marks),
     notes: &mut Vec<Note>,
     path: &str,
-    kept_angles: &BTreeSet<Id>,
+    (kept_angles, unruled): (&BTreeSet<Id>, &BTreeSet<String>),
 ) -> Result<Vec<String>, Refusal> {
     let mut writer = Writer {
         board,
@@ -83,7 +85,7 @@ pub(super) fn write(
         writer.check()?;
         writer.spoke_angle_kept = kept_angles.contains(id);
         let from = writer.output.len();
-        writer.zone(&object_path(path, "zones", id), zone)?;
+        writer.zone(&object_path(path, "zones", id), zone, unruled.contains(id))?;
         // A KiCad zone has its lock among its own words.
         let own = has_kicad_settings(zone) && !written_as_shapes(zone);
         let locked = !own && zone.locked == Some(true);
@@ -487,7 +489,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn zone(&mut self, path: &str, zone: &Zone) -> Result<(), Refusal> {
+    fn zone(&mut self, path: &str, zone: &Zone, unruled: bool) -> Result<(), Refusal> {
         let kicad = has_kicad_settings(zone);
         // A KiCad zone states each hole of its outline as a polygon of its own.
         let apart = match zone.boundary.as_slice() {
@@ -557,9 +559,15 @@ impl Writer<'_> {
         if written_as_shapes(zone) {
             self.flattened(
                 path,
-                "This zone becomes fixed copper shapes, not a KiCad zone, because the original \
-                 does not give every fill setting and a new fill could break connections. You \
-                 cannot fill or reshape it in KiCad",
+                if unruled {
+                    "This zone becomes fixed copper shapes, not a KiCad zone, because a clearance \
+                     rule for one net or net class is left out and a new fill would keep another \
+                     distance there. You cannot fill or reshape it in KiCad"
+                } else {
+                    "This zone becomes fixed copper shapes, not a KiCad zone, because the original \
+                     does not give every fill setting and a new fill could break connections. You \
+                     cannot fill or reshape it in KiCad"
+                },
             );
             self.metadata(path, &zone.name, &zone.attributes, &zone.source_ref, None);
             return self.fill_as_copper(path, zone, &BTreeMap::new());
@@ -1225,6 +1233,48 @@ fn outline_and_holes(region: &Region, meter: &mut WorkMeter) -> Result<Option<Ap
         holes.extend(found.rings.rings.into_iter().map(|r| r.corners));
     }
     Ok(Some((outline, holes, chords)))
+}
+
+/// Takes the clearance from each zone that a refill would keep at another distance from some net
+/// than its saved copper: the board has a clearance rule for that net that the KiCad files do not
+/// have. Such a zone is then written as its saved copper. Gives the board, and the IDs of those
+/// zones. A zone with KiCad's own settings was filled by KiCad, without that rule.
+pub(super) fn without_lost_rules<'a>(
+    document: Cow<'a, Document>,
+    budget: &Budget,
+) -> Result<(Cow<'a, Document>, BTreeSet<String>), Refusal> {
+    let mut found = BTreeSet::new();
+    let mut boards = Vec::new();
+    {
+        // The rules name the classes as the project file does.
+        let (named, _) = name_net_classes(&document);
+        for (id, board) in &named.boards {
+            let lost = net_rules::lost_clearances(board, budget)?;
+            let zones: BTreeSet<String> = (board.zones.iter())
+                .filter(|(_, zone)| !has_kicad_settings(zone) && !written_as_shapes(zone))
+                .filter(|(_, zone)| {
+                    let own = zone.clearance;
+                    has_saved_copper(zone) && lost.iter().any(|&l| own.is_some_and(|o| o != l))
+                })
+                .map(|(zone, _)| zone.clone())
+                .collect();
+            if !zones.is_empty() {
+                boards.push((id.clone(), zones));
+            }
+        }
+    }
+    let mut document = document;
+    for (id, zones) in boards {
+        if let Some(board) = document.to_mut().boards.get_mut(&id) {
+            for zone in zones {
+                if let Some(zone) = board.zones.get_mut(&zone) {
+                    zone.clearance = None;
+                }
+                found.insert(zone);
+            }
+        }
+    }
+    Ok((document, found))
 }
 
 /// Whether the zone has copper that a refill would replace.

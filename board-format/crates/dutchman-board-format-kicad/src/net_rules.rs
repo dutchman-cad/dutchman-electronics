@@ -10,6 +10,9 @@ use dutchman_board_core::{Budget, BudgetExceeded};
 use dutchman_board_model::{Board, Constraint, Rule, Selector};
 use std::collections::{BTreeMap, BTreeSet};
 
+const OUTRANKED: &str =
+    "A rule for the whole board ranks as high or higher, so this rule is left out";
+
 /// The class KiCad gives every net.
 const DEFAULT_CLASS: &str = "Default";
 
@@ -176,7 +179,7 @@ pub(crate) fn plan<'a>(
         let why = if rule.priority.is_none() {
             Some("The rule does not say how it ranks beside the others, so it is left out")
         } else if outranked_by_board {
-            Some("A rule for the whole board ranks as high or higher, so this rule is left out")
+            Some(OUTRANKED)
         } else if below {
             Some(
                 "The rule asks for less than the rule for the whole board, and KiCad would then \
@@ -221,6 +224,19 @@ pub(crate) fn plan<'a>(
         planned.push((id, outcome));
     }
     Ok(planned)
+}
+
+/// The distances of the clearance rules for one net or net class that hold in the source, and that
+/// the custom rules file does not have.
+pub(crate) fn lost_clearances(board: &Board, budget: &Budget) -> Result<Vec<f64>, BudgetExceeded> {
+    Ok(plan(board, budget)?
+        .into_iter()
+        .filter(|(_, outcome)| matches!(outcome, Planned::Left(why) if *why != OUTRANKED))
+        .filter_map(|(id, _)| match board.rules.get(id)?.constraint {
+            Constraint::Clearance { min } => Some(min),
+            _ => None,
+        })
+        .collect())
 }
 
 /// The rules of the custom rules file, in the order that makes the highest rank win.

@@ -47,14 +47,15 @@ repeated designators retain all elements with a counted warning.
 A part saved with `locked="yes"` is locked in the new KiCad board too. An output that has no lock
 says so in a note.
 
-We approximate missing pad diameters as 1.5 times drill and report the count.
+A pad without a saved diameter gets the ring of the board's annulus rules, and so does a pad
+of a board saved before 9.7 whose saved diameter is smaller than that ring. A note counts
+them. Without readable rules, a pad without a diameter gets 1.5 times its drill.
 Rounded corners and octagon dimensions follow our saved-file interpretations;
 independent physical measurements remain pending. Mirrored (bottom-side) parts
 are checked against the track ends their pads connect to. We compute signal polygon fills from their saved boundaries, widths, ranks,
-isolation, and supported clearance rules, as described below. We conservatively use the largest saved
-copper clearance for obstacles, with a note. Hatch pours become solid fills, and
-thermal contacts become solid connections with warnings; their complete geometry
-is unmeasured. Unsupported styles and failed fills receive omission notes.
+isolation, thermal reliefs, and supported clearance rules, as described below. We conservatively use the largest saved
+copper clearance for obstacles, with a note. Hatch pours become solid fills. Thermal
+contacts that we have not measured become solid connections with warnings. Unsupported styles and failed fills receive omission notes.
 The [pour regressions](../../crates/eagle-brd/tests/copper.rs) cover clearances,
 net connections, orphan islands, ranks, and failure isolation. We count wires
 or SMDs outside the active stack.
@@ -118,7 +119,8 @@ that side. Circuit JSON has note layers only for the top and the bottom, so a la
 side is not in that file, with a note.
 
 Each keepout and restrict layer (39 to 43) is left out with a note of its own, which names the
-layer and the count: we do not know what it keeps out, so nothing is checked there. Drawings on
+layer and the count: we do not know what it keeps out, so nothing is checked there. For
+tRestrict and bRestrict (41 and 42) the note adds that a copper pour may cover these areas. Drawings on
 Milling (46), and on the Dimension layer (20) other than the outline, get a warning, because
 they may cut the board and we cut nothing there. Everything else that is not drawn is counted by
 kind, layer, and reason: the layer, the fixed font, or a shape that we cannot read (among them
@@ -173,12 +175,13 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 |---|---|
 | Vertex `x`, `y`, and optional `curve` | We close the outline and use the signed curve on the outgoing edge. Circular edges are sampled within 0.001 mm for fill operations. |
 | `width` | We expand the outline by half the width; the CC0 rectangle reaches (28,16) through (40,26). In every readable version, we shrink cleared solid fill by half the width and grow it back. We retain only removed patches needed for earlier connections, with a Warning. Unmeasured versions get an Info note stating the assumed round pen rule ([evidence and limits](../eagle/format-notes.md#circular-fill-pens)). |
-| `isolate` | We clear other-net copper by at least this distance. We use the largest saved copper clearance rule if larger, with an Info note explaining the conservative policy. Board outlines and cutouts clip the result, with saved copper-to-Dimension clearance. |
+| `isolate` | We clear other-net copper by at least this distance. We use the largest saved copper clearance rule if larger, with an Info note explaining the conservative policy. Board outlines and cutouts clip the result, with saved copper-to-Dimension clearance, counted from the edge of each Dimension line: half its width farther from its middle. The outline itself stays on the middle. Mixed widths, arcs, and cut-outs are [not measured](../eagle/format-notes.md#distance-to-the-boards-edge), and a KiCad refill keeps one distance, that of the widest line. |
 | `pour="solid"` or absent | We reconstruct solid copper regions. The absent-value policy is not a measured application default. |
 | `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
 | `pour="hatch"` outside a signal, on copper | We draw solid copper. One Warning names the part or the board, the layer, the place, the line width, and the spacing of the first ten polygons and counts the rest ([what is unknown](../eagle/format-notes.md#hatched-copper-of-no-signal)). |
-| `pour="cutout"` and other styles | We omit the polygon with a Dropped note, also a `pour="cutout"` polygon on copper outside a signal or in a package, which is no copper. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
-| `thermals` | Connections are solid. For enabled or absent thermals, a Warning reports missing reliefs when same-net pads or vias touch the final fill. The six CC0 pours have no such contacts, so their enabled switch does not verify relief geometry. `no` keeps solid connections. |
+| `pour="cutout"` in a signal | We take its area, grown by half of its line width, out of every pour on its layer; tracks, pads, and vias stay ([polygon cutouts](../eagle/format-notes.md#polygon-cutouts)). A line width other than 0.2032 mm follows the same rule by assumption, with an Info note. A read for a design also gives the area as a keepout of poured copper; Circuit JSON cannot hold that, and a note says so. Physical board cutouts are handled separately. |
+| `pour="cutout"` outside a signal, and other styles | We omit the polygon with a Dropped note. A `cutout` polygon on copper outside a signal or in a package is no copper, and pours may cover its area: no test board shows what it removes. |
+| `thermals` | Unless the polygon or the pad says `no`, pads of the pour's net get the design rule's gap (`slThermalIsolate`) and four spokes along the X and Y axes ([thermal reliefs](../eagle/format-notes.md#thermal-reliefs)). Vias join solidly when `slThermalsForVias` is 0. Turned pads, pads with a hole that are long or offset, and other via settings stay solid, with a counted Warning. |
 | `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
 | `orphans` | `no` removes islands without same-net copper contact, with a counted Dropped note; `yes` keeps them. Without the attribute, versions 6, 7, and 9.0 to 9.6 remove them as the program's exports do, version 8 removes them by assumption, and 9.7 and later keep them ([Islands of a pour](../eagle/format-notes.md#islands-of-a-pour)). |
 | Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
@@ -188,10 +191,8 @@ we retain necessary patches of earlier fill with a Warning naming their net,
 layer, area, and location. Those pours stay fixed copper so a refill cannot cut
 the neck. If the bounded check cannot finish, we retain the earlier fill for that
 net and warn. Other solid zones keep the pen's minimum width. Unobstructed pours
-keep their exact copper geometry. Thermal reliefs remain solid with their existing
-warnings; the
-[thermal screening](../eagle/format-notes.md#thermal-relief-evidence-still-missing)
-does not establish enough geometry to draw spokes.
+keep their exact copper geometry. [Thermal reliefs](../eagle/format-notes.md#thermal-reliefs)
+are cut before the pen is fitted.
 
 Unavailable layers and failed or over-budget pour operations receive omission
 notes. A missing board outline receives a Warning because clipping is unavailable.
@@ -211,7 +212,11 @@ for rule details and the separate STEP area comparison.
 - Solid pours leave out corners and narrow copper that their saved round pen cannot reach, in every
   version we read, with an Info note where the version is unmeasured. We keep the neck patches that are
   needed to keep an earlier connection and report their places; those pours stay fixed copper
-  ([circular fill pens](../eagle/format-notes.md#circular-fill-pens)). Thermal reliefs are still solid.
+  ([circular fill pens](../eagle/format-notes.md#circular-fill-pens)).
+- Pads in a pour of their own net get thermal reliefs
+  ([the rule and what it leaves solid](../eagle/format-notes.md#thermal-reliefs)).
+- A polygon cutout of a signal leaves its area free of poured copper
+  ([polygon cutouts](../eagle/format-notes.md#polygon-cutouts)).
 - A large dense pour is read faster, with the same result.
 - A finished silkscreen layer that is not chosen is reported as an unread layer, not as broken geometry.
 
@@ -288,12 +293,12 @@ name or a saved value alone does not establish its effect on geometry.
 
 | Saved parameters | Values in the CC0 XML | Current behavior and evidence limit |
 |---|---|---|
-| `rvPadTop`, `rlMinPadTop`, `rlMaxPadTop` | Ratio 0.25; limits 10mil/20mil, except f12: 0.2mm/0.2mm | Unused, named in the rule omission Note. Automatic pad restring is unsourced: every saved through-hole pad has an explicit, positive diameter. f12 changes limits but supplies no automatic pad for comparison. |
-| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Evaluated for boards with inner layers: each through pad gets a round ring of this size on every inner layer, measured on published Gerbers (see "Pad rings" in `docs/eagle/format-notes.md`). That square, octagon, and long pads are round there too is an assumption. |
-| `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Bottom pad restring and mirrored rule selection are unsourced. |
+| `rvPadTop`, `rlMinPadTop`, `rlMaxPadTop` | Ratio 0.25; limits 10mil/20mil, except f12: 0.2mm/0.2mm | Used for a pad without a saved diameter, and before 9.7 as the smallest ring; measured on published Gerbers (see "Pad rings" in `docs/eagle/format-notes.md`). These test boards save a diameter for every through pad, so they supply no comparison. |
+| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Evaluated for boards with inner layers: each through pad gets a round ring of this size on every inner layer, measured on published Gerbers for round, square, octagon, and long pads (see "Pad rings" in `docs/eagle/format-notes.md`). |
+| `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Compared with the top rule: where they differ, both sides get the top rule's ring, and a warning counts the pads. |
 | `rvViaOuter`, `rlMinViaOuter`, `rlMaxViaOuter` | Ratio 0.25; limits 8mil/20mil, except f12: 0.15mm/0.15mm | Already used for automatic rings. f13 CAM measures the automatic 0.3 mm drill at 0.7064 mm diameter; explicit outer diameters are retained for Fusion. See [via-ring observations](../eagle/format-notes.md#via-rings). |
 | `rvViaInner`, `rlMinViaInner`, `rlMaxViaInner` | 0.25, 8mil, 20mil | Already evaluated. f13 CAM measures 0.7064 mm inside for each 0.3 mm drill, regardless of explicit diameter. A counted warning reports differing inner rings because the model holds one via diameter. |
-| `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | Multiplier 1; equal bounds 4mil, except f12: 0.1mm | Already used for equal bounds: 0.1016 mm or 0.1 mm expansion. The multiplier's reference dimension remains unsourced. Unequal, missing, negative, or oversized bounds receive a Note; no general multiplier formula is inferred. |
+| `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | Multiplier 1; equal bounds 4mil, except f12: 0.1mm | Equal bounds give a 0.1016 mm or 0.1 mm expansion. Unequal bounds give each pad the multiplier times its smaller side, kept between them, measured on a published board's mask Gerber files; for drilled pads and vias below the maximum that is an assumption (see "Stop frames that differ by pad" in `docs/eagle/format-notes.md`). Missing, negative, or oversized bounds, and a minimum above the maximum, receive a Note. |
 | `mlViaStopLimit` | 32mil | Already used as the via tenting drill threshold. No changed threshold in these boards establishes additional behavior. |
 | `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | 0, 0mil, 0mil | Unused, named in the rule omission Note. Nonzero expansion and the multiplier's reference dimension are unsourced. f13 has no SMDs, and its paste CAM files contain no flashes or draws; they cannot establish paste sizing. Zero settings alone do not establish a general cream rule. |
 | `psTop`, `psBottom`, `psFirst` | -1 | Unused, named in the rule omission Note. Shape overrides and the meaning of other values are unsourced; no board varies these settings. We retain supported explicit pad shapes. |

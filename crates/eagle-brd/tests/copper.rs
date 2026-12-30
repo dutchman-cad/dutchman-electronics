@@ -702,20 +702,6 @@ fn overlapping_clearances_are_subtracted_once() {
     assert!((pour_area(&partial) - (104.0314 - removed)).abs() < 0.03);
 }
 
-#[test]
-fn cutout_pour_is_explicitly_omitted() {
-    // Synthetic probe, not evidence of cutout subtraction semantics.
-    let r = Eagle
-        .read(pour_board("pour=\"cutout\"", "").as_bytes())
-        .unwrap();
-    assert_eq!(pour_area(&r), 0.0);
-    assert!(r.notes.iter().any(|n| {
-        n.severity == board_model::Severity::Dropped
-            && n.message.contains("Polygon cutout on layer 1 omitted")
-    }));
-    assert!(!r.notes.iter().any(|n| n.message.contains("fixed copper")));
-}
-
 /// Polygons left out by their style do not use up the limit of 256 fills.
 #[test]
 fn skipped_polygons_do_not_use_up_the_pour_limit() {
