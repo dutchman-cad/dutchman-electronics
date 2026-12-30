@@ -616,6 +616,9 @@ impl Saved {
             }
         }
         let mask = super::mask::Rules::new(rules, out);
+        let corners = super::roundness::Rule::new(rules, out);
+        // Surface pads whose corners rest on something we have not measured.
+        let (mut by_minimum, mut own_below) = (0usize, 0usize);
         // The parts come before all drawing, so that what a part draws can name it. For each
         // element: the index of its part, when it can be placed.
         let mut names = BTreeMap::<String, usize>::new();
@@ -1171,14 +1174,14 @@ impl Saved {
                     if !(0.0..=100.0).contains(&r) {
                         return Err(invalid("invalid SMD roundness"));
                     }
-                    (
-                        PadShape::RoundedRectangle {
-                            radius_ratio: r / 200.0,
-                        },
-                        positive(a, "dx")?,
-                        positive(a, "dy")?,
-                        false,
-                    )
+                    let (dx, dy) = (positive(a, "dx")?, positive(a, "dy")?);
+                    let (radius_ratio, assumed) = corners.ratio(r, dx.min(dy));
+                    match assumed {
+                        super::roundness::Assumed::Minimum => by_minimum += 1,
+                        super::roundness::Assumed::OwnBelow => own_below += 1,
+                        super::roundness::Assumed::No => (),
+                    }
+                    (PadShape::RoundedRectangle { radius_ratio }, dx, dy, false)
                 };
                 let layers: Vec<usize> = if through {
                     vec![*all_copper.get_or_insert_with(|| {
@@ -1490,6 +1493,24 @@ impl Saved {
                 Severity::Dropped,
                 format!(
                     "{unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted"
+                ),
+            );
+        }
+        if by_minimum > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{by_minimum} surface pad(s) take their corner radius from srMinRoundness: we assume that it works as srMaxRoundness does, which is measured"
+                ),
+            );
+        }
+        if own_below > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{own_below} surface pad(s) have a roundness of their own below the board's: we keep the pad's own, and have not measured which one Eagle takes"
                 ),
             );
         }

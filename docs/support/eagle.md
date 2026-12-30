@@ -50,8 +50,10 @@ says so in a note.
 A pad without a saved diameter gets the ring of the board's annulus rules, and so does a pad
 of a board saved before 9.7 whose saved diameter is smaller than that ring. A note counts
 them. Without readable rules, a pad without a diameter gets 1.5 times its drill.
-Rounded corners and octagon dimensions follow our saved-file interpretations;
-independent physical measurements remain pending. Mirrored (bottom-side) parts
+Surface pads have their own roundness or the one of the design rules
+([rounded corners](../eagle/format-notes.md#rounded-corners-of-surface-pads)). A mask opening's
+corner radius is larger in our output than in the program's plot, by less than the opening's growth.
+Octagon dimensions follow our saved-file interpretation. Mirrored (bottom-side) parts
 are checked against the track ends their pads connect to. We compute signal polygon fills from their saved boundaries, widths, ranks,
 isolation, thermal reliefs, and supported clearance rules, as described below. We conservatively use the largest saved
 copper clearance for obstacles, with a note. Hatch pours become solid fills. Thermal
@@ -298,6 +300,7 @@ name or a saved value alone does not establish its effect on geometry.
 | `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Compared with the top rule: where they differ, both sides get the top rule's ring, and a warning counts the pads. |
 | `rvViaOuter`, `rlMinViaOuter`, `rlMaxViaOuter` | Ratio 0.25; limits 8mil/20mil, except f12: 0.15mm/0.15mm | Already used for automatic rings. f13 CAM measures the automatic 0.3 mm drill at 0.7064 mm diameter; explicit outer diameters are retained for Fusion. See [via-ring observations](../eagle/format-notes.md#via-rings). |
 | `rvViaInner`, `rlMinViaInner`, `rlMaxViaInner` | 0.25, 8mil, 20mil | Already evaluated. f13 CAM measures 0.7064 mm inside for each 0.3 mm drill, regardless of explicit diameter. A counted warning reports differing inner rings because the model holds one via diameter. |
+| `srRoundness`, `srMinRoundness`, `srMaxRoundness` | 0, 0mil, 0mil | Read: the corners of surface pads without a roundness of their own ([Rounded corners of surface pads](../eagle/format-notes.md#rounded-corners-of-surface-pads)). The minimum above zero is not measured. |
 | `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | Multiplier 1; equal bounds 4mil, except f12: 0.1mm | Equal bounds give a 0.1016 mm or 0.1 mm expansion. Unequal bounds give each pad the multiplier times its smaller side, kept between them, measured on a published board's mask Gerber files; for drilled pads and vias below the maximum that is an assumption (see "Stop frames that differ by pad" in `docs/eagle/format-notes.md`). Missing, negative, or oversized bounds, and a minimum above the maximum, receive a Note. |
 | `mlViaStopLimit` | 32mil | Already used as the via tenting drill threshold. No changed threshold in these boards establishes additional behavior. |
 | `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | 0, 0mil, 0mil | Unused, named in the rule omission Note. Nonzero expansion and the multiplier's reference dimension are unsourced. f13 has no SMDs, and its paste CAM files contain no flashes or draws; they cannot establish paste sizing. Zero settings alone do not establish a general cream rule. |
