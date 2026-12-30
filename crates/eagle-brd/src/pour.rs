@@ -215,6 +215,18 @@ impl Fixed {
     }
 }
 
+/// A pour that was filled already, as the pours after it see it.
+struct Earlier {
+    layer: usize,
+    net: String,
+    rank: u8,
+    isolate: f64,
+    /// Its whole drawn area: the outline and the pen along it, whether filled or not.
+    pen: Area,
+    /// What the pen draws of its fill.
+    inked: Area,
+}
+
 /// One filled polygon, and what its zone would say.
 struct Drawn {
     layer: usize,
@@ -904,8 +916,7 @@ fn fill(
     if clearance > 0.0 {
         note(&mut out.notes, Severity::Info, "Polygon clearance conservatively uses the largest saved copper rule for every obstacle");
     }
-    // Layer, net, rank, the copper before the pen, and what the pen draws of it.
-    let mut previous: Vec<(usize, String, u8, Area, Area)> = Vec::new();
+    let mut previous: Vec<Earlier> = Vec::new();
     let mut drawn: Vec<Drawn> = Vec::new();
     let mut spent = 0usize;
     let mut grown_shapes = Grown::default();
@@ -1138,23 +1149,26 @@ fn fill(
                     }
                 }
             }
-            for (index, (l, n, r, shape, inked)) in previous.iter().enumerate() {
-                if *l != layer
-                    || !shape
+            for (index, before) in previous.iter().enumerate() {
+                // The larger of the two isolations parts the two pours.
+                let apart = isolate.max(before.isolate);
+                if before.layer != layer
+                    || !before
+                        .pen
                         .bounding_rect()
-                        .is_some_and(|b| grown(b, isolate + TOLERANCE).intersects(&bounds))
+                        .is_some_and(|b| grown(b, apart + TOLERANCE).intersects(&bounds))
                 {
                     continue;
                 }
-                if n == &net {
+                if before.net == net {
                     count()?;
                     if remove_islands {
-                        earlier.push(inked);
+                        earlier.push(&before.inked);
                     }
-                } else if *r < rank {
+                } else if before.rank < rank {
                     count()?;
-                    let shape = grown_shapes.get((Source::Fill, index, layer, isolate), || {
-                        Ok(Some(expanded(shape.clone(), isolate)?))
+                    let shape = grown_shapes.get((Source::Fill, index, layer, apart), || {
+                        Ok(Some(expanded(before.pen.clone(), apart)?))
                     })?;
                     if let Some(shape) = shape {
                         append(&mut obstacles, &mut obstacle_vertices, shape)?;
@@ -1270,14 +1284,15 @@ fn fill(
                 ),
             );
         }
-        // Reserve earlier copper for any neck the connection safeguard may retain.
-        previous.push((
+        // Its whole drawn area also reserves any neck the connection safeguard may retain.
+        previous.push(Earlier {
             layer,
-            net.clone(),
+            net: net.clone(),
             rank,
-            before_pen.as_ref().unwrap_or(&result).clone(),
-            result.clone(),
-        ));
+            isolate,
+            pen: pen.clone(),
+            inked: result.clone(),
+        });
         let fixed = if style == "hatch" {
             Some(Fixed::Hatched)
         } else if width < MIN_ZONE_WIDTH {
