@@ -610,7 +610,8 @@ fn layers_args(words: &[&str]) -> Result<LayersArgs, String> {
 }
 
 /// The human form of a `layers` listing: a header, then one aligned line per layer.
-fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
+fn layers_table(format: &str, listed: &[board_model::LayerListing]) -> Vec<String> {
+    let shared = dutchman_electronics::layer_conflicts::shared_roles(format, listed);
     let side = |s: Option<board_model::Side>| match s {
         Some(board_model::Side::Top) => "top",
         Some(board_model::Side::Bottom) => "bottom",
@@ -620,6 +621,9 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
         .iter()
         .map(|l| {
             let mut about: Vec<String> = Vec::new();
+            if let Some(role) = shared.get(&l.name) {
+                about.push(format!("shares {role}"));
+            }
             if let Some(kind) = &l.kind {
                 about.push(kind.clone());
             }
@@ -693,9 +697,12 @@ fn layers(args: &LayersArgs) -> ExitCode {
     );
     match (listed, args.json) {
         (Ok((format, listed)), true) => print_json(&module::layers(format, &listed)),
-        (Ok((_, listed)), false) => {
-            for line in layers_table(&listed) {
+        (Ok((format, listed)), false) => {
+            for line in layers_table(format, &listed) {
                 println!("{line}");
+            }
+            if !dutchman_electronics::layer_conflicts::shared_roles(format, &listed).is_empty() {
+                println!("{}", dutchman_electronics::layer_conflicts::HINT);
             }
             ExitCode::SUCCESS
         }
@@ -1189,7 +1196,7 @@ mod layers_command_tests {
                 counts: LayerCounts::default(),
             },
         ];
-        let lines = layers_table(&listed);
+        let lines = layers_table("", &listed);
         assert_eq!(
             lines,
             [
@@ -1271,7 +1278,7 @@ mod tscircuit_layer_tests {
             } else {
                 assert!(silk.is_none());
             }
-            let table = layers_table(&listed).join("\n");
+            let table = layers_table("", &listed).join("\n");
             assert!(table.contains("outline"));
             let json = module::layers("tscircuit_circuit_json", &listed);
             assert_eq!(json["ok"], true);

@@ -216,6 +216,13 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             notes: Vec::new(),
         });
     }
+    #[cfg(feature = "gerber")]
+    let folder_entry = path
+        .is_dir()
+        .then(|| crate::gerber_folder::entry(path))
+        .transpose()?;
+    #[cfg(feature = "gerber")]
+    let path = folder_entry.as_deref().unwrap_or(path);
     #[cfg(feature = "tscircuit")]
     let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
         let (bytes, source, notes) = crate::tsx::load(path, with.tscircuit_mode)?;
@@ -329,7 +336,7 @@ pub fn list_layers_mapped(
     #[cfg(feature = "gerber")]
     if format.id() == "gerber_x2" {
         return crate::gerber_set::layers(&input.path, &input.bytes, mapping)
-            .and_then(|l| mapped((format.id(), l)));
+            .map(|l| (format.id(), l));
     }
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {

@@ -59,6 +59,7 @@ mod drill;
 mod job;
 mod lands;
 mod layer;
+mod listing;
 mod net_index;
 mod netlist;
 mod placement;
@@ -216,6 +217,8 @@ pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, R
 }
 
 /// Lists artwork and drill files needing a role, including explicitly mapped drills.
+/// Shared roles are listed without choosing between files or assembling a board; explicit
+/// mappings show their effective roles, with Gerber copper numbers counted directly.
 pub fn set_layers_mapped(
     files: &[SetFile],
     mapping: &board_model::LayerMap,
@@ -368,6 +371,7 @@ pub fn set_layers_mapped(
             }
         }
     }
+    let mut result = listing::mapped(result, mapping)?;
     courtyard_mapping::listing(&mut result, mapping);
     Ok(result)
 }
