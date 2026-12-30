@@ -2115,8 +2115,7 @@ fn join_cells(p: Point) -> impl Iterator<Item = (i64, i64)> {
 #[derive(Debug, Default)]
 struct Joined {
     closed: Vec<Contour>,
-    /// Paths that do not close.
-    left_open: usize,
+    /// Chains that do not close. Several may make one path ([`Bridged::left_open`]).
     open: Vec<Chain>,
     /// Lines and arcs not joined, because the comparisons ran out.
     skipped: usize,
@@ -2208,7 +2207,6 @@ fn join_segments(segments: &[Segment], limit: usize) -> Joined {
         if shape::dist(end, start) <= JOIN {
             out.closed.push(Contour { segments: chain });
         } else {
-            out.left_open = out.left_open.saturating_add(1);
             out.open.push(Chain {
                 segments: chain,
                 first,
@@ -2271,6 +2269,8 @@ struct Bridged {
     closed: Vec<Contour>,
     /// The open paths that are now parts of closed ones.
     used: usize,
+    /// How many paths are still open. Chains that go on from each other count as one.
+    left_open: usize,
     gaps: usize,
     largest: f64,
     /// The comparisons ran out, so no gap was closed.
@@ -2284,7 +2284,10 @@ struct Bridged {
 /// together where exactly two ends meet. `pens` has the pen width of each segment that the chains
 /// were made of; no gap is closed at an end without one.
 fn bridge_gaps(chains: &[Chain], pens: &[Option<f64>], limit: usize) -> Bridged {
-    let mut out = Bridged::default();
+    let mut out = Bridged {
+        left_open: chains.len(),
+        ..Bridged::default()
+    };
     // End 2n is where chain n starts, end 2n + 1 where it ends.
     let end = |segment: Option<&Segment>, id: usize, at_end: bool| {
         let (a, b) = shape::ends(segment?);
@@ -2353,6 +2356,8 @@ fn bridge_gaps(chains: &[Chain], pens: &[Option<f64>], limit: usize) -> Bridged 
         (only.get(other).copied().flatten() == Some(id)).then_some(other)
     };
     let mut used = vec![false; chains.len()];
+    // The chains that a closed path has now, and later those that are counted.
+    let mut done = vec![false; chains.len()];
     for start in 0..chains.len() {
         if used.get(start) != Some(&false) {
             continue;
@@ -2377,7 +2382,39 @@ fn bridge_gaps(chains: &[Chain], pens: &[Option<f64>], limit: usize) -> Bridged 
             exit = next ^ 1;
         };
         if round {
+            let before = out.used;
             close_ring(chains, &ring, &mut out);
+            if out.used > before {
+                for (chain, _) in ring {
+                    if let Some(d) = done.get_mut(chain) {
+                        *d = true;
+                    }
+                }
+            }
+        }
+    }
+    // The end of the one chain that goes on where this end is.
+    let next = |id: usize| match met.get(id) {
+        Some(Near::One(other)) => Some(*other),
+        _ => None,
+    };
+    out.left_open = 0;
+    for start in 0..chains.len() {
+        if done.get(start) != Some(&false) {
+            continue;
+        }
+        out.left_open = out.left_open.saturating_add(1);
+        for mut exit in [2 * start, 2 * start + 1] {
+            if let Some(d) = done.get_mut(start) {
+                *d = true;
+            }
+            while let Some(other) = next(exit).filter(|o| next(*o) == Some(exit)) {
+                match done.get_mut(other / 2) {
+                    Some(d) if !*d => *d = true,
+                    _ => break,
+                }
+                exit = other ^ 1;
+            }
         }
     }
     out
@@ -2569,7 +2606,7 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     closed.extend(joined.closed);
     let bridged = bridge_gaps(&joined.open, &pens, MAX_PROFILE_CHECKS);
     closed.extend(bridged.closed);
-    let left_open = joined.left_open.saturating_sub(bridged.used);
+    let left_open = bridged.left_open;
     if bridged.gaps > 0 {
         notes.add(
             Severity::Warning,
@@ -3375,7 +3412,7 @@ mod crosscheck_tests {
             })
             .collect();
         let joined = join_segments(&apart, MAX_PROFILE_CHECKS);
-        assert_eq!((joined.left_open, joined.skipped), (5000, 0));
+        assert_eq!((joined.open.len(), joined.skipped), (5000, 0));
         assert!(joined.checks <= 4 * apart.len(), "{}", joined.checks);
         // A square whose sides run in any direction and order closes.
         let c = [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)].map(|(x, y)| shape::pt(x, y));
@@ -3386,7 +3423,7 @@ mod crosscheck_tests {
             line(0.0, 5.0, c[2]),
         ];
         let joined = join_segments(&square, MAX_PROFILE_CHECKS);
-        assert_eq!((joined.closed.len(), joined.left_open), (1, 0));
+        assert_eq!((joined.closed.len(), joined.open.len()), (1, 0));
         assert_eq!(shape::contour_area(&joined.closed[0]).abs(), 25.0);
         // Many lines from one point stop at the limit, and the rest is counted.
         let star: Vec<Segment> = (0..1000)
@@ -3394,7 +3431,7 @@ mod crosscheck_tests {
             .collect();
         let joined = join_segments(&star, 2000);
         assert!(joined.skipped > 0 && joined.checks < 4000);
-        let starts = joined.left_open + joined.skipped;
+        let starts = joined.open.len() + joined.skipped;
         assert!(starts <= star.len() && starts > 900, "{joined:?}");
     }
 

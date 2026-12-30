@@ -128,6 +128,29 @@ fn an_open_keep_out_file_gives_no_outline() {
 }
 
 #[test]
+fn an_open_path_counts_once_wherever_its_draws_start() {
+    // One path of three lines, from (0, 0) to (0, 10), with its draws in several orders, and
+    // then with another line far from it.
+    let draws = [
+        "X0Y0D02*\nX20000000Y0D01*\n",
+        "X20000000Y0D02*\nX20000000Y10000000D01*\n",
+        "X20000000Y10000000D02*\nX0Y10000000D01*\n",
+    ];
+    let far = "X0Y50000000D02*\nX9000000Y50000000D01*\n";
+    for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2], [0, 2, 1], [2, 0, 1]] {
+        for (more, count) in [("", 1), (far, 2)] {
+            let lines: String = order.iter().map(|i| draws[*i]).collect();
+            let text =
+                format!("%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nG01*\n{lines}{more}M02*\n");
+            let out = read_set("plain.GTL", &set(vec![file("plain.GKO", &text)])).unwrap();
+            assert!(out.board.outline.outer.segments.is_empty());
+            let note = format!("plain.GKO: {count} path(s) of the profile do not close");
+            assert!(says(&out, &note), "{order:?}: {:?}", out.notes);
+        }
+    }
+}
+
+#[test]
 fn an_open_keep_out_file_leaves_the_outline_to_a_drawing_around_the_copper() {
     let open = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nX0Y0D02*\nG01*\nX20000000Y0D01*\n\
                 X20000000Y10000000D01*\nM02*\n";
