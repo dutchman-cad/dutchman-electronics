@@ -239,6 +239,8 @@ struct Drawn {
     /// How the fill joins the pads and vias of its net, when the polygon asks for thermals.
     joints: Vec<thermal::Joint>,
     remove_islands: bool,
+    /// Whether it overlaps the area of a pour of another net that goes first.
+    behind: bool,
     /// The area inside the pen's outer edge, before anything is taken from it.
     pen: Area,
     /// The same edge as one boundary with sharp corners, for the zone.
@@ -987,6 +989,8 @@ fn fill(
         attempted = attempted.saturating_add(1);
         // Where the pour's outline crosses itself.
         let mut crossed = None;
+        // Whether a pour of another net that goes first shares some of its area.
+        let mut behind = false;
         let computed = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
             if pour_index >= 256 {
                 return Err(invalid("pour count limit exceeded"));
@@ -1167,6 +1171,8 @@ fn fill(
                     }
                 } else if before.rank < rank {
                     count()?;
+                    behind = behind
+                        || checked(pen.intersection(&before.pen))?.unsigned_area() > TOLERANCE;
                     let shape = grown_shapes.get((Source::Fill, index, layer, apart), || {
                         Ok(Some(expanded(before.pen.clone(), apart)?))
                     })?;
@@ -1315,6 +1321,7 @@ fn fill(
                 .filter(|_| a.get("thermals").is_none_or(|v| v != "no")),
             joints,
             remove_islands: leaves_out_islands(a.get("orphans"), unsaid),
+            behind,
             pen,
             boundary,
             fill: result,
@@ -2498,6 +2505,16 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, pads: &thermal::Pads, out: &mut ReadO
             &mut out.board.pour_notes,
             Severity::Info,
             "Zone priorities follow the polygon ranks, with a smaller rank filled first, as in our fill; no test board of ours shows the order of ranks",
+        );
+    }
+    let behind = zones.iter().filter(|(.., d)| d.behind).count();
+    if behind > 0 {
+        note(
+            &mut out.board.pour_notes,
+            Severity::Info,
+            format!(
+                "{behind} copper zone(s) overlap the area of a zone of another net that goes first. Where that one has no copper, we leave them empty too, as the program does. KiCad puts copper there when it fills the zones again"
+            ),
         );
     }
     // Highest first: the smaller rank, then the smaller outline, so that no two are equal.

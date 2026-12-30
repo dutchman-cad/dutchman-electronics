@@ -695,3 +695,23 @@ fn a_pour_stays_out_of_the_whole_area_of_a_pour_that_goes_first() {
         assert!(filled(&out, "B", 10.65, 5.0), "{:?}", out.notes);
     }
 }
+
+#[test]
+fn a_zone_behind_another_says_what_a_refill_in_kicad_adds() {
+    let words = "1 copper zone(s) overlap the area of a zone of another net that goes first";
+    let says = |out: &ReadOutcome| {
+        out.board
+            .pour_notes
+            .iter()
+            .any(|n| n.message.contains(words))
+    };
+    let upper = square(0.0, r#"width="0.4" isolate="0.5" rank="1" orphans="yes""#);
+    for (x, overlaps) in [(5.0, true), (20.0, false)] {
+        let lower = square(x, r#"width="0.4" isolate="0.5" rank="2" orphans="yes""#);
+        let out = board(&format!(
+            r#"<signal name="A">{upper}</signal><signal name="B">{lower}</signal>"#
+        ));
+        assert_eq!(out.board.pours.len(), 2, "{:?}", out.notes);
+        assert_eq!(says(&out), overlaps, "{:?}", out.board.pour_notes);
+    }
+}

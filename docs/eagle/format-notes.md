@@ -1071,6 +1071,11 @@ the second in the maker's Gerber files, to about 0.025 mm. The second pour state
 | 0.3048 | 0.4064 | 0.55 | 0.559 |
 | 0.508 | 0.4064 | 0.65 | 0.660 |
 
+KiCad 10.0.9 cuts a zone back only by the filled copper of the zones before it. So when it
+fills our zones again, it puts copper into the places that the first pour leaves empty. On
+the board above, that adds small pieces, nearly all of the ground net, and no connection is
+lost. An Info note counts the zones that this can happen to.
+
 Equal ranks are not covered by this rule. Not measured: files of other versions, a first
 pour with a hatch, and a first pour that we could not fill, which keeps nothing out.
 
