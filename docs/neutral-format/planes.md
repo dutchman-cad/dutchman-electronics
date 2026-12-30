@@ -92,6 +92,12 @@ above. For the unplated pad this rests on the plated ones alone: our reader has 
 a plane layer and gave the plane the size of the top, which shorted an unplated pad with a ring to a
 plane without its net.
 
+A connect rule for vias only (`IsVia`) with a better priority than the board-wide rule says how
+vias join their plane. With `Direct`, a plane runs up to each via of its net. We measured this on
+one openly licensed board against its maker's plane Gerber, which leaves the copper whole at every
+via of the plane's net ([provenance log](../provenance-log.md)). A rule with any other narrower scope, such as one for a net, is still not read, and a note
+names it.
+
 ## In Circuit JSON
 
 Each plane is a saved `brep` pour on `inner1` to `inner8`, named by the order of the strata,

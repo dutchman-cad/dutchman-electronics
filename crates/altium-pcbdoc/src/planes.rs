@@ -58,9 +58,16 @@
 //! three joins poured in (four relief gaps round R, none round D, a round clearance round N),
 //! and is read as poured (see `board.rs`).
 //!
-//! The scopes read exactly: `All`, and `IsPad And (Name = '…')` for a free pad (`Free-` and its
-//! designator). Any other scope, or a name scope on a component's pad, whose query name no test
-//! board shows yet, is not read, and a note names the rule.
+//! A connect rule may also be for vias only: `SCOPE1EXPRESSION=IsVia`. With a better priority than
+//! the `All` rule it says how every via joins its net's plane. An openly licensed board (see
+//! `docs/provenance-log.md`) has such a rule saying `Direct` and an `All` rule saying `Relief`: its
+//! maker's plane Gerber leaves the copper whole at every via of the plane's net and has thermal
+//! reliefs only elsewhere. Without the rule, the rings of air of close vias cut a plane into pieces
+//! that the board does not have.
+//!
+//! The scopes read exactly: `All`, `IsVia` for a connect rule, and `IsPad And (Name = '…')` for a
+//! free pad (`Free-` and its designator). Any other scope, or a name scope on a component's pad,
+//! whose query name no test board shows yet, is not read, and a note names the rule.
 //!
 //! A connect rule may keep a setting for pads and one for vias: its keys then start with `PAD.` and
 //! `VIA.` (`PAD.PLANECONNECTSTYLE=Relief`, `VIA.PLANECONNECTSTYLE=Direct`) and the plain keys are
@@ -249,6 +256,7 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
     };
     let mut narrower: Vec<String> = Vec::new();
     let mut for_pads = Vec::new();
+    let mut for_vias: Option<(i64, &Properties)> = None;
     let mut pick = |kind: &str| -> Option<(i64, &Properties)> {
         let mut best: Option<(i64, &Properties)> = None;
         for rule in &records {
@@ -263,13 +271,20 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
                 .and_then(|p| p.trim().parse().ok())
                 .unwrap_or(i64::MAX);
             if !(all("SCOPE1EXPRESSION") && all("SCOPE2EXPRESSION")) {
-                let pad = rule.get("SCOPE1EXPRESSION").and_then(pad_scope);
-                match pad.filter(|_| kind == "PlaneConnect" && all("SCOPE2EXPRESSION")) {
-                    Some(pad) => for_pads.push((priority, pad, rule)),
-                    None => narrower.push(
+                let scope = rule
+                    .get("SCOPE1EXPRESSION")
+                    .filter(|_| kind == "PlaneConnect" && all("SCOPE2EXPRESSION"));
+                if scope.is_some_and(|s| s.trim() == "IsVia") {
+                    if for_vias.is_none_or(|(p, _)| priority < p) {
+                        for_vias = Some((priority, rule));
+                    }
+                } else if let Some(pad) = scope.and_then(pad_scope) {
+                    for_pads.push((priority, pad, rule));
+                } else {
+                    narrower.push(
                         rule.get("NAME")
                             .map_or_else(|| kind.to_string(), |n| n.trim().to_string()),
-                    ),
+                    );
                 }
                 continue;
             }
@@ -315,6 +330,11 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
             missing.push("PlaneConnect");
             (DEFAULT_CONNECT, DEFAULT_CONNECT)
         }
+    };
+    // A rule for vias only wins over the board-wide rule when its priority number is lower.
+    let connect_vias = match for_vias.filter(|&(priority, _)| priority < connect_priority) {
+        Some((_, rule)) => connect_of(rule, "VIA.", notes)?,
+        None => connect_vias,
     };
     if !missing.is_empty() {
         notes.push(Note {
@@ -1957,6 +1977,74 @@ mod tests {
             r.connect_for(&DrillOf::Pad("Free-D".into())),
             Connect::Relief { .. }
         ));
+    }
+
+    /// A rule for vias only (`IsVia`) says how vias join when its priority is better than the
+    /// board-wide rule's; pads keep the board-wide rule either way.
+    #[test]
+    fn a_connect_rule_for_vias_wins_by_priority() {
+        let connect = |priority: i64, scope: &str, style: &str| {
+            rule(
+                0x32,
+                &format!(
+                    "|RULEKIND=PlaneConnect|ENABLED=TRUE|PRIORITY={priority}\
+                     |SCOPE1EXPRESSION={scope}|SCOPE2EXPRESSION=All|PLANECONNECTSTYLE={style}"
+                ),
+            )
+        };
+        for (via, all, direct) in [(1, 2, true), (2, 1, false)] {
+            let data = [
+                connect(via, "IsVia", "Direct"),
+                connect(all, "All", "Relief"),
+            ]
+            .concat();
+            let mut notes = Vec::new();
+            let r = rules(Some(&data), &mut notes).unwrap();
+            assert_eq!(r.connect_for(&DrillOf::Via) == Connect::Direct, direct);
+            assert!(matches!(
+                r.connect_for(&DrillOf::ComponentPad),
+                Connect::Relief { .. }
+            ));
+            assert!(!notes
+                .iter()
+                .any(|n| n.message.contains("some objects only")));
+        }
+    }
+
+    /// Four vias of the plane's net 1 mm apart, with a rule that joins vias directly. Their rings
+    /// of air would overlap and cut the copper between them; joined directly, nothing is cut.
+    #[test]
+    fn close_vias_joined_directly_leave_the_plane_whole() {
+        let via_rule = rule(
+            0x32,
+            "|RULEKIND=PlaneConnect|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=IsVia\
+             |SCOPE2EXPRESSION=All|PLANECONNECTSTYLE=Direct",
+        );
+        let all_rule = rule(
+            0x32,
+            "|RULEKIND=PlaneConnect|ENABLED=TRUE|PRIORITY=2|SCOPE1EXPRESSION=All\
+             |SCOPE2EXPRESSION=All|PLANECONNECTSTYLE=Relief|RELIEFEXPANSION=20mil\
+             |RELIEFAIRGAP=10mil|RELIEFCONDUCTORWIDTH=10mil",
+        );
+        let mut notes = Vec::new();
+        let rules = rules(Some(&[via_rule, all_rule].concat()), &mut notes).unwrap();
+        let drills: Vec<Drill> = [(10.0, 15.0), (11.0, 15.0), (10.0, 16.0), (11.0, 16.0)]
+            .into_iter()
+            .map(|(x, y)| Drill {
+                at: p(x, y),
+                hole: Hole::Round { diameter: 0.4 },
+                net: Some("GND".into()),
+                of: DrillOf::Via,
+                span: None,
+            })
+            .collect();
+        let (regions, _) = regions_of(
+            &split_record((0.0, 0.0, 50.0, 30.0), 0),
+            &[],
+            &drills,
+            &rules,
+        );
+        assert!(regions[0].1.is_empty(), "{:?}", regions[0].1);
     }
 
     #[test]
