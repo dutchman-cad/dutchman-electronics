@@ -267,18 +267,79 @@ fn a_turned_pad_stays_solid_and_a_quarter_turn_does_not() {
 }
 
 #[test]
-fn a_long_pad_with_a_hole_stays_solid() {
+fn an_offset_pad_with_a_hole_stays_solid() {
     let out = Board {
-        pads: r#"<pad name="1" x="0" y="0" drill="1" diameter="1.5" shape="long"/>"#,
+        pads: r#"<pad name="1" x="0" y="0" drill="1" diameter="1.5" shape="offset"/>"#,
         ..Board::default()
     }
     .read();
     assert!(
-        said(&out, "long or offset pads with a hole"),
+        said(&out, "spokes on offset pads with a hole"),
         "{:?}",
         out.notes
     );
-    assert!(filled(&out, 1.0, 0.8));
+    assert!(filled(&out, 1.5, 0.8));
+}
+
+#[test]
+fn a_long_pad_takes_spokes_from_its_ends_and_from_the_middle_of_its_sides() {
+    // 1.6 high and twice that long, on a drill of 1 under a pen of 0.2: spokes 0.4 wide.
+    let pads = r#"<pad name="1" x="0" y="0" drill="1" diameter="1.6" shape="long"/>"#;
+    for (rotation, turned) in [("R0", false), ("R90", true), ("R180", false)] {
+        let out = Board {
+            pads,
+            rotation,
+            ..Board::default()
+        }
+        .read();
+        // A place given along and across the pad's axis.
+        let at = |along: f64, across: f64| {
+            if turned {
+                filled(&out, across, along)
+            } else {
+                filled(&out, along, across)
+            }
+        };
+        for sign in [1.0, -1.0] {
+            assert!(
+                at(sign * (1.6 + GAP / 2.0), 0.0),
+                "{rotation}: an end spoke"
+            );
+            assert!(
+                at(0.0, sign * (0.8 + GAP / 2.0)),
+                "{rotation}: a side spoke"
+            );
+            // The side spokes are 0.4 wide, and the rest of each side is open.
+            assert!(at(0.19, sign * (0.8 + GAP / 2.0)), "{rotation}");
+            assert!(!at(0.22, sign * (0.8 + GAP / 2.0)), "{rotation}");
+            assert!(!at(0.8, sign * (0.8 + GAP / 2.0)), "{rotation}");
+            assert!(!at(-0.8, sign * (0.8 + GAP / 2.0)), "{rotation}");
+            assert!(!at(sign * (1.6 + GAP / 2.0), 0.4), "{rotation}");
+        }
+        if !turned {
+            assert!((spoke(&out, 1.6) - 0.4).abs() <= 0.007, "{rotation}");
+        }
+        assert!(!said(&out, "thermal reliefs"), "{:?}", out.notes);
+    }
+}
+
+#[test]
+fn a_long_pad_is_round_inside_and_its_spokes_start_at_that_ring() {
+    // The inner ring is 1 + 2 x 0.25 across, so it reaches 0.75 from the center.
+    let xml = format!(
+        r#"<eagle version="9"><drawing><layers/><board><designrules><param name="layerSetup" value="(1+2*15+16)"/>{RULES}<param name="rvPadInner" value="0.25"/><param name="rlMinPadInner" value="0.1mm"/><param name="rlMaxPadInner" value="0.5mm"/></designrules><libraries><library name="L"><packages><package name="P"><pad name="1" x="0" y="0" drill="1" diameter="1.6" shape="long"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="5" y="5"/></elements><signals><signal name="GND"><contactref element="U1" pad="1"/><polygon layer="2" width="0.2" isolate="0.3"><vertex x="0" y="0"/><vertex x="10" y="0"/><vertex x="10" y="10"/><vertex x="0" y="10"/></polygon></signal></signals></board></drawing></eagle>"#
+    );
+    let out = Eagle.read(xml.as_bytes()).unwrap();
+    assert!((spoke(&out, 0.75) - 0.4).abs() <= 0.007);
+    let r = 0.75 + GAP / 2.0;
+    for (x, y) in [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)] {
+        assert!(filled(&out, x, y), "{x} {y}");
+    }
+    let d = r * std::f64::consts::FRAC_1_SQRT_2;
+    assert!(!filled(&out, d, d));
+    // Beyond the ring and its gap there is pour, although the outer shape reaches 1.6.
+    assert!(filled(&out, 1.2, 0.4));
+    assert!(!said(&out, "thermal reliefs"), "{:?}", out.notes);
 }
 
 #[test]

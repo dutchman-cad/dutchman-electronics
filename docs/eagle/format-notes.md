@@ -1318,7 +1318,8 @@ source is one openly licensed board with the maker's Gerber files of the same re
 1. The gap around the pad's copper on that layer is `slThermalIsolate`, whatever the
    polygon's own `isolate` is.
 2. Four spokes cross the gap through the pad's center, along X, and along Y.
-3. On a pad with a hole, a spoke is twice the polygon's width, at most half the drill.
+3. On a pad with a hole, a spoke is twice the polygon's width, at most half the drill, long
+   pads included ([Long pads](#long-pads-with-a-hole)).
 4. On a surface pad, a spoke is twice the polygon's width, at most half the pad's smaller
    side, and never narrower than the polygon's width.
 5. Vias join solidly when `slThermalsForVias` is 0.
@@ -1330,12 +1331,12 @@ too, because no line that the pen draws is narrower than the pen. This is our as
 These cases are not measured, so they stay solid, and a Warning counts them by reason:
 
 - pads turned by other than a multiple of 90 degrees (the pad's turn plus the part's);
-- long and offset pads with a hole;
+- offset pads with a hole (the measured board has none);
 - vias when `slThermalsForVias` is not 0 or is absent;
 - a missing, zero, or unreadable `slThermalIsolate`, or one above 100 mm.
 
-The round and octagon pads with a hole were measured. A square pad with a hole follows the
-same rule by assumption.
+The round, octagon, and long pads with a hole were measured. A square pad with a hole follows
+the same rule by assumption.
 
 We take the ring minus the spokes out of the pour before fitting the [fill pen](#circular-fill-pens).
 A spoke is drawn 0.004 mm wider than the rule, so that one as wide as the pen survives the
@@ -1350,6 +1351,34 @@ is careful about narrow spokes, so some such pours stay fixed copper.
 
 We have no measurement of spokes on turned pads, of vias with `slThermalsForVias` set, or
 of how Eagle treats a pad under two polygons.
+
+### Long pads with a hole
+
+The same board and Gerber files show the long pads (see
+[the provenance log](../provenance-log.md), 2026-12-29). On the outer layers, such a pad
+has its long shape, a stadium, and on the inner layers it has the round shape of
+[Pad rings](#pad-rings). Both get the same relief: the gap of `slThermalIsolate` around the
+copper of that layer, and four spokes through the pad's center. On the outer layers, two
+spokes leave the rounded ends along the pad's axis, and two leave the middle of the straight
+sides. There are no other spokes. Sizes are in mm; "long" is the outer shape, height by
+length, and "round" the inner one.
+
+| Pad on the layer | Drill | Polygon width | Spoke width drawn | By the rule |
+|---|---|---|---|---|
+| Long, 1.626 by 3.251 | 1.016 | 0.2032 | 0.406 to 0.408 | 0.406 |
+| Long, 2.007 by 4.013 | 1.397 | 0.3048 | 0.610 | 0.610 |
+| Long, 2.007 by 4.013 | 1.397 | 0.4064 | 0.698 to 0.700 | 0.699 |
+| Long, 2.007 by 4.013 | 1.397 | 0.508 | 0.698 to 0.700 | 0.699 |
+| Long, 2.007 by 4.013 | 1.397 | 0.6096 | 0.698 to 0.700 | 0.699 |
+| Round, 1.524 | 1.016 | 0.2032 | 0.404 to 0.406 | 0.406 |
+| Round, 1.524 | 1.016 | 0.254 | 0.506 to 0.510 | 0.508 |
+| Round, 1.524 | 1.016 | 0.3048 | 0.510 | 0.508 |
+| Round, 2.007 | 1.397 | 0.508 | 0.700 to 0.702 | 0.699 |
+
+The middle of each spoke lies within 0.002 mm of the pad's center line, and the gap is 0.254
+to 0.257 mm against a rule of 0.254 mm. Pads with their axis along X and along Y agree. Spokes
+that other copper or a polygon cutout takes away are left out of the table, and so is one
+stroke that reaches 1.016 mm across, where more copper than the spoke lies.
 
 ### Polygon cutouts
 
