@@ -649,3 +649,49 @@ fn no_pour_of_our_own_boards_is_left_out_for_its_crossings() {
     }
     assert!(read > 0 && pours > 0);
 }
+
+/// Whether a filled piece of the net covers the point.
+fn filled(out: &ReadOutcome, net: &str, x: f64, y: f64) -> bool {
+    let inside = |contour: &Contour| {
+        let mut inside = false;
+        for segment in &contour.segments {
+            if let Segment::Line { from, to } = segment {
+                if (from.y > y) != (to.y > y)
+                    && x < (to.x - from.x) * (y - from.y) / (to.y - from.y) + from.x
+                {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    };
+    out.board.copper.iter().any(|item| match item {
+        CopperItem::Region {
+            contour,
+            holes,
+            net: of,
+            ..
+        } => of.as_deref() == Some(net) && inside(contour) && !holes.iter().any(inside),
+        _ => false,
+    })
+}
+
+#[test]
+fn a_pour_stays_out_of_the_whole_area_of_a_pour_that_goes_first() {
+    // A has nothing of its net, so `orphans="no"` leaves it no copper. B still does not fill
+    // A's outline, its 0.1 mm of pen, or the 0.5 mm that A states, which is more than B's.
+    let lower = r#"<polygon layer="1" width="0.2" isolate="0.1" rank="2" orphans="yes"><vertex x="-5" y="-5"/><vertex x="15" y="-5"/><vertex x="15" y="15"/><vertex x="-5" y="15"/></polygon>"#;
+    for orphans in ["yes", "no"] {
+        let upper = square(
+            0.0,
+            &format!(r#"width="0.2" isolate="0.5" rank="1" orphans="{orphans}""#),
+        );
+        let out = board(&format!(
+            r#"<signal name="A">{upper}</signal><signal name="B">{lower}</signal>"#
+        ));
+        assert_eq!(filled(&out, "A", 5.0, 5.0), orphans == "yes");
+        assert!(!filled(&out, "B", 5.0, 5.0), "{:?}", out.notes);
+        assert!(!filled(&out, "B", 10.55, 5.0), "{:?}", out.notes);
+        assert!(filled(&out, "B", 10.65, 5.0), "{:?}", out.notes);
+    }
+}
