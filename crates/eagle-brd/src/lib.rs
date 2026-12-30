@@ -12,6 +12,7 @@ mod outline;
 mod part_text;
 mod pour;
 mod rectangles;
+mod roundness;
 mod rules;
 mod schematic;
 mod silk;

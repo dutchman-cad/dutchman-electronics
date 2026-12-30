@@ -800,6 +800,9 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/eagle-brd/src/pour.rs` | Polygon net {net}: whether the gap cuts a part of the net off was not checked; check its connections before making the board |
 | `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: their copper comes closer than the {distance} mm clearance that the source file states. Both polygons have one rank, so neither gives way, {and their outlines overlap \| though their outlines do not overlap} in the source file; check them |
 | `crates/eagle-brd/src/pour.rs` | {unchecked} pair(s) of polygons of one rank and different nets were not compared: whether their copper comes too close is unknown |
+| `crates/eagle-brd/src/roundness.rs` | 1 unavailable or invalid roundness rule: srRoundness, srMinRoundness, or srMaxRoundness; surface pads without a roundness of their own have sharp corners |
+| `crates/eagle-brd/src/copper.rs` | {by_minimum} surface pad(s) take their corner radius from srMinRoundness: we assume that it works as srMaxRoundness does, which is measured |
+| `crates/eagle-brd/src/copper.rs` | {own_below} surface pad(s) have a roundness of their own below the board's: we keep the pad's own, and have not measured which one Eagle takes |
 | `crates/eagle-brd/src/silk.rs:260` | {tag} on layer {} |
 | `crates/eagle-brd/src/silk.rs:261` | layer |
 | `crates/eagle-brd/src/silk.rs:261` | invalid |

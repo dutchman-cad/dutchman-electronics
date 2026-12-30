@@ -168,9 +168,9 @@ two on the bottom copper. A mirror negates a pad's own turn. We exchange layers
 1 and 16 for mirrored SMDs. We retain placements and values, with no models.
 
 OpenLog saves SMD roundness 30 and 100; Qwiic Joystick also saves 30, while
-LiPo Fuel Gauge saves 100. We interpret the percentage as corner diameter
-relative to the shorter rectangle side (100 gives semicircular ends). This
-interpretation is an approximation without an independently measured corner.
+LiPo Fuel Gauge saves 100. The percentage is the corner diameter relative to the
+shorter rectangle side (100 gives semicircular ends); see
+[Rounded corners of surface pads](#rounded-corners-of-surface-pads).
 Round through pads occur in these three boards; Tiny AVR Programmer also has
 square and octagon pads, and RedBot has octagons. We use a regular octagon
 with the saved diameter across flats. No long or offset pad occurs in the ten
@@ -195,6 +195,46 @@ the existing XML element and input limits also apply to saved libraries.
 A signal lists each pad that it joins as a `contactref`, so a pad that no
 signal names is on no net. When two signals name one pad, its net is not known,
 and the reader does not claim to know the nets of the board's copper.
+
+## Rounded corners of surface pads
+
+A surface pad without a `roundness` of its own takes its corners from the design rules.
+The radius is `srRoundness` times half the pad's smaller side, at least
+`srMinRoundness`, and at most `srMaxRoundness`. A pad with its own `roundness` has a
+corner diameter of that percentage of its smaller side, and `srMaxRoundness` does not
+limit it.
+
+We measured this on RAMBo 1.3L (CC BY-SA 3.0, see the provenance log of 2026-12-29), whose
+rules are 0.35, 0mil, and 10mil (0.254 mm). The Gerber files draw each rounded pad and its
+mask opening with round strokes. We measured the radius at the corners of what they draw.
+Sizes are in mm.
+
+| Pad | Own roundness | Copper radius | By the rule | Mask opening | Mask radius |
+|---|---|---|---|---|---|
+| 0.3 x 1.5 | none | 0.052 | 0.053 | 0.452 x 1.651 | 0.079 |
+| 0.381 x 1.27 | none | 0.068 | 0.067 | 0.536 x 1.425 | 0.093 |
+| 0.6 x 0.8 | none | 0.106 | 0.105 | 0.805 x 1.003 | 0.141 |
+| 1.2 x 1.2 | none | 0.210 | 0.210 | 1.405 x 1.405 | 0.245 |
+| 1.6 x 3.2 | none | 0.257 | 0.254 | 1.806 x 3.406 | 0.289 |
+| 2 x 2 | none | 0.251 | 0.254 | 2.202 x 2.202 | 0.276 |
+| 0.74 x 1 | 40% | 0.149 | 0.148 | 0.942 x 1.206 | 0.189 |
+| 1.27 x 1.27 | 100% | 0.635 | 0.635 | 1.473 x 1.473 | 0.737 |
+
+The table gives examples. Every surface pad turned by a multiple of 90 degrees fits the
+copper rule within 0.007 mm, which is what the stroke widths in the plot allow.
+
+A mask opening keeps the pad's ratio of radius to smaller side: its radius is that ratio
+times the opening's smaller side, within 0.007 mm. The paste openings do the same on their
+own, smaller size. Our model says only how far a mask opening grows past its pad, which
+grows the radius by that same distance. So our opening's corner radius is larger than the
+measured one by the growth times (1 - 2 x ratio), which is less than the growth itself. The
+sides are right.
+
+Not measured, so an assumption, each with a counted Info note where it matters:
+
+- `srMinRoundness` above zero limits the radius from below, as `srMaxRoundness` does from
+  above.
+- A pad whose own roundness is below what the rules give keeps its own.
 
 ## Drills, vias, and free holes
 
