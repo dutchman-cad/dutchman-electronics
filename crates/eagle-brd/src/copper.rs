@@ -993,6 +993,7 @@ impl Saved {
         let mut bad_package_holes = 0usize;
         let mut holed = 0usize;
         let mut unframed = 0usize;
+        let mut smallest_cream = 0usize;
         // Through-hole pads go on one layer that stands for all copper, as in the other readers.
         let mut all_copper: Option<usize> = None;
         for a in self.holes {
@@ -1365,28 +1366,40 @@ impl Saved {
                                 let on_paste = out.board.layers.get(paste_layer).is_some_and(|l| {
                                     l.kind == LayerKind::Paste && l.side == Some(side)
                                 });
-                                match mask.paste() {
-                                    Some(expansion) if on_paste && !leaves => {
-                                        out.board
-                                            .pad_paste
-                                            .insert(index, PadPaste::Rule(expansion));
+                                let rule = mask.paste(sx.min(sy));
+                                smallest_cream +=
+                                    usize::from(rule.as_ref().is_some_and(|p| p.by_min));
+                                match rule {
+                                    Some(p) if on_paste && !leaves => {
+                                        // As for the mask: the largest frame is the board's rule.
+                                        let paste = if p.below_max {
+                                            PadPaste::Own(p.expansion)
+                                        } else {
+                                            PadPaste::Rule(p.expansion)
+                                        };
+                                        out.board.pad_paste.insert(index, paste);
                                     }
                                     rule => {
                                         if rule.is_none() {
                                             unframed += 1;
                                         }
-                                        let radius = match shape {
-                                            PadShape::RoundedRectangle { radius_ratio } => {
-                                                sx.min(sy) * radius_ratio
-                                            }
-                                            _ => 0.0,
-                                        };
-                                        out.board.graphics.push(Graphic::Area {
-                                            layer: paste_layer,
-                                            contour: paste_contour(at, sx, sy, radius, rotation),
-                                            holes: Vec::new(),
-                                            owner: Some(owner.clone()),
-                                        });
+                                        let grow = rule.map_or(0.0, |p| p.expansion);
+                                        let (x, y) = (sx + 2.0 * grow, sy + 2.0 * grow);
+                                        // An opening that shrinks to nothing is no paste.
+                                        if x > 0.0 && y > 0.0 {
+                                            let radius = match shape {
+                                                PadShape::RoundedRectangle { radius_ratio } => {
+                                                    x.min(y) * radius_ratio
+                                                }
+                                                _ => 0.0,
+                                            };
+                                            out.board.graphics.push(Graphic::Area {
+                                                layer: paste_layer,
+                                                contour: paste_contour(at, x, y, radius, rotation),
+                                                holes: Vec::new(),
+                                                owner: Some(owner.clone()),
+                                            });
+                                        }
                                     }
                                 }
                             }
@@ -1492,7 +1505,16 @@ impl Saved {
                 &mut out.notes,
                 Severity::Dropped,
                 format!(
-                    "{unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted"
+                    "{unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or invalid is omitted"
+                ),
+            );
+        }
+        if smallest_cream > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{smallest_cream} surface pad(s) have the smallest cream frame of the rules as the edge of their paste opening: we assume that mlMinCreamFrame limits it from below, as mlMaxCreamFrame does from above"
                 ),
             );
         }

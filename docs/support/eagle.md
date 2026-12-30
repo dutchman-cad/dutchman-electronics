@@ -211,6 +211,8 @@ for rule details and the separate STEP area comparison.
   names what is missing. A rectangle turns about its middle.
 - A polygon without `orphans` leaves loose islands out or keeps them by the version that saved the board
   ([islands of a pour](../eagle/format-notes.md#islands-of-a-pour)).
+- A paste opening lies inside its surface pad by the cream frame of the design rules
+  ([paste of each pad](../eagle/format-notes.md#paste-of-each-pad)).
 - Solid pours leave out corners and narrow copper that their saved round pen cannot reach, in every
   version we read, with an Info note where the version is unmeasured. We keep the neck patches that are
   needed to keep an earlier connection and report their places; those pours stay fixed copper
@@ -303,7 +305,7 @@ name or a saved value alone does not establish its effect on geometry.
 | `srRoundness`, `srMinRoundness`, `srMaxRoundness` | 0, 0mil, 0mil | Read: the corners of surface pads without a roundness of their own ([Rounded corners of surface pads](../eagle/format-notes.md#rounded-corners-of-surface-pads)). The minimum above zero is not measured. |
 | `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | Multiplier 1; equal bounds 4mil, except f12: 0.1mm | Equal bounds give a 0.1016 mm or 0.1 mm expansion. Unequal bounds give each pad the multiplier times its smaller side, kept between them, measured on a published board's mask Gerber files; for drilled pads and vias below the maximum that is an assumption (see "Stop frames that differ by pad" in `docs/eagle/format-notes.md`). Missing, negative, or oversized bounds, and a minimum above the maximum, receive a Note. |
 | `mlViaStopLimit` | 32mil | Already used as the via tenting drill threshold. No changed threshold in these boards establishes additional behavior. |
-| `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | 0, 0mil, 0mil | Unused, named in the rule omission Note. Nonzero expansion and the multiplier's reference dimension are unsourced. f13 has no SMDs, and its paste CAM files contain no flashes or draws; they cannot establish paste sizing. Zero settings alone do not establish a general cream rule. |
+| `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | 0, 0mil, 0mil | Read: the paste opening of a surface pad lies inside it by the multiplier times its smaller side, kept between the bounds, measured on a published board's paste file ([paste of each pad](../eagle/format-notes.md#paste-of-each-pad)). A minimum above the multiplied side is not measured. Both bounds zero give openings at the pad's size. |
 | `psTop`, `psBottom`, `psFirst` | -1 | Unused, named in the rule omission Note. Shape overrides and the meaning of other values are unsourced; no board varies these settings. We retain supported explicit pad shapes. |
 | `psElongationLong` | 100 | Already used. f04's STEP draws the explicit long pad about 0.12192 mm by 0.060959 mm for XML diameter 0.060959375 mm, consistent with twice the diameter. See [long-pad observations](../eagle/fusion.md#pour-reference-measurements). Other elongations have no independent measurement here. |
 | `psElongationOffset` | 100 | Read: the copper of an offset pad extends by this percentage of its diameter ([Offset pads](../eagle/format-notes.md#offset-pads)). Measured at 100 only. |

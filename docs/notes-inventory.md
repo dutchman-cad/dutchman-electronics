@@ -153,7 +153,7 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/eagle-brd/src/silk.rs` | {n} {tag} on {place} omitted: {reason} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there.{poured, on layers 41 and 42: A copper pour may cover these areas: compare them with the original board.} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
-| `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
+| `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or invalid is omitted |
 | `crates/board-model/src/board_mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |
 | `crates/board-model/src/board_mapping.rs` | {dropped} mapped artwork objects omitted by layer role |
 | `crates/board-model/src/board_mapping.rs` | {unknown} via tenting side(s) omitted: the layer mapping changes the solder mask |
@@ -803,6 +803,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/eagle-brd/src/roundness.rs` | 1 unavailable or invalid roundness rule: srRoundness, srMinRoundness, or srMaxRoundness; surface pads without a roundness of their own have sharp corners |
 | `crates/eagle-brd/src/copper.rs` | {by_minimum} surface pad(s) take their corner radius from srMinRoundness: we assume that it works as srMaxRoundness does, which is measured |
 | `crates/eagle-brd/src/copper.rs` | {own_below} surface pad(s) have a roundness of their own below the board's: we keep the pad's own, and have not measured which one Eagle takes |
+| `crates/eagle-brd/src/copper.rs` | {smallest_cream} surface pad(s) have the smallest cream frame of the rules as the edge of their paste opening: we assume that mlMinCreamFrame limits it from below, as mlMaxCreamFrame does from above |
 | `crates/eagle-brd/src/silk.rs:260` | {tag} on layer {} |
 | `crates/eagle-brd/src/silk.rs:261` | layer |
 | `crates/eagle-brd/src/silk.rs:261` | invalid |
