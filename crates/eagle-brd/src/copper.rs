@@ -1405,8 +1405,7 @@ impl Saved {
                         super::pour::thermal::Pad {
                             turned: (quarters - quarters.round()).abs() > 1e-6,
                             off: a.get("thermals").is_some_and(|v| v == "no"),
-                            unmeasured: through
-                                && a.get("shape").is_some_and(|v| v == "long" || v == "offset"),
+                            unmeasured: through && a.get("shape").is_some_and(|v| v == "offset"),
                             octagon: oct,
                         },
                     );

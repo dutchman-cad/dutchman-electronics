@@ -20,7 +20,7 @@ pub(crate) struct Pad {
     pub(crate) turned: bool,
     /// The pad saves `thermals="no"`.
     pub(crate) off: bool,
-    /// A long or offset pad with a hole.
+    /// An offset pad with a hole.
     pub(crate) unmeasured: bool,
     /// An octagon, whose spoke direction the new file must state.
     pub(crate) octagon: bool,
@@ -47,7 +47,7 @@ impl Why {
             Why::Turned => {
                 "the pad is turned by other than a quarter turn, and we have not measured that"
             }
-            Why::Shape => "we have not measured spokes on long or offset pads with a hole",
+            Why::Shape => "we have not measured spokes on offset pads with a hole",
             Why::Via => {
                 "the design rules do not save slThermalsForVias as 0, and we have not measured \
                  that case"
