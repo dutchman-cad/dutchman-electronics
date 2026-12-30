@@ -371,7 +371,7 @@ pub fn set_layers_mapped(
             }
         }
     }
-    let mut result = listing::mapped(result, mapping)?;
+    let mut result = listing::mapped(result, files, mapping)?;
     courtyard_mapping::listing(&mut result, mapping);
     Ok(result)
 }

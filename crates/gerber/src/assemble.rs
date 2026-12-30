@@ -28,6 +28,10 @@ use crate::SetFile;
 const MAX_OVERLAP_CHECKS: usize = 50_000_000;
 /// Profile segment ends closer than this (mm) are joined.
 const JOIN: f64 = 1e-3;
+/// The widest gap (mm) between two path ends of a profile that the pen is taken to cover: ends
+/// closer than a round pen is wide have overlapping strokes, so the drawn line looks closed there.
+/// The cap keeps a very wide pen from closing an opening that was meant.
+const PEN_GAP: f64 = 0.2;
 /// Two closed paths that stay this close (mm) to one another all the way are one path drawn
 /// twice, for example once with arcs and once with short lines.
 const SAME_PATH: f64 = 0.05;
@@ -505,6 +509,8 @@ pub(crate) fn read_set(
     // Layer files that could not be read and whose names do not tell their role: each could be
     // the outline.
     let mut unread: Vec<String> = Vec::new();
+    // Whether a file that its name or the job file calls the outline could not be read.
+    let mut profile_unread = false;
     for (at, name, kind) in kinds {
         match kind {
             Ok(kind) => read.push(Read {
@@ -524,6 +530,10 @@ pub(crate) fn read_set(
                 if layer && filename_function(name).is_none() && job_function(name).is_none() {
                     unread.push(name.to_string());
                 }
+                let called = job_function(name)
+                    .map(|f| f.function.clone())
+                    .or_else(|| filename_function(name));
+                profile_unread |= called.is_some_and(|f| matches!(role(&f), Some(Role::Profile)));
                 notes.add(Severity::Warning, format!("{name} was omitted: {e}"));
             }
         }
@@ -550,6 +560,8 @@ pub(crate) fn read_set(
     let mut found: Option<(String, LayerFile, usize)>;
     // Whether it is, so that only its edge is read.
     let mut edge_alone = false;
+    // A keep-out file (`.gko`) that is taken as the outline.
+    let mut keep_out: Option<(String, LayerFile)>;
     let mut by_role: BTreeMap<String, (Role, &str, &mut LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
     let mut netlists: Vec<(&str, &Netlist)> = Vec::new();
@@ -715,6 +727,49 @@ pub(crate) fn read_set(
                 names(&unsure_drills)
             ),
         );
+    }
+    // The keep-out layer, which many programs use for the outline. Its name alone counts only when
+    // no file is known to be the outline, and when there is one such file.
+    keep_out = None;
+    if !by_role.contains_key("profile") && !profile_unread {
+        let mut named_so = no_role.iter().filter(|name| is_keep_out_name(name));
+        let one = match (named_so.next(), named_so.next()) {
+            (Some(name), None) => files.iter().find(|f| f.name == *name),
+            _ => None,
+        };
+        if let Some(f) = one {
+            no_role.retain(|other| *other != f.name);
+            match layer::read_profile_in_set(&f.bytes, &mut set_budget) {
+                Ok(file) if profile(&file, "", &mut Notes::default()).is_some() => {
+                    keep_out = Some((f.name.clone(), file));
+                }
+                // It must not stand in the way of a drawing that runs around the copper.
+                Ok(file) => {
+                    for w in &file.warnings {
+                        notes.add(Severity::Warning, format!("{}: {w}", f.name));
+                    }
+                    profile(&file, &f.name, &mut notes);
+                    notes.add(
+                        Severity::Warning,
+                        format!("{} was not taken for the board outline", f.name),
+                    );
+                }
+                Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
+            }
+        }
+    }
+    if let Some((name, file)) = &mut keep_out {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "we read {name} as the board outline: no file says that it is the outline, and \
+                 we took it for its name alone (.gko, the keep-out layer, which many programs use \
+                 for the outline), with the closed paths inside it as cutouts; to change this, \
+                 give another file the role with --layer FILE=outline, or leave this one out with \
+                 --layer {name}=none"
+            ),
+        );
+        by_role.insert("profile".into(), (Role::Profile, name.as_str(), file));
     }
     // Old sets name their outline in many ways. When no file is known to be it, a drawing that runs
     // around all copper of the board can be nothing else.
@@ -2062,9 +2117,18 @@ struct Joined {
     closed: Vec<Contour>,
     /// Paths that do not close.
     left_open: usize,
+    open: Vec<Chain>,
     /// Lines and arcs not joined, because the comparisons ran out.
     skipped: usize,
     checks: usize,
+}
+
+/// A path that does not close, and which of the segments are its first and last.
+#[derive(Debug)]
+struct Chain {
+    segments: Vec<Segment>,
+    first: usize,
+    last: usize,
 }
 
 /// Joins `segments` end to end into closed paths, with at most about `limit` comparisons.
@@ -2090,6 +2154,7 @@ fn join_segments(segments: &[Segment], limit: usize) -> Joined {
             continue;
         };
         let mut chain = vec![segment.clone()];
+        let mut last = first;
         let mut end = shape::ends(segment).1;
         loop {
             if shape::dist(end, start) <= JOIN && chain.len() > 1 {
@@ -2138,14 +2203,306 @@ fn join_segments(segments: &[Segment], limit: usize) -> Joined {
             };
             end = shape::ends(&segment).1;
             chain.push(segment);
+            last = id;
         }
         if shape::dist(end, start) <= JOIN {
             out.closed.push(Contour { segments: chain });
         } else {
             out.left_open = out.left_open.saturating_add(1);
+            out.open.push(Chain {
+                segments: chain,
+                first,
+                last,
+            });
         }
     }
     out
+}
+
+/// A grid cell of path ends, so that two ends [`PEN_GAP`] apart lie in neighboring cells.
+#[allow(clippy::cast_possible_truncation)]
+fn gap_cell(p: Point) -> (i64, i64) {
+    let cell = |v: f64| (v / PEN_GAP).floor() as i64;
+    (cell(p.x), cell(p.y))
+}
+
+/// The other ends near an end of a path.
+#[derive(Clone, Copy, Debug)]
+enum Near {
+    None,
+    One(usize),
+    Several,
+}
+
+/// The ends near end `id` at `p` that `is_near` takes, or `None` when the comparisons ran out.
+fn near_end(
+    cells: &BTreeMap<(i64, i64), Vec<usize>>,
+    id: usize,
+    p: Point,
+    checks: &mut usize,
+    limit: usize,
+    is_near: impl Fn(usize) -> bool,
+) -> Option<Near> {
+    let (x, y) = gap_cell(p);
+    let mut found = Near::None;
+    for dx in -1..=1i64 {
+        for dy in -1..=1i64 {
+            let cell = (x.saturating_add(dx), y.saturating_add(dy));
+            for &other in cells.get(&cell).into_iter().flatten() {
+                *checks = checks.saturating_add(1);
+                if *checks > limit {
+                    return None;
+                }
+                if other != id && is_near(other) {
+                    if matches!(found, Near::One(_)) {
+                        return Some(Near::Several);
+                    }
+                    found = Near::One(other);
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+/// What closing the gaps of open paths gave.
+#[derive(Debug, Default)]
+struct Bridged {
+    closed: Vec<Contour>,
+    /// The open paths that are now parts of closed ones.
+    used: usize,
+    gaps: usize,
+    largest: f64,
+    /// The comparisons ran out, so no gap was closed.
+    gave_up: bool,
+}
+
+/// Closes paths across gaps that the pen covers, with at most about `limit` comparisons. Two
+/// loose ends are joined when they are no farther apart than the narrower of their pens (at most
+/// [`PEN_GAP`]), and each of them has no other loose end within that reach. An end is loose when no
+/// other end lies on it: the first pass can leave one open path in several chains, and these go
+/// together where exactly two ends meet. `pens` has the pen width of each segment that the chains
+/// were made of; no gap is closed at an end without one.
+fn bridge_gaps(chains: &[Chain], pens: &[Option<f64>], limit: usize) -> Bridged {
+    let mut out = Bridged::default();
+    // End 2n is where chain n starts, end 2n + 1 where it ends.
+    let end = |segment: Option<&Segment>, id: usize, at_end: bool| {
+        let (a, b) = shape::ends(segment?);
+        let reach = pens.get(id).copied().flatten().map(|w| w.min(PEN_GAP));
+        Some((if at_end { b } else { a }, reach))
+    };
+    let ends: Vec<Option<(Point, Option<f64>)>> = chains
+        .iter()
+        .flat_map(|c| {
+            [
+                end(c.segments.first(), c.first, false),
+                end(c.segments.last(), c.last, true),
+            ]
+        })
+        .collect();
+    let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (id, e) in ends.iter().enumerate() {
+        if let Some((p, _)) = e {
+            cells.entry(gap_cell(*p)).or_default().push(id);
+        }
+    }
+    let mut checks = 0usize;
+    // The ends that lie on each end.
+    let mut met: Vec<Near> = Vec::with_capacity(ends.len());
+    for (id, e) in ends.iter().enumerate() {
+        let near = e.map_or(Some(Near::None), |(p, _)| {
+            near_end(&cells, id, p, &mut checks, limit, |other| {
+                ends.get(other)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|(q, _)| shape::dist(p, q) <= JOIN)
+            })
+        });
+        let Some(near) = near else {
+            out.gave_up = true;
+            return out;
+        };
+        met.push(near);
+    }
+    // The one end that each end goes on to, when there is exactly one.
+    let mut only: Vec<Option<usize>> = Vec::with_capacity(ends.len());
+    for (id, e) in ends.iter().enumerate() {
+        let near = match (met.get(id), e) {
+            (Some(Near::None), Some((p, Some(reach)))) => {
+                near_end(&cells, id, *p, &mut checks, limit, |other| {
+                    let loose = matches!(met.get(other), Some(Near::None));
+                    loose
+                        && ends.get(other).copied().flatten().is_some_and(|(q, r)| {
+                            r.is_some_and(|r| shape::dist(*p, q) <= reach.min(r))
+                        })
+                })
+            }
+            (near, _) => near.copied(),
+        };
+        let Some(near) = near else {
+            out.gave_up = true;
+            return out;
+        };
+        only.push(match near {
+            Near::One(other) => Some(other),
+            _ => None,
+        });
+    }
+    let partner = |id: usize| {
+        let other = only.get(id).copied().flatten()?;
+        (only.get(other).copied().flatten() == Some(id)).then_some(other)
+    };
+    let mut used = vec![false; chains.len()];
+    for start in 0..chains.len() {
+        if used.get(start) != Some(&false) {
+            continue;
+        }
+        // The chains of a ring in order, each with whether it runs backwards in it.
+        let mut ring = vec![(start, false)];
+        let mut exit = 2 * start + 1;
+        let round = loop {
+            if let Some(u) = used.get_mut(exit / 2) {
+                *u = true;
+            }
+            let Some(next) = partner(exit) else {
+                break false;
+            };
+            if next == 2 * start {
+                break true;
+            }
+            if used.get(next / 2) != Some(&false) {
+                break false;
+            }
+            ring.push((next / 2, next % 2 == 1));
+            exit = next ^ 1;
+        };
+        if round {
+            close_ring(chains, &ring, &mut out);
+        }
+    }
+    out
+}
+
+/// Where line `a` ends and line `b` starts when they run past their common corner: the point in
+/// which they cross.
+fn corner(a: (Point, Point), b: (Point, Point)) -> Option<Point> {
+    let (u, v) = (
+        (a.1.x - a.0.x, a.1.y - a.0.y),
+        (b.1.x - b.0.x, b.1.y - b.0.y),
+    );
+    let cross = u.0 * v.1 - u.1 * v.0;
+    // Nearly parallel lines have no usable corner.
+    if cross.abs() <= 1e-3 * u.0.hypot(u.1) * v.0.hypot(v.1) {
+        return None;
+    }
+    let w = (b.0.x - a.0.x, b.0.y - a.0.y);
+    let (s, t) = (
+        (w.0 * v.1 - w.1 * v.0) / cross,
+        (w.0 * u.1 - w.1 * u.0) / cross,
+    );
+    ((0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t)).then_some(Point {
+        x: a.0.x + s * u.0,
+        y: a.0.y + s * u.1,
+    })
+}
+
+/// Whether `p` lies on the line between `from` and `to`, away from both of its ends.
+fn lies_on(p: Point, from: Point, to: Point) -> bool {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let length = dx.hypot(dy);
+    let (px, py) = (p.x - from.x, p.y - from.y);
+    let along = (px * dx + py * dy) / length;
+    let beside = (px * dy - py * dx) / length;
+    // A line without length gives values that are not numbers, and so no match.
+    along > JOIN && along < length - JOIN && beside.abs() <= JOIN
+}
+
+/// Makes `before` end where `after` starts, by cutting back a line that runs past the other's end.
+/// A straight piece back along such a line would make the outline touch itself. Returns `false`,
+/// and changes nothing, when neither runs past the other.
+fn cut_back(before: &mut Segment, after: &mut Segment) -> bool {
+    let (end, start) = (shape::ends(before).1, shape::ends(after).0);
+    if let (Segment::Line { from: a, to: b }, Segment::Line { from: c, to: d }) =
+        (&*before, &*after)
+    {
+        if let Some(p) = corner((*a, *b), (*c, *d)) {
+            // Only near the gap: lines that cross elsewhere are another shape.
+            if shape::dist(p, end) <= PEN_GAP && shape::dist(p, start) <= PEN_GAP {
+                (*before, *after) = (
+                    Segment::Line { from: *a, to: p },
+                    Segment::Line { from: p, to: *d },
+                );
+                return true;
+            }
+        }
+    }
+    if let Segment::Line { from, to } = before {
+        if lies_on(start, *from, *to) {
+            *to = start;
+            return true;
+        }
+    }
+    if let Segment::Line { from, to } = after {
+        if lies_on(end, *from, *to) {
+            *from = end;
+            return true;
+        }
+    }
+    false
+}
+
+/// Adds to `out` the contour of a ring of chains. Across each gap goes a straight line, or a line
+/// that runs past the other end is cut back to it. A ring that encloses nothing is left open.
+fn close_ring(chains: &[Chain], ring: &[(usize, bool)], out: &mut Bridged) {
+    let mut segments: Vec<Segment> = Vec::new();
+    let (mut gaps, mut largest) = (0usize, 0.0f64);
+    let mut bridge = |before: &mut Segment, after: &mut Segment| {
+        let (from, to) = (shape::ends(before).1, shape::ends(after).0);
+        let gap = shape::dist(from, to);
+        if gap <= JOIN {
+            return None;
+        }
+        gaps = gaps.saturating_add(1);
+        largest = largest.max(gap);
+        (!cut_back(before, after)).then_some(Segment::Line { from, to })
+    };
+    for &(n, backwards) in ring {
+        let Some(chain) = chains.get(n) else {
+            return;
+        };
+        let mut part: Vec<Segment> = if backwards {
+            chain.segments.iter().rev().map(shape::reversed).collect()
+        } else {
+            chain.segments.clone()
+        };
+        if let (Some(before), Some(after)) = (segments.last_mut(), part.first_mut()) {
+            let piece = bridge(before, after);
+            segments.extend(piece);
+        }
+        segments.extend(part);
+    }
+    // The last gap, back to the start.
+    let piece = match segments.as_mut_slice() {
+        [first, .., last] => bridge(last, first),
+        // One arc that nearly closes has no other line to be cut back to.
+        [only] => bridge(&mut only.clone(), only),
+        [] => None,
+    };
+    segments.extend(piece);
+    let contour = Contour { segments };
+    if shape::contour_area(&contour).abs() <= 1e-12 {
+        return;
+    }
+    out.closed.push(contour);
+    out.used = out.used.saturating_add(ring.len());
+    out.gaps = out.gaps.saturating_add(gaps);
+    out.largest = out.largest.max(largest);
+}
+
+/// Whether a file read as the profile has a closed path.
+pub(crate) fn gives_outline(bytes: &[u8]) -> bool {
+    layer::read_profile_in_set(bytes, &mut layer::SetBudget::default())
+        .is_ok_and(|file| profile(&file, "", &mut Notes::default()).is_some())
 }
 
 /// The box around everything a copper layer draws.
@@ -2182,6 +2539,8 @@ fn runs_around(file: &LayerFile, copper: &Bounds) -> Option<usize> {
 fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     let mut closed: Vec<Contour> = Vec::new();
     let mut open: Vec<Segment> = Vec::new();
+    // The pen width of each of the open segments.
+    let mut pens: Vec<Option<f64>> = Vec::new();
     let mut cancelled = 0usize;
     for o in &file.objects {
         match &o.path {
@@ -2200,6 +2559,7 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
                     });
                 } else {
                     open.push(s.clone());
+                    pens.push(o.pen);
                 }
             }
             None => {}
@@ -2207,7 +2567,29 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     }
     let joined = join_segments(&open, MAX_PROFILE_CHECKS);
     closed.extend(joined.closed);
-    let left_open = joined.left_open;
+    let bridged = bridge_gaps(&joined.open, &pens, MAX_PROFILE_CHECKS);
+    closed.extend(bridged.closed);
+    let left_open = joined.left_open.saturating_sub(bridged.used);
+    if bridged.gaps > 0 {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: closed {} gap(s) of the profile that the width of the pen covers, the \
+                 largest {:.3} mm, each with a straight line or by cutting back a line that \
+                 runs past the corner",
+                bridged.gaps, bridged.largest
+            ),
+        );
+    }
+    if bridged.gave_up {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: more than {MAX_PROFILE_CHECKS} comparisons to find gaps of the profile; \
+                 the gaps were left open"
+            ),
+        );
+    }
     if joined.skipped > 0 {
         notes.add(
             Severity::Warning,
@@ -2918,6 +3300,13 @@ pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
             .to_string()
     };
     Some(fields.split(',').map(str::to_string).collect())
+}
+
+/// Whether a file is named as the keep-out layer (`.gko`, any case). The name is no statement that
+/// it is the outline: see where it is used.
+pub(crate) fn is_keep_out_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("gko"))
 }
 
 #[cfg(test)]

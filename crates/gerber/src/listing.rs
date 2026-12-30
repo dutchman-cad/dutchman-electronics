@@ -5,6 +5,7 @@ use board_model::{DrawnAs, LayerListing, LayerMap, ReadError, Side};
 
 pub(crate) fn mapped(
     mut listed: Vec<LayerListing>,
+    files: &[crate::SetFile],
     mapping: &LayerMap,
 ) -> Result<Vec<LayerListing>, ReadError> {
     let checked = mapping.checked(&listed)?;
@@ -58,6 +59,26 @@ pub(crate) fn mapped(
             DrawnAs::Silkscreen(side) => side,
             _ => None,
         };
+    }
+    // As in a read: a keep-out file (`.gko`) without a role is the outline when nothing else is.
+    if !listed.iter().any(|row| row.drawn_as == DrawnAs::Outline) {
+        let mut named_so = listed.iter_mut().filter(|row| {
+            row.kind.is_none()
+                && row.role_source.is_none()
+                && crate::assemble::is_keep_out_name(&row.name)
+                && !checked.names_by_name(&row.name)
+        });
+        let closes = |name: &str| {
+            files
+                .iter()
+                .any(|f| f.name == name && crate::assemble::gives_outline(&f.bytes))
+        };
+        if let (Some(row), None) = (named_so.next(), named_so.next()) {
+            if closes(&row.name) {
+                row.drawn_as = DrawnAs::Outline;
+                row.role_source = Some("file name".into());
+            }
+        }
     }
     let bottom = listed
         .iter()

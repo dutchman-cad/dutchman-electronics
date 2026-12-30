@@ -237,6 +237,22 @@ Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
 | `-F_Silkscreen` / `-B_Silkscreen`, `.gto` / `.gbo` | Top / bottom silkscreen |
 | `-F_Paste` / `-B_Paste`, `.gtp` / `.gbp` | Paste, left out with a note |
 | `-Edge_Cuts`, `.gm1` | Outline |
+| `.gko`, when no other file is the outline (below) | Outline |
+
+`.gko` is not from that export, and no file says what it means: it is a naming convention for the
+keep-out layer, which many programs use for the board outline. So it is our choice to take such a
+file as the outline, by its name alone, and only when no attribute, job file entry, other file name,
+or layer mapping gives the set an outline and there is one `.gko` file without a role. A note says
+so and how to change it. Its lines are then read as those of a `.gm1`. A `.gko` file
+that gives no closed path is not taken, so it does not stop the search by shape.
+
+Gaps in an outline: the draws of a circle aperture have a width, so two path ends no farther apart
+than the narrower of the two apertures look joined in the drawing. That we close such a gap is our
+choice; no source says that a reader should. We do so for any profile file, only between ends that
+do not already close, only up to 0.2 mm, only when each end has no other end within that reach, and
+with a straight line that moves no drawn point. When a line runs past the point where the next one
+starts, or both run past their corner, we cut it back there instead, because a line back along it
+would make the outline touch itself. A note gives the number of gaps and the largest.
 
 Our CC0 Altium 26.12.2 export
 `crates/gerber/tests/boards/altium-all-features/` supplies these additional
@@ -267,6 +283,22 @@ is still read as positive, and a note says so: the Job Format warns that masks a
 Attributes take precedence, followed by job-file roles, then names. We do not infer
 Altium `.GP<n>` plane roles from names; the layer-comment fallback below can identify them.
 No existing fixture or package hash changes: this is a new fixture.
+
+### A number template in the unit line
+
+Some drill files write `METRIC,LZ,000.000` (or `INCH,TZ,00.0000`). XNC does not define the third
+field, and none of our own exports has it, so what we take it to mean is read from the line itself:
+zeros around one point, as many as a coordinate has digits before and after its point. The only
+outside description we used is the FlatCAM project's page about file formats
+(<https://flatcam.org/fileformats>, read on 2026-12-29; the page states no license). About
+coordinates without a point it says: "If the units are inches the base format is 00.0000. If the
+units are millimeters, it's 000.000." and "If leading zeros, it means all zeros to the left are
+already present." It does not describe the third field of the unit line.
+
+With `METRIC,LZ,000.000`, `X218180Y080594` is therefore 218.180 mm and 80.594 mm, and digits that
+are left out at the right are zeros. Each side of the point has 1 to 7 zeros. A third field of any
+other shape makes the file unreadable, and so does a template that disagrees with a
+`;FILE_FORMAT=` comment in the same file: we do not guess between them.
 
 ### Drill files without a header, and coordinates in rout mode
 
