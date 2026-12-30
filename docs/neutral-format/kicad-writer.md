@@ -1606,6 +1606,10 @@ So these rules are left out, each with a note at its path:
   has in other letters' case.
 - One ranked below a rule that is left out, for some of the same nets.
 
+A zone follows these rules when KiCad fills it again. So when a clearance rule that holds in the
+source is left out, each zone with saved copper and with another clearance than that rule is written
+as its saved copper, in fixed shapes, with a note. A zone that KiCad filled itself stays a zone.
+
 The board's minimums in the project file do not change.
 
 ### Zones that are filled again

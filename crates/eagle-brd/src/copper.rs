@@ -247,6 +247,18 @@ fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadErro
     Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
 }
 
+/// The outer diameter of a through pad by the top annulus rule, and whether the bottom rule gives
+/// the same. Without a readable bottom rule there is nothing to compare, so it counts as different.
+fn pad_ring(drill: f64, rules: &Attrs) -> Result<(f64, bool), ReadError> {
+    let top = ring_rule(drill, rules, ["rvPadTop", "rlMinPadTop", "rlMaxPadTop"])?;
+    let bottom = ring_rule(
+        drill,
+        rules,
+        ["rvPadBottom", "rlMinPadBottom", "rlMaxPadBottom"],
+    );
+    Ok((top, bottom.is_ok_and(|b| (b - top).abs() < 0.001)))
+}
+
 /// The data fields of a part, from its saved attributes. `NAME` and `VALUE` only place the part's
 /// name and value on the board. Whether an attribute shows, `display`, stays with its text in
 /// `silk.rs`, so a field never draws anything.
@@ -470,7 +482,7 @@ impl Saved {
     /// The Dimension lines of every placed package, in board coordinates, or `None` when there
     /// are more than `limit`. A line or a placement that cannot be read is passed over.
     pub(super) fn outline_edges(&self, limit: usize) -> Option<Vec<crate::outline::PartEdge>> {
-        type Line = (usize, Point, Point, f64);
+        type Line = (usize, Point, Point, f64, Option<f64>);
         let line = |(shape, (tag, a, _)): (usize, &PackageShape)| -> Option<Line> {
             if tag != "wire" || a.get("layer").is_none_or(|v| v != "20") {
                 return None;
@@ -487,6 +499,7 @@ impl Saved {
                 at("x1", "y1")?,
                 at("x2", "y2")?,
                 curve.unwrap_or(0.0),
+                crate::outline_width(a.get("width")),
             ))
         };
         // Each package is gone through once, however often it is placed.
@@ -510,7 +523,7 @@ impl Saved {
                 crate::library_key(el, "library", "library_urn"),
                 package.clone(),
             );
-            for &(shape, a, b, curve) in lines.get(&key).into_iter().flatten() {
+            for &(shape, a, b, curve, width) in lines.get(&key).into_iter().flatten() {
                 if edges.len() >= limit {
                     return None;
                 }
@@ -519,12 +532,16 @@ impl Saved {
                         a: transform(a, origin, angle, mirror),
                         b: transform(b, origin, angle, mirror),
                         curve: if mirror { -curve } else { curve },
+                        width,
                     },
                     source: (element, shape),
                 });
             }
         }
         Some(edges)
+    }
+    pub(super) fn has_pours(&self) -> bool {
+        !self.pours.is_empty()
     }
     /// The names of these elements, each once, the first ten.
     pub(super) fn element_names(&self, elements: impl Iterator<Item = usize>) -> Vec<String> {
@@ -739,6 +756,7 @@ impl Saved {
                     y: n(&a, "y2")?,
                 },
                 curve: a.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
+                width: None,
             };
             let width = positive(&a, "width")?;
             // A straight wire of zero length is a dot of copper (Pro Micro saves one); a
@@ -802,6 +820,8 @@ impl Saved {
                 format!("{count} signal wires on unstacked/noncopper layer {id}"),
             );
         }
+        // Drilled pads and open vias whose opening rests on an assumption.
+        let mut assumed_openings = 0usize;
         let mut automatic = 0usize;
         let mut other_inner = 0usize;
         let mut no_ring = 0usize;
@@ -891,6 +911,20 @@ impl Saved {
                 if a.get("shape").is_some_and(|v| v != "round") {
                     shapes += 1;
                 }
+                // A via saved as always open has no cover, whatever its drill.
+                let tented = if a.get("alwaysstop").is_some_and(|v| v == "yes") {
+                    [Some(false); 2]
+                } else {
+                    [mask.via(drill); 2]
+                };
+                // An open via below the largest stop frame has an opening of its own.
+                let own = mask
+                    .growth(diameter)
+                    .filter(|g| g.below_max && tented != [Some(true); 2])
+                    .map(|g| g.by);
+                if own.is_some() {
+                    assumed_openings += 1;
+                }
                 Ok(CopperItem::Via {
                     protection: Default::default(),
                     net: (!net.is_empty()).then_some(net),
@@ -902,13 +936,8 @@ impl Saved {
                     } else {
                         Some((first, last))
                     },
-                    // A via saved as always open has no cover, whatever its drill.
-                    tented: if a.get("alwaysstop").is_some_and(|v| v == "yes") {
-                        [Some(false); 2]
-                    } else {
-                        [mask.via(drill); 2]
-                    },
-                    mask_expansion: [None; 2],
+                    tented,
+                    mask_expansion: [own; 2],
                 })
             })();
             match via {
@@ -955,6 +984,8 @@ impl Saved {
         }
         let mut expanded = 0usize;
         let mut assumed = 0usize;
+        let mut ruled = 0_usize;
+        let mut uneven_rings = 0_usize;
         let mut bad_holes = 0usize;
         let mut bad_package_holes = 0usize;
         let mut holed = 0usize;
@@ -1084,16 +1115,28 @@ impl Saved {
                 let through = tag == "pad";
                 let (shape, sx, sy, oct) = if through {
                     let drill = positive(a, "drill")?;
-                    let d = match a.get("diameter") {
-                        Some(v) => num(v)?,
-                        None => {
+                    let saved = a.get("diameter").map(|v| num(v)).transpose()?;
+                    if saved.is_some_and(|d| d <= 0.0) {
+                        return Err(invalid("invalid pad diameter"));
+                    }
+                    // See "Pad rings" in docs/eagle/format-notes.md: before 9.7 a saved
+                    // diameter is a lower bound; from 9.7 on it is kept, as a via's is.
+                    let d = match (saved, pad_ring(drill, rules)) {
+                        (Some(d), _) if self.keeps_saved_rings => d,
+                        (Some(d), Ok((ring, _))) if ring <= d => d,
+                        (_, Ok((ring, same))) => {
+                            ruled += 1;
+                            if !same {
+                                uneven_rings += 1;
+                            }
+                            ring
+                        }
+                        (Some(d), Err(_)) => d,
+                        (None, Err(_)) => {
                             assumed += 1;
                             drill * 1.5
                         }
                     };
-                    if d <= 0.0 {
-                        return Err(invalid("invalid pad diameter"));
-                    }
                     match a.get("shape").map(String::as_str).unwrap_or("round") {
                         "round" => (PadShape::Round, d, d, false),
                         // Round here; the copper beyond the round end is drawn below.
@@ -1238,6 +1281,17 @@ impl Saved {
                     } else {
                         None
                     };
+                    // `stop="no"` keeps the pad covered, so it has no opening.
+                    let covered = a.get("stop").is_some_and(|v| v == "no");
+                    let own = match mask.growth(sx.min(sy)).filter(|_| !covered) {
+                        Some(growth) => {
+                            if through && growth.below_max {
+                                assumed_openings += 1;
+                            }
+                            Some(growth.by)
+                        }
+                        None => None,
+                    };
                     let item = if let Some(outline) = outline {
                         CopperItem::PolygonPad {
                             number: number.clone(),
@@ -1256,8 +1310,8 @@ impl Saved {
                             },
                             plated: through,
                             owner: Some(owner.clone()),
-                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
-                            mask_expansion: [None; 2],
+                            tented: [Some(covered); 2],
+                            mask_expansion: [own; 2],
                         }
                     } else {
                         CopperItem::Pad {
@@ -1280,8 +1334,8 @@ impl Saved {
                             },
                             plated: through,
                             owner: Some(owner.clone()),
-                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
-                            mask_expansion: [None; 2],
+                            tented: [Some(covered); 2],
+                            mask_expansion: [own; 2],
                         }
                     };
                     // The place the pad gets in `copper`, by which its paste is kept.
@@ -1409,7 +1463,25 @@ impl Saved {
                 &mut out.notes,
                 Severity::Info,
                 format!(
-                    "{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"
+                    "{assumed} pads without diameter approximated as 1.5 times drill; the board has no readable annulus rules for pads"
+                ),
+            );
+        }
+        if ruled > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{ruled} pad diameters taken from the outer annulus rules (missing or smaller saved diameter)"
+                ),
+            );
+        }
+        if uneven_rings > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "{uneven_rings} pad(s) have the ring of the top annulus rule on both sides; the bottom rule differs or is missing, and is not used"
                 ),
             );
         }
@@ -1419,6 +1491,40 @@ impl Saved {
                 Severity::Dropped,
                 format!(
                     "{unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted"
+                ),
+            );
+        }
+        if assumed_openings > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{assumed_openings} drilled pad(s) or open via(s) get less than the largest stop frame: we assume that mvStopFrame multiplies the diameter of their ring, as it does the smaller side of a surface pad"
+                ),
+            );
+        }
+        // Holes without a pad are the only unplated items here.
+        let bare_holes = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    CopperItem::Pad {
+                        plated: false,
+                        hole: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        if mask.varies() && bare_holes > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{bare_holes} hole(s) without a pad get the largest stop frame as their mask opening: no measurement shows what Eagle does there"
                 ),
             );
         }
@@ -1580,6 +1686,7 @@ pub(super) fn shape(
             a: tx(a),
             b: tx(b),
             curve: if mirror { -curve } else { curve },
+            width: None,
         })
     };
     let xy = |x, y| -> Result<Point, ReadError> {

@@ -96,6 +96,40 @@ from the set.
 An Altium board may have two layers with one name. An entry with that name maps
 both, and `copper-NAME` with it is an error, so we give the copper number instead.
 
+## Gerber files sharing a role
+
+We can give `layers` a Gerber folder, a job file, or an artwork file in that
+folder. The listing works before a mapping exists, even when files share a role
+that `read` and `convert` require to be unique. For example, if `top.gbr` and
+`top-old.gbr` both state `Copper,L1,Top`, both rows list `copper-1`; each also says
+`shares top copper`. JSON adds `"shared_role": "top copper"` to each affected
+row and a `hint` sentence to the reply. Rows without a conflict have no
+`shared_role`; a reply without conflicts has no `hint`. Existing role sources
+and object counts stay available.
+
+Choose which file keeps each shared role with `--layer FILE=ROLE` or
+`--layer-map FILE`, and give the other file a different role or `none`.
+For example:
+
+```sh
+dutchman-electronics layers fab --layer top.gbr=copper-1 --layer top-old.gbr=none
+dutchman-electronics read fab --out board-parts --layer top.gbr=copper-1 --layer top-old.gbr=none
+dutchman-electronics convert fab --to kicad --out board.kicad_pcb --layer top.gbr=copper-1 --layer top-old.gbr=none
+```
+
+A layer-map file with `top.gbr = copper-1` and `top-old.gbr = none` does the
+same. We can instead assign `top-old.gbr = copper-2` when that artwork belongs
+to another copper layer. Gerber copper numbers name the layers directly;
+repeated claims do not count as extra copper layers. Merely leaving a file's
+name out of a mapping keeps its original role, so that alone does not resolve
+a conflict. Without a resolving mapping, `read` and `convert` name both files
+and point to `layers`. No file is chosen or dropped by the listing. Drills and
+left-out drawings may share a role without a conflict.
+
+A folder with more than one job file needs a job file's path. To select a
+particular board when files state different project identifiers, give that
+board's artwork or job file's path.
+
 ## What `convert` keeps
 
 `convert` reads the whole design first, as without a mapping, and then moves what is on the layers that

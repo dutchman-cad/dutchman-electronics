@@ -43,8 +43,8 @@
 //! that overlap, so we do not know which one wins, and we give no order.
 
 use board_model::{
-    Contour, CopperItem, DesignRule, Note, Point, Pour, PourFill, PourIslands, PourThermal,
-    RuleConstraint, Segment, Severity, Side,
+    Contour, CopperItem, DesignRule, NetClass, Note, Point, Pour, PourFill, PourIslands,
+    PourThermal, RuleConstraint, RuleTarget, Segment, Severity, Side,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -116,6 +116,7 @@ pub(crate) fn read(
     pieces: &[(u16, usize)],
     layers: &CopperLayers,
     rules: &[DesignRule],
+    classes: &[NetClass],
     mapped: bool,
 ) -> Result<Pours, String> {
     let mut found = Pours::default();
@@ -168,11 +169,9 @@ pub(crate) fn read(
         saved.entry(pour).or_default().push(item);
     }
 
-    // Only the connect rules show on a board of ours which rule of several holds.
-    let clearance = only_rule(rules, "Clearance").and_then(|r| match r.constraint {
-        Some(RuleConstraint::Clearance { min }) => Some(min),
-        _ => None,
-    });
+    let clearances = Clearances::new(rules, classes);
+    // Why pours have no clearance, and how many.
+    let mut unclear = BTreeMap::<String, usize>::new();
     let thermal = deciding_rule(rules, "PolygonConnect").and_then(thermal_of);
     let mut left = BTreeMap::<Left, usize>::new();
     let mut tests = MAX_EDGE_TESTS;
@@ -209,6 +208,14 @@ pub(crate) fn read(
                 break 'pour Left::NotWhole;
             }
             let min_width = min_width(record);
+            let clearance = match clearances.of(net.as_deref()) {
+                Ok(clearance) => Some(clearance),
+                Err(why) => {
+                    let count = unclear.entry(why).or_default();
+                    *count = count.saturating_add(1);
+                    None
+                }
+            };
             if min_width.is_some() && clearance.is_some() && thermal.is_some() {
                 // Only such a pour states all that a refill follows.
                 let own = found.own_notes.entry(found.pours.len()).or_default();
@@ -260,10 +267,9 @@ pub(crate) fn read(
                  readable, so filling them again follows the rules of the program that does it"
             )));
         }
-        if clearance.is_none() {
+        for (why, count) in unclear {
             found.notes.push(note(format!(
-                "{count} solid pour(s): the clearance is omitted, because the board does not \
-                 have exactly one Clearance rule, for every object, that we can read"
+                "{count} solid pour(s): the clearance is omitted, because {why}"
             )));
         }
         if thermal.is_none() {
@@ -312,12 +318,106 @@ fn note(message: String) -> Note {
     }
 }
 
-/// The rule of this kind, when it is the only one switched on and it is for every object. With
-/// more, a rule for some objects may hold for a pour.
-fn only_rule<'a>(rules: &'a [DesignRule], kind: &str) -> Option<&'a DesignRule> {
-    let mut of_kind = rules.iter().filter(|r| r.enabled && r.kind == kind);
-    let rule = of_kind.next()?;
-    (rule.board_wide && of_kind.next().is_none()).then_some(rule)
+/// The Clearance rules that are on, the first one first.
+///
+/// `pour-clearances-a`, `-b`, and `-c` hold the same pours and tracks under the same rules in
+/// another order: the first rule that is for the pour or for the other object decides, also when a
+/// later one asks for more. `InPolygon` is for every pour, against every object.
+struct Clearances<'a> {
+    rules: Vec<&'a DesignRule>,
+    classes: &'a [NetClass],
+}
+
+impl<'a> Clearances<'a> {
+    fn new(rules: &'a [DesignRule], classes: &'a [NetClass]) -> Self {
+        let mut rules: Vec<_> = (rules.iter())
+            .filter(|r| r.enabled && r.kind == "Clearance")
+            .collect();
+        rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        Clearances { rules, classes }
+    }
+
+    /// What a pour of this net keeps from every object that no earlier rule is for, in mm, or
+    /// why we cannot tell. The earlier rules are then each for one other net or net class, and
+    /// the board has them as rules of their own.
+    fn of(&self, net: Option<&str>) -> Result<f64, String> {
+        let Some(first) = self.rules.first() else {
+            return Err("the board has no Clearance rule that is on".into());
+        };
+        // One distance for every object needs no order.
+        if let Ok(min) = stated(first) {
+            let same = |r: &&DesignRule| r.board_wide && stated(r).is_ok_and(|m| close(m, min));
+            if self.rules.iter().all(same) {
+                return Ok(min);
+            }
+        }
+        let next = self.rules.iter().skip(1);
+        let ordered = (self.rules.iter().zip(next))
+            .all(|(a, b)| b.priority.is_some() && a.priority != b.priority);
+        if !ordered {
+            return Err("the Clearance rules do not say which of them comes first".into());
+        }
+        for rule in &self.rules {
+            if !self.is_for(rule, net)? {
+                continue;
+            }
+            let min = stated(rule)?;
+            // A program that fills the pour again keeps at least the distance of the whole board.
+            if let Some(whole) = self.rules.iter().find(|r| r.board_wide) {
+                if min < stated(whole)? && !close(min, stated(whole)?) {
+                    return Err(format!(
+                        "the Clearance rule \"{}\" asks for less than the one for every object",
+                        rule.name
+                    ));
+                }
+            }
+            return Ok(min);
+        }
+        Err("no Clearance rule is for them".into())
+    }
+
+    /// Whether the rule is for every object of a pour of this net.
+    fn is_for(&self, rule: &DesignRule, net: Option<&str>) -> Result<bool, String> {
+        if rule.board_wide || rule.scopes == ["InPolygon", "All"] {
+            return Ok(true);
+        }
+        let holds = match &rule.target {
+            Some(RuleTarget::Net(name)) => Some(net == Some(name.as_str())),
+            Some(RuleTarget::NetClass(name)) => {
+                let mut named = self.classes.iter().filter(|c| c.name == *name);
+                // Two classes of one name leave open which one is meant.
+                match (named.next(), named.next()) {
+                    (Some(class), None) => Some(net.is_some_and(|net| class.nets.contains(net))),
+                    _ => None,
+                }
+            }
+            None => None,
+        };
+        let holds = holds.ok_or_else(|| {
+            format!(
+                "the Clearance rule \"{}\" may be for them, and we cannot read what it is for",
+                rule.name
+            )
+        })?;
+        // The distance to the objects of a rule for another net has to be known too.
+        stated(rule).map(|_| holds)
+    }
+}
+
+/// The one distance of a Clearance rule, in mm.
+fn stated(rule: &DesignRule) -> Result<f64, String> {
+    match rule.constraint {
+        Some(RuleConstraint::Clearance { min }) => Ok(min),
+        _ => Err(format!(
+            "the Clearance rule \"{}\" has values that we cannot read",
+            rule.name
+        )),
+    }
+}
+
+/// Whether two lengths, in mm, are one within the precision of the file.
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
 }
 
 /// The rule of this kind that holds for every pour: it is switched on, it is for every object,
@@ -328,8 +428,8 @@ fn deciding_rule<'a>(rules: &'a [DesignRule], kind: &str) -> Option<&'a DesignRu
         .iter()
         .filter(|r| r.enabled && r.kind == kind)
         .collect();
-    if on.len() == 1 {
-        return only_rule(rules, kind);
+    if let [one] = on[..] {
+        return one.board_wide.then_some(one);
     }
     let best = on
         .iter()
@@ -689,11 +789,94 @@ mod tests {
         let mut off = rule(Some(0), false);
         off.enabled = false;
         assert!(found(&[off, rule(Some(-1), true)]).is_some());
-        // Where no board shows the order, a second rule leaves it open.
-        let two = [rule(Some(-2), false), rule(Some(-1), true)];
-        assert!(only_rule(&two, "PolygonConnect").is_none());
-        let one = [rule(Some(-1), true)];
-        assert!(only_rule(&one, "PolygonConnect").is_some());
+    }
+
+    /// A Clearance rule with Altium's priority, where 1 comes first.
+    fn gap(priority: i32, scope: &str, min: f64) -> DesignRule {
+        let name = |start: &str| Some(scope.strip_prefix(start)?.strip_suffix("')")?.to_string());
+        DesignRule {
+            name: format!("R{priority}"),
+            kind: "Clearance".into(),
+            scopes: vec![scope.into(), "All".into()],
+            target: name("InNet('")
+                .map(RuleTarget::Net)
+                .or_else(|| name("InNetClass('").map(RuleTarget::NetClass)),
+            constraint: Some(RuleConstraint::Clearance { min }),
+            ..rule(Some(-priority), scope == "All")
+        }
+    }
+
+    #[test]
+    fn the_first_clearance_rule_for_the_pour_decides() {
+        let class = |name: &str, nets: &[&str]| NetClass {
+            name: name.into(),
+            nets: nets.iter().map(|n| n.to_string()).collect(),
+        };
+        let classes = [class("POWER", &["HV", "PWR"])];
+        let of = |rules: &[DesignRule], net: &str| Clearances::new(rules, &classes).of(Some(net));
+        let (net, class_rule) = ("InNet('HV')", "InNetClass('POWER')");
+        // The larger distance of a later rule does not count, in whatever order the file has them.
+        let rules = [
+            gap(4, "All", 0.2),
+            gap(5, "All", 0.3),
+            gap(1, net, 0.5),
+            gap(2, class_rule, 0.35),
+        ];
+        assert_eq!(of(&rules, "GND"), Ok(0.2));
+        assert_eq!(of(&rules, "PWR"), Ok(0.35));
+        assert_eq!(of(&rules, "HV"), Ok(0.5));
+        assert_eq!(Clearances::new(&rules, &classes).of(None), Ok(0.2));
+        let mut rules = rules.to_vec();
+        rules.push(gap(3, "InPolygon", 0.4));
+        assert_eq!(of(&rules, "GND"), Ok(0.4));
+        assert_eq!(of(&rules, "PWR"), Ok(0.35));
+        rules.push(gap(0, "InPolygon", 0.45));
+        assert_eq!(of(&rules, "HV"), Ok(0.45));
+        // A rule we cannot place matters only before the one that decides.
+        rules.push(gap(6, "WithinRoom('A')", 1.0));
+        assert_eq!(of(&rules, "HV"), Ok(0.45));
+        rules.push(gap(-1, "WithinRoom('A')", 1.0));
+        assert!(of(&rules, "HV").is_err_and(|why| why.contains("\"R-1\" may be for them")));
+    }
+
+    #[test]
+    fn a_clearance_that_the_rules_leave_open_is_not_guessed() {
+        let of = |rules: &[DesignRule], classes: &[NetClass]| {
+            Clearances::new(rules, classes).of(Some("GND"))
+        };
+        let all = gap(9, "All", 0.2);
+        assert!(of(&[], &[]).is_err());
+        assert_eq!(of(std::slice::from_ref(&all), &[]), Ok(0.2));
+        // One distance for all needs no order, and two need one.
+        let unranked = |min: f64| DesignRule {
+            priority: None,
+            ..gap(1, "All", min)
+        };
+        assert_eq!(of(&[unranked(0.2), unranked(0.2)], &[]), Ok(0.2));
+        assert!(of(&[unranked(0.2), unranked(0.3)], &[]).is_err());
+        assert!(of(&[all.clone(), unranked(0.3)], &[]).is_err());
+        assert!(of(&[gap(1, "All", 0.2), gap(1, "All", 0.3)], &[]).is_err());
+        // A class the board lacks, or has twice, may hold any net.
+        let of_class = [gap(1, "InNetClass('A')", 0.5), all.clone()];
+        assert!(of(&of_class, &[]).is_err());
+        let class = NetClass {
+            name: "A".into(),
+            ..NetClass::default()
+        };
+        assert_eq!(of(&of_class, std::slice::from_ref(&class)), Ok(0.2));
+        assert!(of(&of_class, &[class.clone(), class]).is_err());
+        // Values we cannot read, of a rule for another net too.
+        let unread = DesignRule {
+            constraint: None,
+            ..gap(1, "InNet('HV')", 0.5)
+        };
+        assert!(of(&[unread, all.clone()], &[]).is_err_and(|why| why.contains("values")));
+        // Another program would keep the distance of the whole board.
+        assert!(of(&[gap(1, "InPolygon", 0.1), all.clone()], &[]).is_err());
+        // A rule that is off does not count.
+        let mut off = gap(1, "InPolygon", 0.4);
+        off.enabled = false;
+        assert_eq!(of(&[off, all], &[]), Ok(0.2));
     }
 
     /// A pour record from its vertices: the kind and corner of each, and for an arc its center,

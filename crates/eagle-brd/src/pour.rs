@@ -1,4 +1,5 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
+mod cutout;
 mod joined;
 mod pen;
 pub(crate) mod thermal;
@@ -97,6 +98,7 @@ pub(super) struct Settings {
     measured_pen: bool,
     version: String,
     pub(super) pads: thermal::Pads,
+    pub(super) walls: Walls,
 }
 impl Settings {
     pub(super) fn new(version: &str) -> Self {
@@ -105,6 +107,80 @@ impl Settings {
             measured_pen: pen::measured_version(version),
             version: version.chars().take(80).collect(),
             pads: BTreeMap::new(),
+            walls: Walls::default(),
+        }
+    }
+}
+
+/// The pieces of the board's outline and of its holes, each with half the width of its line.
+/// Eagle counts `mdCopperDimension` from the edge of the line, and the outline is its middle.
+#[derive(Default)]
+pub(super) struct Walls {
+    pieces: Vec<(Segment, f64)>,
+    /// Pieces whose width we do not take, and count as 0.
+    bad: usize,
+}
+impl Walls {
+    pub(super) fn push(&mut self, segment: Segment, width: Option<f64>) {
+        self.bad = self.bad.saturating_add(usize::from(width.is_none()));
+        self.pieces.push((segment, width.unwrap_or(0.0) / 2.0));
+    }
+    /// The lines of one contour and the segments made of them, in the same order.
+    pub(super) fn add(&mut self, edges: &[crate::Edge], contour: &Contour) {
+        for (edge, segment) in edges.iter().zip(&contour.segments) {
+            self.push(segment.clone(), edge.width);
+        }
+    }
+    /// Half the width of the widest line.
+    pub(super) fn widest(&self) -> f64 {
+        self.pieces.iter().fold(0.0, |most, p| most.max(p.1))
+    }
+    fn differ(&self) -> bool {
+        let widest = self.widest();
+        self.pieces.iter().any(|p| widest - p.1 > SAME_POINT)
+    }
+    /// What no pour may cover along the lines that have a width: `margin` and half the width
+    /// from the middle of each. `None` when no line has one.
+    fn strips(&self, margin: f64) -> Result<Option<Area>, ReadError> {
+        let mut pieces = Vec::new();
+        let mut vertices = 0usize;
+        for (segment, half) in self.pieces.iter().filter(|p| p.1 > 0.0) {
+            // A sampled arc can lie that much inside the real one.
+            let chord = match segment {
+                Segment::Line { .. } => 0.0,
+                Segment::Arc { .. } => TOLERANCE,
+            };
+            let line = points(&Contour {
+                segments: vec![segment.clone()],
+            })?;
+            append(
+                &mut pieces,
+                &mut vertices,
+                stroke(&line, margin + half + chord)?,
+            )?;
+        }
+        if pieces.is_empty() {
+            return Ok(None);
+        }
+        batch(pieces).map(Some)
+    }
+    fn notes(&self, notes: &mut Vec<Note>) {
+        if self.bad > 0 {
+            note(
+                notes,
+                Severity::Warning,
+                format!(
+                    "Polygon fills: {} outline line(s) state a width that is not from 0 to 10 mm; we count it as 0, so pours can come too near the board's edge there",
+                    self.bad
+                ),
+            );
+        }
+        if self.differ() {
+            note(
+                notes,
+                Severity::Warning,
+                "Polygon fills: the outline's lines have different widths. Each keeps pours away by half its own width, which we measured only with one width on a board. A zone has one edge distance, that of the widest line, so filling it again in KiCad leaves more room at the narrower lines",
+            );
         }
     }
 }
@@ -840,6 +916,11 @@ fn fill(
     let mut crossings = CrossingBudget::default();
     // The board's outline clips every pour, and its crossings are counted once.
     let mut outline_checked = false;
+    let cutouts = cutout::take(&mut saved, ids, out);
+    let walls = &settings.walls;
+    walls.notes(&mut out.notes);
+    // The strips along the outline are the same for every pour.
+    let mut strips: Option<Option<Area>> = None;
     for (net, a, vertices) in saved {
         let get = |k: &str| {
             a.get(k)
@@ -882,14 +963,6 @@ fn fill(
                 Severity::Warning,
                 format!("Polygon net {}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn", short(&net)),
             ),
-            "cutout" => {
-                note(
-                    &mut out.notes,
-                    Severity::Dropped,
-                    format!("Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free"),
-                );
-                continue;
-            }
             _ => {
                 note(
                     &mut out.notes,
@@ -946,7 +1019,13 @@ fn fill(
                     check_crossings(&board, margin, &mut crossings, what)?;
                     outline_checked = true;
                 }
-                let board = board.buffer(-margin);
+                let mut board = board.buffer(-margin);
+                if strips.is_none() {
+                    strips = Some(walls.strips(margin)?);
+                }
+                if let Some(Some(strips)) = &strips {
+                    board = checked(board.difference(strips))?;
+                }
                 result = checked(result.intersection(&board))?;
             }
             let mut work = 0usize;
@@ -1090,6 +1169,13 @@ fn fill(
             }
             if !obstacles.is_empty() {
                 result = checked(result.difference(&batch(obstacles)?))?;
+            }
+            // Thermal spokes are part of the pour, so the cutouts are taken out after them.
+            let (cut, cutout_vertices) = cutouts.cut(layer, result)?;
+            result = cut;
+            spent = spent.saturating_add(cutout_vertices);
+            if spent > TOTAL_VERTICES {
+                return Err(invalid("vertex limit of all pours together exceeded"));
             }
             let before_pen = if style == "solid"
                 && width > 0.0
@@ -1237,7 +1323,8 @@ fn fill(
         }
     }
     thermal::report(&drawn, thermal_rule, &out.board, &mut out.notes);
-    zones(drawn, edge.unwrap_or(0.0), &settings.pads, out);
+    let edge = edge.unwrap_or(0.0) + walls.widest();
+    zones(drawn, edge, &settings.pads, out);
     unkept_settings(&settings.pads, out);
     Ok(())
 }

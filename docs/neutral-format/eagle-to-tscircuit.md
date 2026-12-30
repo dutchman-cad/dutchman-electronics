@@ -102,7 +102,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | `md*` clearances, `mdCopperDimension` | R | Design rules | - | Writer notes |
 | `rvViaOuter`, `rlMinViaOuter`, and `rlMaxViaOuter`, and the three inner ones | C | Via size | `outer_diameter` | - |
 | `psElongationLong` | C | Long pad length | Pad width | - |
-| `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | M | Mask expansion, NM | `soldermask_margin` | Unequal or missing bounds: reader note. A via has no margin field: writer note |
+| `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | M | Mask expansion, NM | `soldermask_margin` | Unequal bounds: one margin for each pad. Missing or invalid bounds: reader note. A via has no margin field: writer note |
 | `mlViaStopLimit` | M | Via tenting | `tented_on_top`, `tented_on_bottom` | Missing: reader note |
 | `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | M | Paste margin when both bounds are 0, NPA | `pcb_solder_paste` | Otherwise a drawing and a reader note |
 | Other design rules | L | - | - | "Design rules not represented" |

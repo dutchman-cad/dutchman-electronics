@@ -624,10 +624,12 @@ time as copper regions, so the document holds the same copper as it did without 
 is `current`: it is the copper that the board file holds, and the copper that Altium shows and
 plots from that file.
 
-The zone gets a clearance only when the board has exactly one clearance rule, switched on, for
-every object. It gets a thermal relief from a connect rule that is switched on, is for every
-object, and comes before every other connect rule. A rule for some objects may else hold for the
-pour.
+The zone gets the clearance of the first clearance rule, switched on, that is for the pour: one for
+every object, for polygons, for its net, or for a net class with its net
+([evidence](../altium-region-nets.md)). Rules for other nets and classes that come before it are
+neutral rules with a higher priority. It gets a thermal relief from a connect rule that is switched
+on, is for every object, and comes before every other connect rule. A rule that we cannot place and
+that comes first may hold for the pour, so the value is then left out.
 Its minimum width is the pour's neck width, unless the pour keeps narrow necks, and its island
 removal is the pour's own ([evidence](../altium-region-nets.md#what-becomes-of-each-pour-setting)).
 A target that fills the zone again uses its own values for what is left out.
@@ -662,7 +664,8 @@ A zone that validation refuses becomes plain copper regions again, with a note. 
 made only here; the notes of the read, which package manifests hold, do not change.
 
 KiCad gets a zone with its saved fill when the clearance, the minimum width, and the pad connection
-are known, and else the saved fill as [filled shapes](kicad-writer.md#saved-fills-and-a-refill).
+are known and the KiCad files have the clearance rules that the zone follows, and else the saved
+fill as [filled shapes](kicad-writer.md#saved-fills-and-a-refill).
 Circuit JSON has no zones, so it gets the fill as pours, one for each filled region.
 
 ## Repeated designators

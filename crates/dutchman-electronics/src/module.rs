@@ -137,13 +137,15 @@ fn layer_formats() -> Vec<&'static str> {
 /// `null` for a layer with no purpose or one a mapping cannot name. A Gerber set's drill files
 /// are of kind `drill` and take `plated-holes` or `unplated-holes`. A Gerber set and an ODB++
 /// job also give `role_source`: for ODB++ the layer's matrix row, context and polarity, and what
-/// the reader does with it.
+/// the reader does with it. Shared Gerber roles add `shared_role` to the affected rows and
+/// a `hint` sentence to the reply; neither is added when there is no conflict.
 pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
     let side = |s: Option<board_model::Side>| match s {
         Some(board_model::Side::Top) => Value::from("top"),
         Some(board_model::Side::Bottom) => Value::from("bottom"),
         None => Value::Null,
     };
+    let shared = crate::layer_conflicts::shared_roles(format, listed);
     let layers: Vec<Value> = listed
         .iter()
         .map(|l| {
@@ -173,15 +175,26 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
                     map.insert("role_source".into(), json!(l.role_source));
                 }
             }
+            if let Some(role) = shared.get(&l.name) {
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("shared_role".into(), json!(role));
+                }
+            }
             row
         })
         .collect();
-    json!({
+    let mut reply = json!({
         "schema": LAYERS_SCHEMA,
         "ok": true,
         "format": format,
         "layers": layers,
-    })
+    });
+    if !shared.is_empty() {
+        if let Some(map) = reply.as_object_mut() {
+            map.insert("hint".into(), json!(crate::layer_conflicts::HINT));
+        }
+    }
+    reply
 }
 
 /// How sure a file is an Altium project: its name, and a first section `[Design]` (after any

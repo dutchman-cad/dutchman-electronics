@@ -12,10 +12,13 @@ pub mod convert;
 #[cfg(feature = "tscircuit")]
 pub mod download;
 #[cfg(feature = "gerber")]
+mod gerber_folder;
+#[cfg(feature = "gerber")]
 mod gerber_set;
 pub mod heatsink_map;
 #[cfg(feature = "kicad")]
 mod kicad_project;
+pub mod layer_conflicts;
 pub mod layer_roles;
 #[cfg(feature = "librepcb")]
 mod librepcb_project;

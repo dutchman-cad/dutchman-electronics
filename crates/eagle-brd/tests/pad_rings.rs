@@ -1,5 +1,6 @@
-//! Through pads on inner layers: a ring by the inner annulus rule, whatever the outer pad is.
-//! The rule was measured on a public board's Gerbers (docs/eagle/format-notes.md, "Pad rings").
+//! Through pads: a ring by the inner annulus rule on inner layers, whatever the outer pad is, and
+//! the outer annulus rule for a missing or too small saved diameter on the outer layers.
+//! The rules were measured on published Gerbers (docs/eagle/format-notes.md, "Pad rings").
 //! These boards are made up.
 #![allow(
     clippy::unwrap_used,
@@ -191,5 +192,89 @@ fn an_inner_fill_joins_a_pad_only_where_its_ring_is() {
             .iter()
             .any(|item| matches!(item, CopperItem::Region { layer: 1, .. }));
         assert_eq!(found, filled, "{left}: {:?}", out.notes);
+    }
+}
+
+const OUTER: &str = r#"<param name="rvPadTop" value="0.25"/><param name="rlMinPadTop" value="0.2mm"/><param name="rlMaxPadTop" value="0.5mm"/><param name="rvPadBottom" value="0.25"/><param name="rlMinPadBottom" value="0.2mm"/><param name="rlMaxPadBottom" value="0.5mm"/>"#;
+
+/// The outer size of the board's one plain pad.
+fn outer(out: &ReadOutcome) -> (f64, f64) {
+    let [CopperItem::Pad { size_x, size_y, .. }] = out.board.copper.as_slice() else {
+        panic!("{:?}", out.board.copper);
+    };
+    (*size_x, *size_y)
+}
+
+fn says(out: &ReadOutcome, start: &str) -> bool {
+    out.notes.iter().any(|n| n.message.starts_with(start))
+}
+
+/// The same board as a program from 9.7 on saves it.
+fn newer(pad: &str) -> ReadOutcome {
+    let xml = format!(
+        r#"<eagle version="9.7.0"><drawing><layers/><board><designrules><param name="layerSetup" value="(1*16)"/>{OUTER}</designrules><libraries><library name="L"><packages><package name="P">{pad}</package></packages></library></libraries><elements><element name="U" library="L" package="P" x="10" y="20"/></elements><signals/></board></drawing></eagle>"#
+    );
+    Eagle.read(xml.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_pad_without_a_diameter_takes_the_outer_rule() {
+    // Below the least ring, between the limits, and above the largest ring.
+    for (drill, size) in [(0.4, 0.8), (1.0, 1.5), (3.0, 4.0)] {
+        for shape in ["round", "square"] {
+            let pad = format!(r#"<pad name="1" x="0" y="0" drill="{drill}" shape="{shape}"/>"#);
+            for out in [board("(1*16)", OUTER, &pad, "R0", ""), newer(&pad)] {
+                let (x, y) = outer(&out);
+                assert!(near(x, size) && near(y, size), "{drill}: {x} {y}");
+                assert!(says(&out, "1 pad diameters taken from the outer annulus"));
+                assert!(!says(&out, "1 pads without diameter approximated"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_pad_without_a_diameter_is_twice_as_long_as_its_ring() {
+    let pad = r#"<pad name="1" x="0" y="0" drill="1" shape="long"/>"#;
+    let (x, y) = outer(&board("(1*16)", OUTER, pad, "R0", ""));
+    assert!(near(x, 3.0) && near(y, 1.5), "{x} {y}");
+}
+
+#[test]
+fn a_saved_diameter_is_a_lower_bound_before_9_7_and_kept_from_then_on() {
+    let pad = |saved: f64| {
+        format!(r#"<pad name="1" x="0" y="0" drill="1" diameter="{saved}" shape="square"/>"#)
+    };
+    let old = |saved| board("(1*16)", OUTER, &pad(saved), "R0", "");
+    assert!(near(outer(&old(1.2)).0, 1.5));
+    assert!(says(&old(1.2), "1 pad diameters taken"));
+    assert!(near(outer(&old(1.8)).0, 1.8));
+    assert!(!says(&old(1.8), "1 pad diameters taken"));
+    assert!(near(outer(&newer(&pad(1.2))).0, 1.2));
+    assert!(!says(&newer(&pad(1.2)), "1 pad diameters taken"));
+}
+
+#[test]
+fn a_different_bottom_rule_is_named() {
+    let pad = r#"<pad name="1" x="0" y="0" drill="1"/>"#;
+    let rules = OUTER.replace(
+        r#"rlMinPadBottom" value="0.2mm"#,
+        r#"rlMinPadBottom" value="0.4mm"#,
+    );
+    let out = board("(1*16)", &rules, pad, "R0", "");
+    assert!(near(outer(&out).0, 1.5));
+    assert!(says(&out, "1 pad(s) have the ring of the top annulus rule"));
+    let same = board("(1*16)", OUTER, pad, "R0", "");
+    assert!(!says(&same, "1 pad(s) have the ring of the top"));
+}
+
+#[test]
+fn without_outer_rules_a_missing_diameter_stays_an_approximation() {
+    let pad = r#"<pad name="1" x="0" y="0" drill="1.2"/>"#;
+    let broken = OUTER.replace("0.5mm", "0.1mm");
+    for rules in ["", broken.as_str()] {
+        let out = board("(1*16)", rules, pad, "R0", "");
+        assert!(near(outer(&out).0, 1.8));
+        assert!(says(&out, "1 pads without diameter approximated"));
     }
 }
