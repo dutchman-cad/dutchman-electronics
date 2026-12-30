@@ -513,16 +513,37 @@ tests these cases.
 ### Paste of each pad
 
 A surface pad has its paste on the face of its copper, and we say so on the pad
-itself, without a drawing. A pad with `cream="no"` gets none. When the rules
-save a minimum and a maximum cream frame of zero, as our Fusion test boards do
-(`mlMinCreamFrame` and `mlMaxCreamFrame`, both `0mil`), the opening is the pad,
-whatever `mvCreamFrame` multiplies. `crates/eagle-brd/tests/paste.rs` checks
-this on `f03-smd`.
+itself, without a drawing. A pad with `cream="no"` gets none. The opening lies inside
+the pad by the same distance on all four edges: `mvCreamFrame` times the pad's smaller
+side, at least `mlMinCreamFrame`, and at most `mlMaxCreamFrame`. The largest frame is
+the board's rule, and a smaller one is the pad's own, as for the mask. When the rules
+save a minimum and a maximum of zero, as our Fusion test boards do (both `0mil`), the
+opening is the pad. `crates/eagle-brd/tests/paste.rs` checks this.
 
-With any other frame, or none, we do not know how far the opening extends, or in
-which direction. We then draw each opening at the size of its pad, say nothing
-about the paste on the pad itself, and give a Dropped note. A test board with a
-frame other than zero and its CAM paste files would settle it.
+We measured this on RAMBo 1.3L (CC BY-SA 3.0, see the provenance log of 2026-12-30),
+whose rules are 0.1, 1mil, and 4mil (0.0254 and 0.1016 mm). Its maker's top paste file
+fits the rule on every surface pad with paste within 0.002 mm, rounded pads, and pads
+with a `roundness` of their own too. A frame of each side on its own does not fit. The
+board has no surface pads on the bottom. Sizes are in mm.
+
+| Pad | By the rule | Inside the pad: x side; y side |
+|---|---|---|
+| 0.28 x 0.8 | 0.028 | 0.027 and 0.028 |
+| 0.3 x 1.5 | 0.030 | 0.029 and 0.030 |
+| 1.5 x 0.3 | 0.030 | 0.030 and 0.029 |
+| 0.74 x 1 | 0.074 | 0.074 and 0.075 |
+| 2 x 2 | 0.102 (maximum) | 0.102 and 0.102 |
+| 7.5 x 1.8 | 0.102 (maximum) | 0.103 and 0.102 |
+
+Not measured, so an assumption, with a counted Info note where it matters:
+`mlMinCreamFrame` above the multiplied side limits the frame from below. No pad of the
+board is that small. A rounded opening keeps the pad's ratio of radius to smaller side
+(see [Rounded corners of surface pads](#rounded-corners-of-surface-pads)), and our
+model says only how far the opening lies inside the pad.
+
+Without all three rules, or with a negative one, one above 10 mm, or a minimum above the
+maximum, we do not know the opening. We then draw each one at the size of its pad, say
+nothing about the paste on the pad itself, and give a Dropped note.
 
 Whether a pad with a hole gets paste is not read: no test board of ours shows
 it. Such pads get no opening, and an Info note says so. Shapes on layers 31 and

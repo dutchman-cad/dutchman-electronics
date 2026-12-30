@@ -20,17 +20,56 @@ fn read(board: &str) -> ReadOutcome {
     Eagle.read(board.as_bytes()).unwrap()
 }
 
-/// The board with a cream frame of 2 mil, which no test board of ours saves.
+/// The board with this cream frame, in place of its `mvCreamFrame` of zero and its bounds of
+/// zero.
+fn cream(ratio: &str, min: &str, max: &str) -> String {
+    let mut board = BOARD.to_string();
+    for (name, saved, value) in [
+        ("mvCreamFrame", "0", ratio),
+        ("mlMinCreamFrame", "0mil", min),
+        ("mlMaxCreamFrame", "0mil", max),
+    ] {
+        let saved = format!("\"{name}\" value=\"{saved}\"");
+        assert!(board.contains(&saved), "{saved}");
+        board = board.replace(&saved, &format!("\"{name}\" value=\"{value}\""));
+    }
+    board
+}
+
+/// The board with a cream frame whose minimum is above its maximum, which we cannot use.
 fn framed() -> String {
-    BOARD
-        .replace(
-            "\"mlMinCreamFrame\" value=\"0mil\"",
-            "\"mlMinCreamFrame\" value=\"2mil\"",
-        )
-        .replace(
-            "\"mlMaxCreamFrame\" value=\"0mil\"",
-            "\"mlMaxCreamFrame\" value=\"2mil\"",
-        )
+    cream("0", "3mil", "2mil")
+}
+
+/// Both pads of R1 are 0.02031875 x 0.02413125 mm, so the smaller side is 0.02031875 mm.
+#[test]
+fn a_cream_frame_shrinks_each_opening_by_the_smaller_side() {
+    let near = |paste: PadPaste, own: bool, expected: f64| match paste {
+        PadPaste::Own(e) => own && (e - expected).abs() < 1e-9,
+        PadPaste::Rule(e) => !own && (e - expected).abs() < 1e-9,
+        _ => false,
+    };
+    for (min, max, own, expected, assumed) in [
+        // 0.1 x 0.02031875, between the bounds.
+        ("0.001mm", "0.005mm", true, -0.002031875, false),
+        // The maximum decides: the board's rule.
+        ("0.001mm", "0.0015mm", false, -0.0015, false),
+        // The minimum decides, which we assume.
+        ("0.003mm", "0.005mm", true, -0.003, true),
+    ] {
+        let out = read(&cream("0.1", min, max));
+        let pads = stated(&out);
+        assert_eq!(pads.len(), 2);
+        for (_, _, paste) in pads {
+            assert!(near(paste, own, expected), "{min} {max}: {paste:?}");
+        }
+        assert!(drawn(&out).is_empty());
+        assert_eq!(said(&out, Severity::Info, "smallest cream frame"), assumed);
+        assert!(!said(&out, Severity::Dropped, "cream frame"));
+    }
+    let board = cream("0.1", "0.001mm", "0.005mm");
+    let off = read(&board.replacen("<smd name=\"1\"", "<smd cream=\"no\" name=\"1\"", 1));
+    assert_eq!(stated(&off)[0], pad("1", Side::Top, PadPaste::Off));
 }
 
 fn drawn(out: &ReadOutcome) -> Vec<(&board_model::Contour, Side)> {
@@ -118,10 +157,10 @@ fn a_mirrored_part_has_paste_on_the_bottom() {
 }
 
 /// The two saved SMD pads, read from the XML: local (-0.02095625, 0) and (0.02095625, 0), each
-/// 0.02031875 x 0.02413125; R1 places pad 1 at (19.97904375, 20). We do not know what a frame
-/// other than zero does, so the openings stay drawings of the pads' size.
+/// 0.02031875 x 0.02413125; R1 places pad 1 at (19.97904375, 20). With a frame that we cannot
+/// use, the openings stay drawings of the pads' size.
 #[test]
-fn a_frame_other_than_zero_keeps_the_openings_as_drawings() {
+fn a_frame_that_cannot_be_used_keeps_the_openings_as_drawings() {
     let out = read(&framed());
     assert!(out.board.pad_paste.is_empty());
     assert!(said(&out, Severity::Dropped, "2 solder paste opening(s)"));

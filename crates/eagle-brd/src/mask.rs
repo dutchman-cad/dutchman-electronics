@@ -1,9 +1,10 @@
-//! Stop rules observed in the pinned public boards, not a CAM rule evaluator.
+//! Stop and cream rules observed in published boards, not a CAM rule evaluator.
 use super::*;
 use copper::Attrs;
-/// `mvStopFrame`, `mlMinStopFrame`, and `mlMaxStopFrame`.
+/// A frame that grows with a pad: `mvStopFrame`, `mlMinStopFrame`, and `mlMaxStopFrame`, or the
+/// same three of the cream frame.
 #[derive(Clone, Copy)]
-struct StopFrame {
+struct Frame {
     ratio: f64,
     min: f64,
     max: f64,
@@ -14,12 +15,21 @@ pub(super) struct Growth {
     /// Smaller than the largest stop frame, which is the board's rule.
     pub(super) below_max: bool,
 }
+/// The paste opening of one surface pad.
+pub(super) struct Paste {
+    /// How far the opening extends beyond the pad's edge: not above zero.
+    pub(super) expansion: f64,
+    /// Smaller than the largest cream frame, which is the board's rule.
+    pub(super) below_max: bool,
+    /// The smallest cream frame decides it, which no board that we measured shows.
+    pub(super) by_min: bool,
+}
 pub(super) struct Rules {
     limit: Option<f64>,
     /// The stop frame when its smallest and largest size differ, so that each pad has its own.
-    frame: Option<StopFrame>,
-    /// How far a paste opening extends beyond its pad, when the cream frame rules decide it.
-    paste: Option<f64>,
+    frame: Option<Frame>,
+    /// The cream frame, which a paste opening lies inside its pad by.
+    cream: Option<Frame>,
 }
 impl Rules {
     pub(super) fn new(a: &Attrs, out: &mut ReadOutcome) -> Self {
@@ -38,7 +48,7 @@ impl Rules {
                 if ratio >= 0.0 && min >= 0.0 && min < max && max <= 10.0 =>
             {
                 out.board.solder_mask_expansion = Some(max);
-                own = Some(StopFrame { ratio, min, max });
+                own = Some(Frame { ratio, min, max });
             }
             _ => note(&mut out.notes, Severity::Dropped, "1 unavailable or invalid stop-frame rule: missing, negative, oversized, or with a minimum above the maximum; no expansion invented"),
         }
@@ -51,20 +61,33 @@ impl Rules {
             );
         }
         // A minimum and a maximum of zero give no frame, whatever `mvCreamFrame` multiplies.
-        // Our test boards show no other frame, so its size and sign are not known.
-        let paste = (length("mlMinCreamFrame") == Some(0.0)
-            && length("mlMaxCreamFrame") == Some(0.0))
-        .then_some(0.0);
+        let cream = match (
+            a.get("mvCreamFrame").and_then(|v| num(v).ok()),
+            length("mlMinCreamFrame"),
+            length("mlMaxCreamFrame"),
+        ) {
+            (_, Some(0.0), Some(0.0)) => Some(Frame {
+                ratio: 0.0,
+                min: 0.0,
+                max: 0.0,
+            }),
+            (Some(ratio), Some(min), Some(max))
+                if ratio >= 0.0 && min >= 0.0 && min <= max && max <= 10.0 =>
+            {
+                Some(Frame { ratio, min, max })
+            }
+            _ => None,
+        };
         Self {
             limit,
             frame: own,
-            paste,
+            cream,
         }
     }
     /// How far the mask opens past each edge of a pad whose smaller side is `side`, when that
     /// is not the same for every pad. For a drilled pad or a via, `side` is its ring's diameter.
     pub(super) fn growth(&self, side: f64) -> Option<Growth> {
-        self.frame.map(|StopFrame { ratio, min, max }| {
+        self.frame.map(|Frame { ratio, min, max }| {
             // `min < max`, both finite, so `clamp` cannot panic.
             let by = (ratio * side).clamp(min, max);
             Growth {
@@ -77,8 +100,20 @@ impl Rules {
     pub(super) fn varies(&self) -> bool {
         self.frame.is_some()
     }
-    pub(super) fn paste(&self) -> Option<f64> {
-        self.paste
+    /// The paste opening of a surface pad whose smaller side is `side`, the same on all its
+    /// edges. `None` when the board's cream frame rules do not say.
+    pub(super) fn paste(&self, side: f64) -> Option<Paste> {
+        self.cream.map(|Frame { ratio, min, max }| {
+            let wanted = ratio * side;
+            // `min <= max`, both finite, so `clamp` cannot panic.
+            let by = wanted.clamp(min, max);
+            Paste {
+                // Not `-by`, which would make a frame of zero a negative zero.
+                expansion: 0.0 - by,
+                below_max: by < max,
+                by_min: wanted < min,
+            }
+        })
     }
     pub(super) fn via(&self, drill: f64) -> Option<bool> {
         self.limit.map(|limit| drill <= limit)
