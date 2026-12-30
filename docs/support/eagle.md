@@ -184,7 +184,7 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | `pour="cutout"` in a signal | We take its area, grown by half of its line width, out of every pour on its layer; tracks, pads, and vias stay ([polygon cutouts](../eagle/format-notes.md#polygon-cutouts)). A line width other than 0.2032 mm follows the same rule by assumption, with an Info note. A read for a design also gives the area as a keepout of poured copper; Circuit JSON cannot hold that, and a note says so. Physical board cutouts are handled separately. |
 | `pour="cutout"` outside a signal, and other styles | We omit the polygon with a Dropped note. A `cutout` polygon on copper outside a signal or in a package is no copper, and pours may cover its area: no test board shows what it removes. |
 | `thermals` | Unless the polygon or the pad says `no`, pads of the pour's net get the design rule's gap (`slThermalIsolate`) and four spokes along the X and Y axes ([thermal reliefs](../eagle/format-notes.md#thermal-reliefs)). Vias join solidly when `slThermalsForVias` is 0. Turned pads, offset pads with a hole, and other via settings stay solid, with a counted Warning. |
-| `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
+| `rank` | Smaller ranks (1–6) take priority: a pour keeps out of the whole drawn area of an other-net pour with a smaller rank, filled or not ([pours of different ranks](../eagle/format-notes.md#pours-of-different-ranks)); equal ranks do not clear each other. Absent rank uses 1. Measured in a published board's Gerbers for ranks that differ; the CC0 boards do not measure it. |
 | `orphans` | `no` removes islands without same-net copper contact, with a counted Dropped note; `yes` keeps them. Without the attribute, versions 6, 7, and 9.0 to 9.6 remove them as the program's exports do, version 8 removes them by assumption, and 9.7 and later keep them ([Islands of a pour](../eagle/format-notes.md#islands-of-a-pour)). |
 | Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
 
@@ -213,6 +213,9 @@ for rule details and the separate STEP area comparison.
   ([islands of a pour](../eagle/format-notes.md#islands-of-a-pour)).
 - A paste opening lies inside its surface pad by the cream frame of the design rules
   ([paste of each pad](../eagle/format-notes.md#paste-of-each-pad)).
+- A polygon keeps out of the whole area of a polygon of another net with a smaller rank, also
+  where that one is not filled
+  ([pours of different ranks](../eagle/format-notes.md#pours-of-different-ranks)).
 - Solid pours leave out corners and narrow copper that their saved round pen cannot reach, in every
   version we read, with an Info note where the version is unmeasured. We keep the neck patches that are
   needed to keep an earlier connection and report their places; those pours stay fixed copper

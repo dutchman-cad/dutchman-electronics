@@ -723,7 +723,8 @@ Attribute handling and the limits of this reconstruction:
   reliefs of [Thermal reliefs](#thermal-reliefs).
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
   for this reader uses smaller ranks first (1–6, absent rank treated as 1),
-  subtracts only strictly higher-priority other-net polygons, and drops
+  keeps out of strictly higher-priority other-net polygons as under
+  [Pours of different ranks](#pours-of-different-ranks), and drops
   islands without a same-net copper intersection for explicit
   `orphans="no"`, and for an absent `orphans` as described under
   [Islands of a pour](#islands-of-a-pour). These policies are covered by synthetic XML tests; the
@@ -809,7 +810,7 @@ It also stays fixed copper when our fill of it lies closer to a polygon of anoth
 than its own clearance. KiCad 10.0.9 keeps a zone's clearance from fixed copper, and the
 larger clearance of two zones from the one of lower priority, so a refill would cut one
 of them back. Our fill can lie that close where two polygons of one rank do not
-overlap, or where the one of the smaller rank states the larger clearance.
+overlap.
 
 It also stays fixed copper when filling it again could lose a connection. A refill in
 KiCad 10.0.9 keeps at least 0.2 mm from other copper (its default net class clearance,
@@ -1045,6 +1046,37 @@ on we give it the inner rule, because both of its ends are on inner layers.
 
 The model holds one diameter per via. We store the outer ring and add a counted
 warning when the inner ring differs.
+
+## Pours of different ranks
+
+A pour keeps out of the whole drawn area of each pour of another net with a smaller rank:
+the saved outline and half of that pour's width around it, whether that pour fills the
+place or not. It stays the larger of the two `isolate` values from that area. So a place
+that the first pour leaves empty, such as the ring around a via of the second net, or a
+part that it drops as an island, stays empty. A cut back by the first pour's filled copper
+alone leaves small pieces there that the program does not make.
+
+We measured this on RAMBo 1.3L (CC BY-SA 3.0, see the provenance log of 2026-12-30). The
+table gives the least distance from the saved outline of the first pour to the copper of
+the second in the maker's Gerber files, to about 0.025 mm. The second pour states an
+`isolate` of 0.2032 mm. Sizes are in mm.
+
+| First pour's width | First pour's `isolate` | Least distance | Half width + larger `isolate` |
+|---|---|---|---|
+| 0.2032 | none | 0.29 to 0.30 | 0.305 |
+| 0.2032 | 0.254 | 0.354 | 0.356 |
+| 0.3048 | 0.254 | 0.39 to 0.41 | 0.406 |
+| 0.4064 | 0.254 | 0.45 to 0.47 | 0.457 |
+| 0.2032 | 0.4064 | 0.50 | 0.508 |
+| 0.3048 | 0.4064 | 0.55 | 0.559 |
+| 0.508 | 0.4064 | 0.65 | 0.660 |
+
+Equal ranks are not covered by this rule. Not measured: files of other versions, a first
+pour with a hatch, and a first pour that we could not fill, which keeps nothing out.
+
+The plot also lacks some copper of pours that this rule does not explain, mostly small
+parts that join their pour only through thermal spokes. Other such parts are in the plot,
+and we found no rule that tells them apart, so we keep them all.
 
 ## Islands of a pour
 
