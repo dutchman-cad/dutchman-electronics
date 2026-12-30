@@ -680,6 +680,9 @@ fn read_with_options(
                             | "mvCreamFrame"
                             | "mlMinCreamFrame"
                             | "mlMaxCreamFrame"
+                            | "srRoundness"
+                            | "srMinRoundness"
+                            | "srMaxRoundness"
                     ) {
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;
