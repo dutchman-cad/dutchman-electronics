@@ -275,6 +275,120 @@ fn the_first_clearance_rule_for_a_pour_gives_its_clearance() {
     }
 }
 
+/// The names of the layers with these indexes, in the order of the board.
+fn names(out: &ReadOutcome, layers: impl IntoIterator<Item = usize>) -> Vec<String> {
+    let layers = layers.into_iter();
+    layers.map(|l| out.board.layers[l].name.clone()).collect()
+}
+
+/// The layers of a cutout, and its corners.
+type Cutout<'a> = (&'a [&'a str], &'a [(f64, f64)]);
+
+#[test]
+fn each_pour_cutout_keeps_poured_copper_out_on_its_layers() {
+    // README.txt, pour-cutouts: the cutouts by layer, each with its corners.
+    let every = ["Top Layer", "Layer 1", "Layer 2", "Bottom Layer"];
+    let expected: [Cutout; 5] = [
+        (
+            &every,
+            &[(36.0, 13.0), (41.0, 13.0), (41.0, 18.0), (36.0, 18.0)],
+        ),
+        (&["Layer 1"], &[(34.0, 4.0), (42.0, 4.0), (38.0, 10.0)]),
+        (
+            &["Top Layer"],
+            &[(20.0, 25.0), (27.0, 25.0), (27.0, 29.0), (20.0, 29.0)],
+        ),
+        (
+            &["Top Layer"],
+            &[(10.0, 12.0), (16.0, 12.0), (16.0, 18.0), (10.0, 18.0)],
+        ),
+        (
+            &["Bottom Layer"],
+            &[
+                (8.0, 9.0),
+                (16.0, 9.0),
+                (16.0, 13.0),
+                (12.0, 13.0),
+                (12.0, 19.0),
+                (8.0, 19.0),
+            ],
+        ),
+    ];
+    let file = bytes("pour-cutouts.PcbDoc");
+    for out in [
+        Altium.read(&file).unwrap(),
+        Altium.read_with_mechanical(&file).unwrap(),
+    ] {
+        assert_eq!(out.board.keepouts.len(), expected.len());
+        for (cutout, (layers, corners)) in out.board.keepouts.iter().zip(expected) {
+            assert_eq!(names(&out, cutout.layers.iter().copied()), layers);
+            let found: Vec<_> = (cutout.contour.segments.iter())
+                .map(|s| match s {
+                    Segment::Line { from, .. } => (from.x, from.y),
+                    Segment::Arc { .. } => panic!("{s:?}"),
+                })
+                .collect();
+            assert_eq!(found.len(), corners.len(), "{found:?}");
+            for (a, b) in found.iter().zip(corners) {
+                let near = (a.0 - b.0).abs() <= TOLERANCE && (a.1 - b.1).abs() <= TOLERANCE;
+                assert!(near, "{found:?}");
+            }
+            let others = [cutout.tracks, cutout.vias, cutout.pads, cutout.parts];
+            assert_eq!((cutout.pours, others), (Some(true), [Some(false); 4]));
+        }
+        let read = "5 polygon pour cutout(s) read as areas that poured copper keeps out of";
+        assert!(out.notes.iter().any(|n| n.message == read));
+        assert!(!out.notes.iter().any(|n| n.message.contains("KIND 1")));
+    }
+}
+
+#[test]
+fn a_pour_on_an_inner_layer_has_its_layer_and_net() {
+    // README.txt, pour-cutouts.
+    let out = read("pour-cutouts.PcbDoc");
+    let found: Vec<_> = (out.board.pours.iter())
+        .map(|p| {
+            assert_fill(&out, p);
+            let layer = names(&out, p.layers.iter().copied()).remove(0);
+            let left = corners(p).iter().map(|c| c.0).fold(f64::MAX, f64::min);
+            (layer, p.net.clone().unwrap(), left.round() as i32)
+        })
+        .collect();
+    let expected = [
+        ("Top Layer", "GND", 2),
+        ("Layer 1", "GND", 2),
+        ("Layer 2", "GND", 26),
+        ("Layer 2", "PWR", 2),
+        ("Bottom Layer", "GND", 2),
+    ];
+    let found: Vec<_> = (found.iter())
+        .map(|(layer, net, x)| (layer.as_str(), net.as_str(), *x))
+        .collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn a_pour_has_no_clearance_where_a_cutout_may_be_missing() {
+    // The last cutout of the file, on Bottom Layer, no longer says what it is.
+    let kind = "|KIND=1|SUBPOLYINDEX=-1";
+    let out = changed_in(
+        "pour-cutouts.PcbDoc",
+        "/Regions6/Data",
+        kind,
+        "|KINX=1|SUBPOLYINDEX=-1",
+    );
+    assert_eq!(out.board.keepouts.len(), 4);
+    for pour in &out.board.pours {
+        let bottom = side(&out, pour) == Some(Side::Bottom);
+        assert_eq!(pour.clearance.is_none(), bottom);
+    }
+    assert!(says(
+        &out,
+        "1 solid pour(s): the clearance is omitted, because a region on its layer that may be a \
+         pour cutout is not readable"
+    ));
+}
+
 #[test]
 fn a_pour_setting_that_is_not_readable_stays_unsaid() {
     let area = "AREATHRESHOLD=250000000000.000000";
@@ -373,9 +487,14 @@ fn a_rule_for_every_object_that_comes_first_holds_for_the_pour() {
 /// pour-modes with `old` written over `new`, of the same length, where `old` last stands in
 /// /Polygons6/Data: in the record of the solid pour.
 fn changed(old: &str, new: &str) -> ReadOutcome {
+    changed_in("pour-modes.PcbDoc", "/Polygons6/Data", old, new)
+}
+
+/// A board with `new` written over the last `old` of a stream.
+fn changed_in(board: &str, stream: &str, old: &str, new: &str) -> ReadOutcome {
     assert_eq!(old.len(), new.len());
-    let mut file = cfb::CompoundFile::open(Cursor::new(bytes("pour-modes.PcbDoc"))).unwrap();
-    let mut stream = file.open_stream("/Polygons6/Data").unwrap();
+    let mut file = cfb::CompoundFile::open(Cursor::new(bytes(board))).unwrap();
+    let mut stream = file.open_stream(stream).unwrap();
     let mut data = Vec::new();
     stream.read_to_end(&mut data).unwrap();
     let at = data

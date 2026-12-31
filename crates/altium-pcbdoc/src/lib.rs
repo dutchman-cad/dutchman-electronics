@@ -16,6 +16,7 @@ mod classes;
 mod components;
 mod container;
 mod copper;
+mod cutouts;
 mod dimensions;
 mod flex;
 mod fonts;
@@ -484,6 +485,12 @@ impl Altium {
             );
         }
         copper::note_unread_regions(&shape.unread_regions, &layers, &mut notes);
+        let unread_cutouts = cutouts::read(
+            &shape.other_regions,
+            &shape.unread_regions,
+            &mut layers,
+            &mut notes,
+        );
         // Each saved piece of a pour: its polygon record and its place in `copper`.
         let mut poured_pieces = Vec::new();
         let first_region = copper.len();
@@ -534,6 +541,7 @@ impl Altium {
                 arcs: arcs6.as_deref(),
                 fills: fills6.as_deref(),
                 regions: regions6.as_deref(),
+                unread_cutouts: &unread_cutouts,
             },
             &copper,
             &poured_pieces,

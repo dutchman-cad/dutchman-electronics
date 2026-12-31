@@ -312,8 +312,12 @@ fn many_rules_for_a_large_class_stay_quick() {
 
 /// A board of `pour-clearances`, from its README.txt.
 fn pour_clearances(name: &str) -> Board {
+    altium_board(&format!("pour-clearances-{name}.PcbDoc"))
+}
+
+fn altium_board(name: &str) -> Board {
     let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards");
-    let file = boards.join(format!("pour-clearances-{name}.PcbDoc"));
+    let file = boards.join(name);
     altium_pcbdoc::Altium
         .read(&std::fs::read(file).unwrap())
         .unwrap()
@@ -374,4 +378,25 @@ fn a_zone_stays_as_saved_when_kicad_cannot_have_a_clearance_rule_it_follows() {
     let (kept, fixed) = zones(&renamed);
     assert_eq!((kept, fixed.len()), (0, 1), "{fixed:?}");
     assert!(fixed[0].contains("a clearance rule for one net or net class is left out"));
+}
+
+#[test]
+fn a_pour_cutout_becomes_a_kicad_rule_area_without_fill() {
+    // README.txt, pour-cutouts: five pours, and five cutouts, one of them on every copper layer.
+    let doc = convert(&altium_board("pour-cutouts.PcbDoc"));
+    let encoded = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let text = String::from_utf8(encoded.bytes).unwrap();
+    assert_eq!(text.matches("(connect_pads").count(), 5);
+    let areas: Vec<_> = (text.lines())
+        .filter(|line| line.contains("(keepout"))
+        .collect();
+    assert_eq!(areas.len(), 5);
+    let rules = "(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) \
+                 (footprints allowed)";
+    assert!(areas.iter().all(|area| area.contains(rules)), "{areas:?}");
+    let on = |layers: &str| areas.iter().filter(|area| area.contains(layers)).count();
+    assert_eq!(on(r#"(layers "F.Cu" "In1.Cu" "In2.Cu" "B.Cu")"#), 1);
+    assert_eq!(on(r#"(layer "F.Cu")"#), 2);
+    assert_eq!(on(r#"(layer "In1.Cu")"#), 1);
+    assert_eq!(on(r#"(layer "B.Cu")"#), 1);
 }
