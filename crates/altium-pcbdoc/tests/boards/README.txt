@@ -2017,6 +2017,30 @@ pour-clearances-a.PcbDoc, pour-clearances-b.PcbDoc, pour-clearances-c.PcbDoc  (f
     Along the straight sides the gap is 0.006 to 0.012 larger than at the ends.
     They went through the same privacy steps as the others (no font was embedded).
 
+pour-cutouts.PcbDoc  (from four-layer)
+    Made on 2026-12-31 in Altium Designer 26.12.2 for issue #525, by my own script. It keeps the
+    tracks and the via of four-layer, which have no net. Nets GND and PWR. Five solid pours, y 2
+    to 28, at the default pour settings:
+        Top Layer     GND  x 2 to 48
+        Layer 1       GND  x 2 to 48
+        Layer 2       PWR  x 2 to 24
+        Layer 2       GND  x 26 to 48
+        Bottom Layer  GND  x 2 to 48
+    Pads, Multi-Layer, round 1.600, plated hole 0.800: 1 of GND at (6, 6), 2 of GND at (45, 24), 3
+    of PWR at (12, 25).
+    Five polygon pour cutouts, each a region of the kind Polygon Cutout:
+        Top Layer     box (10, 12) to (16, 18)
+        Top Layer     box (20, 25) to (27, 29), across the upper edge of the pour
+        Layer 1       triangle (34, 4), (42, 4), (38, 10)
+        Bottom Layer  L shape (8, 9), (16, 9), (16, 13), (12, 13), (12, 19), (8, 19)
+        Multi-Layer   box (36, 13) to (41, 18)
+    What Altium poured: a cutout on one layer takes copper from the pour on that layer only, and the
+    one on Multi-Layer from the pours on all four layers. The copper ends exactly at the cutout's
+    edge, with no clearance. A cutout inside a pour is a hole with the same corners. The one across
+    the edge becomes a notch in the outline of the copper, from (20, 28) to (20, 25), (27, 25), and
+    (27, 28).
+    It went through the same privacy steps as the others (no font was embedded).
+
 Paths inside the files
 ----------------------
 Altium writes a few paths from the PC that saved a board into the file. After the last save, I
