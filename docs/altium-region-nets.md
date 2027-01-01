@@ -92,7 +92,7 @@ number in its README.txt that shows each.
 |---|---|---|
 | `POLYGONTYPE` | `Polygon` for a pour; `Split Plane` for a part of an internal plane | `one-pour`: one polygon pour. `four-layer-planes`: split planes |
 | `KIND0`, `VX0`, `VY0`, and so on | The corners in mil, the first repeated at the end; `KIND` 0 for a straight edge to the next one | `one-pour`: (5, 5), (45, 5), (45, 25), and (5, 25) mm. `pour-modes`: the square x 2 to 12, y 10 to 20 |
-| `LAYER` | `TOP` or `BOTTOM` | `small-board`: one GND pour on each face, with 2, 2 to 48, 28 mm |
+| `LAYER` | `TOP`, `BOTTOM`, or `MID1` and so on for an inner signal layer | `small-board`: one GND pour on each face, with 2, 2 to 48, 28 mm. `pour-cutouts`: `MID1` and `MID2` |
 | `NET` | The index in `/Nets6/Data`; absent for no net | `pour-modes`: 0 is GND. `one-pour`: no net |
 | `HATCHSTYLE` | `Solid`, `45Degree`, `90Degree`, or `None` | `pour-modes`: its four pours in these modes, saved as 1 region, 34, 24, and 4 tracks |
 
@@ -197,9 +197,27 @@ These fields stay unread, and each needs a test board:
 | A spoke angle other than `90 Angle` | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
 | Spoke count | Two copies of one pour that differ only in the number of spokes |
 | A connect rule by kind of object | One pour with a rule that gives surface pads, through-hole pads, and vias different connections |
-| `LAYER` of a pour on an inner signal layer | `four-layer` with one pour on each inner layer |
 | A shelved pour | `one-pour` with the pour shelved |
-| A cutout inside a pour | `one-pour` with a polygon cutout of stated corners |
+| A pour cutout with an arc, or in a footprint | `pour-cutouts` with a round cutout, and a part with a cutout of its own |
+
+### Pour cutouts
+
+A polygon pour cutout is a region of `/Regions6/Data` with `KIND=1` and `SUBPOLYINDEX=-1`. It names
+no net and no polygon. `pour-cutouts` has five, and the copper that Altium saved shows what they do:
+
+- A cutout takes copper from the pour on its layer only, and one on Multi-Layer (layer byte 74) from
+  the pours on all four copper layers.
+- The copper ends exactly at the cutout's edge. A cutout inside the pour is a hole with the same
+  corners, and one across the pour's edge is a notch in the outline of the copper.
+
+We give each cutout as a keepout of poured copper, and nothing else, on its layer or on every signal
+layer. We leave out planes, since a plane is no pour; no board shows a cutout on one. KiCad gets a
+rule area without zone fill. Without it, a refill covers the cutout, as in 0.6.0 and 0.6.1. In a
+refill of `pour-cutouts` in KiCad 10.0.8, all five stay free, and the copper of each pour is within
+0.06 percent of Altium's.
+
+When a region that names no polygon is not readable, or does not state its `KIND`, it may be a
+cutout. The pours on its layer then have no clearance, so KiCad gets them as fixed shapes.
 
 ### What a refill in KiCad changes
 

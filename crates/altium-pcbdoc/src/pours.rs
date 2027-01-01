@@ -67,6 +67,9 @@ const AREA_UNIT_MM: f64 = 0.0254 / 10_000.0;
 /// What we say about each pour that a program can fill again.
 const REFILL: &str = "Where Altium left gaps around tracks and vias of this pour's own net, KiCad \
      fills them when it fills the zone again";
+/// Why a pour has no clearance when a cutout may be missing on its layer.
+const UNREAD_CUTOUT: &str = "a region on its layer that may be a pour cutout is not readable, and \
+     filling the pour again would cover it";
 /// The repository's measurement tolerance, in mm.
 const TOLERANCE: f64 = 0.001;
 
@@ -77,6 +80,8 @@ pub(crate) struct Streams<'a> {
     pub arcs: Option<&'a [u8]>,
     pub fills: Option<&'a [u8]>,
     pub regions: Option<&'a [u8]>,
+    /// The layers on which a cutout may be missing from what we read (`cutouts.rs`).
+    pub unread_cutouts: &'a BTreeSet<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -208,7 +213,14 @@ pub(crate) fn read(
                 break 'pour Left::NotWhole;
             }
             let min_width = min_width(record);
-            let clearance = match clearances.of(net.as_deref()) {
+            // A refill would cover a cutout that we do not know, so such a pour does not state all
+            // that a refill follows.
+            let clearance = if streams.unread_cutouts.contains(&layer) {
+                Err(UNREAD_CUTOUT.to_string())
+            } else {
+                clearances.of(net.as_deref())
+            };
+            let clearance = match clearance {
                 Ok(clearance) => Some(clearance),
                 Err(why) => {
                     let count = unclear.entry(why).or_default();

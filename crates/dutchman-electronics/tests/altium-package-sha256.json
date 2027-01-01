@@ -1646,6 +1646,21 @@
     "manifest.json": "2138440cbe1fac73c91e528ecdc8f480d87021fc5afb8ac4accae3cc6090783c",
     "plating.step": "dffd183e5ed9f2fa63376d28af02a3e523671e0c2b15135eb5326eaa80fee731"
   },
+  "pour-cutouts.PcbDoc/default": {
+    "board.step": "546b8294f27aed5459c89731eeb09c26df658e50671e1b543af3081fc3ced778",
+    "manifest.json": "589d2c6132d8262ef90e5cb842f3a0f8fe03d8a14e015d707c91f6a39af3eba4",
+    "plating.step": "d59f6d375592710f1622101bf8132314e0be85c8d15cff3686de6d903b659561"
+  },
+  "pour-cutouts.PcbDoc/laminate-all-conformal": {
+    "board.step": "546b8294f27aed5459c89731eeb09c26df658e50671e1b543af3081fc3ced778",
+    "manifest.json": "f88655eb4fc0c5620c183f8b7ef64abc9fc80ae72273fd35334d8c5d7a7b8f12",
+    "plating.step": "d59f6d375592710f1622101bf8132314e0be85c8d15cff3686de6d903b659561"
+  },
+  "pour-cutouts.PcbDoc/laminate-all-flat": {
+    "board.step": "546b8294f27aed5459c89731eeb09c26df658e50671e1b543af3081fc3ced778",
+    "manifest.json": "204d16beae30882adf91c3294c566b8837772c2ac3d26e8f258b4224e456ee97",
+    "plating.step": "d59f6d375592710f1622101bf8132314e0be85c8d15cff3686de6d903b659561"
+  },
   "pour-modes.PcbDoc/default": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
     "manifest.json": "cab51c4ea837d1cbf7b3ce9a6c50348b268bd46cd69a8c0be11889fb469c528f"

@@ -89,6 +89,7 @@ pad turns, and a pad's own settings can prevent an assignment. The source is
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" asks for less than the one for every object |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" may be for them, and we cannot read what it is for |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the Clearance rule "{name}" has values that we cannot read |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because a region on its layer that may be a pour cutout is not readable, and filling the pour again would cover it |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because no Clearance rule is for them |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the thermal relief is omitted, because no PolygonConnect  rule for every object that we can read comes before all other PolygonConnect  rules |
 | `crates/altium-pcbdoc/src/lib.rs:472` | {what} ({} bytes in {path}) are not read yet |
@@ -600,6 +601,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/altium-pcbdoc/src/copper.rs:1439` | {spans} blind or buried via(s) read with the copper layers they join |
 | `crates/altium-pcbdoc/src/copper.rs:1447` | {partial} via(s) name a layer that is not a copper layer of the stack; read as  running through the whole board |
 | `crates/altium-pcbdoc/src/copper.rs:1634` | {poured} copper region(s) are the copper of a polygon pour |
+| `crates/altium-pcbdoc/src/cutouts.rs` | {count} polygon pour cutout(s) read as areas that poured copper keeps out of |
 | `crates/altium-pcbdoc/src/copper.rs:1647` | {unresolved_nets} region(s) have a net or polygon reference that could not be  resolved; read without a net |
 | `crates/altium-pcbdoc/src/flex.rs:282` | {head}{}; regions: {} |
 | `crates/altium-pcbdoc/src/flex.rs:283` | , with no bend folded |

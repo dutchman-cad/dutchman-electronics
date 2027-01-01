@@ -1072,7 +1072,7 @@ impl CopperLayers {
     }
 
     /// The index in `layers` of a copper layer that is not a plane.
-    fn copper_index(&self, number: u8) -> Option<usize> {
+    pub(crate) fn copper_index(&self, number: u8) -> Option<usize> {
         if self.mapped.contains_key(&number) || INTERNAL_PLANES.contains(&number) {
             return None;
         }
@@ -2677,7 +2677,8 @@ pub(crate) fn regions(
     let mut on_paste = std::collections::BTreeMap::<String, usize>::new();
     let mut skipped = Skipped::default();
     for (n, region) in others.iter().enumerate() {
-        if used_by_pads.contains(&n) {
+        // `cutouts.rs` reads the pour cutouts.
+        if used_by_pads.contains(&n) || crate::cutouts::is_cutout(region, layers) {
             continue;
         }
         let layer = layers.copper_index(region.layer);

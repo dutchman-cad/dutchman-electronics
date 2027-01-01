@@ -153,8 +153,8 @@ any text editor. [Reading the report](reading-the-report.md) explains both.
 Every pour arrives with the copper that it had when the board was saved in Altium. From version 0.6.0
 on, a solid pour becomes a **KiCad zone** when we can read its minimum width, clearance, and pad
 connection. The board can have several clearance rules, for example for one net or net class, but we
-must be able to read each one that comes before the pour's own (version 0.6.0 itself still needs one
-clearance rule for all objects). For the pad connection, it needs one
+must be able to read each one that comes before the pour's own (versions 0.6.0 and 0.6.1 still
+need one clearance rule for all objects). For the pad connection, it needs one
 polygon connection rule for all objects. All other pours become **fixed copper**, because a new fill
 with a wrong setting could break a connection. The report says which setting is missing. To see
 which one you have, click the copper: a zone has a clearance and a minimum width among its
@@ -166,6 +166,8 @@ If it is a zone:
 - A new fill can add copper. KiCad covers the tracks and vias of the zone's own net, and Altium can
   keep a gap there. The spokes at round pads can turn by 45 degrees. The report has a note for each
   such zone.
+- Polygon pour cutouts become rule areas that keep zones out. In versions 0.6.0 and 0.6.1 they are
+  missing, and a new fill covers them with copper. Convert such a board again with a later version.
 - Look at the copper before you press B, and compare it afterward.
 
 If it is fixed copper:

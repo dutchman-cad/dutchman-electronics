@@ -91,6 +91,7 @@ const ALTIUM_EXCEPTIONS: &[&str] = &[
     "{spans} blind or buried via(s) read with the copper layers they join",
     "{partial} via(s) name a layer that is not a copper layer of the stack; read as  running through the whole board",
     "{poured} copper region(s) are the copper of a polygon pour",
+    "{count} polygon pour cutout(s) read as areas that poured copper keeps out of",
     "{unresolved_nets} region(s) have a net or polygon reference that could not be  resolved; read without a net",
     "and {more} more TrueType font(s) that the board does not embed",
     "{unused} embedded font(s) that no text uses were not handed over",
