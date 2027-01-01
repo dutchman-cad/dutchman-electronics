@@ -55,6 +55,10 @@ show() {
   [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0
   if command -v zenity > /dev/null 2>&1; then
     zenity "--$1" --no-markup --width=480 --title="$title" --text="$2" > /dev/null 2>&1
+    # 0 and 1 mean that the dialog was there. Without the files of its language zenity refuses
+    # umlauts; C.UTF-8 is on every system.
+    [ $? -le 1 ] ||
+      LC_ALL=C.UTF-8 zenity "--$1" --no-markup --width=480 --title="$title" --text="$2" > /dev/null 2>&1
   elif command -v kdialog > /dev/null 2>&1; then
     if [ "$1" = error ]; then
       kdialog --title "$title" --error "$2" > /dev/null 2>&1

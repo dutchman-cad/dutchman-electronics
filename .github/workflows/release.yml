@@ -157,7 +157,9 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           TARGET: ${{ matrix.target }}
         run: |
-          apt-get install -y --no-install-recommends zenity xvfb xauth imagemagick fonts-dejavu-core
+          apt-get install -y --no-install-recommends zenity xvfb xauth imagemagick fonts-dejavu-core locales
+          printf 'en_US.UTF-8 UTF-8\nde_DE.UTF-8 UTF-8\n' > /etc/locale.gen
+          locale-gen
           scripts/installers/linux-screenshots.sh "dist/dutchman-electronics-$VERSION-${TARGET%%-*}.AppImage" .lane/pictures
       - name: Save installer checks and pictures
         if: always() && runner.os != 'macOS'

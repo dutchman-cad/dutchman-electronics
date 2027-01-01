@@ -27,9 +27,9 @@ def render(output):
         for name, width, height in (("wizard", 164, 314), ("wizard-small", 55, 55),
                                     ("wizard-dark", 164, 314), ("wizard-small-dark", 55, 55)):
             image(name + ".svg", width * scale, height * scale, f"{name}{mark}.png")
-            # Explicit BMP3 format avoids alpha/compression variants that Inno cannot load.
+            # Plain 24-bit BMP3: no alpha, palette, or compression, which Inno may not load.
             subprocess.run([convert, str(output / f"{name}{mark}.png"), "-background", "white", "-alpha", "remove",
-                            "-alpha", "off", "BMP3:" + str(output / f"{name}{mark}.bmp")], check=True)
+                            "-alpha", "off", "-type", "TrueColor", "-compress", "None", "BMP3:" + str(output / f"{name}{mark}.bmp")], check=True)
     pngs = []
     for size in (16, 32, 64, 128, 256, 512, 1024):
         name = f"icon-{size}.png"
