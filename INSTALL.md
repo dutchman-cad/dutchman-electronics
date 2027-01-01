@@ -6,9 +6,42 @@ New to converting a board? The [guides](docs/guides/README.md) go step by step.
 
 Use these steps only to run a newer module than the one your Dutchman includes, or to use the module on its own. Dutchman's Settings shows which copy it uses.
 
+## Install with the installer
+
+Releases after 0.6.1 have an installer for each system on the [latest release page](https://github.com/dutchman-cad/dutchman-electronics/releases/latest). It puts the module into your own Dutchman modules folder and needs no administrator rights. `<version>` below is the number of the release.
+
+### Windows
+
+1. Download `dutchman-electronics-<version>-windows-setup.exe`.
+2. Double-click it. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
+3. Follow the pages, then click **Finish**.
+4. Start Dutchman again.
+
+To remove it, open Settings > Apps > Installed apps and uninstall Dutchman Electronics.
+
+### macOS
+
+1. Download `dutchman-electronics-<version>-macos.dmg` and double-click it.
+2. Double-click **Install Dutchman Electronics**.
+3. If macOS blocks it, click **Done**. Open System Settings > Privacy & Security and click **Open Anyway**.
+4. Start Dutchman again.
+
+To remove it, delete `~/Library/Application Support/Dutchman/modules/dutchman-electronics`.
+
+### Linux
+
+1. Download `dutchman-electronics-<version>-x86_64.AppImage` for an Intel or AMD computer, or `dutchman-electronics-<version>-aarch64.AppImage` for ARM64.
+2. Make it executable: `chmod +x dutchman-electronics-<version>-*.AppImage`
+3. Double-click it, or run it in a terminal with `--install`.
+4. Start Dutchman again.
+
+To remove it, run the same file with `--uninstall`. Run with any other arguments, the AppImage is the module itself. It needs FUSE to start; without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+## Install from an archive (for experts)
+
 Download the archive for the computer and its matching `.sha256` file from the [0.6.2 release](https://github.com/dutchman-cad/dutchman-electronics/releases/tag/v0.6.2). Each archive contains one folder with the program, README.md, INSTALL.md and the licenses. We ship unsigned downloads; the macOS program has only an ad-hoc signature.
 
-## Windows
+### Windows archive
 
 1. Download `dutchman-electronics-0.6.2-x86_64-pc-windows-msvc.zip` and its `.sha256` file. In PowerShell, open the download folder and compare these two hashes. They must match; stop if they differ.
 
@@ -28,7 +61,7 @@ Download the archive for the computer and its matching `.sha256` file from the [
 
 On Windows, we find KiCad 10 models in `%ProgramFiles%\KiCad\<version>\share\kicad\3dmodels` and read custom paths from `%APPDATA%\kicad\10.0\kicad_common.json`. A `KICAD10_3DMODEL_DIR` environment variable takes priority over the config and installed library.
 
-## macOS
+### macOS archive
 
 1. Download `dutchman-electronics-0.6.2-macos-universal.tar.gz` (Apple silicon or Intel) and its `.sha256` file. We also offer `aarch64-apple-darwin.tar.gz` for Apple silicon and `x86_64-apple-darwin.tar.gz` for Intel, with the same `dutchman-electronics-0.6.2-` prefix. In Terminal, open the download folder and check the archive before extracting it:
 
@@ -49,7 +82,7 @@ On Windows, we find KiCad 10 models in `%ProgramFiles%\KiCad\<version>\share\kic
 
    If `xattr` says the quarantine attribute does not exist, no removal is needed.
 
-## Linux
+### Linux archive
 
 1. Download `dutchman-electronics-0.6.2-x86_64-unknown-linux-gnu.tar.gz` for an Intel/AMD 64-bit computer, or `dutchman-electronics-0.6.2-aarch64-unknown-linux-gnu.tar.gz` for ARM64, and its `.sha256` file. In a terminal, open the download folder and check before extracting:
 
@@ -79,6 +112,6 @@ Run `dutchman formats` in a terminal (or use the full path to the Dutchman comma
 
 ## Alternatives: beside the program or on PATH
 
-We recommend the per-user modules folder above. Dutchman searches beside its running program first (with symbolic links resolved), then the per-user modules folder, then PATH. An older copy beside the program takes priority; Settings shows the selected location.
+We recommend the per-user modules folder above. Dutchman compares the copy it includes with the one in the modules folder and uses the newer one. A copy on PATH counts only when Dutchman includes no copy. Settings shows the selected location.
 
-We can also put the program beside a tarball installation's `dutchman`, or in a folder on PATH. On Windows, the MSI puts both the app and command in `%LOCALAPPDATA%\Programs\Dutchman\` and adds it to the user PATH. On Linux, an AppImage is read-only, so use a PATH folder such as `~/.local/bin`; log out and back in if that folder was just created. An Arch installation can use `/usr/bin` or any PATH folder. A macOS app opened from Finder does not see the Terminal PATH, so installing in `/usr/local/bin` alone does not make the module available to that app.
+Without an included copy, we can put the program beside a tarball installation's `dutchman`, or in a folder on PATH. On Linux, an AppImage of Dutchman is read-only, so use a PATH folder such as `~/.local/bin`; log out and back in if that folder was just created. An Arch installation can use `/usr/bin` or any PATH folder. A macOS app opened from Finder does not see the Terminal PATH, so installing in `/usr/local/bin` alone does not make the module available to that app.

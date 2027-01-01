@@ -1,4 +1,4 @@
-"""We build and check the same portable archives on every release runner."""
+"""We build and check the same portable archives on every release runner, and name every release file."""
 
 import hashlib
 import json
@@ -207,11 +207,49 @@ def package(binary, target, root=ROOT, notices=None):
         with tarfile.open(archive, "w:gz") as output:
             for path, filename in files:
                 output.add(path, arcname=f"{name}/{filename}")
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    archive.with_name(archive.name + ".sha256").write_text(
-        f"{digest}  {archive.name}\n", encoding="utf-8", newline="\n"
-    )
+    checksum(archive)
     return archive
+
+
+def checksum(path):
+    """Writes `<file>.sha256` beside a release file."""
+    path = Path(path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_name(path.name + ".sha256").write_text(
+        f"{digest}  {path.name}\n", encoding="utf-8", newline="\n"
+    )
+
+
+ARCHIVE_SUFFIXES = (".tar.gz", ".zip")
+
+
+def archive_names(value):
+    targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+               "aarch64-apple-darwin", "x86_64-apple-darwin", "macos-universal"]
+    return [f"dutchman-electronics-{value}-{target}"
+            + (".zip" if "windows" in target else ".tar.gz") for target in targets]
+
+
+def installer_names(value):
+    prefix = f"dutchman-electronics-{value}-"
+    names = [prefix + "windows-setup.exe", prefix + "macos.dmg"]
+    for arch in ("x86_64", "aarch64"):
+        names += [f"{prefix}{arch}.AppImage", f"{prefix}{arch}.AppImage.zsync"]
+    return names
+
+
+def release_files(value):
+    """Every file a release must hold before release.json is added."""
+    names = archive_names(value) + installer_names(value)
+    return sorted(names + [name + ".sha256" for name in names])
+
+
+def check_set(dist, value):
+    found = {path.name for path in Path(dist).iterdir()}
+    expected = set(release_files(value))
+    if found != expected:
+        raise ValueError(f"Release files differ: missing {sorted(expected - found)}, "
+                         f"unexpected {sorted(found - expected)}")
 
 
 INTERFACE = 1
@@ -221,8 +259,11 @@ def manifest(dist, value):
     """release.json: what an updater needs to pick, fetch and check an archive."""
     dist = Path(dist)
     assets = {}
-    for checksum in sorted(dist.glob("*.sha256")):
-        digest, name = checksum.read_text(encoding="utf-8").split()
+    for sidecar in sorted(dist.glob("*.sha256")):
+        digest, name = sidecar.read_text(encoding="utf-8").split()
+        # Installers are for people; an updater takes the archives only.
+        if not name.endswith(ARCHIVE_SUFFIXES):
+            continue
         prefix = f"dutchman-electronics-{value}-"
         target = name[len(prefix):].removesuffix(".tar.gz").removesuffix(".zip")
         assets[target] = {"file": name, "sha256": digest}
@@ -248,5 +289,10 @@ if __name__ == "__main__":
         package(sys.argv[2], sys.argv[3], notices=third_party(sys.argv[3]))
     elif command == "manifest":
         manifest(sys.argv[2], sys.argv[3])
+    elif command == "checksum":
+        for path in sys.argv[2:]:
+            checksum(path)
+    elif command == "check-set":
+        check_set(sys.argv[2], sys.argv[3])
     else:
         raise ValueError(f"Unknown command: {command}")

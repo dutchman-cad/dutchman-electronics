@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Install Dutchman Electronics
+Name[de]=Dutchman Electronics installieren
+Comment=Add the circuit board module to Dutchman
+Comment[de]=Das Leiterplattenmodul zu Dutchman hinzufügen
+Exec=dutchman-electronics
+Icon=dutchman-electronics
+Terminal=false
+Categories=Graphics;Engineering;
