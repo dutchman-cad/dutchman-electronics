@@ -92,9 +92,20 @@ public static class Mouse {
             if (!$finish) { throw 'The installer did not reach the finish page.' }
             Capture '4-finished'
             Click 'Finish', 'Fertigstellen'
-            # With Dutchman installed, "Open Dutchman now" is ticked: picture the screen it opens.
+            # With Dutchman installed, "Open Dutchman now" is ticked. A build machine has no graphics
+            # card, so the app may close again: what counts is that Finish started it.
             if (Test-Path "$env:LOCALAPPDATA\Programs\Dutchman\dutchman-gui.exe") {
-                Start-Sleep -Seconds 15
+                $deadline = [DateTime]::UtcNow.AddSeconds(30)
+                $opened = $null
+                while (!$opened -and [DateTime]::UtcNow -lt $deadline) {
+                    $opened = Get-Process dutchman-gui -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if (!$opened) { Start-Sleep -Milliseconds 20 }
+                }
+                if (!$opened) { throw 'Finish did not open Dutchman.' }
+                $null = $opened.Handle # keeps the exit code readable
+                $closed = $opened.WaitForExit(15000)
+                $end = if ($closed) { "closed by itself with $($opened.ExitCode)" } else { 'still open after 15 seconds' }
+                Add-Content $report "$($look.Name): Finish opened Dutchman; $end"
                 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
                 $bitmap = New-Object Drawing.Bitmap($screen.Width, $screen.Height)
                 $graphics = [Drawing.Graphics]::FromImage($bitmap)
@@ -102,8 +113,6 @@ public static class Mouse {
                     $graphics.CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
                     $bitmap.Save((Join-Path $Output "$($look.Name)-5-dutchman.png"), [Drawing.Imaging.ImageFormat]::Png)
                 } finally { $graphics.Dispose(); $bitmap.Dispose() }
-                $opened = @(Get-Process dutchman-gui -ErrorAction SilentlyContinue).Count
-                Add-Content $report "$($look.Name): Dutchman open after Finish: $($opened -gt 0)"
             }
             Add-Content $report "$($look.Name): captured; inspect the pictures."
         } catch {
