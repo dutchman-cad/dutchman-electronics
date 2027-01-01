@@ -34,7 +34,7 @@ For what we read and the measured differences, see the [format support guide](do
 
 ## Install
 
-Dutchman 0.4.0 and later include this module, so installing Dutchman is enough. To run a newer module on its own, use the Windows, macOS, and Linux downloads and follow [INSTALL.md](INSTALL.md).
+Dutchman 0.4.0 and later include this module, so installing Dutchman is enough. To run a newer module on its own, use the Windows, macOS, or Linux installer from the releases page; [INSTALL.md](INSTALL.md) has the steps, and the plain archives for experts.
 
 ## The goal
 

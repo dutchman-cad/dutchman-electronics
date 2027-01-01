@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 from pathlib import Path
+import re
 import tarfile
 import tempfile
 import unittest
@@ -201,6 +202,77 @@ class ReleaseTests(unittest.TestCase):
                 {"file": "dutchman-electronics-0.1.0-macos-universal.tar.gz", "sha256": "a" * 64},
             )
             self.assertEqual(sorted(data["assets"]), ["macos-universal", "x86_64-pc-windows-msvc"])
+
+
+class InstallerTests(unittest.TestCase):
+    VERSION = "1.2.3-rc.1"
+
+    def fill(self, dist):
+        for name in release.archive_names(self.VERSION) + release.installer_names(self.VERSION):
+            (dist / name).write_bytes(name.encode())
+            release.checksum(dist / name)
+
+    def test_release_holds_exactly_the_expected_files_with_the_version_in_each_name(self):
+        names = release.release_files(self.VERSION)
+        self.assertEqual(len(names), 24)
+        self.assertTrue(all(n.startswith(f"dutchman-electronics-{self.VERSION}-") for n in names))
+        for name in ["windows-setup.exe", "macos.dmg", "x86_64.AppImage", "aarch64.AppImage",
+                     "x86_64.AppImage.zsync", "aarch64.AppImage.zsync"]:
+            full = f"dutchman-electronics-{self.VERSION}-{name}"
+            self.assertIn(full, names)
+            self.assertIn(full + ".sha256", names)
+        with tempfile.TemporaryDirectory() as folder:
+            dist = Path(folder)
+            self.fill(dist)
+            release.check_set(dist, self.VERSION)
+            (dist / "extra").write_text("")
+            with self.assertRaises(ValueError):
+                release.check_set(dist, self.VERSION)
+            (dist / "extra").unlink()
+            (dist / f"dutchman-electronics-{self.VERSION}-macos.dmg").unlink()
+            with self.assertRaises(ValueError):
+                release.check_set(dist, self.VERSION)
+
+    def test_release_json_is_unchanged_by_installer_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dist = Path(folder)
+            for name in release.archive_names(self.VERSION):
+                (dist / name).write_bytes(name.encode())
+                release.checksum(dist / name)
+            before = release.manifest(dist, self.VERSION).read_text()
+            self.fill(dist)
+            self.assertEqual(release.manifest(dist, self.VERSION).read_text(), before)
+            self.assertEqual(before.count('"file"'), 6)
+
+    def test_installer_builders_use_the_release_names(self):
+        installers = release.ROOT / "scripts/installers"
+        for source, text in [
+            ("windows.iss", "OutputBaseFilename=dutchman-electronics-{#Version}-windows-setup"),
+            ("package-appimage.sh", 'name="dutchman-electronics-$version-$arch.AppImage"'),
+        ]:
+            self.assertIn(text, (installers / source).read_text(encoding="utf-8-sig"))
+        workflow = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn('--output "dist/dutchman-electronics-$VERSION-macos.dmg"', workflow)
+
+    def test_appimage_update_information_matches_the_zsync_name(self):
+        script = (release.ROOT / "scripts/installers/package-appimage.sh").read_text(encoding="utf-8")
+        update = re.search(r'^update="(.*)"$', script, re.MULTILINE).group(1)
+        self.assertEqual(update, "gh-releases-zsync|dutchman-cad|dutchman-electronics|latest|"
+                                 "dutchman-electronics-*-$arch.AppImage.zsync")
+        for arch in ("x86_64", "aarch64"):
+            pattern = re.escape(update.split("|")[-1].replace("$arch", arch)).replace(r"\*", ".*")
+            matches = [n for n in release.installer_names(self.VERSION) if re.fullmatch(pattern, n)]
+            self.assertEqual(matches, [f"dutchman-electronics-{self.VERSION}-{arch}.AppImage.zsync"])
+
+    def test_installer_files_carry_nothing_from_the_recipe_they_started_as(self):
+        files = [release.ROOT / "docs/installers.md", release.ROOT / ".github/workflows/release.yml"]
+        for folder in ("scripts/installers", "assets/installers"):
+            files += [p for p in (release.ROOT / folder).iterdir() if p.is_file()]
+        leftover = re.compile(r"\bfusion\b|export[-_ ]?fusion|dutchman[-_ ]?export|add-?ins?\b|autodesk",
+                              re.IGNORECASE)
+        for path in files:
+            with self.subTest(path=path.name):
+                self.assertIsNone(leftover.search(path.read_text(encoding="utf-8-sig")))
 
 
 if __name__ == "__main__":
