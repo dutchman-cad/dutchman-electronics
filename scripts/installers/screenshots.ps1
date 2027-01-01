@@ -65,7 +65,7 @@ public static class Mouse {
         try {
             Set-ItemProperty $theme -Name AppsUseLightTheme -Value $look.Light -Type DWord
             $env:DUTCHMAN_USER_DIR = Join-Path $Output "user-$($look.Name)"
-            Start-Process -FilePath $Installer -ArgumentList @('/SP-', "/LANG=$($look.Language)", "/DIR=`"$app`"") | Out-Null
+            Start-Process -FilePath $Installer -ArgumentList @('/SP-', "/LANG=$($look.Language)", "/DIR=`"$app`"", "/LOG=`"$Output\wizard-$($look.Name).log`"") | Out-Null
             $root = [Windows.Automation.AutomationElement]::RootElement
             $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ClassNameProperty, 'TWizardForm')
             $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -92,13 +92,42 @@ public static class Mouse {
             if (!$finish) { throw 'The installer did not reach the finish page.' }
             Capture '4-finished'
             Click 'Finish', 'Fertigstellen'
+            # With Dutchman installed, "Open Dutchman now" is ticked. A build machine has no graphics
+            # card, so the app may close again: what counts is that Finish started it.
+            if (Test-Path "$env:LOCALAPPDATA\Programs\Dutchman\dutchman-gui.exe") {
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                $opened = $null
+                while (!$opened -and [DateTime]::UtcNow -lt $deadline) {
+                    $opened = Get-Process dutchman-gui -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if (!$opened) { Start-Sleep -Milliseconds 20 }
+                }
+                if ($opened) {
+                    Add-Content $report "$($look.Name): Finish opened Dutchman"
+                } else {
+                    # It may have closed again at once. Setup's log says whether it was started;
+                    # starting it here says how it ends on this machine.
+                    $log = Get-Content "$Output\wizard-$($look.Name).log" | Select-String 'dutchman-gui|Run entry|CreateProcess|ShellExecute|Process exit'
+                    Add-Content $report "$($look.Name): Dutchman was not seen after Finish. Setup's log: $($log -join ' / ')"
+                    $opened = Start-Process "$env:LOCALAPPDATA\Programs\Dutchman\dutchman-gui.exe" -PassThru -RedirectStandardError "$Output\dutchman-$($look.Name).log"
+                    $null = $opened.Handle # keeps the exit code readable
+                }
+                $end = if ($opened.WaitForExit(15000)) { "closed by itself with $($opened.ExitCode)" } else { 'still open after 15 seconds' }
+                Add-Content $report "$($look.Name): Dutchman $end"
+                $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+                $bitmap = New-Object Drawing.Bitmap($screen.Width, $screen.Height)
+                $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $graphics.CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
+                    $bitmap.Save((Join-Path $Output "$($look.Name)-5-dutchman.png"), [Drawing.Imaging.ImageFormat]::Png)
+                } finally { $graphics.Dispose(); $bitmap.Dispose() }
+            }
             Add-Content $report "$($look.Name): captured; inspect the pictures."
         } catch {
             Add-Content $report "$($look.Name): unavailable or incomplete: $($_.Exception.Message)"
             Write-Host "::warning::Wizard pictures $($look.Name): $($_.Exception.Message)"
         } finally {
             # Close a wizard that is still open, then remove this scratch installation.
-            Get-Process | Where-Object { $_.ProcessName -like 'dutchman-electronics-*-windows-setup*' } | Stop-Process -ErrorAction SilentlyContinue
+            Get-Process | Where-Object { $_.ProcessName -like 'dutchman-electronics-*-windows-setup*' -or $_.ProcessName -eq 'dutchman-gui' } | Stop-Process -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
             if (Test-Path "$app\unins000.exe") {
                 & "$PSScriptRoot/uninstall.ps1" -Program "$app\unins000.exe" -Log (Join-Path $Output "uninstall-$($look.Name).log")
