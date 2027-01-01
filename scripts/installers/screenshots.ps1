@@ -92,13 +92,26 @@ public static class Mouse {
             if (!$finish) { throw 'The installer did not reach the finish page.' }
             Capture '4-finished'
             Click 'Finish', 'Fertigstellen'
+            # With Dutchman installed, "Open Dutchman now" is ticked: picture the screen it opens.
+            if (Test-Path "$env:LOCALAPPDATA\Programs\Dutchman\dutchman-gui.exe") {
+                Start-Sleep -Seconds 15
+                $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+                $bitmap = New-Object Drawing.Bitmap($screen.Width, $screen.Height)
+                $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $graphics.CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
+                    $bitmap.Save((Join-Path $Output "$($look.Name)-5-dutchman.png"), [Drawing.Imaging.ImageFormat]::Png)
+                } finally { $graphics.Dispose(); $bitmap.Dispose() }
+                $opened = @(Get-Process dutchman-gui -ErrorAction SilentlyContinue).Count
+                Add-Content $report "$($look.Name): Dutchman open after Finish: $($opened -gt 0)"
+            }
             Add-Content $report "$($look.Name): captured; inspect the pictures."
         } catch {
             Add-Content $report "$($look.Name): unavailable or incomplete: $($_.Exception.Message)"
             Write-Host "::warning::Wizard pictures $($look.Name): $($_.Exception.Message)"
         } finally {
             # Close a wizard that is still open, then remove this scratch installation.
-            Get-Process | Where-Object { $_.ProcessName -like 'dutchman-electronics-*-windows-setup*' } | Stop-Process -ErrorAction SilentlyContinue
+            Get-Process | Where-Object { $_.ProcessName -like 'dutchman-electronics-*-windows-setup*' -or $_.ProcessName -eq 'dutchman-gui' } | Stop-Process -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
             if (Test-Path "$app\unins000.exe") {
                 & "$PSScriptRoot/uninstall.ps1" -Program "$app\unins000.exe" -Log (Join-Path $Output "uninstall-$($look.Name).log")

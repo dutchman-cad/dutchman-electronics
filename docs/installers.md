@@ -71,6 +71,9 @@ terminal. Any other arguments go to the module unchanged.
 over an older copy, and removal where there is an uninstaller. The installed program must equal the
 one in the archive byte for byte. A failed check fails the build.
 
+On Windows, `scripts/installers/with-dutchman.ps1` also installs the published Dutchman and the last
+release of this module, runs setup over it, and lets Dutchman read a board with the new module.
+
 Pictures are saved in the `installer-report-*` artifacts: the Windows wizard pages (English light,
 English dark, German), the disk image window (light and dark), and the Linux dialog on a virtual
 screen (English and German). A machine without a usable desktop records why in `screenshots.txt`.

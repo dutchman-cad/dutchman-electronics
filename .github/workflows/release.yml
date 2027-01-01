@@ -125,6 +125,14 @@ jobs:
         run: |
           python scripts/installers/check.py --installer "dist/dutchman-electronics-$VERSION-windows-setup.exe" \
             --archive "dist/dutchman-electronics-$VERSION-${{ matrix.target }}.zip" --scratch .lane/installer-check
+      - name: Check the Windows installer with the published Dutchman, over the last release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ needs.version.outputs.version }}'
+          ./scripts/installers/with-dutchman.ps1 -Version $version -Installer (Resolve-Path "dist/dutchman-electronics-$version-windows-setup.exe") -Board board-format/crates/dutchman-board-format-kicad/tests/data/k10-npth-outer-rings.kicad_pcb -Scratch .lane/with-dutchman
       - name: Take pictures of the Windows wizard
         if: runner.os == 'Windows'
         shell: pwsh
@@ -169,6 +177,8 @@ jobs:
           path: |
             .lane/installer-check/*.txt
             .lane/installer-check/*.log
+            .lane/with-dutchman/*.txt
+            .lane/with-dutchman/*.log
             .lane/pictures/*.txt
             .lane/pictures/*.log
             .lane/pictures/*.png
