@@ -1,29 +1,27 @@
 #!/usr/bin/env bash
-# Packages one Linux target's release build as an AppImage with update information:
+# Packages one Linux release archive as an AppImage with update information:
 #
-#   scripts/package-appimage.sh <target> <version> [binaries-dir]
+#   scripts/installers/package-appimage.sh <target> <version> <archive.tar.gz> <icon-256.png>
 #
-# Takes dutchman, dutchman-mcp, dutchman-gui, dutchman-sync and dutchman-web (from target/<target>/release, or
-# binaries-dir) and writes, in dist/:
-#   dutchman-<version>-<arch>.AppImage         (<arch> is x86_64 or aarch64)
-#   dutchman-<version>-<arch>.AppImage.zsync   for delta updates (AppImageUpdate and the like)
+# Takes the program and the license texts from the finished archive and writes, in dist/:
+#   dutchman-electronics-<version>-<arch>.AppImage         (<arch> is x86_64 or aarch64)
+#   dutchman-electronics-<version>-<arch>.AppImage.zsync   for delta updates
 #   each with its .sha256
-# The AppImage starts the desktop app; packaging/linux/AppRun says how to reach the command
-# line programs. The desktop entry and icon are the ones the Arch package uses
-# (packaging/arch/). Prints the AppImage's file name.
+# scripts/installers/AppRun says what the AppImage does when started. Prints its file name.
 #
 # appimagetool and its runtime are downloaded from their official releases, pinned by version and
-# SHA-256, into $APPIMAGE_TOOLS (default target/appimage-tools). Needs squashfs-tools and
-# zsyncmake (the zsync package) and file. The programs are run once to check them, unless this machine
-# cannot run the target's (SKIP_RUN=1).
+# SHA-256, into $APPIMAGE_TOOLS (default target/appimage-tools). Needs curl, squashfs-tools,
+# zsyncmake (the zsync package) and file.
 set -euo pipefail
 
-if [[ $# -lt 2 || $# -gt 3 ]]; then
+if [[ $# -ne 4 ]]; then
   sed -n '2,15p' "$0" >&2
   exit 2
 fi
 target=$1 version=$2
-root=$(cd "$(dirname "$0")/.." && pwd)
+archive=$(readlink -f "$3")
+icon=$(readlink -f "$4")
+root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
 APPIMAGETOOL_VERSION=1.9.1
@@ -39,8 +37,9 @@ case "$target" in
     runtime_sha=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 ;;
   *) echo "No AppImage for $target" >&2; exit 2 ;;
 esac
-command -v zsyncmake > /dev/null || { echo "zsyncmake (the zsync package) is needed" >&2; exit 1; }
-command -v file > /dev/null || { echo "file (the file package) is needed by appimagetool" >&2; exit 1; }
+for program in curl zsyncmake file mksquashfs; do
+  command -v "$program" > /dev/null || { echo "$program is needed" >&2; exit 1; }
+done
 
 tools=$(mkdir -p "${APPIMAGE_TOOLS:-target/appimage-tools}" && cd "${APPIMAGE_TOOLS:-target/appimage-tools}" && pwd)
 fetch() { # <url> <file> <sha256>
@@ -56,61 +55,35 @@ fetch "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERS
   "runtime-$RUNTIME_VERSION-$arch" "$runtime_sha"
 chmod +x "$tools/appimagetool-$APPIMAGETOOL_VERSION-$arch.AppImage"
 
-bins=${3:-target/$target/release}
-appdir="dist/appimage-$arch/Dutchman.AppDir"
-rm -rf "dist/appimage-$arch"
-mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
-  "$appdir/usr/share/icons/hicolor/scalable/apps" "$appdir/usr/share/licenses/dutchman/licences"
-for program in dutchman dutchman-mcp dutchman-gui dutchman-sync dutchman-web; do
-  install -m755 "$bins/$program" "$appdir/usr/bin/$program"
-done
-# A supplied module folder is already fetched; packaging must not download it again.
-if [[ ${DUTCHMAN_ELECTRONICS_DIR+x} ]]; then
-  cp "$DUTCHMAN_ELECTRONICS_DIR/dutchman-electronics" "$appdir/usr/bin/"
-  cp -R "$DUTCHMAN_ELECTRONICS_DIR/THIRD-PARTY" "$appdir/usr/bin/"
-else
-  "$root/scripts/fetch-electronics.sh" "$target" "$appdir/usr/bin"
-fi
-mv "$appdir/usr/bin/THIRD-PARTY" "$appdir/usr/share/licenses/dutchman/"
-install -m755 packaging/linux/AppRun "$appdir/AppRun"
-install -m644 packaging/arch/dutchman.desktop "$appdir/dutchman.desktop"
-install -m644 packaging/arch/dutchman.desktop "$appdir/usr/share/applications/dutchman.desktop"
-install -m644 packaging/linux/dutchman-sync.desktop "$appdir/usr/share/applications/dutchman-sync.desktop"
-install -m644 crates/dutchman-gui/assets/dutchman-sync.svg "$appdir/usr/share/icons/hicolor/scalable/apps/dutchman-sync.svg"
-install -m644 packaging/arch/dutchman.svg "$appdir/dutchman.svg"
-install -m644 packaging/arch/dutchman.svg "$appdir/usr/share/icons/hicolor/scalable/apps/dutchman.svg"
-ln -s dutchman.svg "$appdir/.DirIcon"
-cp LICENSE NOTICE "$appdir/usr/share/licenses/dutchman/"
-cp crates/dutchman-gui/assets/fonts/*.txt licences/*.txt "$appdir/usr/share/licenses/dutchman/licences/"
+work="dist/appimage-$arch"
+appdir="$work/DutchmanElectronics.AppDir"
+rm -rf "$work"
+mkdir -p "$work/archive" "$appdir/usr/bin" "$appdir/usr/share/applications" \
+  "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/licenses/dutchman-electronics"
+tar -xzf "$archive" -C "$work/archive" --strip-components=1
+install -m755 "$work/archive/dutchman-electronics" "$appdir/usr/bin/dutchman-electronics"
+rm "$work/archive/dutchman-electronics" "$work/archive/README.md"
+rm -f "$work/archive/INSTALL.md"
+cp "$work"/archive/* "$appdir/usr/share/licenses/dutchman-electronics/"
+desktop=scripts/installers/dutchman-electronics.desktop
+install -m755 scripts/installers/AppRun "$appdir/AppRun"
+install -m644 "$desktop" "$appdir/dutchman-electronics.desktop"
+install -m644 "$desktop" "$appdir/usr/share/applications/dutchman-electronics.desktop"
+install -m644 "$icon" "$appdir/dutchman-electronics.png"
+install -m644 "$icon" "$appdir/usr/share/icons/hicolor/256x256/apps/dutchman-electronics.png"
+ln -s dutchman-electronics.png "$appdir/.DirIcon"
 
-name="dutchman-$version-$arch.AppImage"
-mkdir -p dist
+name="dutchman-electronics-$version-$arch.AppImage"
 rm -f "dist/$name" "dist/$name.zsync"
 # Update information: AppImageUpdate fetches only the changed blocks of the newest published
 # release, through the .zsync attached beside each AppImage. Extract-and-run needs no FUSE (CI
 # containers); appimagetool writes the .zsync into its working directory.
-update="gh-releases-zsync|dutchman-cad|dutchman|latest|dutchman-*-$arch.AppImage.zsync"
+update="gh-releases-zsync|dutchman-cad|dutchman-electronics|latest|dutchman-electronics-*-$arch.AppImage.zsync"
 (cd dist && ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 \
   "$tools/appimagetool-$APPIMAGETOOL_VERSION-$arch.AppImage" --no-appstream \
   --runtime-file "$tools/runtime-$RUNTIME_VERSION-$arch" -u "$update" "../$appdir" "$name" >&2)
 [[ -s dist/$name.zsync ]] || { echo "appimagetool wrote no $name.zsync" >&2; exit 1; }
+rm -rf "$work"
 
-if [[ ${SKIP_RUN:-0} != 1 ]]; then
-  export APPIMAGE_EXTRACT_AND_RUN=1
-  reported=$("dist/$name" --run dutchman --version)
-  echo "$reported" >&2
-  grep -qF -- "$version" <<<"$reported" || { echo "The AppImage's dutchman reports another version than $version." >&2; exit 1; }
-  # Started under the name dutchman (a link), the AppImage is the command line program.
-  mkdir -p "dist/appimage-$arch/links"
-  ln -sf "$root/dist/$name" "dist/appimage-$arch/links/dutchman"
-  timeout 60 "dist/appimage-$arch/links/dutchman" --version > /dev/null
-  echo '{"jsonrpc":"2.0","id":1,"method":"ping"}' | "dist/$name" --run dutchman-mcp | grep -q '"result"'
-  "dist/$name" --run dutchman-sync --version > /dev/null
-fi
-rm -rf "dist/appimage-$arch"
-
-cd dist
-for file in "$name" "$name.zsync"; do
-  sha256sum "$file" > "$file.sha256"
-done
+python3 scripts/release.py checksum "dist/$name" "dist/$name.zsync"
 echo "$name"

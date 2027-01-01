@@ -6,10 +6,10 @@ import plistlib
 import re
 import shutil
 import subprocess
-import zipfile
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
-APP = "Install Dutchman Export.app"
+APP = "Install Dutchman Electronics.app"
 
 
 def run(*args):
@@ -34,11 +34,15 @@ def build(archive, version, artwork, output, work):
     helpers.mkdir(parents=True)
     resources.mkdir()
     (contents / "MacOS").mkdir()
-    helper = helpers / "dutchman-export-fusion"
-    # Use exactly the signed universal program that went into the zip.
-    with zipfile.ZipFile(archive) as package:
-        name, = (name for name in package.namelist() if name.endswith("/bin/dutchman-export-fusion"))
-        helper.write_bytes(package.read(name))
+    helper = helpers / "dutchman-electronics"
+    # Use exactly the signed universal program that went into the archive, with its licenses.
+    with tarfile.open(archive) as package:
+        for member in package.getmembers():
+            name = member.name.rpartition("/")[2]
+            if not member.isfile() or name in ("README.md", "INSTALL.md"):
+                continue
+            destination = helper if name == helper.name else resources / name
+            destination.write_bytes(package.extractfile(member).read())
     helper.chmod(0o755)
     require_both_processors(helper)
     run("codesign", "--verify", "--strict", helper)
@@ -57,10 +61,9 @@ def build(archive, version, artwork, output, work):
         shutil.copyfile(artwork / f"icon-{size * 2}.png", iconset / f"icon_{size}x{size}@2x.png")
     icon = resources / "installer.icns"
     run("iconutil", "-c", "icns", iconset, "-o", icon)
-    shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE")
     info = {
-        "CFBundleName": "Install Dutchman Export", "CFBundleDisplayName": "Install Dutchman Export",
-        "CFBundleIdentifier": "io.github.dutchman-cad.export-fusion-installer",
+        "CFBundleName": "Install Dutchman Electronics", "CFBundleDisplayName": "Install Dutchman Electronics",
+        "CFBundleIdentifier": "io.github.dutchman-cad.electronics-installer",
         "CFBundleExecutable": "Install", "CFBundleIconFile": "installer.icns",
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleShortVersionString": version.split("-")[0].split("+")[0],
@@ -89,7 +92,7 @@ def build(archive, version, artwork, output, work):
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     # Exceptions are fatal. There is deliberately no plain-image fallback.
-    dmgbuild.build_dmg(str(output), "Dutchman Export " + version, settings=settings)
+    dmgbuild.build_dmg(str(output), "Dutchman Electronics " + version, settings=settings)
     run("hdiutil", "verify", output)
 
 

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   # A change to the release build itself is built and smoke-tested on every platform before it merges.
   pull_request:
-    paths: [".github/workflows/release.yml", "scripts/release.py", "scripts/tests/**"]
+    paths: [".github/workflows/release.yml", "scripts/release.py", "scripts/tests/**", "scripts/installers/**", "assets/installers/**"]
 
 permissions:
   contents: read
@@ -41,8 +41,25 @@ jobs:
       - id: version
         run: python3 scripts/release.py version >> "$GITHUB_OUTPUT"
 
+  artwork:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render installer artwork from SVG
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy librsvg2-bin imagemagick fonts-liberation
+          python3 scripts/installers/artwork.py .lane/artwork
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-artwork
+          path: .lane/artwork
+          if-no-files-found: error
+          include-hidden-files: true
+
   build:
-    needs: version
+    needs: [version, artwork]
     strategy:
       fail-fast: false
       matrix:
@@ -67,7 +84,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential python3
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential python3 file zsync squashfs-tools
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         if: runner.os != 'Linux'
@@ -88,6 +105,73 @@ jobs:
           if [[ '${{ runner.os }}' == Windows ]]; then binary="$binary.exe"; fi
           python3 scripts/release.py smoke "$binary"
           python3 scripts/release.py package "$binary" '${{ matrix.target }}'
+      - uses: actions/download-artifact@v4
+        if: runner.os != 'macOS'
+        with:
+          name: installer-artwork
+          path: .lane/artwork
+      - name: Build the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = '${{ needs.version.outputs.version }}'
+          ./scripts/installers/windows.ps1 -Version $version -Archive "dist/dutchman-electronics-$version-${{ matrix.target }}.zip" -Artwork .lane/artwork -Work .lane/setup-files -Output dist
+          python scripts/release.py checksum "dist/dutchman-electronics-$version-windows-setup.exe"
+      - name: Check the Windows installer against the archive
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python scripts/installers/check.py --installer "dist/dutchman-electronics-$VERSION-windows-setup.exe" \
+            --archive "dist/dutchman-electronics-$VERSION-${{ matrix.target }}.zip" --scratch .lane/installer-check
+      - name: Take pictures of the Windows wizard
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = '${{ needs.version.outputs.version }}'
+          ./scripts/installers/screenshots.ps1 -Installer (Resolve-Path "dist/dutchman-electronics-$version-windows-setup.exe") -Output .lane/pictures
+      - name: Build the AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          scripts/installers/package-appimage.sh '${{ matrix.target }}' "$VERSION" \
+            "dist/dutchman-electronics-$VERSION-${{ matrix.target }}.tar.gz" .lane/artwork/icon-256.png
+      - name: Check the AppImage against the archive
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 scripts/installers/check.py --installer "dist/dutchman-electronics-$VERSION-${TARGET%%-*}.AppImage" \
+            --archive "dist/dutchman-electronics-$VERSION-$TARGET.tar.gz" --scratch .lane/installer-check
+      - name: Take pictures of the Linux dialog
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          apt-get install -y --no-install-recommends zenity xvfb xauth imagemagick fonts-dejavu-core
+          scripts/installers/linux-screenshots.sh "dist/dutchman-electronics-$VERSION-${TARGET%%-*}.AppImage" .lane/pictures
+      - name: Save installer checks and pictures
+        if: always() && runner.os != 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-report-${{ runner.os == 'Windows' && 'windows' || format('linux-{0}', matrix.os == 'ubuntu-latest' && 'x86_64' || 'aarch64') }}
+          path: |
+            .lane/installer-check/*.txt
+            .lane/installer-check/*.log
+            .lane/pictures/*.txt
+            .lane/pictures/*.log
+            .lane/pictures/*.png
+          if-no-files-found: warn
+          include-hidden-files: true
       - uses: actions/upload-artifact@v4
         with:
           name: archive-${{ matrix.target }}
@@ -102,7 +186,7 @@ jobs:
           if-no-files-found: error
 
   universal:
-    needs: [version, build]
+    needs: [version, build, artwork]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -123,6 +207,38 @@ jobs:
           lipo dutchman-electronics -verify_arch arm64 x86_64
           python3 scripts/release.py smoke ./dutchman-electronics
           python3 scripts/release.py package ./dutchman-electronics macos-universal
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-artwork
+          path: .lane/artwork
+      - name: Install checksum-pinned disk image tools
+        run: |
+          python3 -m venv .lane/dmgtools
+          .lane/dmgtools/bin/python scripts/installers/install-dmgbuild.py
+      - name: Build the Mac installer disk image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          .lane/dmgtools/bin/python scripts/installers/macos.py --version "$VERSION" \
+            --archive "dist/dutchman-electronics-$VERSION-macos-universal.tar.gz" --artwork .lane/artwork \
+            --output "dist/dutchman-electronics-$VERSION-macos.dmg" --work .lane/dmg-build
+          python3 scripts/release.py checksum "dist/dutchman-electronics-$VERSION-macos.dmg"
+      - name: Check the disk image against the archive
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          .lane/dmgtools/bin/python scripts/installers/check.py --installer "dist/dutchman-electronics-$VERSION-macos.dmg" \
+            --archive "dist/dutchman-electronics-$VERSION-macos-universal.tar.gz" --scratch .lane/installer-check
+      - name: Save installer checks and pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-report-macos
+          path: |
+            .lane/installer-check/*.txt
+            .lane/installer-check/*.png
+          if-no-files-found: warn
+          include-hidden-files: true
       - uses: actions/upload-artifact@v4
         with:
           name: archive-macos-universal
@@ -149,7 +265,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          test "$(find dist -name '*.sha256' | wc -l)" -eq 6
+          python3 scripts/release.py check-set dist "$VERSION"
           (cd dist && sha256sum --check *.sha256)
           python3 scripts/release.py manifest dist "$VERSION"
           args=(--repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Dutchman Electronics $VERSION")

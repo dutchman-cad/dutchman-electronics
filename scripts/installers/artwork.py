@@ -24,7 +24,8 @@ def render(output):
 
     for scale, mark in ((1, ""), (2, "@2x")):
         image("background.svg", 720 * scale, 540 * scale, f"background{mark}.png")
-        for name, width, height in (("wizard", 164, 314), ("wizard-small", 55, 55)):
+        for name, width, height in (("wizard", 164, 314), ("wizard-small", 55, 55),
+                                    ("wizard-dark", 164, 314), ("wizard-small-dark", 55, 55)):
             image(name + ".svg", width * scale, height * scale, f"{name}{mark}.png")
             # Explicit BMP3 format avoids alpha/compression variants that Inno cannot load.
             subprocess.run([convert, str(output / f"{name}{mark}.png"), "-background", "white", "-alpha", "remove",

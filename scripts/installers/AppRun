@@ -1,45 +1,140 @@
 #!/bin/sh
-# The AppImage's entry point (installed as AppRun by scripts/package-appimage.sh).
+# The AppImage's entry point.
 #
-# The desktop app, dutchman-gui, starts by default. The command line programs are in the same
-# file and are chosen in one of three ways:
-#   - by the name the AppImage is started under: a link called dutchman, dutchman-mcp or
-#     dutchman-web (ln -s Dutchman.AppImage ~/.local/bin/dutchman) runs that program;
-#   - by --run: `Dutchman.AppImage --run dutchman convert design.f3d`; Dutchman Sync, the tray
-#     helper that keeps converted designs up to date, is `--run dutchman-sync`;
-#   - by the DUTCHMAN_APPIMAGE_RUN environment variable, set to one of those program names.
+# With arguments it runs the module with them, unchanged. Without arguments (a double-click) it
+# installs the module into Dutchman's per-user modules folder and shows the result in a dialog.
+# --install and --uninstall do the same from a terminal, without dialogs.
 set -u
 
-APPDIR="$(dirname "$(readlink -f "$0")")"
-BIN="$APPDIR/usr/bin"
+program=dutchman-electronics
+appdir=$(dirname "$(readlink -f "$0")")
+source_program="$appdir/usr/bin/$program"
+download=https://github.com/dutchman-cad/dutchman/releases
 
-# The AppImage runtime sets ARGV0 to the name it was started under (a link's name, not the
-# real file's).
-name="$(basename "${ARGV0:-}")"
-program=""
-case "$name" in
-  dutchman | dutchman-mcp | dutchman-web | dutchman-sync) program="$name" ;;
+case "${1-}" in
+  "") action=install dialogs=1 ;;
+  --install) action=install dialogs=0 ;;
+  --uninstall) action=uninstall dialogs=0 ;;
+  *) exec "$source_program" "$@" ;;
 esac
-
-if [ "${1:-}" = "--run" ]; then
-  if [ $# -lt 2 ]; then
-    echo "usage: $name --run dutchman|dutchman-mcp|dutchman-web|dutchman-gui|dutchman-sync [arguments]" >&2
-    exit 2
-  fi
-  program="$2"
-  shift 2
-elif [ -z "$program" ] && [ -n "${DUTCHMAN_APPIMAGE_RUN:-}" ]; then
-  program="$DUTCHMAN_APPIMAGE_RUN"
+if [ $# -gt 1 ]; then
+  exec "$source_program" "$@"
 fi
 
-# The variable must not reach the programs, or a program that starts another would loop.
-unset DUTCHMAN_APPIMAGE_RUN
-
-case "$program" in
-  "") exec "$BIN/dutchman-gui" "$@" ;;
-  dutchman | dutchman-mcp | dutchman-web | dutchman-gui | dutchman-sync) exec "$BIN/$program" "$@" ;;
-  *)
-    echo "Unknown program: $program (use dutchman, dutchman-mcp, dutchman-web, dutchman-gui or dutchman-sync)" >&2
-    exit 2
-    ;;
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+  de*) german=1 ;;
+  *) german=0 ;;
 esac
+
+# The same folder Dutchman looks in.
+case "${DUTCHMAN_USER_DIR:-}" in
+  /*) folder="$DUTCHMAN_USER_DIR/modules" ;;
+  *)
+    if [ -n "${XDG_DATA_HOME:-}" ]; then
+      folder="$XDG_DATA_HOME/dutchman/modules"
+    elif [ -n "${HOME:-}" ]; then
+      folder="$HOME/.local/share/dutchman/modules"
+    else
+      echo "$program: HOME is not set" >&2
+      exit 1
+    fi ;;
+esac
+target="$folder/$program"
+
+title="Install Dutchman Electronics"
+[ "$german" = 1 ] && title="Dutchman Electronics installieren"
+
+# show <info|error> <text>: always printed; as a dialog too after a double-click.
+show() {
+  if [ "$1" = error ]; then
+    printf '%s\n' "$2" >&2
+  else
+    printf '%s\n' "$2"
+  fi
+  [ "$dialogs" = 1 ] || return 0
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0
+  if command -v zenity > /dev/null 2>&1; then
+    zenity "--$1" --no-markup --width=480 --title="$title" --text="$2" > /dev/null 2>&1
+  elif command -v kdialog > /dev/null 2>&1; then
+    if [ "$1" = error ]; then
+      kdialog --title "$title" --error "$2" > /dev/null 2>&1
+    else
+      kdialog --title "$title" --msgbox "$2" > /dev/null 2>&1
+    fi
+  elif command -v xmessage > /dev/null 2>&1; then
+    xmessage -center -title "$title" "$2" > /dev/null 2>&1
+  elif command -v notify-send > /dev/null 2>&1; then
+    notify-send "$title" "$2" > /dev/null 2>&1
+  fi
+  return 0
+}
+
+fail() { # <reason>
+  if [ "$german" = 1 ]; then
+    show error "Wir konnten $target nicht installieren. Eine ältere Kopie dort bleibt unverändert.
+
+$1"
+  else
+    show error "We could not install $target. An older copy there stays as it was.
+
+$1"
+  fi
+  exit 1
+}
+
+if [ "$action" = uninstall ]; then
+  if [ ! -f "$target" ]; then
+    if [ "$german" = 1 ]; then
+      show info "Nichts zu entfernen: $target gibt es nicht."
+    else
+      show info "Nothing to remove: there is no $target."
+    fi
+    exit 0
+  fi
+  if ! rm -f -- "$target"; then
+    if [ "$german" = 1 ]; then
+      show error "Wir konnten $target nicht entfernen."
+    else
+      show error "We could not remove $target."
+    fi
+    exit 1
+  fi
+  rmdir -- "$folder" 2> /dev/null
+  if [ "$german" = 1 ]; then
+    show info "$target wurde entfernt."
+  else
+    show info "Removed $target."
+  fi
+  exit 0
+fi
+
+temporary=""
+trap '[ -z "$temporary" ] || rm -f -- "$temporary"' EXIT
+trap 'exit 1' HUP INT TERM
+
+error=$(mkdir -p -- "$folder" 2>&1) || fail "$error"
+[ ! -d "$target" ] || fail "$target is a folder."
+temporary=$(mktemp "$folder/.$program.new.XXXXXX" 2>&1) || { error=$temporary; temporary=""; fail "$error"; }
+error=$(cp -- "$source_program" "$temporary" 2>&1) || fail "$error"
+error=$(chmod 755 "$temporary" 2>&1) || fail "$error"
+version=$("$temporary" --version 2>&1) || fail "$version"
+case "$version" in
+  "$program "*) version=${version#"$program "} ;;
+  *) fail "$version" ;;
+esac
+error=$(mv -f -- "$temporary" "$target" 2>&1) || fail "$error"
+temporary=""
+
+if [ "$german" = 1 ]; then
+  show info "Dutchman Electronics $version ist installiert:
+$target
+
+Starten Sie Dutchman neu und öffnen Sie eine Leiterplattendatei. Noch kein Dutchman? Herunterladen:
+$download"
+else
+  show info "Dutchman Electronics $version is installed:
+$target
+
+Start Dutchman again, then open a circuit board file. No Dutchman yet? Get it at:
+$download"
+fi

@@ -1,15 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Dutchman Convert
-GenericName=CAD file converter
-Comment=Convert CAD designs to editable SolidCraft designs
-Exec=dutchman-gui %F
-Icon=dutchman
+Name=Install Dutchman Electronics
+Name[de]=Dutchman Electronics installieren
+Comment=Add the circuit board module to Dutchman
+Comment[de]=Das Leiterplattenmodul zu Dutchman hinzufügen
+Exec=dutchman-electronics
+Icon=dutchman-electronics
 Terminal=false
 Categories=Graphics;Engineering;
-StartupWMClass=dutchman
-Actions=Sync;
-
-[Desktop Action Sync]
-Name=Dutchman Sync
-Exec=dutchman-sync

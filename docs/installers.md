@@ -1,78 +1,79 @@
 # Building the release installers
 
-The release workflow keeps the three zip names and contents layout. The desktop app can continue
-selecting `-windows.zip` or `-macos.zip` and verifying `SHA256SUMS`. Two extra assets are released:
-`dutchman-export-fusion-<version>-windows-setup.exe` and
-`dutchman-export-fusion-<version>-macos.dmg`. Pull requests build and check the same set without publishing.
+The release workflow builds the six archives and `release.json` as before. Dutchman and other
+updaters read those, so their names and contents stay as they are, and `release.json` lists the
+archives only. Beside them, each release has installers for people:
 
-Both installers invoke the embedded program's `install-addin` command. That command stages a complete
-copy, replaces the earlier folder, and restores the earlier copy if the swap fails. The wrappers
-check for Fusion's API folder before installing; they do not start, stop, or automate Fusion.
+- `dutchman-electronics-<version>-windows-setup.exe`
+- `dutchman-electronics-<version>-macos.dmg`
+- `dutchman-electronics-<version>-x86_64.AppImage` and `-aarch64.AppImage`, each with a `.zsync`
+
+Each of them has its own `.sha256`. Every installer puts one program, taken from the finished
+archive of its system, into Dutchman's per-user modules folder:
+
+| System | File |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Dutchman\modules\dutchman-electronics.exe` |
+| macOS | `~/Library/Application Support/Dutchman/modules/dutchman-electronics` |
+| Linux | `${XDG_DATA_HOME:-$HOME/.local/share}/dutchman/modules/dutchman-electronics` |
+
+If `DUTCHMAN_USER_DIR` holds an absolute path, the folder is `modules` inside it, as in Dutchman.
+Dutchman compares this copy with the one it includes and runs the newer one. No installer changes PATH.
+
+The publish job runs `scripts/release.py check-set`, which requires exactly the expected file names.
+Pull requests that touch the installers build and check everything without publishing.
 
 ## Windows
 
-The workflow uses Inno Setup 6 from the runner image, without downloading another compiler.
-The Inno Setup License permits free use, including commercial use; compiled installers
-may be distributed without royalties. Its source and license are at
-https://github.com/jrsoftware/issrc (not bundled into the add-in). The compiler version is printed
-in the build log. No added action or installer download uses a moving tag.
+`scripts/installers/windows.ps1` unpacks the Windows zip and compiles `windows.iss` with the Inno
+Setup 6 that the build machine has; nothing is downloaded. The Inno Setup License permits free use,
+and compiled installers may be distributed without royalties (https://github.com/jrsoftware/issrc).
+The compiler version is printed in the build log.
 
-The wizard runs as the current user, hides the helper's console, and writes the payload only to
-`%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\DutchmanExport`.
-Its own icon, installation record, and uninstaller live in
-`%LOCALAPPDATA%\DutchmanExportInstaller`. The Installed apps entry has the publisher, release
-version, icon, and an estimated size including the payload. Uninstall uses the saved payload path,
-removes this add-in only, and lets the installer engine remove its own support files and entry.
-Fusion is never closed. A running-process check prompts before continuing. When Dutchman or the zip
-updates the add-in later, the add-in corrects the version in that entry at its next start.
-
-For CI only, `/PROFILE=<absolute scratch folder>` redirects both the Roaming payload and Local
-support directories. The check never substitutes a real Fusion profile. It checks a missing profile,
-a fresh installation against the zip's files, an upgrade of its own copy, an upgrade of a copy from the zip,
-and uninstalling. Another add-in must stay as it was. The Installed apps
-entry belongs to the disposable runner account.
+Setup runs as the current user. License texts, the icon, and the uninstaller go to
+`%LOCALAPPDATA%\Programs\Dutchman Electronics`. If the installed program is in use, setup retries,
+then names the file and asks to close Dutchman. Uninstalling removes our files, and the modules
+folder only when it is empty. The wizard is in English and German. With Inno Setup 6.6 or later it
+follows the system's light or dark mode.
 
 ## Mac
 
-The exporter is built for both processors and combined with `lipo`, then signed ad hoc before it is
-put in the zip. The image uses that same program. Its only visible item is
-**Install Dutchman Export.app**, a universal native dialog app, also signed ad hoc. Its helper is
-in `Contents/Helpers`; the dialog runs that helper, and reports its result. The image
-layout is made with dmgbuild (BSD license). It needs no Finder, and a missing layout fails the build.
-The job verifies the image with `hdiutil verify`, then mounts it. It checks the
-icon's place, the background, the signatures, and both architectures. Last, it runs the app with
-`--app-dir` against a scratch AddIns folder. That entry point runs the same installation
-code without dialogs. Both fresh installation and replacement must match the zip byte for byte.
+`scripts/installers/macos.py` takes the universal program from `macos-universal.tar.gz` into
+**Install Dutchman Electronics.app**, a small universal app (`Install.swift`), signed ad hoc. The app
+copies the program under a temporary name, makes it executable, removes the download mark from that
+copy, runs it with `--version`, and renames it over the old one. A failed step leaves the old copy.
+`--modules-dir DIR` does the same into another folder, without dialogs, for the checks.
 
-The window uses a combined 1x/2x background, a volume icon, and a versioned volume name. The
-background gives the first-open steps: **System Settings > Privacy & Security > Open Anyway**,
-authenticate, and confirm **Open Anyway**.
-See [Install](../README.md#install) for the user-facing instructions.
+The disk image holds only that app. Its layout is made with dmgbuild, which needs no Finder, and a
+missing layout fails the build. The window has no Applications link, because there is nothing to drag.
+Its background gives the first-open steps.
 
 ### Pinned tools
 
-`scripts/installers/install-dmgbuild.py` installs dmgbuild (BSD license), ds-store, and mac-alias (both MIT)
-into a virtual environment of the build. The exact versions and SHA256 sums of their wheels are in
-[scripts/installers/dmgbuild-lock.json](../scripts/installers/dmgbuild-lock.json); pip refuses any other
-file and resolves nothing else. For a newer version, download the wheel from the package index and read
-its license. Check what it requires, then record its checksum.
+`scripts/installers/install-dmgbuild.py` installs dmgbuild, ds-store, and mac-alias (all MIT
+license) into a virtual environment of the build. The exact versions and SHA256 sums of their wheels
+are in [scripts/installers/dmgbuild-lock.json](../scripts/installers/dmgbuild-lock.json); pip refuses
+any other file and resolves nothing else.
 
-## Artwork and review evidence
+## Linux
 
-The SVG sources in [assets/installers](../assets/installers/README.md) generate PNG, ICO, ICNS, and
-BMP files during the build; no generated artwork is checked in. `scripts/installers/artwork.py`
-renders them with librsvg and ImageMagick. The icon source is reused under Apache-2.0 from the desktop app's
-icon, supplied by the same project owner; the wizard and background use its ink, teal, and amber.
+`scripts/installers/package-appimage.sh` packages the program of a Linux tarball with
+`scripts/installers/AppRun`. appimagetool and the AppImage runtime are pinned by version and SHA256.
+The update information points at the latest release's `.zsync` of the same processor.
 
-Installer checks and screenshots are saved as `installer-report-windows` and
-`installer-report-macos`. The Windows job attempts the welcome, license, ready, installing, and
-finished pages. The installing page may finish before the screenshot is taken; inspect its picture.
-The Mac job attempts a picture of the Finder window in light and in dark mode. Runners without a usable desktop or capture
-permission record the reason in `screenshots.txt`; screenshots are review evidence, not a replacement
-for payload checks. Screen appearance, first-open behavior, and prompts still need manual review on
-Windows and current macOS. A failed packaging or layout check is fatal even when capture is unavailable.
+Without arguments the AppImage installs the module and shows the result with zenity, kdialog,
+xmessage, or notify-send, whichever is there first. `--install` and `--uninstall` do the same from a
+terminal. Any other arguments go to the module unchanged.
 
-After all platform checks, `scripts/check-release-set.py --assets DIR --version VERSION
---write-checksums` requires exactly three zips, one setup executable, and one disk image and writes
-all five hashes. The publish job checks that set again. Without `--assets`, the script still checks
-the existing model fixtures.
+## Checks and pictures
+
+`scripts/installers/check.py` runs each finished installer in scratch folders: a fresh install,
+over an older copy, and removal where there is an uninstaller. The installed program must equal the
+one in the archive byte for byte. A failed check fails the build.
+
+Pictures are saved in the `installer-report-*` artifacts: the Windows wizard pages (English light,
+English dark, German), the disk image window (light and dark), and the Linux dialog on a virtual
+screen (English and German). A machine without a usable desktop records why in `screenshots.txt`.
+Look at the pictures before a release, and try first opening on a real Windows PC and a real Mac.
+
+The artwork sources are in [assets/installers](../assets/installers/README.md).
