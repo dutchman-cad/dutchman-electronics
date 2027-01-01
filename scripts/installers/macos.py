@@ -65,6 +65,8 @@ def build(archive, version, artwork, output, work):
         "CFBundleName": "Install Dutchman Electronics", "CFBundleDisplayName": "Install Dutchman Electronics",
         "CFBundleIdentifier": "io.github.dutchman-cad.electronics-installer",
         "CFBundleExecutable": "Install", "CFBundleIconFile": "installer.icns",
+        # With both languages named, macOS gives its own reasons in the language of our text.
+        "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": ["en", "de"],
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleShortVersionString": version.split("-")[0].split("+")[0],
         "CFBundleVersion": version.split("-")[0].split("+")[0],

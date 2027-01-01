@@ -45,8 +45,8 @@ func install() throws -> (version: String, target: URL) {
                            "Das Installationsprogramm ist unvollständig. Laden Sie das Disk-Image erneut herunter."))
     }
     func failure(_ reason: String) -> Failure {
-        return Failure(text("We could not install \(target.path). An older copy there stays as it was.\n\n\(reason)",
-                            "Wir konnten \(target.path) nicht installieren. Eine ältere Kopie dort bleibt unverändert.\n\n\(reason)"))
+        return Failure(text("We could not install \(target.path). An older copy there stays as it was.\n\n\(reason)\n\nClose Dutchman, check that you may change this folder, then open the installer again.",
+                            "Wir konnten \(target.path) nicht installieren. Eine ältere Kopie dort bleibt unverändert.\n\n\(reason)\n\nSchließen Sie Dutchman, prüfen Sie, ob Sie diesen Ordner ändern dürfen, und öffnen Sie das Installationsprogramm erneut."))
     }
     defer { try? manager.removeItem(at: temporary) }
     do {
